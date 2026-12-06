@@ -111,12 +111,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install minimal native tools
+      - name: Install native C libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bubblewrap pkg-config
+          sudo apt-get install -y --no-install-recommends \
+            bubblewrap pkg-config libpq-dev libsqlite3-dev sqlite3 libargon2-dev libffi-dev
 
-      - name: Restore populated S3 overlay opam switch
+      - name: Restore populated opam switch
         id: opam-cache
         uses: actions/cache@v4
         with:
@@ -124,7 +125,7 @@ jobs:
             ~/.opam
             ~/.local/bin/opam
             _opam
-          key: v1-opam-s3-${{ runner.os }}-${{ runner.arch }}-5.5.2-${{ hashFiles('drivers/s3/*.opam', 'drivers/s3/camavel_driver_s3.opam.locked') }}
+          key: v1-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
 
       - name: Activate cached opam switch
         if: steps.opam-cache.outputs.cache-hit == 'true'
@@ -142,14 +143,15 @@ jobs:
           cache: false
           opam-pin: false
 
-      - name: Populate locked S3 overlay switch (on cache miss)
+      - name: Populate locked opam switch (on cache miss)
         if: steps.opam-cache.outputs.cache-hit != 'true'
         env:
           OPAMJOBS: "4"
         run: |
           mkdir -p "${HOME}/.local/bin"
           cp "$(command -v opam)" "${HOME}/.local/bin/opam"
-          opam exec -- opam install ./drivers/s3/camavel_driver_s3.opam.locked --deps-only --locked --with-test --assume-depexts --yes
+          opam exec -- opam install ./camavel.opam.locked --deps-only --locked --with-test --assume-depexts --yes
+          opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 ocamlformat.0.30.0 --assume-depexts --yes
           opam clean --download-cache --logs --untracked
 
       - name: Restore Dune build cache
@@ -160,10 +162,21 @@ jobs:
           restore-keys: |
             v1-dune-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Build, test, and audit isolated S3 overlay workspace
+      - name: Build, test, and audit isolated S3 and SMTP driver overlays
         run: |
-          opam exec -- dune build --root drivers/s3 --workspace "$PWD/dune-workspace.s3" --profile ci @all @runtest
-          opam exec -- python3 scripts/audit-licenses.py --mode s3-overlay --package camavel_driver_s3 --dune-dir drivers/s3 --workspace dune-workspace.s3 --json
+          set -euo pipefail
+          opam exec -- dune build --profile ci @all @install
+          OCAMLPATH="$PWD/_build/install/default/lib" opam exec -- dune build --profile ci --workspace "$PWD/dune-workspace.s3" --root drivers/s3 @all @install @runtest @check @fmt
+          OCAMLPATH="$PWD/_build/install/default/lib" opam exec -- dune build --profile ci --workspace "$PWD/dune-workspace.drivers" --root drivers @all @install @runtest @check @fmt
+          opam exec -- python3 scripts/audit-licenses.py --selftest
+          opam exec -- python3 scripts/audit-licenses.py --mode minimum --package camavel_cli --dune-dir . --json > /dev/null
+          opam exec -- python3 scripts/audit-licenses.py --mode s3-overlay --package camavel_driver_s3 --dune-dir drivers/s3 --json > /dev/null
+          opam exec -- python3 scripts/audit-licenses.py --mode smtp-overlay --package camavel_driver_smtp --dune-dir drivers/smtp --json > /dev/null
+          opam exec -- python3 scripts/audit-licenses.py --mode drivers-overlay --package camavel_driver_s3,camavel_driver_smtp --dune-dir drivers --json > /dev/null
+          opam exec -- python3 scripts/audit-licenses.py --mode minimum --lockfile camavel.opam.locked --json > /dev/null
+          opam exec -- python3 scripts/audit-licenses.py --mode s3-overlay --lockfile drivers/s3/camavel_driver_s3.opam.locked --json > /dev/null
+          opam exec -- python3 scripts/audit-licenses.py --mode smtp-overlay --lockfile drivers/smtp/camavel_driver_smtp.opam.locked --json > /dev/null
+          opam exec -- python3 scripts/audit-licenses.py --mode drivers-overlay --lockfile drivers/s3/camavel_driver_s3.opam.locked --lockfile drivers/smtp/camavel_driver_smtp.opam.locked --json > /dev/null
 
   postgres-integration:
     name: PostgreSQL 16 integration, drift, and db:check (ubuntu-24.04)

@@ -5,10 +5,11 @@ synopsis:
   "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml"
 description:
   "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml."
-maintainer: "maintainers@camavel.local"
+maintainer: "opensource@georgebuilds.com"
 authors: "George Fernandez and contributors"
 license: "MIT"
 homepage: "https://georgebuilds.github.io/camavel/"
+doc: "https://georgebuilds.github.io/camavel/"
 bug-reports: "https://github.com/georgebuilds/camavel/issues"
 depends: [
   "alcotest" {= "1.10.2" & with-test}
@@ -104,6 +105,7 @@ depends: [
   "mirage-crypto-ec" {= "2.4.1"}
   "mirage-crypto-pk" {= "2.4.1"}
   "mirage-crypto-rng" {= "2.4.1"}
+  "mlx" {= "0.12" & with-dev-setup}
   "mtime" {= "2.2.0"}
   "multipart_form" {= "0.8.0"}
   "multipart_form-eio" {= "0.8.0"}

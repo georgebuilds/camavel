@@ -4,27 +4,31 @@ version: "0.1.0"
 synopsis:
   "Cancellation-safe Eio database pool, transactions, and PostgreSQL/SQLite helpers for Camavel"
 description:
-  "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (database pool, Tx.t, and query verification)."
-maintainer: ["maintainers@camavel.local"]
+  "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (database pool, Tx.t, durable queue worker, and query verification)."
+maintainer: ["opensource@georgebuilds.com"]
 authors: ["George Fernandez and contributors"]
 license: "MIT"
 homepage: "https://georgebuilds.github.io/camavel/"
+doc: "https://georgebuilds.github.io/camavel/"
 bug-reports: "https://github.com/georgebuilds/camavel/issues"
 depends: [
   "ocaml" {>= "5.5.0" & < "5.6.0"}
-  "dune" {>= "3.25"}
+  "dune" {>= "3.25" & < "4.0"}
   "camavel_shared" {= version}
   "eio" {>= "1.6" & < "1.7"}
-  "caqti" {>= "3.1"}
-  "caqti-eio" {>= "3.1"}
-  "caqti-driver-postgresql" {>= "3.1"}
-  "caqti-driver-sqlite3" {>= "3.1"}
-  "postgresql" {>= "5.0"}
-  "sqlite3" {>= "5.2"}
-  "uri" {>= "4.4"}
-  "ptime" {>= "1.1"}
-  "yojson" {>= "2.1"}
-  "odoc" {with-doc}
+  "caqti" {>= "3.1.0" & < "4.0.0"}
+  "caqti-eio" {>= "3.1.0" & < "4.0.0"}
+  "caqti-driver-postgresql" {>= "3.1.0" & < "4.0.0"}
+  "caqti-driver-sqlite3" {>= "3.1.0" & < "4.0.0"}
+  "postgresql" {>= "5.0.0" & < "6.0.0"}
+  "sqlite3" {>= "5.2.0" & < "6.0.0"}
+  "logs" {>= "0.7.0" & < "1.0.0"}
+  "uri" {>= "4.4.0" & < "5.0.0"}
+  "ptime" {>= "1.1.0" & < "2.0.0"}
+  "yojson" {>= "2.1.0" & < "4.0.0"}
+  "alcotest" {with-test & >= "1.7.0" & < "2.0.0"}
+  "qcheck-core" {with-test & >= "0.21" & < "1.0"}
+  "odoc" {with-doc & >= "2.4.0" & < "4.0.0"}
 ]
 build: [
   ["dune" "subst"] {dev}

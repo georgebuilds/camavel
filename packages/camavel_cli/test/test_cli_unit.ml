@@ -201,6 +201,79 @@ let test_doctor_healthy_and_missing () =
     (Camavel_cli.Exit_code.to_int code_mel_ok);
   Alcotest.(check bool) "healthy melange doctor ok=true" true env_mel_ok.ok
 
+let test_doctor_version_floors () =
+  let with_override prog value =
+    {
+      healthy_mock_runner with
+      capture_line =
+        (fun p args ->
+          if p = prog then Some value
+          else healthy_mock_runner.capture_line p args);
+    }
+  in
+  let assert_check_status ~label ~require_postgres runner check_id want_ok
+      want_status =
+    let code, env, _ =
+      Camavel_cli.Cmd_doctor.evaluate ~runner ~require_postgres
+    in
+    Alcotest.(check bool) (label ^ " ok") want_ok env.ok;
+    Alcotest.(check int)
+      (label ^ " exit")
+      (if want_ok then 0 else 1)
+      (Camavel_cli.Exit_code.to_int code);
+    let open Yojson.Safe.Util in
+    let checks = member "checks" env.data |> to_list in
+    let found =
+      List.find (fun item -> member "id" item |> to_string = check_id) checks
+    in
+    Alcotest.(check string)
+      (label ^ " status") want_status
+      (member "status" found |> to_string)
+  in
+  (* SQLite >= 3.35.0 floor *)
+  assert_check_status ~label:"sqlite 3.34.9 fails" ~require_postgres:false
+    (with_override "sqlite3" "3.34.9 2021-01-01")
+    "sqlite3" false "fail";
+  assert_check_status ~label:"sqlite 3.35.0 passes" ~require_postgres:false
+    (with_override "sqlite3" "3.35.0 2021-03-12")
+    "sqlite3" true "pass";
+  (* PostgreSQL >= 16.0 floor *)
+  assert_check_status ~label:"postgres 15.8 fails when required"
+    ~require_postgres:true
+    (with_override "psql" "psql (PostgreSQL) 15.8")
+    "postgres_client" false "fail";
+  assert_check_status ~label:"postgres 16.0 passes when required"
+    ~require_postgres:true
+    (with_override "psql" "psql (PostgreSQL) 16.0")
+    "postgres_client" true "pass";
+  (* Node >= 22.0.0 floor *)
+  assert_check_status ~label:"node 20.19.0 fails" ~require_postgres:false
+    (with_override "node" "v20.19.0")
+    "node_and_npm" false "fail";
+  assert_check_status ~label:"node 22.0.0 passes" ~require_postgres:false
+    (with_override "node" "v22.0.0")
+    "node_and_npm" true "pass";
+  (* OCaml 5.5.x window *)
+  assert_check_status ~label:"ocaml 5.4.0 fails" ~require_postgres:false
+    (with_override "ocamlc" "5.4.0")
+    "ocaml_compiler" false "fail";
+  assert_check_status ~label:"ocaml 5.6.0 fails" ~require_postgres:false
+    (with_override "ocamlc" "5.6.0")
+    "ocaml_compiler" false "fail";
+  assert_check_status ~label:"ocaml 5.5.0 passes" ~require_postgres:false
+    (with_override "ocamlc" "5.5.0")
+    "ocaml_compiler" true "pass";
+  (* Dune 3.25.x window *)
+  assert_check_status ~label:"dune 3.24.0 fails" ~require_postgres:false
+    (with_override "dune" "3.24.0")
+    "dune" false "fail";
+  assert_check_status ~label:"dune 3.26.0 fails" ~require_postgres:false
+    (with_override "dune" "3.26.0")
+    "dune" false "fail";
+  assert_check_status ~label:"dune 3.25.1 passes" ~require_postgres:false
+    (with_override "dune" "3.25.1")
+    "dune" true "pass"
+
 let test_contract_generate_melange_direct () =
   let fixtures_dir =
     let candidates =
@@ -631,6 +704,9 @@ let () =
         [
           Alcotest.test_case "healthy, optional postgres, missing required"
             `Quick test_doctor_healthy_and_missing;
+          Alcotest.test_case
+            "version floors: SQLite, PostgreSQL, Node, OCaml 5.5.x, Dune 3.25.x"
+            `Quick test_doctor_version_floors;
           Alcotest.test_case "contract:generate melange_direct mode" `Quick
             test_contract_generate_melange_direct;
         ] );

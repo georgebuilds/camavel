@@ -1,0 +1,29 @@
+# Changelog
+
+All notable changes to Camavel are documented in this file.
+
+Camavel follows pre-1.0 Semantic Versioning across all twelve published opam packages (`camavel_shared`, `camavel_db`, `camavel_migrations`, `camavel_http`, `camavel_html`, `camavel_inertia`, `camavel_inertia_melange`, `camavel`, `camavel_test`, `camavel_cli`, `camavel_driver_s3`, and `camavel_driver_smtp`), with public `.mli` interfaces tracked in `docs/reference/opam-manifest.json`.
+
+## [Unreleased]
+
+### Added
+
+- Bounded lower and upper SemVer constraints across all twelve generated `.opam` manifests (ten default MIT packages plus isolated `camavel_driver_s3` and `camavel_driver_smtp` overlays) with unified `georgebuilds/camavel` metadata and `opam lint --strict --warnings=@1..99` verification.
+- `Camavel.Version.release_tag`, `Camavel.Version.vcs_commit_id`, and `Camavel.Version.resolve_watermark` for annotated-tag `dune subst` release watermarks while keeping working-tree defaults at `0.1.0`.
+- `scripts/check-opam-matrix.py` verifying `.opam` generation parity, strict `opam lint`, explicit SemVer bounds, three-way `.opam.locked` version parity, acyclic package DAG and zero-PPX server boundaries, `.mli` API surface baseline (`docs/reference/opam-manifest.json`), ephemeral annotated-tag `dune subst`, and read-only `OPAMREADONLY=1` opam solver dry-runs.
+- `docs/reference/compatibility.md` and `docs/guide/upgrading.md` synchronized at build time with live toolchain pins and workspace lockfile counts.
+
+### Changed
+
+- `camavel new` (both default Vue 3 + TypeScript and `--melange` React modes) now emits `(generate_opam_files true)`, bounded `(>= 0.1.0) (< 0.2.0)` framework dependencies, and a lint-clean `<app>.opam` manifest.
+- `camavel doctor` now enforces Dune `3.25.x` (`>= 3.25.0 < 3.26.0`) alongside OCaml `5.5.x`, `ocamlformat 0.30.0`, Node `>= 22.0.0`, SQLite `>= 3.35.0`, and PostgreSQL `>= 16.0`.
+
+## [0.1.0] - Pre-1.0 Alpha
+
+### Added
+
+- Ten core MIT workspace packages (`camavel_shared`, `camavel_db`, `camavel_migrations`, `camavel_http`, `camavel_html`, `camavel_inertia`, `camavel_inertia_melange`, `camavel`, `camavel_test`, `camavel_cli`) and two isolated optional driver overlays (`camavel_driver_s3`, `camavel_driver_smtp`).
+- Direct-style OCaml `5.5.2` + Eio `1.6` handlers over explicit `Camavel.Env.t` capability records and cancellation-safe `Camavel_db.Tx.t` transactions across SQLite 3 WAL and PostgreSQL 16.
+- Access-indexed GADT router, dual-mode `Camavel_shared.Contract.t` schemas with TypeScript and Melange interpreters, Inertia v3 + Vue 3 / Melange React frontends, and zero-PPX `Camavel_html` + HTMX views.
+- SQL-first migrations with advisory locks, checksum ledger, `migrate:check-drift`, and live PostgreSQL `db:check`.
+- Authentication (Argon2id on `Eio.Executor_pool.t`, database sessions, throttling, password resets), applicative validation, `Patch.t` partial updates, pure `Camavel.Gate` authorization, streaming multipart uploads with local storage and S3 SigV4 overlay, typed mail with local capture and SMTP/HTTP overlay, durable job queues, cron scheduler, tiered caching, structured telemetry, and production Docker + Caddy deployment templates.

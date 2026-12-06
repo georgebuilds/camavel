@@ -4,10 +4,11 @@ version: "0.1.0"
 synopsis: "Optional isolated S3 SigV4 storage driver overlay for Camavel"
 description:
   "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (pure-OCaml AWS SigV4 S3, Cloudflare R2, and MinIO storage driver)."
-maintainer: "maintainers@camavel.local"
+maintainer: "opensource@georgebuilds.com"
 authors: "George Fernandez and contributors"
 license: "MIT"
 homepage: "https://georgebuilds.github.io/camavel/"
+doc: "https://georgebuilds.github.io/camavel/"
 bug-reports: "https://github.com/georgebuilds/camavel/issues"
 depends: [
   "alcotest" {= "1.10.2" & with-test}
@@ -37,6 +38,7 @@ depends: [
   "dune" {= "3.25.0"}
   "dune-configurator" {= "3.25.0"}
   "eio" {= "1.6"}
+  "eio_main" {= "1.6" & with-test}
   "eqaf" {= "0.10"}
   "fmt" {= "0.11.0"}
   "hmap" {= "0.8.1"}

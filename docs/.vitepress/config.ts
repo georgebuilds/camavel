@@ -78,6 +78,7 @@ const guides: DefaultTheme.SidebarItem = {
     { text: 'Uploads and local storage', link: '/guide/uploads-and-storage' },
     { text: 'Typed mail and local capture', link: '/guide/mail-and-capture' },
     { text: 'Deployment and operations', link: '/guide/deployment-and-operations' },
+    { text: 'Upgrading and dependency pins', link: '/guide/upgrading' },
   ],
 }
 
@@ -100,6 +101,7 @@ const reference: DefaultTheme.SidebarItem = {
     { text: 'Laravel to Camavel glossary', link: '/reference/from-laravel-to-ocaml' },
     { text: 'A-to-Z framework glossary', link: '/reference/glossary' },
     { text: 'Package map', link: '/reference/packages' },
+    { text: 'Compatibility and upgrade policy', link: '/reference/compatibility' },
     { text: 'Environment variables', link: '/reference/configuration' },
     { text: 'camavel CLI', link: '/reference/cli' },
     { text: 'Errors and status codes', link: '/reference/error-handling' },
@@ -226,6 +228,7 @@ export default defineConfig({
         items: [
           { text: 'Cookbook', link: '/cookbook/typed-endpoint' },
           { text: 'Package map', link: '/reference/packages' },
+          { text: 'Compatibility and upgrade policy', link: '/reference/compatibility' },
           { text: 'Environment variables', link: '/reference/configuration' },
           { text: 'camavel CLI', link: '/reference/cli' },
           { text: 'Runtime benchmarks', link: '/reference/runtime-benchmarks' },

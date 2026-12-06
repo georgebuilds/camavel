@@ -180,7 +180,7 @@ let check_ocaml (r : probe_runner) : check_result =
           })
 
 let check_dune (r : probe_runner) : check_result =
-  let expected = ">= 3.25.0" in
+  let expected = ">= 3.25.0 < 3.26.0" in
   match r.capture_line "dune" [ "--version" ] with
   | None ->
       {
@@ -194,8 +194,7 @@ let check_dune (r : probe_runner) : check_result =
       }
   | Some raw -> (
       match extract_semver raw with
-      | Some (maj, min, patch, tok)
-        when compare_ver (maj, min, patch) (3, 25, 0) >= 0 ->
+      | Some (maj, min, _patch, tok) when maj = 3 && min = 25 ->
           {
             id = "dune";
             label = "Dune build system";
@@ -213,7 +212,10 @@ let check_dune (r : probe_runner) : check_result =
             status = Fail;
             detected = Some raw;
             expected;
-            remediation = Some "Upgrade Dune to >= 3.25.0 via opam.";
+            remediation =
+              Some
+                "Switch to Dune 3.25.x (pinned target: dune 3.25.0) via 'opam \
+                 install dune.3.25.0'.";
           })
 
 let check_ocamlformat (r : probe_runner) : check_result =
@@ -388,7 +390,15 @@ let check_sqlite3 (r : probe_runner) : check_result =
             status = Fail;
             detected = Some raw;
             expected;
-            remediation = Some "Upgrade SQLite 3 to >= 3.35.0.";
+            remediation =
+              Some
+                (if r.is_macos then
+                   "Upgrade SQLite 3 to >= 3.35.0 via 'brew install sqlite' \
+                    (required for atomic UPDATE ... RETURNING)."
+                 else
+                   "Upgrade sqlite3 and libsqlite3-dev to >= 3.35.0 via your \
+                    package manager (required for atomic UPDATE ... \
+                    RETURNING).");
           })
 
 let check_postgres_client ~require_postgres (r : probe_runner) : check_result =

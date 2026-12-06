@@ -6,12 +6,12 @@ Thank you for your interest in contributing to Camavel.
 
 This repository pins:
 
-- OCaml `5.5.2` and Dune `3.25.0` (locked in `camavel.opam.locked`)
+- OCaml `5.5.2` and Dune `3.25.0` (locked in `camavel.opam.locked`, `drivers/s3/camavel_driver_s3.opam.locked`, and `drivers/smtp/camavel_driver_smtp.opam.locked`)
 - `ocamlformat` `0.30.0` (configured via `.ocamlformat`)
-- Melange `7.0.1-55` (for dual-mode `camavel_shared` and `starter/shared/`)
+- Melange `7.0.1-55`, `mlx` `0.12`, `reason-react` `0.17.0`, and `reason-react-ppx` `0.17.0`
 - Node `22+` and npm
-- Native `libpq`, `sqlite3`, `libargon2`, and `libffi` headers and shared libraries
-- SQLite `3` (zero-Docker default) and PostgreSQL `16` (optional for local SQLite tests; required for the full PostgreSQL integration suite and `camavel db:check`)
+- Native `libpq`, `sqlite3` (`>= 3.35.0`), `libargon2`, and `libffi` headers and shared libraries
+- SQLite `3.35+` (zero-Docker default) and PostgreSQL `16+` (optional for local SQLite tests; required for the full PostgreSQL integration suite and `camavel db:check`)
 
 ## Pull request workflow
 
@@ -44,17 +44,29 @@ dune exec camavel -- db:check --json
 dune exec camavel -- migrate:check-drift --json
 ```
 
-Verify contracts, starter frontend build, starter skills, dependency licenses, S3 overlay isolation, and docs:
+Verify contracts, starter frontends, starter skills, opam matrix and lockfile parity, dependency licenses, driver overlays, and docs:
 
 ```bash
 dune exec camavel -- contract:generate --check --json
-dune exec camavel -- skills:check --json
+dune exec camavel -- skills:check --include-docs --json
 npm --prefix starter ci && npm --prefix starter run typecheck && npm --prefix starter run build
+npm --prefix starter-melange ci && npm --prefix starter-melange run build
+opam lint --strict --warnings=@1..99 camavel*.opam drivers/s3/camavel_driver_s3.opam drivers/smtp/camavel_driver_smtp.opam
+python3 scripts/check-opam-matrix.py --selftest
+python3 scripts/check-opam-matrix.py --json
 python3 scripts/audit-licenses.py --mode minimum --package camavel_cli --dune-dir . --json
-dune build --workspace dune-workspace.s3 @all @runtest
-python3 scripts/audit-licenses.py --mode s3-overlay --package camavel_driver_s3 --dune-dir drivers/s3 --workspace dune-workspace.s3 --json
+OCAMLPATH="$PWD/_build/install/default/lib" dune build --profile ci --workspace "$PWD/dune-workspace.s3" --root drivers/s3 @all @install @runtest @check @fmt
+OCAMLPATH="$PWD/_build/install/default/lib" dune build --profile ci --workspace "$PWD/dune-workspace.drivers" --root drivers @all @install @runtest @check @fmt
+python3 scripts/audit-licenses.py --mode drivers-overlay --package camavel_driver_s3,camavel_driver_smtp --dune-dir drivers --json
 DOCS_ORIGIN=https://georgebuilds.github.io npm --prefix docs ci && DOCS_ORIGIN=https://georgebuilds.github.io npm --prefix docs run build && npm --prefix docs run verify:dist && npm --prefix docs run verify:snippets
 ```
+
+## Opam packaging, lockfile parity, and `.mli` baseline workflow
+
+- Do not edit generated `*.opam` files by hand. Edit `dune-project`, `drivers/s3/dune-project`, or `drivers/smtp/dune-project`, then promote all twelve manifests with `dune build @install --auto-promote` (default workspace) and `OCAMLPATH="$PWD/_build/install/default/lib" dune build --workspace "$PWD/dune-workspace.drivers" --root drivers @install --auto-promote`.
+- Every external dependency across all twelve `.opam` manifests must declare explicit lower and upper SemVer bounds (or an exact pin for `ocamlformat`), and every internal `camavel*` dependency must use `(= :version)`.
+- Keep `camavel.opam.locked`, `drivers/s3/camavel_driver_s3.opam.locked`, and `drivers/smtp/camavel_driver_smtp.opam.locked` at exact version parity across every shared package (`scripts/check-opam-matrix.py --only lockfiles`).
+- When intentionally adding or changing public `.mli` declarations, refresh `docs/reference/opam-manifest.json` with `python3 scripts/check-opam-matrix.py --write-baseline` and record the change in `CHANGELOG.md`. See `docs/reference/compatibility.md` and `docs/guide/upgrading.md` for full upgrade policies.
 
 ## Architectural guardrails
 

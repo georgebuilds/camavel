@@ -5,14 +5,15 @@ synopsis:
   "Command-line tool, JSON spine, project scaffolder, and hot-reload dev supervisor for Camavel"
 description:
   "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (camavel CLI executable)."
-maintainer: ["maintainers@camavel.local"]
+maintainer: ["opensource@georgebuilds.com"]
 authors: ["George Fernandez and contributors"]
 license: "MIT"
 homepage: "https://georgebuilds.github.io/camavel/"
+doc: "https://georgebuilds.github.io/camavel/"
 bug-reports: "https://github.com/georgebuilds/camavel/issues"
 depends: [
   "ocaml" {>= "5.5.0" & < "5.6.0"}
-  "dune" {>= "3.25"}
+  "dune" {>= "3.25" & < "4.0"}
   "camavel" {= version}
   "camavel_shared" {= version}
   "camavel_db" {= version}
@@ -22,14 +23,18 @@ depends: [
   "camavel_inertia" {= version}
   "eio" {>= "1.6" & < "1.7"}
   "eio_main" {>= "1.6" & < "1.7"}
-  "cmdliner" {>= "2.0"}
-  "yojson" {>= "2.1"}
-  "digestif" {>= "1.2"}
-  "mirage-crypto-rng" {>= "1.0"}
-  "pp" {>= "1.2"}
-  "dune-rpc" {>= "3.25"}
-  "csexp" {>= "1.5"}
-  "odoc" {with-doc}
+  "caqti-eio" {>= "3.1.0" & < "4.0.0"}
+  "cmdliner" {>= "2.0.0" & < "3.0.0"}
+  "yojson" {>= "2.1.0" & < "4.0.0"}
+  "uri" {>= "4.4.0" & < "5.0.0"}
+  "digestif" {>= "1.2.0" & < "2.0.0"}
+  "mirage-crypto-rng" {>= "1.0.0" & < "3.0.0"}
+  "pp" {>= "1.2.0" & < "3.0.0"}
+  "dune-rpc" {>= "3.25.0" & < "4.0.0"}
+  "csexp" {>= "1.5.0" & < "2.0.0"}
+  "alcotest" {with-test & >= "1.7.0" & < "2.0.0"}
+  "qcheck-core" {with-test & >= "0.21" & < "1.0"}
+  "odoc" {with-doc & >= "2.4.0" & < "4.0.0"}
 ]
 build: [
   ["dune" "subst"] {dev}

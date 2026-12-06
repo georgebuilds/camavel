@@ -1,0 +1,60 @@
+---
+title: Add a typed API endpoint
+description: "Step-by-step recipe adding a dual-mode GADT route, a reified Camavel_shared.Contract.t DTO, a Router.authenticated handler, and generated TypeScript types."
+---
+
+# Recipe: Add a typed API endpoint
+
+This recipe adds an authenticated JSON endpoint end to end so the route path, access tier, JSON serializer, and generated TypeScript client stay synchronized from one OCaml definition.
+
+## 1. Declare the route and contract in `shared/`
+
+Keep both the route descriptor and DTO contract inside your `Stdlib`-only `shared/` library so native OCaml and Melange share the exact same definitions:
+
+```ocaml check
+module Route = Camavel_shared.Route
+module Contract = Camavel_shared.Contract
+
+type post_meta_dto = {
+  id : Starter_shared.Ids.Post_id.t;
+  slug : string;
+  version : Starter_shared.Ids.Int32_count.t;
+}
+
+let post_meta_route =
+  let post_id = Route.Param.id ~name:"post_id" (module Starter_shared.Ids.Post_id) in
+  Route.make ~name:"api.posts.meta" ~group:Route.Group.Api
+    ~meth:Route.Method.GET ~access:Route.Auth.Authenticated
+    Route.Path.(s "api" / "posts" /: post_id / "meta")
+
+let post_meta_contract : post_meta_dto Contract.t =
+  Contract.object_ ~name:"PostMetaDto"
+    (Contract.Obj.make (fun id slug version -> { id; slug; version })
+    |> Contract.Obj.field "id" (Contract.id (module Starter_shared.Ids.Post_id)) (fun p -> p.id)
+    |> Contract.Obj.field "slug" Contract.string (fun p -> p.slug)
+    |> Contract.Obj.field "version" Contract.int32_count (fun p -> p.version))
+
+let encode_post_meta (dto : post_meta_dto) : Camavel_http.Response.t =
+  Camavel_http.Response.json Camavel_http.Status.ok
+    (Camavel_http.Contract_yojson.encode post_meta_contract dto)
+```
+
+## 2. Bind the handler with `Camavel_http.Router.authenticated`
+
+Register `post_meta_route` in `app/routes/api.ml` with `Router.authenticated`:
+
+- Because `post_meta_route` carries `Route.Auth.Authenticated`, `Router.authenticated` injects `Camavel_http.Session.Principal.t` directly into the controller.
+- Attempting to register it with `Router.public` fails at compile time.
+
+Append `Route.meta post_meta_route` to `Api_paths.all_meta` and `Contract.Any post_meta_contract` to `Posts_contract.all` so `camavel route:list` and `camavel contract:generate` discover them automatically.
+
+## 3. Regenerate TypeScript and verify
+
+```bash
+camavel route:list --group api --json
+camavel contract:generate
+camavel contract:generate --check --json
+npm run typecheck
+```
+
+Your Vue 3 and TypeScript code can now import `PostMetaDto` from `resources/js/generated/types.ts` and call `routes.apiPostsMeta(post.id)` from `resources/js/generated/routes.ts`.

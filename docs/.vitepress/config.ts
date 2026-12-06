@@ -1,0 +1,244 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { defineConfig, type DefaultTheme, type HeadConfig } from 'vitepress'
+import { generateLlmsFiles } from '../scripts/generate-llms.mjs'
+
+interface MatomoConfig {
+  trackerOrigin: string
+  siteId: string | number | null
+}
+
+const matomoPath = fileURLToPath(new URL('./matomo.json', import.meta.url))
+const matomoConfig = JSON.parse(readFileSync(matomoPath, 'utf8')) as MatomoConfig
+const resolvedMatomoSiteId =
+  process.env.CAMAVEL_MATOMO_SITE_ID?.trim() ||
+  (matomoConfig.siteId !== null && matomoConfig.siteId !== undefined
+    ? String(matomoConfig.siteId).trim()
+    : '')
+
+const base = process.env.DOCS_BASE ?? '/camavel/'
+const outDir = process.env.DOCS_OUT_DIR ?? '.vitepress/dist'
+const docsOrigin = process.env.DOCS_ORIGIN ?? 'https://georgebuilds.github.io'
+const siteUrl = new URL(base, docsOrigin)
+
+const quickstart: DefaultTheme.SidebarItem = {
+  text: 'Quickstart',
+  collapsed: false,
+  items: [{ text: 'Getting started', link: '/guide/getting-started' }],
+}
+
+const tutorial: DefaultTheme.SidebarItem = {
+  text: 'Tutorial: Team Publishing App',
+  collapsed: false,
+  items: [
+    { text: 'Overview', link: '/tutorial/' },
+    { text: '1. Setup and migrations', link: '/tutorial/01-setup-and-migrations' },
+    { text: '2. Accounts and session auth', link: '/tutorial/02-accounts-and-auth' },
+    { text: '3. Validation, smart types, and Patch', link: '/tutorial/03-validation-and-patch' },
+    { text: '4. Policies and browser security', link: '/tutorial/04-policies-and-security' },
+    { text: '5. File uploads and local storage', link: '/tutorial/05-uploads-and-storage' },
+    { text: '6. Typed mail and dev capture', link: '/tutorial/06-typed-mail-and-capture' },
+    { text: '7. Testing and verification', link: '/tutorial/07-testing-and-verification' },
+  ],
+}
+
+const concepts: DefaultTheme.SidebarItem = {
+  text: 'Core Concepts',
+  collapsed: false,
+  items: [
+    { text: 'Overview', link: '/concepts/' },
+    { text: 'Direct-style Eio, Env.t, and Tx.t', link: '/concepts/eio-env-and-tx' },
+    { text: 'Architecture and package layers', link: '/concepts/architecture' },
+    { text: 'Routing and dual-mode contracts', link: '/concepts/routing-and-contracts' },
+    { text: 'Type-safe contracts and Patch', link: '/concepts/type-safe-contracts' },
+    { text: 'Models, queries, and db:check', link: '/concepts/models-and-queries' },
+    { text: 'Inertia v3 and Camavel_html parity', link: '/concepts/frontend-paths' },
+    { text: 'Packages and optional drivers', link: '/concepts/packages-and-drivers' },
+    { text: 'Reloads and module boundaries', link: '/concepts/reload-and-module-boundaries' },
+    { text: 'Laravel to Camavel field guide', link: '/concepts/from-laravel-to-ocaml' },
+  ],
+}
+
+const guides: DefaultTheme.SidebarItem = {
+  text: 'Guides',
+  collapsed: false,
+  items: [
+    { text: 'Database backends (SQLite & PostgreSQL)', link: '/guide/database-backends' },
+    { text: 'Packages and extensions', link: '/guide/packages-and-extensions' },
+    { text: 'Configuration and lifecycle', link: '/guide/configuration-and-lifecycle' },
+    { text: 'Routing and contracts', link: '/guide/routing-and-contracts' },
+    { text: 'Data layer and testing', link: '/guide/data-and-testing' },
+    { text: 'Migrations and schema drift', link: '/guide/migrations' },
+    { text: 'Frontend, Inertia, and views', link: '/guide/frontend-and-views' },
+    { text: 'CLI and dev workflow', link: '/guide/cli-and-dev-workflow' },
+    { text: 'Architecture walkthrough', link: '/guide/architecture-walkthrough' },
+    { text: 'Authentication and sessions (preview)', link: '/guide/authentication-and-sessions' },
+    { text: 'Validation and Patch (preview)', link: '/guide/validation-and-patches' },
+    { text: 'Policies and security (preview)', link: '/guide/policies-and-security' },
+    { text: 'Uploads and local storage (preview)', link: '/guide/uploads-and-storage' },
+    { text: 'Typed mail and capture (preview)', link: '/guide/mail-and-capture' },
+  ],
+}
+
+const cookbook: DefaultTheme.SidebarItem = {
+  text: 'Cookbook',
+  collapsed: true,
+  items: [
+    { text: 'Add a typed API endpoint', link: '/cookbook/typed-endpoint' },
+    { text: 'N+1-free list queries', link: '/cookbook/n-plus-one-free-queries' },
+    { text: 'Choose a testing strategy', link: '/cookbook/testing-strategies' },
+    { text: 'Package a reusable extension', link: '/cookbook/reusable-extension' },
+  ],
+}
+
+const reference: DefaultTheme.SidebarItem = {
+  text: 'Reference & Glossary',
+  collapsed: false,
+  items: [
+    { text: 'Laravel to Camavel glossary', link: '/reference/from-laravel-to-ocaml' },
+    { text: 'A-to-Z framework glossary', link: '/reference/glossary' },
+    { text: 'Package map', link: '/reference/packages' },
+    { text: 'Environment variables', link: '/reference/configuration' },
+    { text: 'camavel CLI', link: '/reference/cli' },
+    { text: 'Errors and status codes', link: '/reference/error-handling' },
+    { text: 'Runtime benchmarks', link: '/reference/runtime-benchmarks' },
+    { text: 'Troubleshooting', link: '/reference/troubleshooting' },
+    { text: 'Roadmap and status', link: '/reference/roadmap' },
+  ],
+}
+
+const mainSidebar: DefaultTheme.SidebarItem[] = [
+  quickstart,
+  tutorial,
+  concepts,
+  guides,
+  cookbook,
+  reference,
+]
+
+const head: HeadConfig[] = [
+  ['meta', { property: 'og:site_name', content: 'Camavel' }],
+  ['meta', { property: 'og:type', content: 'website' }],
+  ['meta', { name: 'twitter:card', content: 'summary' }],
+  [
+    'script',
+    { type: 'application/ld+json' },
+    JSON.stringify({
+      '@context': 'https://schema.org',
+      '@type': 'SoftwareSourceCode',
+      name: 'Camavel',
+      description:
+        'An MIT-licensed, Laravel-inspired full-stack web framework for OCaml with direct-style Eio concurrency, access-indexed GADT routes, dual-mode Melange contracts, Inertia v3 + Vue 3 and zero-PPX Camavel_html views, cancellation-safe SQL transactions, SQL-first migrations with drift checks, and a hot-reloading camavel dev supervisor.',
+      url: siteUrl.href,
+      codeRepository: 'https://github.com/georgebuilds/camavel',
+      programmingLanguage: ['OCaml', 'TypeScript', 'SQL'],
+      license: 'https://opensource.org/licenses/MIT',
+      author: {
+        '@type': 'Person',
+        name: 'georgebuilds',
+        url: 'https://georgebuilds.github.io/',
+      },
+    }),
+  ],
+]
+
+if (resolvedMatomoSiteId) {
+  const trackerOrigin = matomoConfig.trackerOrigin.endsWith('/')
+    ? matomoConfig.trackerOrigin
+    : `${matomoConfig.trackerOrigin}/`
+  head.push([
+    'script',
+    {},
+    `(function () {
+  if (location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.protocol === 'file:') return;
+  var _paq = (window._paq = window._paq || []);
+  _paq.push(['trackPageView']);
+  _paq.push(['enableLinkTracking']);
+  var u = ${JSON.stringify(trackerOrigin)};
+  _paq.push(['setTrackerUrl', u + 'matomo.php']);
+  _paq.push(['setSiteId', ${JSON.stringify(resolvedMatomoSiteId)}]);
+  var d = document, g = d.createElement('script'), s = d.getElementsByTagName('script')[0];
+  g.async = true;
+  g.src = u + 'matomo.js';
+  if (s && s.parentNode) s.parentNode.insertBefore(g, s);
+})();`,
+  ])
+}
+
+export default defineConfig({
+  title: 'Camavel',
+  description:
+    'An MIT-licensed, Laravel-inspired full-stack web framework for OCaml: direct-style Eio handlers, access-indexed GADT routes, dual-mode Melange and TypeScript contracts, cancellation-safe SQLite 3 and PostgreSQL 16 transactions, SQL-first migrations with drift checks, Inertia v3 + Vue 3 and zero-PPX Camavel_html views, and a port-holding camavel dev supervisor.',
+  lang: 'en-US',
+  base,
+  outDir,
+  ignoreDeadLinks: false,
+  markdown: { theme: { light: 'github-light-high-contrast', dark: 'github-dark' } },
+  sitemap: { hostname: siteUrl.href },
+  buildEnd(siteConfig) {
+    generateLlmsFiles({ outDir: siteConfig.outDir, siteUrl })
+  },
+  head,
+  transformHead({ pageData, title, description }) {
+    if (pageData.isNotFound) {
+      return [['meta', { name: 'robots', content: 'noindex' }]]
+    }
+
+    const path = pageData.relativePath.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '.html')
+    const canonicalUrl = new URL(path, siteUrl).href
+
+    return [
+      ['link', { rel: 'canonical', href: canonicalUrl }],
+      ['meta', { property: 'og:url', content: canonicalUrl }],
+      ['meta', { property: 'og:title', content: title }],
+      ['meta', { property: 'og:description', content: description }],
+    ]
+  },
+  themeConfig: {
+    nav: [
+      { text: 'Quickstart', link: '/guide/getting-started', activeMatch: '^/guide/' },
+      { text: 'Tutorial', link: '/tutorial/', activeMatch: '^/tutorial/' },
+      { text: 'Core Concepts', link: '/concepts/', activeMatch: '^/concepts/' },
+      {
+        text: 'Glossary',
+        link: '/reference/from-laravel-to-ocaml',
+        activeMatch: '^/reference/from-laravel-to-ocaml',
+      },
+      {
+        text: 'More',
+        items: [
+          { text: 'Cookbook', link: '/cookbook/typed-endpoint' },
+          { text: 'Package map', link: '/reference/packages' },
+          { text: 'Environment variables', link: '/reference/configuration' },
+          { text: 'camavel CLI', link: '/reference/cli' },
+          { text: 'Runtime benchmarks', link: '/reference/runtime-benchmarks' },
+          { text: 'Roadmap and status', link: '/reference/roadmap' },
+        ],
+      },
+      {
+        text: 'Siblings',
+        items: [
+          { text: 'Haskavel (Haskell)', link: 'https://georgebuilds.github.io/haskavel/' },
+          { text: 'Camavel (OCaml)', link: 'https://georgebuilds.github.io/camavel/' },
+          { text: 'georgebuilds.github.io', link: 'https://georgebuilds.github.io/' },
+        ],
+      },
+    ],
+    sidebar: {
+      '/guide/': mainSidebar,
+      '/tutorial/': mainSidebar,
+      '/concepts/': mainSidebar,
+      '/cookbook/': mainSidebar,
+      '/reference/': mainSidebar,
+    },
+    outline: { level: [2, 3], label: 'On this page' },
+    docFooter: { prev: 'Previous page', next: 'Next page' },
+    search: { provider: 'local' },
+    socialLinks: [{ icon: 'github', link: 'https://github.com/georgebuilds/camavel' }],
+    footer: {
+      message:
+        'Released under the MIT License. Laravel is a registered trademark of Laravel Holdings Inc. Camavel is an independent open-source project and is not affiliated with or endorsed by Laravel.',
+      copyright: 'Pre-1.0 Alpha · Independent OCaml web framework by georgebuilds.',
+    },
+  },
+})

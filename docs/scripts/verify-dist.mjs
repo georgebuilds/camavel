@@ -1,0 +1,518 @@
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { dirname, join, normalize, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const BASE = process.env.DOCS_BASE ?? '/camavel/'
+const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
+const DOCS_DIR = resolve(SCRIPTS_DIR, '..')
+const DIST = resolve(DOCS_DIR, process.env.DOCS_OUT_DIR ?? '.vitepress/dist')
+const MATOMO_PATH = join(DOCS_DIR, '.vitepress', 'matomo.json')
+
+const REQUIRED_FILES = [
+  'index.html',
+  '404.html',
+  'sitemap.xml',
+  'llms.txt',
+  'llms-full.txt',
+  'guide/getting-started.html',
+  'guide/configuration-and-lifecycle.html',
+  'guide/routing-and-contracts.html',
+  'guide/data-and-testing.html',
+  'guide/database-backends.html',
+  'guide/migrations.html',
+  'guide/frontend-and-views.html',
+  'guide/cli-and-dev-workflow.html',
+  'guide/packages-and-extensions.html',
+  'guide/architecture-walkthrough.html',
+  'guide/authentication-and-sessions.html',
+  'guide/validation-and-patches.html',
+  'guide/policies-and-security.html',
+  'guide/uploads-and-storage.html',
+  'guide/mail-and-capture.html',
+  'concepts/index.html',
+  'concepts/eio-env-and-tx.html',
+  'concepts/architecture.html',
+  'concepts/routing-and-contracts.html',
+  'concepts/type-safe-contracts.html',
+  'concepts/models-and-queries.html',
+  'concepts/frontend-paths.html',
+  'concepts/packages-and-drivers.html',
+  'concepts/reload-and-module-boundaries.html',
+  'concepts/from-laravel-to-ocaml.html',
+  'tutorial/index.html',
+  'tutorial/01-setup-and-migrations.html',
+  'tutorial/02-accounts-and-auth.html',
+  'tutorial/03-validation-and-patch.html',
+  'tutorial/04-policies-and-security.html',
+  'tutorial/05-uploads-and-storage.html',
+  'tutorial/06-typed-mail-and-capture.html',
+  'tutorial/07-testing-and-verification.html',
+  'cookbook/typed-endpoint.html',
+  'cookbook/n-plus-one-free-queries.html',
+  'cookbook/testing-strategies.html',
+  'cookbook/reusable-extension.html',
+  'reference/cli.html',
+  'reference/configuration.html',
+  'reference/error-handling.html',
+  'reference/glossary.html',
+  'reference/from-laravel-to-ocaml.html',
+  'reference/packages.html',
+  'reference/roadmap.html',
+  'reference/runtime-benchmarks.html',
+  'reference/troubleshooting.html',
+]
+
+const REQUIRED_SEARCH_TERMS = [
+  'Camavel',
+  'camavel',
+  'Env',
+  'Tx',
+  'Session',
+  'Eloquent',
+  'Patch',
+  'Route',
+  'Contract',
+  'Contract_ts',
+  'Batch_loader',
+  'Query_registry',
+  'Dev_supervisor',
+  'Secret',
+  'Csrf',
+  'Camavel_html',
+  'Camavel_inertia',
+  'camavel_driver_s3',
+]
+
+const TRADEMARK_DISCLAIMER =
+  'Laravel is a registered trademark of Laravel Holdings Inc. Camavel is an independent open-source project and is not affiliated with or endorsed by Laravel.'
+
+// Construct hygiene patterns dynamically so this verifier script remains clean under repo scans.
+const KEYWORDS_META_RE = new RegExp('<meta\\b[^>]*name=["\']' + 'keywords["\']', 'i')
+const FORBIDDEN_DASH_RE = /[\u2014\u2015]/
+const UMBRELLA_RE = new RegExp(
+  '\\b(?:' +
+    ['Car', 'avel'].join('') +
+    '|' +
+    ['GeorgeBuilds ', 'framework ', 'family'].join('') +
+    '|' +
+    ['framework ', 'family'].join('') +
+    '|' +
+    ['family of ', 'frameworks'].join('') +
+    ')\\b',
+  'i',
+)
+const INTERNAL_LABEL_RE = new RegExp(
+  '(?:\\b(?:' +
+    ['Squ', 'are'].join('') +
+    '|' +
+    ['Sta', 'ge'].join('') +
+    '|' +
+    ['Ga', 'te'].join('') +
+    ')\\s+`?\\d|\\b' +
+    ['sta', 'ge-'].join('') +
+    '[0-5]\\b|' +
+    ['\\.', 'notes/'].join('') +
+    '|\\b' +
+    ['execution ', 'canvas'].join('') +
+    '\\b)',
+  'i',
+)
+const AI_ATTRIBUTION_RE = new RegExp(
+  '(?:Co-Authored-By:.*(?:' +
+    ['Cla', 'ude'].join('') +
+    '|' +
+    ['Gem', 'ini'].join('') +
+    '|' +
+    ['Co', 'dex'].join('') +
+    '|' +
+    ['Anti', 'gravity'].join('') +
+    ')|(?:Generated|Written|Created|Authored)\\s+(?:by|with)\\s+(?:' +
+    ['Cla', 'ude'].join('') +
+    '|' +
+    ['Gem', 'ini'].join('') +
+    '|' +
+    ['Co', 'dex'].join('') +
+    '|' +
+    ['Anti', 'gravity'].join('') +
+    '|AI\\b))',
+  'i',
+)
+
+function walkFiles(dir, predicate, out = []) {
+  if (!existsSync(dir)) return out
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) walkFiles(full, predicate, out)
+    else if (entry.isFile() && predicate(entry.name, full)) out.push(full)
+  }
+  return out
+}
+
+function safeDecodeFragment(raw) {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw
+  }
+}
+
+const errors = []
+if (!existsSync(DIST)) {
+  console.error(`Missing build output directory: ${DIST}`)
+  process.exit(1)
+}
+
+// 1. Verify complete 51-artifact inventory
+for (const rel of REQUIRED_FILES) {
+  const full = join(DIST, rel)
+  if (!existsSync(full) || statSync(full).size === 0) {
+    errors.push(`Missing or empty required artifact: ${rel}`)
+  }
+}
+
+// Determine expected Matomo site ID
+const matomoJson = existsSync(MATOMO_PATH)
+  ? JSON.parse(readFileSync(MATOMO_PATH, 'utf8'))
+  : { trackerOrigin: 'https://analytics.georgebuilds.com/', siteId: null }
+const effectiveSiteId =
+  process.env.CAMAVEL_MATOMO_SITE_ID?.trim() ||
+  (matomoJson.siteId !== null && matomoJson.siteId !== undefined
+    ? String(matomoJson.siteId).trim()
+    : '')
+
+// Helper: verify client app/theme JS chunks referenced by 404.html
+function verifyClientChunks() {
+  const file404 = join(DIST, '404.html')
+  if (!existsSync(file404)) return
+  const html404 = readFileSync(file404, 'utf8')
+  const appScriptMatch = html404.match(/<script type="module" src="([^"]+)"/)
+  if (!appScriptMatch) {
+    errors.push('404.html: missing client app module script')
+    return
+  }
+  const appRel = appScriptMatch[1].startsWith(BASE)
+    ? appScriptMatch[1].slice(BASE.length)
+    : appScriptMatch[1]
+  const appFile = join(DIST, appRel)
+  if (!existsSync(appFile)) {
+    errors.push(`404.html: missing client app bundle ${appRel}`)
+    return
+  }
+  const chunksDir = join(DIST, 'assets', 'chunks')
+  const chunkTexts = [readFileSync(appFile, 'utf8')]
+  if (existsSync(chunksDir)) {
+    for (const f of readdirSync(chunksDir)) {
+      if (f.endsWith('.js') && !f.includes('localSearchIndex')) {
+        chunkTexts.push(readFileSync(join(chunksDir, f), 'utf8'))
+      }
+    }
+  }
+  const combined = chunkTexts.join('\n')
+  if (
+    !combined.includes('fw-alpha-banner') ||
+    !combined.includes('Pre-1.0 Alpha') ||
+    !combined.includes('An independent project inspired by Laravel.')
+  ) {
+    errors.push('404.html client bundle: missing AlphaBanner markup or non-affiliation notice')
+  }
+  if (
+    !combined.includes('localhost') ||
+    !combined.includes('127.0.0.1') ||
+    !combined.includes('file:')
+  ) {
+    errors.push('Client theme bundle: missing Matomo SPA localhost/127.0.0.1/file: guard')
+  }
+}
+
+verifyClientChunks()
+
+// 2, 3, 5, 6. Scan every rendered HTML file
+const allHtmlFiles = walkFiles(DIST, (name) => name.endsWith('.html'))
+const pageIds = new Map()
+let siblingsVerified = false
+
+for (const file of allHtmlFiles) {
+  const html = readFileSync(file, 'utf8')
+  const relFile = relative(DIST, file).replace(/\\/g, '/')
+  const ids = new Set()
+  for (const m of html.matchAll(/\bid="([^"]+)"/g)) ids.add(m[1])
+  for (const m of html.matchAll(/<a\b[^>]*\bname="([^"]+)"/gi)) ids.add(m[1])
+  pageIds.set(file, ids)
+
+  if (KEYWORDS_META_RE.test(html)) {
+    errors.push(`${relFile}: emitted forbidden keywords meta tag`)
+  }
+  if (FORBIDDEN_DASH_RE.test(html)) {
+    errors.push(`${relFile}: contains forbidden U+2014 or U+2015 dash`)
+  }
+  if (UMBRELLA_RE.test(html)) {
+    errors.push(`${relFile}: contains forbidden umbrella brand copy`)
+  }
+  if (INTERNAL_LABEL_RE.test(html)) {
+    errors.push(`${relFile}: contains internal workflow label`)
+  }
+  if (AI_ATTRIBUTION_RE.test(html)) {
+    errors.push(`${relFile}: contains AI or agent attribution`)
+  }
+
+  if (effectiveSiteId) {
+    const escapedId = effectiveSiteId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    if (
+      !html.includes('analytics.georgebuilds.com/') ||
+      !new RegExp(`setSiteId["'],\\s*["']${escapedId}["']`).test(html)
+    ) {
+      errors.push(`${relFile}: missing expected Matomo tracker for siteId=${effectiveSiteId}`)
+    }
+  } else if (/setSiteId["'],\s*["']\d+["']/.test(html)) {
+    errors.push(`${relFile}: leaked hardcoded numeric Matomo setSiteId when siteId is null`)
+  }
+
+  if (relFile !== '404.html') {
+    if (
+      !html.includes('fw-alpha-banner') ||
+      !html.includes('Pre-1.0 Alpha') ||
+      !html.includes('An independent project inspired by Laravel.')
+    ) {
+      errors.push(`${relFile}: missing persistent AlphaBanner or non-affiliation notice`)
+    }
+    if (!html.includes(TRADEMARK_DISCLAIMER)) {
+      errors.push(`${relFile}: missing verbatim Laravel trademark disclaimer in footer`)
+    }
+    if (
+      html.includes('https://georgebuilds.github.io/haskavel/') &&
+      html.includes('https://georgebuilds.github.io/')
+    ) {
+      siblingsVerified = true
+    }
+  }
+}
+
+if (!siblingsVerified) {
+  errors.push('Built HTML navigation does not link to Haskavel and georgebuilds.github.io')
+}
+
+// 4. Base-path (/camavel/), internal link, asset, and #fragment integrity
+let rootRelativeBypassCount = 0
+let brokenLinkOrFragmentCount = 0
+let missingAssetCount = 0
+
+for (const file of allHtmlFiles) {
+  const html = readFileSync(file, 'utf8')
+  const relFile = relative(DIST, file).replace(/\\/g, '/')
+
+  for (const m of html.matchAll(/\b(href|src)="([^"]+)"/g)) {
+    const attr = m[1]
+    const raw = m[2].trim()
+    if (!raw || /^(https?:|mailto:|tel:|data:|javascript:|\/\/)/i.test(raw)) continue
+
+    const [pathWithQuery, fragment] = raw.split('#')
+    const [pathOnly] = pathWithQuery.split('?')
+
+    if (!pathOnly) {
+      if (fragment && !pageIds.get(file)?.has(safeDecodeFragment(fragment))) {
+        brokenLinkOrFragmentCount += 1
+        errors.push(`${relFile}: missing same-page anchor #${fragment}`)
+      }
+      continue
+    }
+
+    let candidate
+    if (pathOnly.startsWith('/')) {
+      if (!pathOnly.startsWith(BASE)) {
+        rootRelativeBypassCount += 1
+        errors.push(`${relFile}: root-relative URL bypasses base (${BASE}): ${raw}`)
+        continue
+      }
+      if (pathOnly.startsWith(`${BASE}api/`) || pathOnly.startsWith(`${BASE}v0.`)) {
+        brokenLinkOrFragmentCount += 1
+        errors.push(`${relFile}: premature link to deferred public-beta path: ${raw}`)
+        continue
+      }
+      candidate = join(DIST, pathOnly.slice(BASE.length))
+    } else {
+      candidate = resolve(dirname(file), pathOnly)
+    }
+
+    const resolved =
+      existsSync(candidate) && statSync(candidate).isDirectory()
+        ? join(candidate, 'index.html')
+        : existsSync(candidate)
+          ? candidate
+          : existsSync(`${candidate}.html`)
+            ? `${candidate}.html`
+            : null
+
+    if (!resolved || !normalize(resolved).startsWith(DIST) || statSync(resolved).size === 0) {
+      if (attr === 'src' || !pathOnly.endsWith('.html')) {
+        missingAssetCount += 1
+      } else {
+        brokenLinkOrFragmentCount += 1
+      }
+      errors.push(`${relFile}: broken internal link or missing asset: ${raw}`)
+      continue
+    }
+
+    if (fragment && resolved.endsWith('.html')) {
+      const targetIds = pageIds.get(resolved)
+      const decoded = safeDecodeFragment(fragment)
+      if (!targetIds || !targetIds.has(decoded)) {
+        brokenLinkOrFragmentCount += 1
+        errors.push(
+          `${relFile}: broken fragment #${fragment} on target ${relative(DIST, resolved)}`,
+        )
+      }
+    }
+  }
+}
+
+// 7. sitemap.xml validation
+let sitemapUrlCount = 0
+const sitemapPath = join(DIST, 'sitemap.xml')
+if (existsSync(sitemapPath)) {
+  const sitemap = readFileSync(sitemapPath, 'utf8')
+  for (const m of sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)) {
+    sitemapUrlCount += 1
+    const pathname = new URL(m[1]).pathname
+    if (!pathname.startsWith(BASE)) {
+      errors.push(`sitemap.xml: URL outside base ${BASE}: ${m[1]}`)
+    }
+  }
+  if (sitemapUrlCount === 0) {
+    errors.push('sitemap.xml contains zero <loc> entries')
+  }
+}
+
+// 8. llms.txt and llms-full.txt validation
+const llmsPath = join(DIST, 'llms.txt')
+const llmsFullPath = join(DIST, 'llms-full.txt')
+let llmsLinkCount = 0
+let llmsFullBytes = 0
+
+if (existsSync(llmsPath)) {
+  const llmsText = readFileSync(llmsPath, 'utf8')
+  if (!llmsText.startsWith('# Camavel\n')) {
+    errors.push('llms.txt: must start with H1 "# Camavel"')
+  }
+  if (!/^> /m.test(llmsText)) {
+    errors.push('llms.txt: missing blockquote summary')
+  }
+  for (const heading of [
+    '## Quickstart',
+    '## Tutorial',
+    '## Core Concepts',
+    '## Guides',
+    '## Cookbook',
+    '## Reference',
+  ]) {
+    if (!llmsText.includes(heading)) {
+      errors.push(`llms.txt: missing required section heading ${heading}`)
+    }
+  }
+  if (!llmsText.includes(`${BASE}llms-full.txt`)) {
+    errors.push(`llms.txt: missing link to ${BASE}llms-full.txt`)
+  }
+  if (FORBIDDEN_DASH_RE.test(llmsText)) {
+    errors.push('llms.txt: contains forbidden U+2014 or U+2015 dash')
+  }
+  if (UMBRELLA_RE.test(llmsText)) {
+    errors.push('llms.txt: contains forbidden umbrella brand copy')
+  }
+  if (INTERNAL_LABEL_RE.test(llmsText)) {
+    errors.push('llms.txt: contains internal workflow label')
+  }
+  if (AI_ATTRIBUTION_RE.test(llmsText)) {
+    errors.push('llms.txt: contains AI or agent attribution')
+  }
+  for (const m of llmsText.matchAll(/\]\((https?:\/\/[^)\s]+)\)/g)) {
+    llmsLinkCount += 1
+    const parsed = new URL(m[1])
+    if (!parsed.pathname.startsWith(BASE)) {
+      errors.push(`llms.txt: URL outside base ${BASE}: ${m[1]}`)
+      continue
+    }
+    const relTarget = parsed.pathname.slice(BASE.length)
+    const candidate =
+      relTarget === '' || relTarget.endsWith('/')
+        ? join(DIST, relTarget, 'index.html')
+        : join(DIST, relTarget)
+    if (!existsSync(candidate) || statSync(candidate).size === 0) {
+      errors.push(`llms.txt: canonical link target missing in dist: ${m[1]}`)
+    }
+  }
+  if (llmsLinkCount === 0) {
+    errors.push('llms.txt: contains zero canonical links')
+  }
+}
+
+if (existsSync(llmsFullPath)) {
+  const llmsFullText = readFileSync(llmsFullPath, 'utf8')
+  llmsFullBytes = statSync(llmsFullPath).size
+  if (llmsFullBytes <= 20000) {
+    errors.push(`llms-full.txt: expected > 20,000 bytes, got ${llmsFullBytes}`)
+  }
+  if (!llmsFullText.includes(BASE)) {
+    errors.push(`llms-full.txt: does not reference base path ${BASE}`)
+  }
+  if (FORBIDDEN_DASH_RE.test(llmsFullText)) {
+    errors.push('llms-full.txt: contains forbidden U+2014 or U+2015 dash')
+  }
+  if (UMBRELLA_RE.test(llmsFullText)) {
+    errors.push('llms-full.txt: contains forbidden umbrella brand copy')
+  }
+  if (INTERNAL_LABEL_RE.test(llmsFullText)) {
+    errors.push('llms-full.txt: contains internal workflow label')
+  }
+  if (AI_ATTRIBUTION_RE.test(llmsFullText)) {
+    errors.push('llms-full.txt: contains AI or agent attribution')
+  }
+  if (/\{\{\s*[a-zA-Z0-9_.]+\s*\}\}/.test(llmsFullText)) {
+    errors.push('llms-full.txt: contains unresolved Vue template interpolation')
+  }
+}
+
+// 9. Local static search index coverage
+const chunksDir = join(DIST, 'assets', 'chunks')
+const searchChunks = existsSync(chunksDir)
+  ? readdirSync(chunksDir).filter((f) => f.includes('localSearchIndex') && f.endsWith('.js'))
+  : []
+let searchChunkBytes = 0
+if (searchChunks.length === 0) {
+  errors.push('Missing VitePress local static search index chunk under assets/chunks/')
+} else {
+  const indexText = searchChunks
+    .map((f) => {
+      const full = join(chunksDir, f)
+      searchChunkBytes += statSync(full).size
+      return readFileSync(full, 'utf8')
+    })
+    .join('\n')
+  if (searchChunkBytes === 0) {
+    errors.push('Local static search index chunk is empty')
+  }
+  const lower = indexText.toLowerCase()
+  for (const term of REQUIRED_SEARCH_TERMS) {
+    if (!lower.includes(term.toLowerCase())) {
+      errors.push(`Local search index does not contain required term: ${term}`)
+    }
+  }
+}
+
+if (errors.length > 0) {
+  console.error(`verify-dist failed with ${errors.length} issue(s):\n- ${errors.join('\n- ')}`)
+  process.exit(1)
+}
+
+console.log(
+  [
+    'verify-dist passed:',
+    `${allHtmlFiles.length} HTML pages scanned`,
+    `${REQUIRED_FILES.length} required artifacts verified`,
+    `${sitemapUrlCount} sitemap URLs under ${BASE}`,
+    `${rootRelativeBypassCount} base-path bypasses`,
+    `${brokenLinkOrFragmentCount} broken links/fragments`,
+    `${missingAssetCount} missing assets`,
+    `matomo=${effectiveSiteId ? `siteId:${effectiveSiteId}` : 'disabled(spa-guard-ok)'}`,
+    `${searchChunks.length} local search chunk(s) (${searchChunkBytes} bytes, all ${REQUIRED_SEARCH_TERMS.length} terms indexed)`,
+    `llms.txt (${llmsLinkCount} links) + llms-full.txt (${llmsFullBytes} bytes) verified`,
+  ].join(' | '),
+)

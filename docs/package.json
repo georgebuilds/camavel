@@ -1,0 +1,16 @@
+{
+  "name": "camavel-docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vitepress dev",
+    "build": "vitepress build",
+    "preview": "vitepress preview",
+    "verify:dist": "node scripts/verify-dist.mjs",
+    "verify:snippets": "node scripts/check-doc-snippets.mjs"
+  },
+  "devDependencies": {
+    "vitepress": "1.6.4",
+    "vue": "3.5.47"
+  }
+}

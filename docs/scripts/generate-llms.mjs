@@ -1,0 +1,619 @@
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
+const DOCS_DIR = resolve(SCRIPTS_DIR, '..')
+const REPO_ROOT = resolve(DOCS_DIR, '..')
+
+const SECTIONS = [
+  {
+    title: 'Quickstart',
+    pages: [
+      {
+        rel: 'guide/getting-started.md',
+        title: 'Getting started',
+        description:
+          'Install the pinned OCaml 5 and Dune toolchain, scaffold a zero-Docker SQLite or PostgreSQL 16 app with camavel new, run migrations, start camavel dev, and run tests.',
+      },
+    ],
+  },
+  {
+    title: 'Tutorial',
+    pages: [
+      {
+        rel: 'tutorial/index.md',
+        title: 'Team Publishing Tutorial overview',
+        description:
+          'Prerequisites and seven-chapter roadmap for building a full-stack team publishing application with Camavel.',
+      },
+      {
+        rel: 'tutorial/01-setup-and-migrations.md',
+        title: 'Chapter 1: Setup and migrations',
+        description:
+          'Scaffold with camavel new, apply SQL migrations 0001 through 0004 (PostgreSQL 16 and SQLite 3 companions), check drift, and explore dev and tinker.',
+      },
+      {
+        rel: 'tutorial/02-accounts-and-auth.md',
+        title: 'Chapter 2: Accounts and session auth (preview)',
+        description:
+          'Alpha workspace preview for migration 0005, Argon2id hashing on Eio.Executor_pool.t, database-backed Session_store with rotation, and auth throttling.',
+      },
+      {
+        rel: 'tutorial/03-validation-and-patch.md',
+        title: 'Chapter 3: Validation, smart types, and Patch (preview)',
+        description:
+          'Alpha workspace preview for applicative Camavel.Validation, opaque .mli smart types, unique-constraint mapping, 3-state Patch.t, and 409 optimistic locking.',
+      },
+      {
+        rel: 'tutorial/04-policies-and-security.md',
+        title: 'Chapter 4: Policies and browser security (preview)',
+        description:
+          'Alpha workspace preview for access-indexed route guards, Camavel.Gate, pure Post_policy and Attachment_policy modules, Trusted_proxy CIDRs, and security headers.',
+      },
+      {
+        rel: 'tutorial/05-uploads-and-storage.md',
+        title: 'Chapter 5: File uploads and local storage (preview)',
+        description:
+          'Alpha workspace preview for migration 0006, streaming multipart_form-eio uploads, magic-byte MIME sniffing, atomic Storage.Local staging, and authorized downloads.',
+      },
+      {
+        rel: 'tutorial/06-typed-mail-and-capture.md',
+        title: 'Chapter 6: Typed mail and dev capture (preview)',
+        description:
+          'Alpha workspace preview for migration 0007, typed Camavel.Mail.Mailable records, storage/mail-capture, dev-only /_dev/mail inspector, and transactional queuing.',
+      },
+      {
+        rel: 'tutorial/07-testing-and-verification.md',
+        title: 'Chapter 7: Testing and verification (preview)',
+        description:
+          'Alpha workspace preview uniting dual-dialect Db_harness suites, in-process Test_client feature tests, Query_counter budgets, contract checks, and skills:check.',
+      },
+    ],
+  },
+  {
+    title: 'Core Concepts',
+    pages: [
+      {
+        rel: 'concepts/index.md',
+        title: 'Core concepts overview',
+        description:
+          'Recommended reading order for Camavel direct-style OCaml 5, Eio, GADT routes, and single-source contract invariants.',
+      },
+      {
+        rel: 'concepts/eio-env-and-tx.md',
+        title: 'Direct-style Eio, Env.t, and Tx.t',
+        description:
+          'Direct-style OCaml 5 Eio handlers, explicit Camavel.Env.t capability records, and opaque single-connection Camavel_db.Tx.t transactions.',
+      },
+      {
+        rel: 'concepts/architecture.md',
+        title: 'Architecture and package layers',
+        description:
+          'Nine-package acyclic MIT dependency graph, dual-mode camavel_shared, starter layout, and pg_bytecode_shim / argon2_preload shims.',
+      },
+      {
+        rel: 'concepts/routing-and-contracts.md',
+        title: 'Routing and dual-mode contracts',
+        description:
+          'Access-indexed GADT routes in shared/, compile-time Router enforcement, and cross-stack refactor propagation across OCaml, Melange, and Vue 3.',
+      },
+      {
+        rel: 'concepts/type-safe-contracts.md',
+        title: 'Type-safe contracts and Patch',
+        description:
+          'Reified Camavel_shared.Contract.t schemas, width-safe scalar types, 3-state Patch.t semantics, tagged variants, and deterministic Contract_ts generation.',
+      },
+      {
+        rel: 'concepts/models-and-queries.md',
+        title: 'Models, queries, and db:check',
+        description:
+          'Bounded-context model modules, Query.Scope filters, explicit Batch_loader N+1 elimination, and PPX-free PostgreSQL 16 verification via Query_registry.',
+      },
+      {
+        rel: 'concepts/frontend-paths.md',
+        title: 'Inertia v3 and Camavel_html parity',
+        description:
+          'Shared domain, CSRF, validation bags, and 3-state Patch semantics across Vue 3 + Inertia v3 and zero-PPX Camavel_html + HTMX.',
+      },
+      {
+        rel: 'concepts/packages-and-drivers.md',
+        title: 'Packages and optional drivers',
+        description:
+          'MIT default workspace free of cloud SDKs, Dream, Lwt, and OpenSSL, optional dune-workspace.s3 overlay, and two-tier license audits.',
+      },
+      {
+        rel: 'concepts/reload-and-module-boundaries.md',
+        title: 'Reloads and module boundaries',
+        description:
+          'How explicit .mli cutoffs, Dune RPC v1, dynamic bytecode linking over ocamlrun, and proxy-unix-fd handoff keep camavel dev fast and zero-drop.',
+      },
+      {
+        rel: 'concepts/from-laravel-to-ocaml.md',
+        title: 'Laravel to Camavel field guide',
+        description:
+          'Prose comparison mapping Laravel PHP idioms onto OCaml 5 modules, records, option, result, Patch.t, and explicit capabilities.',
+      },
+    ],
+  },
+  {
+    title: 'Guides',
+    pages: [
+      {
+        rel: 'guide/database-backends.md',
+        title: 'Database backends (SQLite and PostgreSQL)',
+        description:
+          'Zero-Docker SQLite 3 WAL starter profile, mandatory pragmas, production fail-closed guard, and zero-code .env switching to PostgreSQL 16.',
+      },
+      {
+        rel: 'guide/packages-and-extensions.md',
+        title: 'Packages and extensions',
+        description:
+          'Nine-package MIT workspace, isolated camavel_driver_s3 overlay, closure-record composition on Camavel.Env.t, and scripts/audit-licenses.py.',
+      },
+      {
+        rel: 'guide/configuration-and-lifecycle.md',
+        title: 'Configuration and lifecycle',
+        description:
+          'Applicative Camavel.Config startup decoding, redacted Secret.t and Database_url.t, LIFO Application.with_resource cleanup, deadlines, and SIGTERM drain.',
+      },
+      {
+        rel: 'guide/routing-and-contracts.md',
+        title: 'Routing and contracts',
+        description:
+          'Bidirectional GADT routes, Router.public/authenticated/verified enforcement, reified Contract.t schemas, route:list, and contract:generate.',
+      },
+      {
+        rel: 'guide/data-and-testing.md',
+        title: 'Data layer and testing',
+        description:
+          'Framework-owned Pool, cancellation-safe Tx.t, savepoint_on_unique, scopes, pagination, Batch_loader, Query_registry, Jobs.enqueue, and Db_harness.',
+      },
+      {
+        rel: 'guide/migrations.md',
+        title: 'Migrations and schema drift',
+        description:
+          'Plain reviewed SQL migrations 0001 through 0004 with .sqlite.sql companions, SHA-256 ledger, advisory locking, failed_nontx recovery, and migrate:check-drift.',
+      },
+      {
+        rel: 'guide/frontend-and-views.md',
+        title: 'Frontend, Inertia, and views',
+        description:
+          'Camavel_inertia v3 wire protocol, Vite 6 manifest/dev resolver, Vue 3 SFCs, and zero-PPX Camavel_html + Hx.* HTMX companion views.',
+      },
+      {
+        rel: 'guide/cli-and-dev-workflow.md',
+        title: 'CLI and dev workflow',
+        description:
+          'Daily workflow with camavel new, doctor, dev supervisor, tinker REPL, make:* generators, and skills:check.',
+      },
+      {
+        rel: 'guide/architecture-walkthrough.md',
+        title: 'Architecture walkthrough',
+        description:
+          'End-to-end tour tracing a post update request, compile-error hot reload, contract regeneration, db:check, and cancellation-safe rollback.',
+        excludeFromFull: true,
+      },
+      {
+        rel: 'guide/authentication-and-sessions.md',
+        title: 'Authentication and sessions (preview)',
+        description:
+          'Alpha workspace preview for Argon2id Executor_pool hashing, database-backed Session_store with rotation, and auth throttling.',
+      },
+      {
+        rel: 'guide/validation-and-patches.md',
+        title: 'Validation, smart constructors, and Patch (preview)',
+        description:
+          'Alpha workspace preview for applicative Validation, .mli smart constructors, 422/Inertia adapters, 3-state Patch.t, and 409 optimistic locking.',
+      },
+      {
+        rel: 'guide/policies-and-security.md',
+        title: 'Policies and security (preview)',
+        description:
+          'Alpha workspace preview for Camavel.Gate, pure Post_policy and Attachment_policy modules, Trusted_proxy CIDRs, and browser security headers.',
+      },
+      {
+        rel: 'guide/uploads-and-storage.md',
+        title: 'Uploads and local storage (preview)',
+        description:
+          'Alpha workspace preview for streaming multipart_form-eio uploads, magic-byte MIME sniffing, atomic Storage.Local, and authorized attachment downloads.',
+      },
+      {
+        rel: 'guide/mail-and-capture.md',
+        title: 'Typed mail and local capture (preview)',
+        description:
+          'Alpha workspace preview for Camavel.Mail.Mailable records, storage/mail-capture, dev-only /_dev/mail inspector, and transactional queuing.',
+      },
+    ],
+  },
+  {
+    title: 'Cookbook',
+    pages: [
+      {
+        rel: 'cookbook/typed-endpoint.md',
+        title: 'Add a typed API endpoint',
+        description:
+          'Recipe adding a dual-mode GADT route, reified Contract.t DTO, Router.authenticated handler, and generated TypeScript contract.',
+      },
+      {
+        rel: 'cookbook/n-plus-one-free-queries.md',
+        title: 'N+1-free list queries',
+        description:
+          'Combine Query.Scope, pagination, explicit Batch_loader projections, and Query_counter.with_max_queries ceilings.',
+      },
+      {
+        rel: 'cookbook/testing-strategies.md',
+        title: 'Choose a testing strategy',
+        description:
+          'Choose between pure Alcotest/QCheck2 unit tests, Env_mock fakes, in-process Test_client feature tests, and dual-dialect Db_harness suites.',
+      },
+      {
+        rel: 'cookbook/reusable-extension.md',
+        title: 'Package a reusable extension',
+        description:
+          'Compose applicative config decoders, LIFO Application resources, closure-record drivers, and isolated Dune workspaces.',
+      },
+    ],
+  },
+  {
+    title: 'Reference',
+    pages: [
+      {
+        rel: 'reference/from-laravel-to-ocaml.md',
+        title: 'Laravel to Camavel glossary',
+        description:
+          'Side-by-side mapping of all 13 core Laravel primitives onto exact Camavel OCaml 5 modules, types, and CLI commands.',
+      },
+      {
+        rel: 'reference/glossary.md',
+        title: 'A-to-Z framework glossary',
+        description:
+          'Definitions and cross-links for core Camavel types, modules, database helpers, shims, and CLI commands.',
+      },
+      {
+        rel: 'reference/packages.md',
+        title: 'Package map',
+        description:
+          'Live inventory of Camavel default MIT packages, isolated S3 overlay, locked opam count, and public .mli interfaces.',
+      },
+      {
+        rel: 'reference/configuration.md',
+        title: 'Environment variables',
+        description:
+          'Complete reference of Camavel core and starter environment keys, defaults, validation rules, and production fail-closed guards.',
+      },
+      {
+        rel: 'reference/cli.md',
+        title: 'camavel CLI',
+        description:
+          'All 20 camavel subcommands, flags, deterministic schemaVersion 1 JSON envelopes, and exit codes 0 through 5.',
+      },
+      {
+        rel: 'reference/error-handling.md',
+        title: 'Errors and status codes',
+        description:
+          'Mapping from HTTP, CSRF 419, Inertia 303/409, validation 422, database unique constraints, and Config boot errors to responses.',
+      },
+      {
+        rel: 'reference/runtime-benchmarks.md',
+        title: 'Runtime benchmarks',
+        description:
+          'Empirical macOS Apple M4 and Ubuntu 24.04 measurements for builds, warm reloads, Camavel_html compiles, cohttp-eio streaming, and pool cancellations.',
+        excludeFromFull: true,
+      },
+      {
+        rel: 'reference/troubleshooting.md',
+        title: 'Troubleshooting',
+        description:
+          'Fixes for macOS Homebrew LIBRARY_PATH, Ubuntu ld --as-needed, PostgreSQL bytecode C-stubs, sun_path limits, ports, db:check casts, and migration checksums.',
+      },
+      {
+        rel: 'reference/roadmap.md',
+        title: 'Roadmap and status',
+        description:
+          'Current pre-1.0 alpha capabilities shipping on main, upcoming alpha subsystems, and operational/public-beta milestones.',
+        excludeFromFull: true,
+      },
+    ],
+  },
+]
+
+function extractOrThrow(content, pattern, label) {
+  const match = content.match(pattern)?.[1]
+  if (!match) {
+    throw new Error(`generate-llms: expected ${label} in repository files`)
+  }
+  return match
+}
+
+function extractOpamPin(lockedText, pkg) {
+  const escaped = pkg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return extractOrThrow(
+    lockedText,
+    new RegExp(`"${escaped}"\\s*\\{\\s*=\\s*"([^"]+)"`),
+    `opam package ${pkg}`,
+  )
+}
+
+function toModuleName(filename) {
+  const base = filename.replace(/\.mli$/, '')
+  return base.charAt(0).toUpperCase() + base.slice(1)
+}
+
+function discoverMliModules(dir) {
+  const full = join(REPO_ROOT, dir)
+  if (!existsSync(full)) return []
+  const out = []
+
+  const scan = (current, prefix) => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      if (entry.name === 'test' || entry.name === 'bin' || entry.name === 'gen' || entry.name === '_build') {
+        continue
+      }
+      const next = join(current, entry.name)
+      if (entry.isDirectory()) {
+        const subPrefix =
+          entry.name === 'lib'
+            ? prefix
+            : prefix
+              ? `${prefix}.${toModuleName(entry.name)}`
+              : toModuleName(entry.name)
+        scan(next, subPrefix)
+      } else if (entry.isFile() && entry.name.endsWith('.mli')) {
+        const mod = toModuleName(entry.name)
+        out.push(prefix ? `${prefix}.${mod}` : mod)
+      }
+    }
+  }
+
+  scan(full, '')
+  return out.sort()
+}
+
+function parseDuneProjectPackages(projectText, defaultPlan, pathForPkg) {
+  const duneLang = extractOrThrow(projectText, /\(lang\s+dune\s+([0-9.]+)\)/, 'lang dune')
+  const version = extractOrThrow(projectText, /\(version\s+([^\s)]+)\)/, 'version')
+  const license = extractOrThrow(projectText, /\(license\s+([^\s)]+)\)/, 'license')
+  const packages = []
+  const pkgRe = /\(package\s+\(name\s+([a-z0-9_]+)\)\s+\(synopsis\s+"([^"]+)"\)/g
+  for (const match of projectText.matchAll(pkgRe)) {
+    const name = match[1]
+    const synopsis = match[2]
+    const pkgPath = pathForPkg(name)
+    packages.push({
+      name,
+      path: pkgPath,
+      version,
+      license,
+      synopsis,
+      defaultPlan,
+      modules: discoverMliModules(pkgPath),
+      executables: name === 'camavel_cli' ? ['camavel'] : [],
+    })
+  }
+  return { duneLang, version, license, packages }
+}
+
+function readRepoContext() {
+  const lockedText = readFileSync(join(REPO_ROOT, 'camavel.opam.locked'), 'utf8').replace(/\r\n/g, '\n')
+  const rootDuneText = readFileSync(join(REPO_ROOT, 'dune-project'), 'utf8').replace(/\r\n/g, '\n')
+  const s3DunePath = join(REPO_ROOT, 'drivers/s3/dune-project')
+  const fmtText = readFileSync(join(REPO_ROOT, '.ocamlformat'), 'utf8').replace(/\r\n/g, '\n')
+  const starterPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'starter/package.json'), 'utf8'))
+  const ciText = readFileSync(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8').replace(/\r\n/g, '\n')
+
+  const ocaml = extractOpamPin(lockedText, 'ocaml-base-compiler')
+  const dune = extractOpamPin(lockedText, 'dune')
+  const eioFull = extractOpamPin(lockedText, 'eio')
+  const eioParts = eioFull.split('.')
+  const eio = eioParts.length >= 2 ? `${eioParts[0]}.${eioParts[1]}` : eioFull
+  const caqti = extractOpamPin(lockedText, 'caqti')
+  const cohttpEio = extractOpamPin(lockedText, 'cohttp-eio')
+  const melange = extractOpamPin(lockedText, 'melange')
+  const ocamlformat = extractOrThrow(fmtText, /^version\s*=\s*([^\s]+)/m, 'ocamlformat version')
+  const postgres = extractOrThrow(ciText, /image:[ \t]*postgres:([^\s]+)/m, 'postgres image')
+  const node = extractOrThrow(ciText, /node-version:[ \t]*["']?([^"'\s]+)["']?/m, 'node-version')
+  const inertiaVue = String(starterPkg?.dependencies?.['@inertiajs/vue3'] ?? '').replace(/^[\^~]/, '')
+  const inertia = `v${inertiaVue.split('.')[0]}`
+
+  const lockedPackageCount = (lockedText.match(/^\s*"[^"]+"\s*\{=/gm) ?? []).length
+  const rootParsed = parseDuneProjectPackages(rootDuneText, true, (name) => `packages/${name}`)
+  const packages = [...rootParsed.packages]
+  if (existsSync(s3DunePath)) {
+    const s3Parsed = parseDuneProjectPackages(
+      readFileSync(s3DunePath, 'utf8').replace(/\r\n/g, '\n'),
+      false,
+      () => 'drivers/s3',
+    )
+    packages.push(...s3Parsed.packages)
+  }
+
+  return {
+    pins: {
+      ocaml,
+      dune,
+      duneLang: rootParsed.duneLang,
+      eio,
+      caqti,
+      cohttpEio,
+      ocamlformat,
+      melange,
+      postgres,
+      node,
+      inertia,
+      inertiaVue,
+    },
+    workspace: {
+      version: rootParsed.version,
+      license: rootParsed.license,
+      duneLang: rootParsed.duneLang,
+      lockedPackageCount,
+      packages,
+    },
+  }
+}
+
+function relToCanonicalUrl(rel, siteUrl) {
+  const htmlPath = rel.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '.html')
+  return new URL(htmlPath, siteUrl).href
+}
+
+function renderPackagesTableMarkdown(workspace) {
+  const rows = workspace.packages.map((pkg) => {
+    const comps = []
+    if (pkg.modules.length > 0) comps.push(`library (${pkg.modules.length} .mli)`)
+    for (const exe of pkg.executables) comps.push(`\`exe:${exe}\``)
+    return `| \`${pkg.name}\` | \`${pkg.path}\` | \`${pkg.version}\` | ${pkg.license} | ${
+      pkg.defaultPlan ? 'Default MIT' : 'S3 overlay (dune-workspace.s3)'
+    } | ${comps.join(', ')} |`
+  })
+
+  const moduleSections = workspace.packages
+    .map((pkg) => {
+      const items = pkg.modules.map((m) => `- \`${m}\``).join('\n')
+      return `### \`${pkg.name}\`\n\n${pkg.synopsis}\n\n${items}`
+    })
+    .join('\n\n')
+
+  return [
+    '| Package | Path | Version | License | Workspace | Components |',
+    '| --- | --- | --- | --- | --- | --- |',
+    ...rows,
+    '',
+    `The default workspace targets Dune language \`${workspace.duneLang}\` under the \`${workspace.license}\` license (\`v${workspace.version}\`), and \`camavel.opam.locked\` pins **${workspace.lockedPackageCount}** exact opam packages.`,
+    '',
+    '## Public `.mli` interfaces by package',
+    '',
+    moduleSections,
+  ].join('\n')
+}
+
+function cleanMarkdownForLlmsFull(rel, raw, ctx, siteUrl) {
+  let content = raw.replace(/\r\n/g, '\n')
+
+  // Strip YAML frontmatter
+  content = content.replace(/^---\n[\s\S]*?\n---\n+/, '')
+
+  // Strip Vue <script setup> blocks
+  content = content.replace(/<script\b[^>]*>[\s\S]*?<\/script>\n*/g, '')
+
+  // Replace dynamic Vue table/list in reference/packages.md with clean Markdown
+  if (rel === 'reference/packages.md') {
+    content = content.replace(
+      /<table>[\s\S]*$/m,
+      `${renderPackagesTableMarkdown(ctx.workspace)}\n`,
+    )
+  }
+
+  // Convert VitePress ::: info ... ::: containers into clean blockquotes
+  content = content.replace(
+    /^::: (?:info|tip|warning|danger)(?: ([^\n]+))?\n([\s\S]*?)\n:::/gm,
+    (_m, heading, body) => {
+      const titleLine = heading ? `> **${heading.trim()}**` : '> **Note**'
+      const bodyLines = body
+        .trim()
+        .split('\n')
+        .map((l) => (l.trim() ? `> ${l}` : '>'))
+      return [titleLine, '>', ...bodyLines].join('\n')
+    },
+  )
+
+  // Interpolate build-time toolchain and workspace placeholders
+  const replacements = new Map([
+    ['{{ pins.ocaml }}', ctx.pins.ocaml],
+    ['{{ pins.dune }}', ctx.pins.dune],
+    ['{{ pins.duneLang }}', ctx.pins.duneLang],
+    ['{{ pins.eio }}', ctx.pins.eio],
+    ['{{ pins.caqti }}', ctx.pins.caqti],
+    ['{{ pins.cohttpEio }}', ctx.pins.cohttpEio],
+    ['{{ pins.ocamlformat }}', ctx.pins.ocamlformat],
+    ['{{ pins.melange }}', ctx.pins.melange],
+    ['{{ pins.postgres }}', ctx.pins.postgres],
+    ['{{ pins.node }}', ctx.pins.node],
+    ['{{ pins.inertia }}', ctx.pins.inertia],
+    ['{{ pins.inertiaVue }}', ctx.pins.inertiaVue],
+    ['{{ workspace.version }}', ctx.workspace.version],
+    ['{{ workspace.license }}', ctx.workspace.license],
+    ['{{ workspace.duneLang }}', ctx.workspace.duneLang],
+    ['{{ workspace.lockedPackageCount }}', String(ctx.workspace.lockedPackageCount)],
+  ])
+  for (const [token, value] of replacements) {
+    content = content.replaceAll(token, value)
+  }
+
+  // Replace simple inline HTML code/strong/kbd wrappers
+  content = content
+    .replace(/<code>([^<]+)<\/code>/g, '`$1`')
+    .replace(/<strong>([^<]+)<\/strong>/g, '**$1**')
+    .replace(/<kbd>([^<]+)<\/kbd>/g, '`$1`')
+
+  // Rewrite fenced `ocaml check` markers to standard `ocaml` for clean LLM reading
+  content = content.replace(/^```ocaml check$/gm, '```ocaml')
+
+  // Rewrite root-relative Markdown links (/guide/...) to canonical full URLs
+  content = content.replace(/\]\(\/([^)#\s]+)(#[^)\s]*)?\)/g, (_m, pathPart, hashPart = '') => {
+    const normalized = pathPart.endsWith('/')
+      ? pathPart
+      : pathPart.endsWith('.html')
+        ? pathPart
+        : `${pathPart}.html`
+    return `](${new URL(normalized, siteUrl).href}${hashPart})`
+  })
+
+  return content.trim()
+}
+
+export function generateLlmsFiles({ outDir, siteUrl }) {
+  const ctx = readRepoContext()
+  const llmsFullUrl = new URL('llms-full.txt', siteUrl).href
+
+  const indexLines = [
+    '# Camavel',
+    '',
+    `> An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (pre-1.0 alpha; pinned OCaml ${ctx.pins.ocaml}, Dune ${ctx.pins.dune}, Eio ${ctx.pins.eio}, Caqti ${ctx.pins.caqti}, PostgreSQL ${ctx.pins.postgres}, Node ${ctx.pins.node}, Inertia ${ctx.pins.inertia}). Features zero-Docker SQLite 3 WAL dev with PostgreSQL ${ctx.pins.postgres} parity, direct-style Eio handlers over explicit Camavel.Env.t capabilities, access-indexed GADT routes, dual-mode camavel_shared contracts for Yojson, TypeScript, and Melange, cancellation-safe single-connection Camavel_db.Tx.t transactions, SQL-first migrations with drift checks, Inertia v3 + Vue 3 alongside zero-PPX Camavel_html + HTMX, and a port-holding camavel dev hot-reload supervisor. Camavel is an independent open-source project and is not affiliated with or endorsed by Laravel.`,
+    '',
+    `For the complete concatenated documentation in reading order, read [llms-full.txt](${llmsFullUrl}).`,
+    '',
+  ]
+
+  const fullParts = [
+    '# Camavel Documentation (Full)',
+    '',
+    `> Complete pre-1.0 alpha documentation for Camavel (OCaml ${ctx.pins.ocaml}, Dune ${ctx.pins.dune}, Eio ${ctx.pins.eio}, PostgreSQL ${ctx.pins.postgres}, Node ${ctx.pins.node}, MIT License). An MIT-licensed, Laravel-inspired full-stack web framework for OCaml.`,
+    `> Canonical index: ${new URL('llms.txt', siteUrl).href}`,
+    '',
+  ]
+
+  for (const section of SECTIONS) {
+    indexLines.push(`## ${section.title}`)
+    indexLines.push('')
+    for (const page of section.pages) {
+      const canonicalUrl = relToCanonicalUrl(page.rel, siteUrl)
+      indexLines.push(`- [${page.title}](${canonicalUrl}): ${page.description}`)
+
+      if (!page.excludeFromFull) {
+        const mdPath = join(DOCS_DIR, page.rel)
+        const raw = readFileSync(mdPath, 'utf8')
+        const cleaned = cleanMarkdownForLlmsFull(page.rel, raw, ctx, siteUrl)
+        fullParts.push('---')
+        fullParts.push('')
+        fullParts.push(`Source: ${canonicalUrl}`)
+        fullParts.push('')
+        fullParts.push(cleaned)
+        fullParts.push('')
+      }
+    }
+    indexLines.push('')
+  }
+
+  writeFileSync(join(outDir, 'llms.txt'), `${indexLines.join('\n').trimEnd()}\n`, 'utf8')
+  writeFileSync(join(outDir, 'llms-full.txt'), `${fullParts.join('\n').trimEnd()}\n`, 'utf8')
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const base = process.env.DOCS_BASE ?? '/camavel/'
+  const siteUrl = new URL(base, process.env.DOCS_ORIGIN ?? 'https://georgebuilds.github.io')
+  const outDir = resolve(DOCS_DIR, process.env.DOCS_OUT_DIR ?? '.vitepress/dist')
+  generateLlmsFiles({ outDir, siteUrl })
+  console.log(`Generated llms.txt and llms-full.txt in ${outDir}`)
+}

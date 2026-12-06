@@ -1,0 +1,225 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-audit:
+    name: Build, test, and license audit (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install native C libraries (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bubblewrap pkg-config libpq-dev postgresql-client libsqlite3-dev sqlite3 libargon2-dev libffi-dev
+
+      - name: Install native C libraries (macOS)
+        if: runner.os == 'macOS'
+        run: brew install pkgconf libpq sqlite argon2 libffi
+
+      - name: Setup OCaml 5.5.2 and locked opam switch
+        uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.5.2"
+          dune-cache: true
+
+      - name: Install locked workspace dependencies
+        run: |
+          opam exec -- opam install . --deps-only --locked --with-test --with-dev-setup --yes
+          opam exec -- dune --version | grep -q '^3\.25\.'
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: starter/package-lock.json
+
+      - name: Install starter frontend dependencies
+        run: npm --prefix starter ci
+
+      - name: Build workspace, Melange shared library, .mli checks, and ocamlformat check
+        run: opam exec -- dune build --profile ci @all @melange @check @fmt
+
+      - name: Run zero-Docker unit, property, cram, and SQLite 3 WAL test suites
+        run: opam exec -- dune runtest
+
+      - name: Audit default runtime closure for MIT compatibility and cloud SDK isolation
+        run: opam exec -- python3 scripts/audit-licenses.py --mode minimum --package camavel_cli --dune-dir . --json
+
+  s3-driver-overlay:
+    name: Optional S3 driver overlay (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install native C libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bubblewrap pkg-config libpq-dev libsqlite3-dev libargon2-dev libffi-dev
+
+      - name: Setup OCaml 5.5.2
+        uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.5.2"
+          dune-cache: true
+
+      - name: Build and audit isolated S3 overlay workspace
+        run: |
+          opam exec -- opam install . drivers/s3 --deps-only --with-test --yes
+          opam exec -- dune build --workspace dune-workspace.s3 @all @runtest
+          opam exec -- python3 scripts/audit-licenses.py --mode s3-overlay --package camavel_driver_s3 --dune-dir drivers/s3 --workspace dune-workspace.s3 --json
+
+  postgres-integration:
+    name: PostgreSQL 16 integration, drift, and db:check (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: camavel_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/camavel_test
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/camavel_test
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install native C libraries and psql client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bubblewrap pkg-config libpq-dev postgresql-client libsqlite3-dev sqlite3 libargon2-dev libffi-dev
+
+      - name: Setup OCaml 5.5.2
+        uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.5.2"
+          dune-cache: true
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: starter/package-lock.json
+
+      - name: Install dependencies and build workspace
+        run: |
+          opam exec -- opam install . --deps-only --locked --with-test --with-dev-setup --yes
+          npm --prefix starter ci
+          opam exec -- dune build --profile ci @all
+
+      - name: Run full PostgreSQL 16 integration and cancellation test suites
+        run: opam exec -- dune runtest
+
+      - name: Verify live CLI migrate, migrate:check-drift (exit 0 and exit 5), and db:check on fresh DB
+        run: |
+          set -euo pipefail
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "CREATE DATABASE camavel_cli_probe"
+          export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/camavel_cli_probe"
+          EXPECTED_MIGS="$(find starter/database/migrations -maxdepth 1 -name '[0-9][0-9][0-9][0-9]_*.sql' ! -name '*.sqlite.sql' ! -name '*.postgres.sql' | wc -l | tr -d ' ')"
+          opam exec -- dune exec camavel -- migrate --migrations-dir starter/database/migrations --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['appliedCount']==int('${EXPECTED_MIGS}')"
+          opam exec -- dune exec camavel -- migrate:status --migrations-dir starter/database/migrations --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['pendingCount']==0"
+          opam exec -- dune exec camavel -- migrate:check-drift --migrations-dir starter/database/migrations --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['diffs']==[]"
+          opam exec -- dune exec camavel -- db:check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['failedCount']==0"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "CREATE TABLE ci_drift_canary (id INT)"
+          set +e
+          opam exec -- dune exec camavel -- migrate:check-drift --migrations-dir starter/database/migrations --json > /tmp/drift.json
+          RC=$?
+          set -e
+          test "$RC" -eq 5
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "DROP TABLE ci_drift_canary"
+
+  frontend-cli-and-docs-check:
+    name: Contracts, Vue typecheck, Vite, CLI scaffold, skills, and docs (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install native C libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bubblewrap pkg-config libpq-dev libsqlite3-dev sqlite3 libargon2-dev libffi-dev
+
+      - name: Setup OCaml 5.5.2
+        uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.5.2"
+          dune-cache: true
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: starter/package-lock.json
+
+      - name: Build OCaml workspace and verify routes, contracts, starter frontend, and skills
+        run: |
+          opam exec -- opam install . --deps-only --locked --with-test --with-dev-setup --yes
+          npm --prefix starter ci
+          opam exec -- dune build --profile ci @all @melange @check
+          opam exec -- dune exec camavel -- route:list --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and len(d['data']['routes'])>0"
+          opam exec -- dune exec camavel -- contract:generate --check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['status']=='up_to_date'"
+          opam exec -- dune exec camavel -- skills:check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['findingCount']==0 and d['data']['checkedSkills']==6"
+          npm --prefix starter run typecheck
+          npm --prefix starter run build
+          test -f starter/public/build/.vite/manifest.json
+
+      - name: Smoke-test camavel new and make:* generators on zero-Docker SQLite
+        run: |
+          set -euo pipefail
+          TMP_APP="$(mktemp -d)/smoke-blog"
+          CAMAVEL_BIN="$PWD/_build/default/packages/camavel_cli/bin/main.exe"
+          opam exec -- "$CAMAVEL_BIN" new "$TMP_APP" --framework-path "$PWD" --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['database']=='sqlite'"
+          (
+            cd "$TMP_APP"
+            opam exec -- "$CAMAVEL_BIN" migrate --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['appliedCount']>=4"
+            opam exec -- "$CAMAVEL_BIN" migrate:check-drift --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['diffs']==[]"
+            opam exec -- "$CAMAVEL_BIN" make:controller Comments --resource --json > /dev/null
+            opam exec -- "$CAMAVEL_BIN" make:request StoreComment --json > /dev/null
+            opam exec -- "$CAMAVEL_BIN" make:model Comment --migration --json > /dev/null
+            opam exec -- "$CAMAVEL_BIN" make:job SendCommentDigest --json > /dev/null
+            opam exec -- "$CAMAVEL_BIN" make:policy Comment --json > /dev/null
+            opam exec -- "$CAMAVEL_BIN" make:mail CommentDigest --json > /dev/null
+            opam exec -- dune build @all @melange @check @fmt
+          )
+
+      - name: Build VitePress documentation, verify dist invariants, and typecheck doc snippets
+        env:
+          DOCS_ORIGIN: https://georgebuilds.github.io
+        run: |
+          npm --prefix docs ci
+          npm --prefix docs run build
+          npm --prefix docs run verify:dist
+          opam exec -- npm --prefix docs run verify:snippets

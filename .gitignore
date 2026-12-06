@@ -24,6 +24,8 @@ node_modules/
 docs/.vitepress/dist/
 docs/.vitepress/cache/
 
-# Python bytecode caches.
+# Python bytecode caches and macOS metadata.
 __pycache__/
 *.py[cod]
+.DS_Store
+**/.DS_Store

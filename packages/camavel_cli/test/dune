@@ -1,7 +1,49 @@
 (test
  (name test_cli_http_commands)
+ (modules test_cli_http_commands)
  (modes exe)
  (libraries camavel_cli camavel_shared camavel_http unix yojson alcotest))
+
+(test
+ (name test_cli_unit)
+ (modules test_cli_unit)
+ (modes exe)
+ (deps
+  (package camavel_db)
+  (source_tree ../../../starter/database/migrations))
+ (libraries
+  camavel
+  camavel_cli
+  camavel_db
+  camavel_shared
+  camavel_test
+  starter_app
+  starter_shared
+  caqti
+  uri
+  unix
+  yojson
+  alcotest))
+
+(executable
+ (name dev_reload_stress_test)
+ (modules dev_reload_stress_test)
+ (modes exe)
+ (libraries
+  camavel
+  camavel_cli
+  camavel_db
+  camavel_http
+  camavel_shared
+  starter_app
+  starter_shared
+  cmdliner
+  eio
+  eio.unix
+  eio_main
+  unix
+  uri
+  yojson))
 
 (rule
  (target starter_migrations)

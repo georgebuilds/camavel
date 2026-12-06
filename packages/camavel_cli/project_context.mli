@@ -1,0 +1,20 @@
+type layout = Monorepo_starter | Standalone_app
+
+type t = {
+  layout : layout;
+  dune_root : string;  (** Directory containing root dune-project *)
+  app_root : string;
+      (** [<dune_root>/starter] in monorepo; [<dune_root>] in standalone *)
+  package_slug : string;
+      (** ["camavel"] in monorepo; e.g. ["acme-blog"] in standalone *)
+  shared_lib : string;  (** ["starter_shared"] or ["<snake>_shared"] *)
+  shared_module : string;  (** ["Starter_shared"] or ["<Pascal>_shared"] *)
+  app_lib : string;  (** ["starter_app"] or ["<snake>_app"] *)
+  app_module : string;  (** ["Starter_app"] or ["<Pascal>_app"] *)
+  worker_target : string;  (** ["starter/bin/main.bc"] or ["bin/main.bc"] *)
+  utop_target : string;  (** ["starter/app"] or ["app"] *)
+  migrations_dir : string;  (** [<app_root>/database/migrations] *)
+  skills_dir : string;  (** [<app_root>/.agents/skills] *)
+}
+
+val detect : ?start_dir:string -> unit -> (t, string) result

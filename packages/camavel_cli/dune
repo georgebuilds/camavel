@@ -1,3 +1,29 @@
+(rule
+ (target starter_bundle.ml)
+ (deps
+  (:gen ./gen/gen_starter_bundle.exe)
+  (source_tree ../../starter/app)
+  (source_tree ../../starter/bin)
+  (source_tree ../../starter/database)
+  (source_tree ../../starter/public/assets)
+  (source_tree ../../starter/resources)
+  (source_tree ../../starter/shared)
+  (source_tree ../../starter/test)
+  ../../starter/.agents/skills/env-and-tx/SKILL.md
+  ../../starter/.agents/skills/contracts-and-ts/SKILL.md
+  ../../starter/.agents/skills/migrations-and-schema/SKILL.md
+  ../../starter/.agents/skills/models-and-queries/SKILL.md
+  ../../starter/.agents/skills/routes-and-pages/SKILL.md
+  ../../starter/.agents/skills/testing-and-cli/SKILL.md
+  ../../starter/package.json
+  ../../starter/package-lock.json
+  ../../starter/tsconfig.json
+  ../../starter/vite.config.ts
+  ../../.ocamlformat
+  ../../LICENSE)
+ (action
+  (run %{gen} ../../starter ../../.ocamlformat ../../LICENSE %{target})))
+
 (library
  (name camavel_cli)
  (public_name camavel_cli)
@@ -9,13 +35,19 @@
   camavel_db
   camavel_migrations
   camavel_http
+  camavel_html
   camavel_inertia
   unix
   uri
   eio
+  eio.unix
   eio_main
   caqti-eio
   cmdliner
   yojson
+  digestif.c
+  mirage-crypto-rng
+  mirage-crypto-rng.unix
+  pp
   dune-rpc
   csexp))

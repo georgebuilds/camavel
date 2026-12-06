@@ -342,7 +342,11 @@ let parse raw =
                   Error (`Missing_sqlite_target { redacted_input })
                 else
                   let normalized_raw = "sqlite3://" ^ authority ^ rest in
-                  let uri = Uri.of_string normalized_raw in
+                  let driver_raw =
+                    if authority = "" then normalized_raw
+                    else "sqlite3:" ^ authority ^ rest
+                  in
+                  let uri = Uri.of_string driver_raw in
                   let query_part = normalize_non_secret_query uri in
                   let fingerprint_input =
                     Printf.sprintf "sqlite3://%s%s" target query_part

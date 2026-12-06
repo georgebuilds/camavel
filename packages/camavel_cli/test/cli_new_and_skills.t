@@ -1,0 +1,60 @@
+Tests for camavel new scaffolding, bundled .agents/skills/ invariants, and camavel skills:check error reporting:
+
+1. camavel new scaffolds a complete standalone SQLite app with 6 skills and CSPRNG APP_KEY:
+
+  $ camavel new ./acme-blog --db sqlite --json | python3 -c 'import json, sys; d = json.load(sys.stdin); assert d["schemaVersion"] == 1 and d["ok"] is True and d["data"]["packageName"] == "acme-blog" and d["data"]["sharedLibrary"] == "acme_blog_shared" and d["data"]["appLibrary"] == "acme_blog_app" and d["data"]["database"] == "sqlite" and d["data"]["createdCount"] >= 40; print("new_ok")'
+  new_ok
+
+2. Non-empty directory guard refuses without --force (exit 1) and allows --force (exit 0):
+
+  $ camavel new ./acme-blog --json 2>/dev/null; echo "rc=$?"
+  {"schemaVersion":1,"ok":false,"command":"new","data":null,"errors":[{"code":"target_dir_not_empty","message":"Target directory './acme-blog' already exists and is not empty. Pass --force to scaffold into it.","details":{"targetDir":"./acme-blog"}}]}
+  rc=1
+
+  $ camavel new ./acme-blog --force --json | python3 -c 'import json, sys; d = json.load(sys.stdin); assert d["ok"]; print("new_force_ok")'
+  new_force_ok
+
+3. Verify .env APP_KEY length (64 hex chars) and all 6 .agents/skills/*/SKILL.md invariants:
+
+  $ python3 - <<'PY'
+  > from pathlib import Path
+  > import re
+  > root = Path("acme-blog")
+  > env_text = (root / ".env").read_text(encoding="utf-8")
+  > m = re.search(r"^APP_KEY=([0-9a-f]{64})$", env_text, flags=re.M)
+  > assert m is not None, "Expected 64-hex CSPRNG APP_KEY in .env"
+  > skills = [
+  >     "env-and-tx",
+  >     "contracts-and-ts",
+  >     "migrations-and-schema",
+  >     "models-and-queries",
+  >     "routes-and-pages",
+  >     "testing-and-cli",
+  > ]
+  > forbidden = ["\u2014", "\u2015", "laravel-ml", "Laravel_ml", "spike-app", "spike-dev", "Dream.", "Lwt."]
+  > for sk in skills:
+  >     p = root / ".agents" / "skills" / sk / "SKILL.md"
+  >     assert p.exists(), f"Missing {p}"
+  >     text = p.read_text(encoding="utf-8")
+  >     lines = text.splitlines()
+  >     assert len(lines) <= 160, f"{sk} exceeded 160 lines: {len(lines)}"
+  >     assert lines[0].strip() == "---" and f"name: {sk}" in text and "description:" in text
+  >     assert "```ocaml" in text
+  >     for tok in forbidden:
+  >         assert tok not in text, f"{sk} contains forbidden token {tok!r}"
+  > print("skills_invariants_ok", len(skills))
+  > PY
+  skills_invariants_ok 6
+
+4. Negative camavel skills:check test reports exact SKILL.md line number on broken snippet:
+
+  $ python3 - <<'PY'
+  > from pathlib import Path
+  > p = Path("acme-blog/.agents/skills/env-and-tx/SKILL.md")
+  > text = p.read_text(encoding="utf-8")
+  > text += "\n```ocaml\nlet broken_demo () = Camavel.Validation.does_not_exist ()\n```\n"
+  > p.write_text(text, encoding="utf-8")
+  > PY
+
+  $ camavel skills:check --root ./acme-blog --json 2>/dev/null | python3 -c 'import json, sys; d = json.load(sys.stdin); assert d["schemaVersion"] == 1 and d["ok"] is False and d["data"]["findingCount"] >= 1; hits = [x for x in d["data"]["findings"] if x["skill"] == "env-and-tx" and x["rule"] == "ocaml_typecheck_failed" and x["line"] > 35]; assert hits, d["data"]["findings"]; print("broken_snippet_caught", hits[0]["skill"], hits[0]["rule"], hits[0]["line"] > 35)'
+  broken_snippet_caught env-and-tx ocaml_typecheck_failed True

@@ -1,5 +1,0 @@
-(melange.emit
- (target melange_canary_smoke)
- (alias melange)
- (libraries shared)
- (module_systems esm))

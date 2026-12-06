@@ -1,0 +1,348 @@
+let contains_sub haystack needle =
+  let hlen = String.length haystack in
+  let nlen = String.length needle in
+  if nlen = 0 then true
+  else
+    let rec loop i =
+      if i + nlen > hlen then false
+      else if String.sub haystack i nlen = needle then true
+      else loop (i + 1)
+    in
+    loop 0
+
+let test_all_20_canonical_commands_implemented () =
+  let reg = Camavel_cli.Cli_runner.default_registry () in
+  let grammar = Camavel_cli.Subcommand_registry.canonical_grammar in
+  Alcotest.(check int) "20 canonical commands" 20 (List.length grammar);
+  List.iter
+    (fun name ->
+      match Camavel_cli.Subcommand_registry.find reg name with
+      | None -> Alcotest.fail ("Missing canonical subcommand: " ^ name)
+      | Some entry ->
+          Alcotest.(check bool) (name ^ " implemented") true entry.implemented)
+    grammar
+
+let healthy_mock_runner : Camavel_cli.Cmd_doctor.probe_runner =
+  let capture_line prog _args =
+    match prog with
+    | "ocamlc" -> Some "5.5.2"
+    | "dune" -> Some "3.25.0"
+    | "ocamlformat" -> Some "0.30.0"
+    | "ocamllsp" -> Some "1.28.1"
+    | "utop" -> Some "2.18.0"
+    | "node" -> Some "v25.0.0"
+    | "npm" -> Some "11.0.0"
+    | "sqlite3" -> Some "3.54.1 2026-01-01"
+    | "psql" -> Some "psql (PostgreSQL) 16.16"
+    | _ -> None
+  in
+  {
+    which = (fun cmd -> Some ("/usr/bin/" ^ cmd));
+    capture_line;
+    is_macos = true;
+    native_resolution =
+      {
+        library_dirs = [ "/opt/homebrew/opt/libpq/lib" ];
+        pkgconfig_dirs = [ "/opt/homebrew/opt/libpq/lib/pkgconfig" ];
+        include_dirs = [ "/opt/homebrew/opt/libpq/include" ];
+        bin_dirs = [ "/opt/homebrew/opt/libpq/bin" ];
+      };
+    stublibs_dir = Some "/mock/stublibs";
+    file_exists = (fun _ -> true);
+  }
+
+let test_doctor_healthy_and_missing () =
+  let code_ok, env_ok, _ =
+    Camavel_cli.Cmd_doctor.evaluate ~runner:healthy_mock_runner
+      ~require_postgres:false
+  in
+  Alcotest.(check int) "healthy exit 0" 0 (Camavel_cli.Exit_code.to_int code_ok);
+  Alcotest.(check bool) "healthy ok=true" true env_ok.ok;
+  Alcotest.(check int) "schemaVersion=1" 1 env_ok.schema_version;
+
+  (* Missing psql without --require-postgres stays warning (exit 0),
+     but with --require-postgres exits 1 with remediation *)
+  let no_psql_runner =
+    {
+      healthy_mock_runner with
+      capture_line =
+        (fun prog args ->
+          if prog = "psql" then None
+          else healthy_mock_runner.capture_line prog args);
+    }
+  in
+  let code_warn, env_warn, _ =
+    Camavel_cli.Cmd_doctor.evaluate ~runner:no_psql_runner
+      ~require_postgres:false
+  in
+  Alcotest.(check int)
+    "missing psql optional exit 0" 0
+    (Camavel_cli.Exit_code.to_int code_warn);
+  Alcotest.(check bool) "missing psql optional ok=true" true env_warn.ok;
+
+  let code_req, env_req, _ =
+    Camavel_cli.Cmd_doctor.evaluate ~runner:no_psql_runner
+      ~require_postgres:true
+  in
+  Alcotest.(check int)
+    "missing psql required exit 1" 1
+    (Camavel_cli.Exit_code.to_int code_req);
+  Alcotest.(check bool) "missing psql required ok=false" false env_req.ok;
+  Alcotest.(check bool) "has remediation error" true (env_req.errors <> []);
+
+  (* Missing ocamlformat fails required check with exit 1 *)
+  let no_fmt_runner =
+    {
+      healthy_mock_runner with
+      capture_line =
+        (fun prog args ->
+          if prog = "ocamlformat" then None
+          else healthy_mock_runner.capture_line prog args);
+    }
+  in
+  let code_fmt, env_fmt, _ =
+    Camavel_cli.Cmd_doctor.evaluate ~runner:no_fmt_runner
+      ~require_postgres:false
+  in
+  Alcotest.(check int)
+    "missing ocamlformat exit 1" 1
+    (Camavel_cli.Exit_code.to_int code_fmt);
+  Alcotest.(check bool) "missing ocamlformat ok=false" false env_fmt.ok;
+  let rendered = Camavel_cli.Cli_json.to_string_deterministic env_fmt in
+  Alcotest.(check bool)
+    "remediation mentions ocamlformat 0.30.0" true
+    (contains_sub rendered "ocamlformat.0.30.0")
+
+let test_make_name_validation () =
+  Alcotest.(check bool)
+    "valid PascalCase" true
+    (match Camavel_cli.Cmd_make.validate_module_name "Comments" with
+    | Ok ("Comments", "comments") -> true
+    | _ -> false);
+  Alcotest.(check bool)
+    "valid CamelCase" true
+    (match Camavel_cli.Cmd_make.validate_module_name "BlogPost" with
+    | Ok ("Blog_post", "blog_post") -> true
+    | _ -> false);
+  List.iter
+    (fun bad ->
+      match Camavel_cli.Cmd_make.validate_module_name bad with
+      | Error (`Path_traversal _) -> ()
+      | _ -> Alcotest.fail ("Expected Path_traversal for: " ^ bad))
+    [ "../Evil"; "Sub/Controller"; "Sub\\Controller"; "Foo.Bar" ];
+  List.iter
+    (fun bad ->
+      match Camavel_cli.Cmd_make.validate_module_name bad with
+      | Error (`Invalid_name _) -> ()
+      | _ -> Alcotest.fail ("Expected Invalid_name for: " ^ bad))
+    [ ""; "lowercase"; "Match"; "Module"; "Bad-Dash" ]
+
+let test_new_package_slug_validation () =
+  Alcotest.(check bool)
+    "valid acme-blog" true
+    (Camavel_cli.Cmd_new.validate_package_slug "acme-blog" = Ok "acme-blog");
+  Alcotest.(check bool)
+    "derived from path" true
+    (Camavel_cli.Cmd_new.derive_package_slug "/tmp/My_Blog_App/"
+    = Ok "my-blog-app");
+  List.iter
+    (fun bad ->
+      match Camavel_cli.Cmd_new.validate_package_slug bad with
+      | Error _ -> ()
+      | Ok _ -> Alcotest.fail ("Expected invalid slug: " ^ bad))
+    [ "camavel"; "camavel-blog"; "match"; "a"; "Bad"; "bad-"; "bad_slug" ]
+
+let test_dev_supervisor_helpers () =
+  let excls = Camavel_cli.Dev_supervisor.watch_exclusions in
+  Alcotest.(check int) "14 watch exclusions" 14 (List.length excls);
+  List.iter
+    (fun pat ->
+      Alcotest.(check bool) ("exclusion " ^ pat) true (List.mem pat excls))
+    [ "^storage"; "/storage"; "^node_modules"; "/node_modules"; "^_opam" ];
+
+  let norm =
+    Camavel_cli.Dev_supervisor.normalize_source_path ~dune_root:"/repo"
+      "/repo/_build/default/starter/app/http/controllers/posts.ml"
+  in
+  Alcotest.(check string)
+    "normalized workspace-relative path" "starter/app/http/controllers/posts.ml"
+    norm;
+
+  let diag : Camavel_cli.Dev_supervisor.Diagnostic.t =
+    {
+      id = 42;
+      severity = Error;
+      loc =
+        Some
+          {
+            path = "starter/app/http/controllers/posts.ml";
+            start_line = 12;
+            start_col = 4;
+            stop_line = 12;
+            stop_col = 18;
+          };
+      message = "Type mismatch <script>alert(1)</script>";
+      related = [];
+    }
+  in
+  let st =
+    Camavel_cli.Dev_supervisor.Build_failed
+      { diagnostics = [ diag ]; failed_at_s = 1_700_000_000.0 }
+  in
+  let html = Camavel_cli.Dev_supervisor.Overlay.render_html st in
+  Alcotest.(check bool)
+    "HTML escapes script tag" false
+    (contains_sub html "<script>alert(1)</script>");
+  Alcotest.(check bool)
+    "HTML contains SSE endpoint" true
+    (contains_sub html "/_dev/events");
+  Alcotest.(check bool)
+    "HTML contains workspace-relative loc" true
+    (contains_sub html "starter/app/http/controllers/posts.ml:12:4");
+
+  let json_s = Camavel_cli.Dev_supervisor.Overlay.render_json st in
+  let j = Yojson.Safe.from_string json_s in
+  let open Yojson.Safe.Util in
+  Alcotest.(check int)
+    "overlay schemaVersion" 1
+    (j |> member "schemaVersion" |> to_int);
+  Alcotest.(check int) "overlay status" 500 (j |> member "status" |> to_int);
+  Alcotest.(check string)
+    "overlay state" "build_failed"
+    (j |> member "state" |> to_string)
+
+let test_skills_snippet_parser () =
+  let md_ok =
+    "---\n\
+     name: sample\n\
+     description: Test.\n\
+     ---\n\n\
+     ```ocaml\n\
+     let x = 1\n\
+     ```\n\n\
+     ```ocaml compile-fail\n\
+     let y : int = \"bad\"\n\
+     ```\n"
+  in
+  (match
+     Camavel_cli.Cmd_skills.extract_ocaml_snippets ~skill:"sample" md_ok
+   with
+  | Error _ -> Alcotest.fail "Expected valid snippet extraction"
+  | Ok [ s1; s2 ] ->
+      Alcotest.(check bool) "s1 normal" false s1.expect_compile_fail;
+      Alcotest.(check int) "s1 line" 7 s1.start_line;
+      Alcotest.(check bool) "s2 compile-fail" true s2.expect_compile_fail;
+      Alcotest.(check int) "s2 line" 11 s2.start_line
+  | Ok _ -> Alcotest.fail "Expected exactly 2 snippets");
+
+  let md_ignore =
+    "---\n\
+     name: sample\n\
+     description: Test.\n\
+     ---\n\n\
+     ```ocaml ignore\n\
+     let x = 1\n\
+     ```\n"
+  in
+  match
+    Camavel_cli.Cmd_skills.extract_ocaml_snippets ~skill:"sample" md_ignore
+  with
+  | Ok _ -> Alcotest.fail "Expected ocaml ignore to be rejected"
+  | Error findings ->
+      Alcotest.(check bool)
+        "disallowed_ignore_tag reported" true
+        (List.exists
+           (fun (f : Camavel_cli.Cmd_skills.finding) ->
+             f.rule = "disallowed_ignore_tag")
+           findings)
+
+let test_dev_with_tx_sqlite_and_postgres () =
+  let migrations_dir =
+    let candidates =
+      [ "../../../starter/database/migrations"; "starter/database/migrations" ]
+    in
+    match List.find_opt Sys.file_exists candidates with
+    | Some d -> d
+    | None -> Alcotest.fail "Could not locate starter/database/migrations"
+  in
+  let dev_key =
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  in
+  Unix.putenv "APP_KEY" dev_key;
+  Unix.putenv "DB_APPLICATION_NAME" "camavel_tinker_unit_test";
+
+  (* 1. SQLite live Starter_app.Dev.with_tx *)
+  Camavel_test.Db_harness.with_sqlite_pool ~migrations_dir (fun _pool uri ->
+      let db_url = Uri.to_string uri in
+      let one =
+        Starter_app.Dev.with_tx ~database_url:db_url (fun tx ->
+            let req =
+              Caqti_request.Infix.(
+                (Caqti_type.unit ->! Caqti_type.int) @@ "SELECT 1")
+            in
+            Camavel_db.Query.find ~name:"tinker.sqlite_ping" tx req ())
+      in
+      Alcotest.(check int) "sqlite with_tx SELECT 1" 1 one);
+
+  (* 2. PostgreSQL 16 live Starter_app.Dev.with_tx + zero leaked pg_stat_activity sessions *)
+  let admin_url =
+    Option.value
+      (Sys.getenv_opt "CAMAVEL_TEST_PG_URL")
+      ~default:"postgresql://postgres:postgres@127.0.0.1:5432/postgres"
+  in
+  Camavel_test.Db_harness.with_postgres_pool ~admin_url ~migrations_dir
+    (fun _pool uri ->
+      let db_url = Uri.to_string uri in
+      let two =
+        Starter_app.Dev.with_tx ~database_url:db_url (fun tx ->
+            let req =
+              Caqti_request.Infix.(
+                (Caqti_type.unit ->! Caqti_type.int) @@ "SELECT 2")
+            in
+            Camavel_db.Query.find ~name:"tinker.pg_ping" tx req ())
+      in
+      Alcotest.(check int) "postgres with_tx SELECT 2" 2 two);
+  match
+    Camavel_db.Pool.Admin.pg_count_backends ~conninfo:admin_url
+      ~application_name:"camavel_tinker_unit_test"
+  with
+  | Ok count ->
+      Alcotest.(check int) "zero leaked camavel_tinker PG sessions" 0 count
+  | Error msg -> Alcotest.fail ("pg_count_backends error: " ^ msg)
+
+let () =
+  Alcotest.run "camavel_cli_unit"
+    [
+      ( "registry",
+        [
+          Alcotest.test_case "all 20 canonical commands implemented" `Quick
+            test_all_20_canonical_commands_implemented;
+        ] );
+      ( "doctor",
+        [
+          Alcotest.test_case "healthy, optional postgres, missing required"
+            `Quick test_doctor_healthy_and_missing;
+        ] );
+      ( "generators",
+        [
+          Alcotest.test_case "make:* module name validation and guards" `Quick
+            test_make_name_validation;
+          Alcotest.test_case "new package slug validation" `Quick
+            test_new_package_slug_validation;
+        ] );
+      ( "dev_supervisor",
+        [
+          Alcotest.test_case "watch exclusions, path normalization, overlays"
+            `Quick test_dev_supervisor_helpers;
+        ] );
+      ( "skills",
+        [
+          Alcotest.test_case "snippet parser and ignore guard" `Quick
+            test_skills_snippet_parser;
+        ] );
+      ( "tinker_dev",
+        [
+          Alcotest.test_case "Starter_app.Dev.with_tx SQLite + PG zero leaks"
+            `Quick test_dev_with_tx_sqlite_and_postgres;
+        ] );
+    ]

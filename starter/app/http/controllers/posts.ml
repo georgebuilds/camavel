@@ -10,6 +10,21 @@ module Web_paths = Starter_shared.Web_paths
 module Posts_contract = Starter_shared.Posts_contract
 
 let max_post_body_bytes = 65_536
+let dev_revision = "1"
+
+let with_dev_revision resp =
+  Http.Response.with_header "X-Camavel-Gen" dev_revision resp
+
+let maybe_dev_work (ctx : Context.t) req =
+  if ctx.env.config.app_env = Camavel.Config.App_env.Development then
+    match Http.Request.query_param req "work_ms" with
+    | Some raw -> (
+        match int_of_string_opt (String.trim raw) with
+        | Some ms when ms > 0 ->
+            let bounded = min ms 500 in
+            Eio.Time.sleep ctx.env.clock (float_of_int bounded /. 1000.0)
+        | _ -> ())
+    | None -> ()
 
 let posts_index_page =
   Inertia.Page.make ~component:"Posts/Index"
@@ -61,6 +76,7 @@ let index (ctx : Context.t) _principal () req =
       create_url = Route.url Web_paths.posts_create ();
       html_companion_url = Route.url Web_paths.html_posts_index ();
     }
+  |> with_dev_revision
 
 let create (ctx : Context.t) _principal () req =
   let session = Context.session_exn req in
@@ -430,21 +446,29 @@ let html_update (ctx : Context.t) principal post_id req =
                 Http.Response.redirect ~status:Http.Status.see_other
                   (Route.url Web_paths.html_posts_edit updated.id))))
 
-let show_api (ctx : Context.t) principal post_id _req =
+let show_api (ctx : Context.t) principal post_id req =
+  maybe_dev_work ctx req;
   match Models.Publishing.find_post ctx.env.db post_id with
   | None ->
       Http.Response.json Http.Status.not_found
         (`Assoc [ ("error", `String "not_found") ])
+      |> with_dev_revision
   | Some post when not (Policies.Post_policy.can_edit principal post) ->
       Http.Response.json Http.Status.forbidden
         (`Assoc [ ("error", `String "forbidden") ])
+      |> with_dev_revision
   | Some post ->
       let dto = Domain.Posts.to_dto post in
       Http.Response.json Http.Status.ok
         (Http.Contract_yojson.encode Posts_contract.post_dto dto)
+      |> with_dev_revision
 
 let login_show _ctx () _req =
   Http.Response.html Http.Status.ok (Views.Posts_html.render_login_page ())
+  |> with_dev_revision
 
-let healthz _ctx () _req =
-  Http.Response.json Http.Status.ok (`Assoc [ ("status", `String "ok") ])
+let healthz ctx () req =
+  maybe_dev_work ctx req;
+  Http.Response.json Http.Status.ok
+    (`Assoc [ ("status", `String "ok"); ("revision", `String dev_revision) ])
+  |> with_dev_revision

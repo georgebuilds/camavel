@@ -1,0 +1,4 @@
+(executable
+ (name gen_starter_bundle)
+ (modules gen_starter_bundle)
+ (libraries unix))

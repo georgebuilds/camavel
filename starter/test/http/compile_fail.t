@@ -28,15 +28,13 @@ Set up isolated project workspace containing the real starter_shared sources:
   > let _ = Camavel_shared.Route.url Starter_shared.Web_paths.posts_edit ()
   > EOF
 
-  $ dune build bad_link.cma > native_link.out 2>&1; echo "native_rc=$?"; grep -E "Error:|Post_id\.t" native_link.out
+  $ dune build bad_link.cma > native_link.out 2>&1; echo "native_rc=$?"; tr '\n' ' ' < native_link.out | sed 's/  */ /g' | grep -Eo "Error: The constructor \(\) has type unit but an expression was expected of type [A-Za-z0-9_]+\.Ids\.Post_id\.t"
   native_rc=1
-  Error: The constructor () has type unit
-         but an expression was expected of type Starter_shared.Ids.Post_id.t
+  Error: The constructor () has type unit but an expression was expected of type Starter_shared.Ids.Post_id.t
 
-  $ dune build @melange > melange_link.out 2>&1; echo "melange_rc=$?"; grep -E "Error:|Post_id\.t" melange_link.out
+  $ dune build @melange > melange_link.out 2>&1; echo "melange_rc=$?"; tr '\n' ' ' < melange_link.out | sed 's/  */ /g' | grep -Eo "Error: The constructor \(\) has type unit but an expression was expected of type [A-Za-z0-9_]+\.Ids\.Post_id\.t"
   melange_rc=1
-  Error: The constructor () has type unit
-         but an expression was expected of type Starter_shared.Ids.Post_id.t
+  Error: The constructor () has type unit but an expression was expected of type Starter_shared.Ids.Post_id.t
 
 2. Bare int prop mismatch and Camavel.Secret.t contract serialization fail ocamlc:
 
@@ -104,21 +102,13 @@ Set up isolated project workspace containing the real starter_shared sources:
   >     (fun _env _principal _post_id _req -> Camavel_http.Response.empty 200)
   > EOF
 
-  $ dune build bad_auth_public.exe > auth_pub.out 2>&1; echo "auth_pub_rc=$?"; grep -E "Error:|Auth\.authenticated|Auth\.public" auth_pub.out
+  $ dune build bad_auth_public.exe > auth_pub.out 2>&1; echo "auth_pub_rc=$?"; tr '\n' ' ' < auth_pub.out | sed 's/  */ /g' | grep -Eo "Type Camavel_shared\.Route\.Auth\.authenticated is not compatible with type Camavel_shared\.Route\.Auth\.public"
   auth_pub_rc=1
-  Error: The value Starter_shared.Web_paths.posts_edit has type
-            Camavel_shared.Route.Auth.authenticated)
-           (Starter_shared.Ids.Post_id.t, Camavel_shared.Route.Auth.public)
-         Type Camavel_shared.Route.Auth.authenticated
-         is not compatible with type Camavel_shared.Route.Auth.public
+  Type Camavel_shared.Route.Auth.authenticated is not compatible with type Camavel_shared.Route.Auth.public
 
-  $ dune build bad_verified_auth.exe > ver_auth.out 2>&1; echo "ver_auth_rc=$?"; grep -E "Error:|Auth\.verified|Auth\.authenticated" ver_auth.out
+  $ dune build bad_verified_auth.exe > ver_auth.out 2>&1; echo "ver_auth_rc=$?"; tr '\n' ' ' < ver_auth.out | sed 's/  */ /g' | grep -Eo "Type Camavel_shared\.Route\.Auth\.verified is not compatible with type Camavel_shared\.Route\.Auth\.authenticated"
   ver_auth_rc=1
-  Error: The value Starter_shared.Web_paths.posts_publish has type
-           (Starter_shared.Ids.Post_id.t, Camavel_shared.Route.Auth.verified)
-            Camavel_shared.Route.Auth.authenticated)
-         Type Camavel_shared.Route.Auth.verified is not compatible with type
-           Camavel_shared.Route.Auth.authenticated
+  Type Camavel_shared.Route.Auth.verified is not compatible with type Camavel_shared.Route.Auth.authenticated
 
 4. Importing Eio inside a Melange shared library fails dune build @melange:
 

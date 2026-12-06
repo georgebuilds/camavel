@@ -41,6 +41,12 @@ let default_registry () =
   Cmd_migrations.register_all reg;
   Subcommand_registry.register_or_replace reg (Cmd_route_list.entry ());
   Subcommand_registry.register_or_replace reg (Cmd_contract_generate.entry ());
+  Subcommand_registry.register_or_replace reg Cmd_dev.subcommand;
+  Subcommand_registry.register_or_replace reg Cmd_tinker.subcommand;
+  Subcommand_registry.register_or_replace reg Cmd_doctor.subcommand;
+  Subcommand_registry.register_or_replace reg Cmd_new.subcommand;
+  Subcommand_registry.register_or_replace reg Cmd_skills.subcommand;
+  List.iter (Subcommand_registry.register_or_replace reg) Cmd_make.subcommands;
   reg
 
 let run ?registry ~argv () =

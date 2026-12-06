@@ -8,7 +8,10 @@
   camavel
   camavel_db
   camavel_http
+  camavel_inertia
+  unix
   yojson
+  eio
   eio_main))
 
 (executable

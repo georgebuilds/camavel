@@ -1,5 +1,7 @@
 (* MIT License. Posts CRUD controllers across Inertia v3, HTML/HTMX, and JSON API. *)
 
+val dev_revision : string
+
 val index :
   Context.t ->
   Camavel_http.Session.Principal.t ->

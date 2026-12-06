@@ -1,6 +1,6 @@
-;; Exclude legacy prototype and optional driver directories from the default build.
+;; Exclude optional isolated driver overlays from the default build.
 
-(dirs :standard \ spike drivers)
+(dirs :standard \ drivers)
 
 (env
  (dev

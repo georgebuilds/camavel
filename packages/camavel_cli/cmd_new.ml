@@ -1,0 +1,608 @@
+type db_profile = Sqlite | Postgres
+
+type options = {
+  target_dir : string;
+  package_name : string option;
+  db : db_profile;
+  framework_path : string option;
+  force : bool;
+  json : bool;
+}
+
+let ocaml_keywords =
+  [
+    "and";
+    "as";
+    "assert";
+    "asr";
+    "begin";
+    "class";
+    "constraint";
+    "do";
+    "done";
+    "downto";
+    "else";
+    "end";
+    "exception";
+    "external";
+    "false";
+    "for";
+    "fun";
+    "function";
+    "functor";
+    "if";
+    "in";
+    "include";
+    "inherit";
+    "initializer";
+    "land";
+    "lazy";
+    "let";
+    "lor";
+    "lsl";
+    "lsr";
+    "lxor";
+    "match";
+    "method";
+    "mod";
+    "module";
+    "mutable";
+    "new";
+    "nonrec";
+    "object";
+    "of";
+    "open";
+    "or";
+    "private";
+    "rec";
+    "sig";
+    "struct";
+    "then";
+    "to";
+    "true";
+    "try";
+    "type";
+    "val";
+    "virtual";
+    "when";
+    "while";
+    "with";
+  ]
+
+let validate_package_slug raw =
+  let slug = String.trim raw in
+  let len = String.length slug in
+  if len < 2 || len > 63 then
+    Error
+      (Printf.sprintf
+         "Package name %S must be between 2 and 63 characters (got %d)." slug
+         len)
+  else if not (slug.[0] >= 'a' && slug.[0] <= 'z') then
+    Error
+      (Printf.sprintf
+         "Package name %S must begin with a lowercase ASCII letter." slug)
+  else if slug.[len - 1] = '-' then
+    Error (Printf.sprintf "Package name %S must not end with '-'." slug)
+  else
+    let ok_chars = ref true in
+    for i = 0 to len - 1 do
+      match slug.[i] with
+      | 'a' .. 'z' | '0' .. '9' | '-' -> ()
+      | _ -> ok_chars := false
+    done;
+    if not !ok_chars then
+      Error
+        (Printf.sprintf
+           "Package name %S may only contain lowercase letters, digits, and \
+            hyphens."
+           slug)
+    else if String.starts_with ~prefix:"camavel" slug then
+      Error
+        (Printf.sprintf
+           "Package name %S is reserved (cannot start with 'camavel')." slug)
+    else
+      let snake = String.map (fun c -> if c = '-' then '_' else c) slug in
+      if List.mem snake ocaml_keywords then
+        Error
+          (Printf.sprintf
+             "Package name %S collides with an OCaml reserved keyword." slug)
+      else Ok slug
+
+let derive_package_slug dir_path =
+  let trimmed = String.trim dir_path in
+  let no_trailing =
+    let len = String.length trimmed in
+    let rec strip i =
+      if i > 1 && trimmed.[i - 1] = '/' then strip (i - 1) else i
+    in
+    String.sub trimmed 0 (strip len)
+  in
+  let base = Filename.basename no_trailing in
+  let buf = Buffer.create (String.length base) in
+  let prev_dash = ref false in
+  String.iter
+    (fun c ->
+      let lc = Char.lowercase_ascii c in
+      if (lc >= 'a' && lc <= 'z') || (lc >= '0' && lc <= '9') then (
+        Buffer.add_char buf lc;
+        prev_dash := false)
+      else if (c = '-' || c = '_' || c = ' ') && not !prev_dash then (
+        if Buffer.length buf > 0 then Buffer.add_char buf '-';
+        prev_dash := true))
+    base;
+  let candidate =
+    let s = Buffer.contents buf in
+    let len = String.length s in
+    if len > 0 && s.[len - 1] = '-' then String.sub s 0 (len - 1) else s
+  in
+  validate_package_slug candidate
+
+let replace_all ~pattern ~replacement text =
+  let plen = String.length pattern in
+  let tlen = String.length text in
+  if plen = 0 then text
+  else
+    let buf = Buffer.create tlen in
+    let rec loop i =
+      if i + plen > tlen then Buffer.add_substring buf text i (tlen - i)
+      else if String.sub text i plen = pattern then (
+        Buffer.add_string buf replacement;
+        loop (i + plen))
+      else (
+        Buffer.add_char buf text.[i];
+        loop (i + 1))
+    in
+    loop 0;
+    Buffer.contents buf
+
+let rec mkdir_p mode path =
+  if String.equal path "" || String.equal path "." || String.equal path "/" then
+    ()
+  else if Sys.file_exists path then ()
+  else (
+    mkdir_p mode (Filename.dirname path);
+    try Unix.mkdir path mode with Unix.Unix_error (Unix.EEXIST, _, _) -> ())
+
+let write_file path contents =
+  mkdir_p 0o755 (Filename.dirname path);
+  let oc = open_out_bin path in
+  Fun.protect
+    ~finally:(fun () -> close_out_noerr oc)
+    (fun () -> output_string oc contents)
+
+let rng_initialized = Atomic.make false
+
+let generate_app_key_hex () =
+  if not (Atomic.get rng_initialized) then
+    if Atomic.compare_and_set rng_initialized false true then
+      Mirage_crypto_rng_unix.use_default ();
+  let bytes = Mirage_crypto_rng.generate 32 in
+  let buf = Buffer.create 64 in
+  String.iter
+    (fun c -> Buffer.add_string buf (Printf.sprintf "%02x" (Char.code c)))
+    bytes;
+  Buffer.contents buf
+
+let strip_monorepo_package_deps_in_dune content =
+  let lines = String.split_on_char '\n' content in
+  let count_char s ch =
+    let n = ref 0 in
+    String.iter (fun c -> if c = ch then incr n) s;
+    !n
+  in
+  let stripped =
+    List.filter_map
+      (fun line ->
+        let t = String.trim line in
+        if String.starts_with ~prefix:"(package camavel" t then
+          let opens = count_char t '(' in
+          let closes = count_char t ')' in
+          let extra_closes = closes - opens in
+          if extra_closes > 0 then Some (" " ^ String.make extra_closes ')')
+          else None
+        else Some line)
+      lines
+  in
+  let rec drop_empty_deps = function
+    | [] -> []
+    | a :: b :: rest when String.trim a = "(deps" ->
+        let tb = String.trim b in
+        if tb = ")" then drop_empty_deps rest
+        else if String.length tb > 1 && String.for_all (fun c -> c = ')') tb
+        then
+          (" " ^ String.sub tb 1 (String.length tb - 1)) :: drop_empty_deps rest
+        else a :: drop_empty_deps (b :: rest)
+    | x :: rest -> x :: drop_empty_deps rest
+  in
+  String.concat "\n" (drop_empty_deps stripped)
+
+let rewrite_entry ~pkg_slug ~snake ~pascal ~vendored
+    (entry : Starter_bundle.file_entry) =
+  let rel = entry.rel_path in
+  let is_text_rewrite =
+    Filename.check_suffix rel ".ml"
+    || Filename.check_suffix rel ".mli"
+    || Filename.check_suffix rel ".t"
+    || Filename.check_suffix rel ".md"
+    || Filename.check_suffix rel ".json"
+    || Filename.basename rel = "dune"
+  in
+  if not is_text_rewrite then entry.contents
+  else
+    let c =
+      entry.contents
+      |> replace_all ~pattern:"starter_shared" ~replacement:(snake ^ "_shared")
+      |> replace_all ~pattern:"Starter_shared" ~replacement:(pascal ^ "_shared")
+      |> replace_all ~pattern:"starter_app" ~replacement:(snake ^ "_app")
+      |> replace_all ~pattern:"Starter_app" ~replacement:(pascal ^ "_app")
+      |> replace_all ~pattern:"starter_test_support"
+           ~replacement:(snake ^ "_test_support")
+      |> replace_all ~pattern:"Starter_test_support"
+           ~replacement:(pascal ^ "_test_support")
+      |> replace_all ~pattern:"camavel-starter" ~replacement:pkg_slug
+    in
+    let c =
+      if String.equal rel "bin/main.ml" then
+        c
+        |> replace_all ~pattern:"\"starter/resources/js/generated\""
+             ~replacement:"\"resources/js/generated\""
+        |> replace_all ~pattern:"\"starter/test/fixtures/contracts\""
+             ~replacement:"\"test/fixtures/contracts\""
+      else c
+    in
+    let c =
+      if (not vendored) && String.equal (Filename.basename rel) "dune" then
+        strip_monorepo_package_deps_in_dune c
+      else c
+    in
+    c
+
+let render_dune_project ~pkg_slug =
+  Printf.sprintf
+    "(lang dune 3.25)\n\
+     (using melange 1.0)\n\n\
+     (name %s)\n\
+     (version 0.1.0)\n\
+     (license MIT)\n\n\
+     (package\n\
+    \ (name %s)\n\
+    \ (allow_empty)\n\
+    \ (synopsis \"Camavel web application\")\n\
+    \ (depends\n\
+    \  (ocaml (and (>= 5.5.0) (< 5.6.0)))\n\
+    \  (dune (>= 3.25))\n\
+    \  camavel\n\
+    \  camavel_shared\n\
+    \  camavel_db\n\
+    \  camavel_migrations\n\
+    \  camavel_http\n\
+    \  camavel_html\n\
+    \  camavel_inertia\n\
+    \  (camavel_test :with-test)))\n"
+    pkg_slug pkg_slug
+
+let render_root_dune ~vendored =
+  let dirs_line =
+    if vendored then
+      "(dirs :standard \\ node_modules storage public)\n\n\
+       (vendored_dirs vendor)\n\n"
+    else "(dirs :standard \\ node_modules storage public)\n\n"
+  in
+  dirs_line
+  ^ "(env\n\
+    \ (dev\n\
+    \  (flags\n\
+    \   (:standard -w +a-4-40-41-42-44-45-48-70)))\n\
+    \ (ci\n\
+    \  (flags\n\
+    \   (:standard\n\
+    \    -w\n\
+    \    +a-4-40-41-42-44-45-48-70\n\
+    \    -warn-error\n\
+    \    +a-4-40-41-42-44-45-48-70)))\n\
+    \ (release\n\
+    \  (flags\n\
+    \   (:standard -w +a-4-40-41-42-44-45-48-70 -O3))))\n"
+
+let render_env ~pkg_slug ~db ~app_key =
+  let db_conn, db_url =
+    match db with
+    | Sqlite -> ("sqlite", "sqlite3://storage/app.sqlite")
+    | Postgres ->
+        let db_name =
+          String.map (fun c -> if c = '-' then '_' else c) pkg_slug
+        in
+        ( "postgres",
+          Printf.sprintf "postgresql://postgres:postgres@127.0.0.1:5432/%s"
+            db_name )
+  in
+  Printf.sprintf
+    "APP_NAME=%s\n\
+     APP_ENV=development\n\
+     APP_URL=http://127.0.0.1:8000\n\
+     APP_KEY=%s\n\
+     HOST=127.0.0.1\n\
+     PORT=8000\n\
+     DB_CONNECTION=%s\n\
+     DATABASE_URL=%s\n\
+     DEFAULT_TEAM_SLUG=acme\n\
+     POSTS_PER_PAGE=20\n"
+    pkg_slug app_key db_conn db_url
+
+let render_root_gitignore () =
+  "_build/\n\
+   _opam/\n\
+   *.install\n\
+   .merlin\n\
+   .env\n\
+   node_modules/\n\
+   public/build/\n\
+   storage/*.sqlite\n\
+   storage/*.sqlite-wal\n\
+   storage/*.sqlite-shm\n\
+   storage/dev/\n\
+   vendor/\n"
+
+let render_storage_gitignore () = "*\n!.gitignore\n"
+
+let is_nonempty_dir path =
+  if not (Sys.file_exists path) then false
+  else if not (Sys.is_directory path) then true
+  else Array.length (Sys.readdir path) > 0
+
+let db_to_string = function Sqlite -> "sqlite" | Postgres -> "postgres"
+
+let run_new (opts : options) =
+  let command = "new" in
+  if String.contains opts.target_dir '\x00' || String.trim opts.target_dir = ""
+  then
+    let msg = "Target directory must be a non-empty path without NUL bytes." in
+    let err_item =
+      { Cli_json.code = "invalid_target_dir"; message = msg; details = None }
+    in
+    ( Exit_code.Usage_error,
+      Cli_json.error_envelope ~command ~errors:[ err_item ] (),
+      [ msg ] )
+  else
+    let target_dir = String.trim opts.target_dir in
+    let slug_res =
+      match opts.package_name with
+      | Some explicit -> validate_package_slug explicit
+      | None -> derive_package_slug target_dir
+    in
+    match slug_res with
+    | Error msg ->
+        let err_item =
+          {
+            Cli_json.code = "invalid_package_name";
+            message = msg;
+            details = None;
+          }
+        in
+        ( Exit_code.Usage_error,
+          Cli_json.error_envelope ~command ~errors:[ err_item ] (),
+          [ msg ] )
+    | Ok pkg_slug ->
+        if is_nonempty_dir target_dir && not opts.force then
+          let msg =
+            Printf.sprintf
+              "Target directory '%s' already exists and is not empty. Pass \
+               --force to scaffold into it."
+              target_dir
+          in
+          let err_item =
+            {
+              Cli_json.code = "target_dir_not_empty";
+              message = msg;
+              details = Some (`Assoc [ ("targetDir", `String target_dir) ]);
+            }
+          in
+          ( Exit_code.Validation_failed,
+            Cli_json.error_envelope ~command ~errors:[ err_item ] (),
+            [ msg ] )
+        else
+          let snake =
+            String.map (fun c -> if c = '-' then '_' else c) pkg_slug
+          in
+          let pascal = String.capitalize_ascii snake in
+          let vendored = Option.is_some opts.framework_path in
+          mkdir_p 0o755 target_dir;
+          let created = ref [] in
+          let record_and_write rel contents =
+            let full = Filename.concat target_dir rel in
+            write_file full contents;
+            created := rel :: !created
+          in
+          List.iter
+            (fun (entry : Starter_bundle.file_entry) ->
+              let rewritten =
+                rewrite_entry ~pkg_slug ~snake ~pascal ~vendored entry
+              in
+              record_and_write entry.rel_path rewritten)
+            Starter_bundle.files;
+          record_and_write "dune-project" (render_dune_project ~pkg_slug);
+          record_and_write "dune" (render_root_dune ~vendored);
+          record_and_write ".gitignore" (render_root_gitignore ());
+          record_and_write "storage/.gitignore" (render_storage_gitignore ());
+          let app_key = generate_app_key_hex () in
+          record_and_write ".env.example"
+            (render_env ~pkg_slug ~db:opts.db
+               ~app_key:"replace-with-64-hex-bytes");
+          record_and_write ".env" (render_env ~pkg_slug ~db:opts.db ~app_key);
+          (match opts.framework_path with
+          | None -> ()
+          | Some fw_path ->
+              let resolved_fw = try Unix.realpath fw_path with _ -> fw_path in
+              let vendor_dir = Filename.concat target_dir "vendor" in
+              mkdir_p 0o755 vendor_dir;
+              let link_path = Filename.concat vendor_dir "camavel" in
+              (try Unix.unlink link_path with Unix.Unix_error _ -> ());
+              Unix.symlink resolved_fw link_path);
+          let created_files = List.sort String.compare !created in
+          (* Normalize formatting after renaming Starter_* -> <Pascal>_* so
+             `dune build @fmt` succeeds immediately with zero diff. *)
+          let env = Native_env.subprocess_env () in
+          let ml_files =
+            List.filter_map
+              (fun rel ->
+                if
+                  Filename.check_suffix rel ".ml"
+                  || Filename.check_suffix rel ".mli"
+                then Some (Filename.concat target_dir rel)
+                else None)
+              created_files
+          in
+          (if ml_files <> [] then
+             try
+               let argv =
+                 Array.of_list
+                   ([
+                      "ocamlformat";
+                      "--enable-outside-detected-project";
+                      "--inplace";
+                    ]
+                   @ ml_files)
+               in
+               let ic_out, oc_in, ic_err =
+                 Unix.open_process_args_full "ocamlformat" argv env
+               in
+               close_out oc_in;
+               (try
+                  while true do
+                    ignore (input_line ic_out)
+                  done
+                with End_of_file -> ());
+               (try
+                  while true do
+                    ignore (input_line ic_err)
+                  done
+                with End_of_file -> ());
+               ignore (Unix.close_process_full (ic_out, oc_in, ic_err))
+             with _ -> ());
+          let dune_files =
+            List.filter_map
+              (fun rel ->
+                if Filename.basename rel = "dune" then
+                  Some (Filename.concat target_dir rel)
+                else None)
+              created_files
+          in
+          List.iter
+            (fun df ->
+              try
+                let ic_out, oc_in, ic_err =
+                  Unix.open_process_args_full "dune"
+                    [| "dune"; "format-dune-file"; df |]
+                    env
+                in
+                close_out oc_in;
+                let buf = Buffer.create 256 in
+                (try
+                   while true do
+                     Buffer.add_string buf (input_line ic_out);
+                     Buffer.add_char buf '\n'
+                   done
+                 with End_of_file -> ());
+                (try
+                   while true do
+                     ignore (input_line ic_err)
+                   done
+                 with End_of_file -> ());
+                match Unix.close_process_full (ic_out, oc_in, ic_err) with
+                | Unix.WEXITED 0 ->
+                    let formatted = Buffer.contents buf in
+                    if String.length formatted > 0 then write_file df formatted
+                | _ -> ()
+              with _ -> ())
+            dune_files;
+          let next_steps =
+            [
+              Printf.sprintf "cd %s" target_dir;
+              "camavel migrate";
+              "camavel dev";
+            ]
+          in
+          let data =
+            `Assoc
+              [
+                ("targetDir", `String target_dir);
+                ("packageName", `String pkg_slug);
+                ("sharedLibrary", `String (snake ^ "_shared"));
+                ("appLibrary", `String (snake ^ "_app"));
+                ("database", `String (db_to_string opts.db));
+                ("createdCount", `Int (List.length created_files));
+                ( "createdFiles",
+                  `List (List.map (fun s -> `String s) created_files) );
+                ("nextSteps", `List (List.map (fun s -> `String s) next_steps));
+              ]
+          in
+          let envelope = Cli_json.ok_envelope ~command ~data in
+          let human =
+            [
+              Printf.sprintf
+                "Created Camavel application '%s' (%s) at %s (%d files)."
+                pkg_slug (db_to_string opts.db) target_dir
+                (List.length created_files);
+              "Next steps:";
+            ]
+            @ List.map (fun s -> "  " ^ s) next_steps
+          in
+          (Exit_code.Ok, envelope, human)
+
+let subcommand : Subcommand_registry.entry =
+  let name = "new" in
+  let synopsis = "Scaffold a new Camavel application project." in
+  let json_flag =
+    Cmdliner.Arg.(
+      value & flag
+      & info [ "json" ]
+          ~doc:"Emit deterministic schemaVersion 1 JSON on stdout.")
+  in
+  let target_dir_arg =
+    Cmdliner.Arg.(
+      required
+      & pos 0 (some string) None
+      & info [] ~docv:"DIR" ~doc:"Target directory for the new application.")
+  in
+  let name_arg =
+    Cmdliner.Arg.(
+      value
+      & opt (some string) None
+      & info [ "name" ] ~docv:"SLUG"
+          ~doc:"Explicit opam package slug (defaults to directory basename).")
+  in
+  let db_arg =
+    let db_enum =
+      Cmdliner.Arg.enum [ ("sqlite", Sqlite); ("postgres", Postgres) ]
+    in
+    Cmdliner.Arg.(
+      value & opt db_enum Sqlite
+      & info [ "db" ] ~docv:"DB"
+          ~doc:"Default database profile: sqlite (default) or postgres.")
+  in
+  let framework_path_arg =
+    Cmdliner.Arg.(
+      value
+      & opt (some string) None
+      & info [ "framework-path" ] ~docv:"DIR"
+          ~doc:
+            "Optional local Camavel monorepo path to symlink under \
+             vendor/camavel.")
+  in
+  let force_flag =
+    Cmdliner.Arg.(
+      value & flag
+      & info [ "force" ]
+          ~doc:"Allow scaffolding into an existing non-empty directory.")
+  in
+  let action json target_dir package_name db framework_path force =
+    run_new { target_dir; package_name; db; framework_path; force; json }
+  in
+  let info = Cmdliner.Cmd.info name ~doc:synopsis in
+  let cmd =
+    Cmdliner.Cmd.v info
+      Cmdliner.Term.(
+        const action $ json_flag $ target_dir_arg $ name_arg $ db_arg
+        $ framework_path_arg $ force_flag)
+  in
+  { Subcommand_registry.name; synopsis; implemented = true; cmd }

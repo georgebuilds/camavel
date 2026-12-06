@@ -223,6 +223,133 @@ let handle_db_check argv =
                        (Camavel_db.Db_check.report_to_yojson report));
                   exit (if report.passed then 0 else 5))))
 
+let default_dotenv_path () =
+  match Sys.getenv_opt "CAMAVEL_DOTENV_PATH" with
+  | Some p when String.length (String.trim p) > 0 -> Some (String.trim p)
+  | _ ->
+      if Sys.file_exists ".env" then Some ".env"
+      else if Sys.file_exists "starter/.env" then Some "starter/.env"
+      else None
+
+let run_smoke () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  Camavel.Application.with_managed_resources ~sw Starter_app.Kernel.app
+    (fun () ->
+      Printf.printf "%s ready (%s)\n%!"
+        (Camavel.Application.app_name Starter_app.Kernel.app)
+        Starter_app.Kernel.canary_summary)
+
+let run_server () =
+  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  let dotenv_path = default_dotenv_path () in
+  let starter_cfg =
+    match Starter_app.Config.load ?dotenv_path () with
+    | Ok cfg -> cfg
+    | Error issues ->
+        prerr_endline (Camavel.Config.Boot_error.to_human_string issues);
+        exit 3
+  in
+  let public_dir =
+    let configured = starter_cfg.framework.public_dir in
+    if
+      String.equal configured "public"
+      && (not (Sys.file_exists configured))
+      && Sys.file_exists "starter/public"
+    then "starter/public"
+    else configured
+  in
+  let cfg = { starter_cfg.framework with public_dir } in
+  let inherited_fd =
+    match Camavel_http.Fd_import.listening_socket_from_env () with
+    | Ok opt -> opt
+    | Error err ->
+        Format.eprintf "fatal: %a@." Camavel_http.Fd_import.pp_error err;
+        exit 2
+  in
+  let ready_fd =
+    match Camavel_http.Fd_import.ready_pipe_from_env () with
+    | Ok opt -> opt
+    | Error err ->
+        Format.eprintf "warning: ignoring CAMAVEL_READY_FD (%a)@."
+          Camavel_http.Fd_import.pp_error err;
+        None
+  in
+  let bind =
+    match inherited_fd with
+    | Some fd -> `Inherited_fd fd
+    | None -> (
+        match
+          Camavel_http.Server.bind_from_env ~default_host:cfg.host
+            ~default_port:cfg.port ()
+        with
+        | Ok b -> b
+        | Error err ->
+            Format.eprintf "fatal: %a@." Camavel_http.Fd_import.pp_error err;
+            exit 2)
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      Option.iter
+        (fun fd -> try Unix.close fd with Unix.Unix_error _ -> ())
+        inherited_fd)
+    (fun () ->
+      Eio_main.run @@ fun stdenv ->
+      Eio.Switch.run @@ fun sw ->
+      let stop_p =
+        Camavel_http.Server.install_signal_stop ~sw ~clock:stdenv#clock ()
+      in
+      Camavel.Env.with_live ~sw ~stdenv ~config:cfg (fun env ->
+          Fun.protect
+            ~finally:(fun () -> Camavel_db.Pool.drain env.db ~timeout_s:3.0)
+            (fun () ->
+              let inertia_assets =
+                match
+                  Camavel_inertia.Vite.resolve ~public_dir:cfg.public_dir
+                    ~dev_vite_origin:cfg.dev_vite_origin ()
+                with
+                | Ok assets ->
+                    Camavel.Env.set_asset_version env assets.asset_version;
+                    assets
+                | Error _ when cfg.app_env <> Camavel.Config.App_env.Production
+                  ->
+                    Camavel_inertia.Vite.test_stub
+                      ~asset_version:(Camavel.Env.current_asset_version env)
+                      ()
+                | Error err ->
+                    failwith (Camavel_inertia.Vite.error_to_string err)
+              in
+              let handler =
+                Starter_app.Application.make_handler ~inertia_assets
+                  ~default_team_slug:starter_cfg.default_team_slug env
+              in
+              let server_config : Camavel_http.Server.Config.t =
+                {
+                  Camavel_http.Server.Config.default with
+                  header_read_timeout_s = cfg.header_read_timeout_s;
+                  idle_keepalive_timeout_s = cfg.idle_keepalive_timeout_s;
+                  request_deadline_s = cfg.request_deadline_s;
+                  default_max_body_bytes = cfg.max_body_bytes;
+                  shutdown_drain_s = cfg.shutdown_drain_s;
+                }
+              in
+              let on_ready () =
+                Option.iter Camavel_http.Fd_import.signal_ready_and_close
+                  ready_fd
+              in
+              let eio_env =
+                object
+                  method net =
+                    (stdenv#net
+                      :> [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t)
+
+                  method clock =
+                    (stdenv#clock :> float Eio.Time.clock_ty Eio.Resource.t)
+                end
+              in
+              Camavel_http.Server.serve ~sw ~env:eio_env ~config:server_config
+                ~bind ~stop:stop_p ~on_ready handler)))
+
 let () =
   if
     Array.length Sys.argv >= 2
@@ -235,11 +362,5 @@ let () =
   else if
     Array.length Sys.argv >= 2 && String.equal Sys.argv.(1) "--camavel-db-check"
   then handle_db_check Sys.argv
-  else
-    Eio_main.run @@ fun _env ->
-    Eio.Switch.run @@ fun sw ->
-    Camavel.Application.with_managed_resources ~sw Starter_app.Kernel.app
-      (fun () ->
-        Printf.printf "%s ready (%s)\n%!"
-          (Camavel.Application.app_name Starter_app.Kernel.app)
-          Starter_app.Kernel.canary_summary)
+  else if Array.mem "--smoke" Sys.argv then run_smoke ()
+  else run_server ()

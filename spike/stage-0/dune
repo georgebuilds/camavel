@@ -1,2 +1,0 @@
-;; Exclude the optional S3 driver overlay from default builds.
-(dirs :standard \ spike-driver-s3)

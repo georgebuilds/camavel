@@ -15,5 +15,6 @@ module Storage = Storage
 module Cache = Cache
 module Shutdown = Shutdown
 module Env = Env
+module Dev = Dev
 
 val ensure_runtime_shims : unit -> unit

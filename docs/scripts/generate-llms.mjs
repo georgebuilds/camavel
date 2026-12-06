@@ -31,43 +31,43 @@ const SECTIONS = [
         rel: 'tutorial/01-setup-and-migrations.md',
         title: 'Chapter 1: Setup and migrations',
         description:
-          'Scaffold with camavel new, apply SQL migrations 0001 through 0004 (PostgreSQL 16 and SQLite 3 companions), check drift, and explore dev and tinker.',
+          'Scaffold with camavel new, apply SQL migrations 0001 through 0007 (PostgreSQL 16 and SQLite 3 companions), check drift, and explore dev and tinker.',
       },
       {
         rel: 'tutorial/02-accounts-and-auth.md',
-        title: 'Chapter 2: Accounts and session auth (preview)',
+        title: 'Chapter 2: Accounts and session auth',
         description:
-          'Alpha workspace preview for migration 0005, Argon2id hashing on Eio.Executor_pool.t, database-backed Session_store with rotation, and auth throttling.',
+          'Apply migration 0005, hash passwords with Argon2id on Eio.Executor_pool.t, configure database-backed Session_store with fixation rotation, and enforce persistent auth throttling.',
       },
       {
         rel: 'tutorial/03-validation-and-patch.md',
-        title: 'Chapter 3: Validation, smart types, and Patch (preview)',
+        title: 'Chapter 3: Validation, smart types, and Patch',
         description:
-          'Alpha workspace preview for applicative Camavel.Validation, opaque .mli smart types, unique-constraint mapping, 3-state Patch.t, and 409 optimistic locking.',
+          'Build single-pass applicative Camavel.Validation, opaque .mli smart types, savepoint unique-constraint mapping, 3-state Patch.t over Patch_sql and usePatchForm, and 409 optimistic locking.',
       },
       {
         rel: 'tutorial/04-policies-and-security.md',
-        title: 'Chapter 4: Policies and browser security (preview)',
+        title: 'Chapter 4: Policies and browser security',
         description:
-          'Alpha workspace preview for access-indexed route guards, Camavel.Gate, pure Post_policy and Attachment_policy modules, Trusted_proxy CIDRs, and security headers.',
+          'Enforce access-indexed GADT route guards, pure Camavel.Gate policies (Post_policy and Attachment_policy), inside-transaction Publishing_service rechecks, Trusted_proxy CIDRs, CSRF/CSP, and Error_boundary scrubbing.',
       },
       {
         rel: 'tutorial/05-uploads-and-storage.md',
-        title: 'Chapter 5: File uploads and local storage (preview)',
+        title: 'Chapter 5: File uploads and local storage',
         description:
-          'Alpha workspace preview for migration 0006, streaming multipart_form-eio uploads, magic-byte MIME sniffing, atomic Storage.Local staging, and authorized downloads.',
+          'Apply migration 0006, stream multipart_form-eio uploads with early 413 caps and 512-byte Mime_sniff, promote Storage.Key.t blobs atomically with compensating cleanup, and serve RFC 5987 downloads.',
       },
       {
         rel: 'tutorial/06-typed-mail-and-capture.md',
-        title: 'Chapter 6: Typed mail and dev capture (preview)',
+        title: 'Chapter 6: Typed mail and dev capture',
         description:
-          'Alpha workspace preview for migration 0007, typed Camavel.Mail.Mailable records, storage/mail-capture, dev-only /_dev/mail inspector, and transactional queuing.',
+          'Apply migration 0007, build dual-body Camavel.Mail.Mailable values, inspect deliveries in storage/mail-capture and /_dev/mail, enqueue atomically via Mail.queue tx, and test with Mail_assertions.',
       },
       {
         rel: 'tutorial/07-testing-and-verification.md',
-        title: 'Chapter 7: Testing and verification (preview)',
+        title: 'Chapter 7: Testing and verification',
         description:
-          'Alpha workspace preview uniting dual-dialect Db_harness suites, in-process Test_client feature tests, Query_counter budgets, contract checks, and skills:check.',
+          'Unite offline Alcotest/QCheck2 suites, dual-dialect Db_harness suites, Test_client and Auth_harness feature tests, Query_counter N+1 budgets, compile-fail cram proofs, and the 11-command QA pass.',
       },
     ],
   },
@@ -173,7 +173,7 @@ const SECTIONS = [
         rel: 'guide/migrations.md',
         title: 'Migrations and schema drift',
         description:
-          'Plain reviewed SQL migrations 0001 through 0004 with .sqlite.sql companions, SHA-256 ledger, advisory locking, failed_nontx recovery, and migrate:check-drift.',
+          'Plain reviewed SQL migrations 0001 through 0007 with .sqlite.sql companions, SHA-256 ledger, advisory locking, failed_nontx recovery, and migrate:check-drift.',
       },
       {
         rel: 'guide/frontend-and-views.md',
@@ -196,33 +196,33 @@ const SECTIONS = [
       },
       {
         rel: 'guide/authentication-and-sessions.md',
-        title: 'Authentication and sessions (preview)',
+        title: 'Authentication and sessions',
         description:
-          'Alpha workspace preview for Argon2id Executor_pool hashing, database-backed Session_store with rotation, and auth throttling.',
+          'Argon2id Executor_pool password hashing, database-backed Session_store with fixation rotation, SHA-256 Reset_token links, persistent auth throttling, and Auth_harness.',
       },
       {
         rel: 'guide/validation-and-patches.md',
-        title: 'Validation, smart constructors, and Patch (preview)',
+        title: 'Validation, smart constructors, and Patch',
         description:
-          'Alpha workspace preview for applicative Validation, .mli smart constructors, 422/Inertia adapters, 3-state Patch.t, and 409 optimistic locking.',
+          'Single-pass applicative Validation, UTF-8 scalar bounds, .mli smart constructors, Form_request negotiation, savepoint_on_unique_field, 3-state Patch.t + Patch_sql, and 409 optimistic locking.',
       },
       {
         rel: 'guide/policies-and-security.md',
-        title: 'Policies and security (preview)',
+        title: 'Policies and security',
         description:
-          'Alpha workspace preview for Camavel.Gate, pure Post_policy and Attachment_policy modules, Trusted_proxy CIDRs, and browser security headers.',
+          'Access-indexed GADT route guards, pure Camavel.Gate policies (Post_policy and Attachment_policy), Trusted_proxy CIDRs, CSRF/CSP/HSTS defaults, body caps, and Error_boundary scrubbing.',
       },
       {
         rel: 'guide/uploads-and-storage.md',
-        title: 'Uploads and local storage (preview)',
+        title: 'Uploads and local storage',
         description:
-          'Alpha workspace preview for streaming multipart_form-eio uploads, magic-byte MIME sniffing, atomic Storage.Local, and authorized attachment downloads.',
+          'Streaming multipart_form-eio uploads, 512-byte magic-byte Mime_sniff, traversal-proof Storage.Key and atomic Storage.Local, compensating cleanup, RFC 5987 downloads, and Storage.Fake.',
       },
       {
         rel: 'guide/mail-and-capture.md',
-        title: 'Typed mail and local capture (preview)',
+        title: 'Typed mail and local capture',
         description:
-          'Alpha workspace preview for Camavel.Mail.Mailable records, storage/mail-capture, dev-only /_dev/mail inspector, and transactional queuing.',
+          'Dual-body Camavel.Mail.Mailable records, CRLF header-injection guards, atomic storage/mail-capture, dev-only /_dev/mail inspector, transactional Mail.queue + mail_outbox_audit, and Mail_assertions.',
       },
     ],
   },
@@ -547,8 +547,8 @@ function cleanMarkdownForLlmsFull(rel, raw, ctx, siteUrl) {
     .replace(/<strong>([^<]+)<\/strong>/g, '**$1**')
     .replace(/<kbd>([^<]+)<\/kbd>/g, '`$1`')
 
-  // Rewrite fenced `ocaml check` markers to standard `ocaml` for clean LLM reading
-  content = content.replace(/^```ocaml check$/gm, '```ocaml')
+  // Rewrite fenced `ocaml check` / `ocaml check compile-fail` markers for clean LLM reading
+  content = content.replace(/^```ocaml check(?: compile-fail)?$/gm, '```ocaml')
 
   // Rewrite root-relative Markdown links (/guide/...) to canonical full URLs
   content = content.replace(/\]\(\/([^)#\s]+)(#[^)\s]*)?\)/g, (_m, pathPart, hashPart = '') => {

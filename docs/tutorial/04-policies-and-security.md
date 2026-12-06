@@ -1,73 +1,93 @@
 ---
 title: "Chapter 4: Policies and browser security"
-description: "Walkthrough of access-indexed route guards, pure Camavel.Gate policies, transactional service re-verification, Trusted_proxy CIDRs, CSRF, security headers, and error redaction."
+description: "Bind access-indexed GADT routes, author pure zero-I/O Camavel.Gate policies, recheck permissions inside Publishing_service transactions, configure Trusted_proxy CIDRs, and verify CSRF, CSP, and Error_boundary scrubbing."
 ---
 
 # Chapter 4: Policies and browser security
 
-This chapter walks through Camavel's route-level access guards, pure offline resource policies, transactional service re-verification, reverse-proxy CIDR trust boundaries, and browser security middleware in `starter/`.
+## Goal and prerequisites
 
-## 1. Static route access tiers (`Web_paths`, `Api_paths`, `Router`)
+In this chapter you lock down every route, resource action, proxy hop, and HTTP response boundary in the Team Publishing App so unauthenticated or unverified requests cannot reach protected handlers, cross-team and non-author mutations fail deterministically, reverse-proxy headers cannot be spoofed, and production `500` errors never leak secrets or SQL. You build on [Chapter 3: Validation, smart types, and Patch](/tutorial/03-validation-and-patch).
 
-Starter routes declare their required access level once in `starter/shared/`:
+## Files touched
 
-- `Auth.Public`: `/healthz`, `/login`, `/register`, `/forgot-password`, `/reset-password`.
-- `Auth.Authenticated`: `/posts`, `/posts/:post_id/edit`, `/posts/:post_id`, `/api/posts/:post_id`.
-- `Auth.Verified`: `POST /posts/:post_id/publish` and `POST /api/posts/:post_id/publish`.
+- `starter/shared/web_paths.{mli,ml}` and `starter/shared/api_paths.{mli,ml}`
+- `starter/app/policies/post_policy.{mli,ml}` and `starter/app/policies/attachment_policy.{mli,ml}`
+- `starter/app/services/publishing_service.{mli,ml}`
+- `starter/app/routes/web.{mli,ml}` and `starter/app/routes/api.{mli,ml}`
+- `starter/test/unit/test_policies.ml` and `starter/test/security/route_policy_compile_fail.t`
 
-When mounted in `starter/app/routes/web.ml` and `starter/app/routes/api.ml`:
+## Step-by-step implementation
 
-- `Router.authenticated` injects `Camavel_http.Session.Principal.t`.
-- `Router.verified` injects abstract `Camavel_http.Session.Verified_principal.t`.
-- Attempting to mount an `Auth.authenticated` route on `Router.public` or an `Auth.verified` route on `Router.authenticated` fails at compile time.
+### 1. Bind access-indexed GADT routes in `web.ml` and `api.ml`
 
-Verify the compile-fail proofs directly:
+Routes in `starter/shared/web_paths.ml` and `starter/shared/api_paths.ml` encode their access tier directly in the type system:
 
-```sh
-dune runtest starter/test/security
+- `Web_paths.healthz`, `login_show`, and `register_show` use `Route.Auth.Public` -> bound via `Router.public`.
+- `Web_paths.posts_edit`, `posts_update`, and `Api_paths.api_posts_update` use `Route.Auth.Authenticated` -> bound via `Router.authenticated`, injecting `Session.Principal.t`.
+- `Web_paths.posts_publish` (`POST /posts/:post_id/publish`) and `Api_paths.api_posts_publish` use `Route.Auth.Verified` -> bound via `Router.verified`, injecting `Session.Verified_principal.t`.
+
+Attempting to bind a verified route on `Router.authenticated` fails at compile time before the application can link:
+
+```ocaml check compile-fail
+(* expect-error: Type Camavel_shared.Route.Auth.verified is not compatible with type Camavel_shared.Route.Auth.authenticated *)
+let _invalid_publish_mount =
+  Camavel_http.Router.authenticated Starter_shared.Web_paths.posts_publish
+    (fun () _principal _post_id _req ->
+      Camavel_http.Response.empty Camavel_http.Status.ok)
 ```
 
-## 2. Pure offline policies and transactional re-verification
+### 2. Author pure zero-I/O `Post_policy` and `Attachment_policy` modules
 
-`Starter_app.Policies.Post_policy` (`view`, `create`, `update`, `publish`, `delete`) and `Starter_app.Policies.Attachment_policy` (`upload`, `download`, `delete` across `Private` and `Team` visibility) are pure OCaml functions returning `Camavel.Gate.decision`. They do not link `eio_main` or open database handles.
+`Starter_app.Policies.Post_policy` and `Starter_app.Policies.Attachment_policy` return `Camavel.Gate.decision` (`Allow | Deny of string`) without touching Eio or a database, so `starter/test/unit/test_policies.ml` verifies every ownership, team, draft, and visibility edge case offline in milliseconds.
 
-```ocaml
-let ensure_can_publish
+```ocaml check
+let authorize_publish
     (verified : Camavel_http.Session.Verified_principal.t)
-    (post : Starter_app.Domain.Posts.post) =
+    (post : Starter_app.Domain.Posts.post) :
+    (unit, Camavel.Gate.Error.t) result =
   Camavel.Gate.authorize
     (Starter_app.Policies.Post_policy.publish ~verified post)
 ```
 
-Every mutating action in `Starter_app.Services.Publishing_service` (`update_post`, `publish_post`, and `delete_post`) loads the post inside `Camavel_db.Tx.transaction` and re-runs `Camavel.Gate.authorize` before issuing SQL writes or enqueueing jobs.
+### 3. Re-run `Camavel.Gate.authorize` inside `Publishing_service` transactions
 
-Run the offline policy suite and dual-dialect service tests:
+`Starter_app.Services.Publishing_service.update_post`, `publish_post`, and `delete_post` open `Camavel_db.Tx.transaction`, reload the current `posts` row, and re-evaluate `Post_policy` before executing `UPDATE`, `DELETE`, or `Jobs.enqueue`. That ensures CLI tasks, `tinker` scripts, and background workers enforce the exact same ownership rules as HTTP controllers.
 
-```sh
+```ocaml check
+let publish_through_service
+    ~(clock : float Eio.Time.clock_ty Eio.Resource.t)
+    ~(db : Camavel_db.Pool.t)
+    ~(verified : Camavel_http.Session.Verified_principal.t)
+    ~(post_id : Starter_shared.Ids.Post_id.t) =
+  Starter_app.Services.Publishing_service.publish_post ~clock ~db ~verified
+    ~post_id
+```
+
+### 4. Configure `TRUSTED_PROXIES`, CSRF/CSP headers, and `Error_boundary`
+
+- Set `TRUSTED_PROXIES` only when deploying behind a reverse proxy (for example `TRUSTED_PROXIES="10.0.0.0/8,unix"`). When unset, `Trusted_proxy.none` ignores all `X-Forwarded-*` headers so clients cannot spoof IP addresses or HTTPS scheme.
+- `Camavel_http.Csrf.verify` checks `Sec-Fetch-Site`, normalized `Origin`/`Referer` against `ALLOWED_ORIGINS`, and `Eqaf.equal` SHA-256 token digests on every state-changing request (`419` on mismatch).
+- `Camavel_http.Security.middleware` applies strict production CSP (`script-src 'self'`, zero `'unsafe-inline'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, route body caps (`413`), and conditional HSTS on HTTPS.
+- `Camavel.Error_boundary.wrap` scrubs `APP_KEY`, database credentials, sensitive headers, and raw SQL from structured logs and emits generic `err_<32-hex>` `500` payloads under `APP_ENV=production`.
+
+## Observable checkpoint
+
+1. Run the millisecond offline policy suite, the GADT compile-fail cram suite, and the security feature tests:
+
+```bash
 dune exec starter/test/unit/test_policies.exe
-dune exec starter/test/feature/test_route_auth_and_security.exe
+dune runtest starter/test/security starter/test/feature
 ```
 
-Generate a new policy module formatted with `ocamlformat`:
+2. Inspect resolved route access tiers (`public`, `authenticated`, `verified`):
 
-```sh
-camavel make:policy Comment --json
+```bash
+dune exec camavel -- route:list --json
 ```
 
-## 3. Reverse-proxy CIDRs, CSRF, security headers, and body caps
+3. Verify that an authenticated but unverified user sending `POST /posts/:post_id/publish` receives HTTP `403 Forbidden` with `X-Camavel-Auth-Reason: email_unverified` on Web routes and `{"error":"email_unverified",...}` on `/api/posts/:post_id/publish`.
 
-`Starter_app.Application.make_handler` assembles the edge security stack in order:
+## Next chapter and related core concept
 
-1. `Camavel_http.Trusted_proxy.middleware`: validates the immediate socket peer against `TRUSTED_PROXIES`, normalizes `::ffff:0:0/96` dual-stack peers, walks `X-Forwarded-For` right-to-left, and resolves `X-Forwarded-Proto`.
-2. `Camavel.Error_boundary.wrap`: re-raises `Eio.Cancel.Cancelled`, maps `Gate.Forbidden` (`403`), `Payload_too_large` (`413`), and `Record_not_found` (`404`), and returns scrubbed generic `err_<32-hex>` `500` responses in production.
-3. `Camavel_http.Security.middleware`: applies strict production CSP, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `X-Frame-Options: DENY`, conditional `Strict-Transport-Security`, authenticated `Cache-Control: no-store, private`, body caps, and dev/test `Response_leak_guard`.
-4. `Camavel_http.Csrf.verify`: enforces `Sec-Fetch-Site`, normalized `Origin`/`Referer`, and constant-time SHA-256 `Eqaf.equal` tokens across all Web and session-authenticated `/api/*` mutations.
-
-Run the HTTP security and redaction suites:
-
-```sh
-dune exec packages/camavel_http/test/test_trusted_proxy_and_security.exe
-dune exec packages/camavel/test/test_gate_and_redaction.exe
-```
-
-Continue to [Policies and security](/guide/policies-and-security) or [Chapter 5: File uploads and local storage](/tutorial/05-uploads-and-storage).
+Continue to [Chapter 5: File uploads and local storage](/tutorial/05-uploads-and-storage), and review [Policies and security](/guide/policies-and-security) and [Routing and dual-mode contracts](/concepts/routing-and-contracts).

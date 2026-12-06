@@ -1,6 +1,6 @@
 ---
 name: routes-and-pages
-description: Use when declaring access-indexed GADT routes, Inertia v3 + Vue 3 pages, or zero-PPX Camavel_html + HTMX views.
+description: Use when declaring access-indexed GADT routes, pure Gate policies, Form_request negotiation, Multipart streaming uploads, RFC 5987 downloads, Inertia v3 pages, or Camavel_html views.
 ---
 
 # Routes and Pages
@@ -8,36 +8,36 @@ description: Use when declaring access-indexed GADT routes, Inertia v3 + Vue 3 p
 ## Access-indexed GADT routing (`Camavel_shared.Route`, `Camavel_http.Router`)
 - Declare browser and API route descriptors in `shared/web_paths.ml` and `shared/api_paths.ml` using `Route.Auth.Public`, `Route.Auth.Authenticated`, or `Route.Auth.Verified`.
 - Bind routes in `app/routes/web.ml` and `app/routes/api.ml` with `Router.public`, `Router.authenticated`, and `Router.verified`; the type system injects `Session.Principal.t` or `Verified_principal.t` statically and rejects access-level downgrades at compile time.
-- Browser redirects store sanitized relative targets under `Router.Web.intended_url_session_key` (`"auth.intended_url"`) and reject protocol-relative or external URLs.
-- Inspect the resolved route table with `camavel route:list --json`.
+- Browser redirects store sanitized relative targets under `Router.Web.intended_url_session_key` (`"auth.intended_url"`) and reject external or protocol-relative URLs.
 
-## Resource authorization and edge security (`Camavel.Gate`, `Trusted_proxy`, `Security`, `Error_boundary`)
-- Express resource policies as pure synchronous OCaml functions returning `Camavel.Gate.decision` (`Post_policy`, `Attachment_policy`), scaffold new policies with `camavel make:policy <Name>`, and re-verify policies inside transactional services (`Services.Publishing_service`) so CLI tasks and background workers cannot bypass authorization.
-- Configure reverse proxies via `TRUSTED_PROXIES` (`Camavel_http.Trusted_proxy`); forwarded headers are ignored when the socket peer is untrusted, and `Security.middleware` applies CSP, `nosniff`, `Referrer-Policy`, `X-Frame-Options`, conditional HSTS, body caps, and dev/test `Response_leak_guard`.
-- Wrap HTTP handlers with `Camavel.Error_boundary.wrap` so production `500` responses and structured logs scrub `Secret.t`, `Database_url.t`, SQL text, and stack traces while preserving `Eio.Cancel.Cancelled`.
+```ocaml compile-fail
+(* expect-error: Type Camavel_shared.Route.Auth.authenticated is not compatible with type Camavel_shared.Route.Auth.public *)
+let _bad_mount =
+  Camavel_http.Router.public Starter_shared.Web_paths.posts_edit
+    (fun () _id _req -> Camavel_http.Response.empty Camavel_http.Status.ok)
+```
 
-## Inertia v3 + Vue 3 pages (`Camavel_inertia`)
-- Render typed `Inertia.Page.t` values from controllers; initial document loads emit `<script type="application/json" data-page="app">` with `bigIntegers`, `preserveBigIntegers`, top-level `flash`, `303` redirect coercion on mutating verbs, and `409` `X-Inertia-Location` on asset-version mismatch.
-- Import generated URL builders from `resources/js/generated/routes.ts` inside Vue components instead of hard-coding route strings.
+## Pure policies, Form_request, and browser security (`Camavel.Gate`, `Trusted_proxy`, `Security`)
+- Express resource policies as pure zero-I/O functions returning `Camavel.Gate.decision` (`Post_policy`, `Attachment_policy`), scaffold new policies with `camavel make:policy <Name>`, and re-verify policies inside `Services.Publishing_service` transactions so CLI tasks and background jobs cannot bypass ownership.
+- Validate JSON and HTML forms with `Camavel.Form_request` (`invalid_response` and `conflict_response` negotiate Inertia `303` + `X-Inertia-Error-Bag`, HTMX `422`/`409` + `HX-Reswap: outerHTML`, and JSON API `422`/`409` automatically).
+- Configure reverse proxies with `TRUSTED_PROXIES` (`Camavel_http.Trusted_proxy`); wrap handlers with `Security.middleware` (CSP, `nosniff`, `X-Frame-Options`, conditional HSTS, body caps) and `Camavel.Error_boundary.wrap` (production `500` scrubbing with `err_<32-hex>` IDs).
 
-## Zero-PPX server HTML and HTMX (`Camavel_html`)
-- Build escaped server HTML views with `Camavel_html` combinators, typed `a_route` / `form_route` helpers, and `Camavel_html.Hx.*` HTMX attributes.
+## Streaming uploads and hardened downloads (`Multipart`, `Mime_sniff`, `Content_disposition`)
+- Authorize `Attachment_policy.can_upload` before reading multipart bodies, stream with `Camavel_http.Multipart.parse_request` (512-byte magic-byte `Mime_sniff`, early `413` caps, `0o600` `.tmp/*.part` staging), and serve authorized downloads with `Camavel_http.Content_disposition.download_headers` (RFC 5987 `filename*=UTF-8''...`, `nosniff`, `Content-Security-Policy: sandbox`).
+
+## Inertia v3 and zero-PPX `Camavel_html` + HTMX
+- Render typed `Inertia.Page.t` values from Vue controllers (importing URL builders from `resources/js/generated/routes.ts`) and build escaped HTMX companion views with `Camavel_html` and `Hx.*`.
 
 ```ocaml
-let render_post_card_link (post_id : Starter_shared.Ids.Post_id.t) heading =
-  let open Camavel_html in
-  article
-    [ class_ "post-card" ]
-    [
-      a_route
-        ~attrs:
-          [
-            hx_get Starter_shared.Web_paths.html_posts_edit post_id;
-            hx_target "#editor";
-          ]
-        Starter_shared.Web_paths.html_posts_edit post_id
-        [ text heading ];
-    ]
+let authorize_and_render_download_headers
+    (verified : Camavel_http.Session.Verified_principal.t)
+    (post : Starter_app.Domain.Posts.post) =
+  let _auth : (unit, Camavel.Gate.Error.t) result =
+    Camavel.Gate.authorize (Starter_app.Policies.Post_policy.publish ~verified post)
+  in
+  Camavel_http.Content_disposition.download_headers ~filename:"report.pdf"
+    ~mime_type:"application/pdf" ~byte_size:1024L
+    ~sha256_hex:"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 ```
 
 ## Verification

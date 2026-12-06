@@ -72,11 +72,11 @@ const guides: DefaultTheme.SidebarItem = {
     { text: 'Frontend, Inertia, and views', link: '/guide/frontend-and-views' },
     { text: 'CLI and dev workflow', link: '/guide/cli-and-dev-workflow' },
     { text: 'Architecture walkthrough', link: '/guide/architecture-walkthrough' },
-    { text: 'Authentication and sessions (preview)', link: '/guide/authentication-and-sessions' },
-    { text: 'Validation and Patch (preview)', link: '/guide/validation-and-patches' },
-    { text: 'Policies and security (preview)', link: '/guide/policies-and-security' },
-    { text: 'Uploads and local storage (preview)', link: '/guide/uploads-and-storage' },
-    { text: 'Typed mail and capture (preview)', link: '/guide/mail-and-capture' },
+    { text: 'Authentication and sessions', link: '/guide/authentication-and-sessions' },
+    { text: 'Validation, smart constructors, and Patch', link: '/guide/validation-and-patches' },
+    { text: 'Policies and security', link: '/guide/policies-and-security' },
+    { text: 'Uploads and local storage', link: '/guide/uploads-and-storage' },
+    { text: 'Typed mail and local capture', link: '/guide/mail-and-capture' },
   ],
 }
 

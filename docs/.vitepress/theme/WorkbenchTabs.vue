@@ -38,10 +38,12 @@ let posts_update =
       'One reified Contract.t drives Yojson codecs, generated TypeScript interfaces, 3-state Patch updates, and $bigint preservation.',
     code: `let update_post_input =
   Contract.object_ ~name:"UpdatePostInput"
-    (Contract.Obj.make (fun title subtitle body version ->
-         { title; subtitle; body; version })
+    (Contract.Obj.make (fun title slug subtitle body version ->
+         { title; slug; subtitle; body; version })
     |> Contract.Obj.patch_field "title" Contract.string
          (fun (i : update_post_input) -> i.title)
+    |> Contract.Obj.patch_field "slug" Contract.string
+         (fun (i : update_post_input) -> i.slug)
     |> Contract.Obj.patch_field "subtitle" Contract.string
          (fun (i : update_post_input) -> i.subtitle)
     |> Contract.Obj.patch_field "body" Contract.string
@@ -51,25 +53,20 @@ let posts_update =
   },
   {
     id: 'controller',
-    label: '3. app/http/controllers/posts.ml',
-    path: 'starter/app/http/controllers/posts.ml',
+    label: '3. app/services/publishing_service.ml',
+    path: 'starter/app/services/publishing_service.ml',
     summary:
-      'Direct-style Eio handlers run single-connection transactions, apply 3-state Patch updates, and enqueue jobs atomically.',
-    code: `let perform_update (ctx : Context.t) (principal : Http.Session.Principal.t)
-    post_id (input : Requests.Update_post.t) =
-  Camavel_db.Tx.transaction ctx.env.db (fun tx ->
+      'Direct-style Eio services re-verify Camavel.Gate policies inside Tx.t, apply constant-shape Patch_sql updates with 409 version checks, and enqueue jobs atomically.',
+    code: `let update_post ~clock ~db ~principal ~post_id (patch : Domain.Posts.validated_patch) =
+  Camavel_db.Tx.transaction db (fun tx ->
       match Models.Publishing.find_post_tx tx post_id with
       | None -> Error \`Not_found
-      | Some existing when not (Policies.Post_policy.can_edit principal existing) ->
-          Error \`Forbidden
-      | Some existing ->
-          let next_subtitle =
-            Patch.apply ~current:existing.subtitle
-              (Patch.map Domain.Posts.Post_subtitle.to_string input.subtitle)
-          in
-          Models.Publishing.update_post_tx tx ~post_id
-            ~expected_version:input.version ~slug:existing.slug
-            ~title:existing.title ~subtitle:next_subtitle ~body:existing.body)`,
+      | Some post -> (
+          match Camavel.Gate.authorize (Policies.Post_policy.update ~principal post) with
+          | Error err -> Error (\`Forbidden err)
+          | Ok () ->
+              let now_iso = Domain.Posts.now_rfc3339_utc (Eio.Time.now clock) in
+              Models.Publishing.update_post_tx tx ~now_iso ~post_id patch))`,
   },
   {
     id: 'vue',

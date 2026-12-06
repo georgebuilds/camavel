@@ -45,6 +45,8 @@ If your extension pulls in heavy third-party or cloud-specific packages, keep it
 python3 scripts/audit-licenses.py --mode minimum --package camavel_cli --dune-dir . --json
 ```
 
-## 3. Ship explicit `.mli` interfaces
+## 3. Integrate with `Config.fingerprint`, `Jobs.Registry`, and explicit `.mli` cutoffs
 
-Every public library module in your extension should expose a crisp `.mli` file so Dune preserves incremental `.cmi` compilation cutoffs for downstream apps.
+- Include non-secret extension settings in deterministic diagnostics alongside `Camavel.Config.fingerprint` while keeping `Camavel.Secret.t` fields excluded and redacted.
+- Register transactional background jobs and mailables with `Camavel_db.Jobs.Registry.t` (for example via `Camavel.Mail.Outbox.register`) so workers discover extension handlers without global mutable state.
+- Expose a crisp `.mli` file for every public module so Dune preserves incremental `.cmi` compilation cutoffs for downstream apps.

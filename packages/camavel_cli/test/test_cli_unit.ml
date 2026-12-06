@@ -235,6 +235,37 @@ let test_skills_snippet_parser () =
       Alcotest.(check int) "s2 line" 11 s2.start_line
   | Ok _ -> Alcotest.fail "Expected exactly 2 snippets");
 
+  let md_doc =
+    "# Guide\n\n\
+     ```ocaml\n\
+     let ignored_illustrative_snippet = not_checked\n\
+     ```\n\n\
+     ```ocaml check\n\
+     let ok_checked = 42\n\
+     ```\n\n\
+     ```ocaml check compile-fail\n\
+     (* expect-error: Type string is not compatible with type Camavel.Secret.t \
+     *)\n\
+     let (_ : Camavel.Secret.t Camavel_shared.Contract.t) = \
+     Camavel_shared.Contract.string\n\
+     ```\n"
+  in
+  (match
+     Camavel_cli.Cmd_skills.extract_ocaml_snippets
+       ~source:"docs/guide/sample.md" ~require_check_tag:true
+       ~skill:"docs/guide/sample.md" md_doc
+   with
+  | Error _ -> Alcotest.fail "Expected valid doc snippet extraction"
+  | Ok [ d1; d2 ] ->
+      Alcotest.(check bool) "d1 positive" false d1.expect_compile_fail;
+      Alcotest.(check (option string)) "d1 no expect_error" None d1.expect_error;
+      Alcotest.(check bool) "d2 compile-fail" true d2.expect_compile_fail;
+      Alcotest.(check (option string))
+        "d2 expect_error parsed"
+        (Some "Type string is not compatible with type Camavel.Secret.t")
+        d2.expect_error
+  | Ok _ -> Alcotest.fail "Expected exactly 2 checked doc snippets");
+
   let md_ignore =
     "---\n\
      name: sample\n\

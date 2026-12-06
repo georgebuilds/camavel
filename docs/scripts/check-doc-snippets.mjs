@@ -8,19 +8,45 @@ const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
 const DOCS_DIR = resolve(SCRIPTS_DIR, '..')
 const REPO_ROOT = resolve(DOCS_DIR, '..')
 const BUILD_DEFAULT = join(REPO_ROOT, '_build', 'default')
-const MIN_CHECKED_SNIPPETS = 12
+const CLI_EXE = join(BUILD_DEFAULT, 'packages', 'camavel_cli', 'bin', 'main.exe')
+const MIN_POSITIVE_SNIPPETS = 24
+const MIN_COMPILE_FAIL_SNIPPETS = 4
 
 function parseCliArgs(argv) {
   const files = []
   let skipMinCount = false
+  let directOnly = false
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--file' && argv[i + 1]) {
       files.push(resolve(argv[i + 1]))
       skipMinCount = true
       i += 1
+    } else if (argv[i] === '--direct') {
+      directOnly = true
     }
   }
-  return { files, skipMinCount }
+  return { files, skipMinCount, directOnly }
+}
+
+function collapseWhitespace(str) {
+  return str.replace(/\s+/g, ' ').trim()
+}
+
+function cleanCompilerEnv() {
+  const env = { ...process.env, OCAML_COLOR: 'never' }
+  delete env.CLICOLOR_FORCE
+  return env
+}
+
+function extractExpectError(lines) {
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (trimmed.startsWith('(* expect-error:') && trimmed.endsWith('*)')) {
+      const inner = trimmed.slice('(* expect-error:'.length, -2).trim()
+      if (inner.length > 0) return inner
+    }
+  }
+  return null
 }
 
 function collectMarkdownFiles(dir, out = []) {
@@ -55,7 +81,11 @@ function extractCheckedSnippets(mdPath) {
         const info = trimmed.slice(3).trim()
         const tokens = info.split(/\s+/).filter(Boolean)
         if (tokens[0] === 'ocaml' && tokens.includes('check')) {
-          active = { startLine: lineNo + 1, lines: [] }
+          active = {
+            startLine: lineNo + 1,
+            expectCompileFail: tokens.includes('compile-fail'),
+            lines: [],
+          }
         } else {
           active = { skip: true }
         }
@@ -66,6 +96,8 @@ function extractCheckedSnippets(mdPath) {
           file: mdPath,
           displayFile: relative(REPO_ROOT, mdPath).replace(/\\/g, '/'),
           startLine: active.startLine,
+          expectCompileFail: active.expectCompileFail,
+          expectError: extractExpectError(active.lines),
           code: active.lines.join('\n'),
         })
       }
@@ -109,8 +141,18 @@ function resolveOcamlc() {
   return 'ocamlc.opt'
 }
 
+function queryOcamlfindPkgs(pkgs) {
+  if (pkgs.length === 0) return []
+  const res = spawnSync('ocamlfind', ['query', '-r', '-i-format', ...pkgs], { encoding: 'utf8' })
+  if (res.status !== 0) return null
+  return res.stdout
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t && t !== '-I')
+}
+
 function queryOcamlfindIncludes() {
-  const pkgs = [
+  const basePkgs = [
     'eio',
     'eio_main',
     'eio.mock',
@@ -122,14 +164,21 @@ function queryOcamlfindIncludes() {
     'uri',
     'alcotest',
   ]
-  const res = spawnSync('ocamlfind', ['query', '-r', '-i-format', ...pkgs], { encoding: 'utf8' })
-  if (res.status !== 0) {
-    throw new Error(`ocamlfind query failed: ${res.stderr.trim() || res.stdout.trim()}`)
+  const optionalPkgs = [
+    'ipaddr',
+    'digestif',
+    'eqaf',
+    'multipart_form',
+    'multipart_form-eio',
+    'mirage-crypto',
+    'qcheck-core',
+  ]
+  const baseDirs = queryOcamlfindPkgs(basePkgs)
+  if (baseDirs === null) {
+    throw new Error(`ocamlfind query failed for core packages: ${basePkgs.join(', ')}`)
   }
-  return res.stdout
-    .split(/\s+/)
-    .map((t) => t.trim())
-    .filter((t) => t && t !== '-I')
+  const optDirs = optionalPkgs.flatMap((pkg) => queryOcamlfindPkgs([pkg]) ?? [])
+  return [...baseDirs, ...optDirs]
 }
 
 function resolveIncludeArgs() {
@@ -152,13 +201,63 @@ function resolveIncludeArgs() {
   return unique.flatMap((dir) => ['-I', dir])
 }
 
-const { files: explicitFiles, skipMinCount } = parseCliArgs(process.argv.slice(2))
+const { files: explicitFiles, skipMinCount, directOnly } = parseCliArgs(process.argv.slice(2))
+
+if (!directOnly && explicitFiles.length === 0 && existsSync(CLI_EXE)) {
+  const cliRes = spawnSync(
+    CLI_EXE,
+    [
+      'skills:check',
+      '--root',
+      REPO_ROOT,
+      '--include-docs',
+      '--min-doc-snippets',
+      String(MIN_POSITIVE_SNIPPETS),
+      '--min-doc-compile-fail',
+      String(MIN_COMPILE_FAIL_SNIPPETS),
+      '--json',
+    ],
+    { encoding: 'utf8', env: cleanCompilerEnv() },
+  )
+  let parsed = null
+  try {
+    parsed = JSON.parse(cliRes.stdout)
+  } catch {
+    parsed = null
+  }
+  if (cliRes.status !== 0 || !parsed || parsed.ok !== true) {
+    console.error('verify:snippets failed via camavel skills:check --include-docs --json:')
+    if (parsed && Array.isArray(parsed.errors) && parsed.errors.length > 0) {
+      for (const err of parsed.errors) {
+        console.error(`- [${err.code}] ${err.message}`)
+      }
+    } else {
+      console.error((cliRes.stderr || cliRes.stdout || 'Unknown CLI failure').trim())
+    }
+    process.exit(1)
+  }
+  const d = parsed.data
+  console.log(
+    `verify:snippets passed via camavel skills:check: ${d.compiledDocPositiveSnippets} positive + ${d.compiledDocCompileFailSnippets} compile-fail doc snippets across ${d.checkedDocFiles} doc files (+ ${d.compiledSkillSnippets} skill snippets across ${d.checkedSkills} skills)`,
+  )
+  process.exit(0)
+}
+
 const markdownFiles = explicitFiles.length > 0 ? explicitFiles : collectMarkdownFiles(DOCS_DIR)
 const snippets = markdownFiles.flatMap(extractCheckedSnippets)
+const positiveSnippets = snippets.filter((s) => !s.expectCompileFail)
+const compileFailSnippets = snippets.filter((s) => s.expectCompileFail)
 
-if (!skipMinCount && snippets.length < MIN_CHECKED_SNIPPETS) {
+if (!skipMinCount && positiveSnippets.length < MIN_POSITIVE_SNIPPETS) {
   console.error(
-    `verify:snippets failed: expected at least ${MIN_CHECKED_SNIPPETS} "ocaml check" snippets, found ${snippets.length}`,
+    `verify:snippets failed: expected at least ${MIN_POSITIVE_SNIPPETS} positive "ocaml check" snippets, found ${positiveSnippets.length}`,
+  )
+  process.exit(1)
+}
+
+if (!skipMinCount && compileFailSnippets.length < MIN_COMPILE_FAIL_SNIPPETS) {
+  console.error(
+    `verify:snippets failed: expected at least ${MIN_COMPILE_FAIL_SNIPPETS} negative "ocaml check compile-fail" snippets, found ${compileFailSnippets.length}`,
   )
   process.exit(1)
 }
@@ -198,14 +297,41 @@ try {
         ...includeArgs,
         mlPath,
       ],
-      { encoding: 'utf8' },
+      { encoding: 'utf8', env: cleanCompilerEnv() },
     )
-    if (res.status !== 0) {
+    const diag = (res.stderr || res.stdout || '').trim()
+    if (!snip.expectCompileFail) {
+      if (res.status !== 0) {
+        failures.push({
+          file: snip.displayFile,
+          line: snip.startLine,
+          diagnostic: diag || 'Unknown ocamlc typing error',
+        })
+      }
+    } else if (res.status === 0) {
       failures.push({
         file: snip.displayFile,
         line: snip.startLine,
-        diagnostic: (res.stderr || res.stdout || 'Unknown ocamlc typing error').trim(),
+        diagnostic: 'Snippet marked "ocaml check compile-fail" unexpectedly typechecked without error.',
       })
+    } else {
+      const normalized = collapseWhitespace(diag)
+      if (snip.expectError) {
+        const expectedNorm = collapseWhitespace(snip.expectError)
+        if (!normalized.includes(expectedNorm)) {
+          failures.push({
+            file: snip.displayFile,
+            line: snip.startLine,
+            diagnostic: `Expected error containing ${JSON.stringify(snip.expectError)}, got:\n${diag}`,
+          })
+        }
+      } else if (normalized.includes('Unbound module')) {
+        failures.push({
+          file: snip.displayFile,
+          line: snip.startLine,
+          diagnostic: `compile-fail snippet failed with Unbound module instead of an API boundary error:\n${diag}`,
+        })
+      }
     }
   }
 } finally {
@@ -222,5 +348,5 @@ if (failures.length > 0) {
 
 const uniqueFiles = new Set(snippets.map((s) => s.displayFile)).size
 console.log(
-  `verify:snippets passed: ${snippets.length} ocaml check snippet(s) across ${uniqueFiles} file(s) typechecked via ${ocamlc}`,
+  `verify:snippets passed: ${positiveSnippets.length} positive + ${compileFailSnippets.length} compile-fail ocaml check snippet(s) across ${uniqueFiles} file(s) typechecked via ${ocamlc}`,
 )

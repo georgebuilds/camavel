@@ -1,6 +1,6 @@
 ---
 title: camavel CLI
-description: "Complete 20-command camavel CLI reference, deterministic schemaVersion 1 JSON envelopes, and exit codes 0 through 5."
+description: "Complete 20-command camavel CLI reference, make:* generators, migrations 0001..0007, skills:check --include-docs, deterministic schemaVersion 1 JSON envelopes, and exit codes 0 through 5."
 ---
 
 # `camavel` CLI
@@ -33,7 +33,7 @@ When a command fails, `ok` is `false` and `errors` contains structured `{ "code"
 | Code | Variant | Meaning |
 | --- | --- | --- |
 | `0` | `Ok` | Command succeeded |
-| `1` | `Validation_failed` | Check, validation, contract drift, skills finding, or non-empty target directory failure |
+| `1` | `Validation_failed` | Check, validation, contract drift, skills/docs snippet finding, or non-empty target directory failure |
 | `2` | `Usage_error` | Invalid CLI flags, unknown subcommand, or invalid package slug |
 | `3` | `Config_error` | Missing or invalid `.env` / environment configuration (`DATABASE_URL`, `APP_KEY`) |
 | `4` | `Runtime_io_error` | Database connection failure, lock timeout, blocked `failed_nontx`, or filesystem I/O failure |
@@ -47,36 +47,46 @@ When a command fails, `ok` is `false` and `errors` contains structured `{ "code"
 | --- | --- | --- |
 | `camavel version` | Display framework and OCaml target version | `--json` |
 | `camavel doctor` | Verify OCaml, Dune, `ocamlformat`, Node, and native C libraries | `--require-postgres`, `--json` |
-| `camavel new <dir>` | Scaffold a new Camavel project (defaults to SQLite 3) | `--name <slug>`, `--db sqlite\|postgres`, `--framework-path <dir>`, `--force`, `--json` |
-| `camavel dev` | Run port-holding hot-reload supervisor (`Dev_supervisor`) and Vite 6 | `--host`, `--port` / `-p`, `--mode proxy-unix-fd\|direct-fd`, `--worker-target`, `--socket-dir`, `--drain-timeout`, `--ready-timeout`, `--swap-park-timeout`, `--no-vite`, `--vite-port`, `--json-events`, `--root`, `--json` |
+| `camavel new <dir>` | Scaffold a new Camavel project with migrations `0001..0007` and 6 `.agents/skills/` guides (defaults to SQLite 3) | `--name <slug>`, `--db sqlite\|postgres`, `--framework-path <dir>`, `--force`, `--json` |
+| `camavel dev` | Run port-holding hot-reload supervisor (`Dev_supervisor`) and Vite 6 (with dev-only `/_dev/mail` inbox) | `--host`, `--port` / `-p`, `--mode proxy-unix-fd\|direct-fd`, `--worker-target`, `--socket-dir`, `--drain-timeout`, `--ready-timeout`, `--swap-park-timeout`, `--no-vite`, `--vite-port`, `--json-events`, `--root`, `--json` |
 | `camavel tinker` | Open `dune utop` preloaded with `Dev.with_env` and `Dev.with_tx`, or evaluate an expression | `--eval <expr>`, `--root <dir>`, `--json` |
-| `camavel skills:check` | Compile-check bundled `.agents/skills/*/SKILL.md` OCaml snippets | `--root <dir>`, `--json` |
+| `camavel skills:check` | Compile-check `.agents/skills/*/SKILL.md` OCaml snippets and optional `docs/` `ocaml check` / `ocaml check compile-fail` snippets | `--root <dir>`, `--include-docs`, `--docs-dir <dir>`, `--min-doc-snippets <n>`, `--min-doc-compile-fail <n>`, `--json` |
 
-### Database and migrations
+### Database and migrations (`0001..0007`)
 
 | Command | Synopsis | Key flags |
 | --- | --- | --- |
-| `camavel migrate` | Apply pending SQL migrations or resolve `failed_nontx` state | `--database-url <uri>`, `--migrations-dir <dir>`, `--lock-timeout-ms <ms>`, `--schema <name>`, `--resolve-failed-nontx <ver>`, `--mark-applied`, `--delete-record`, `--json` |
+| `camavel migrate` | Apply pending SQL migrations (`0001..0007` in the starter) or resolve `failed_nontx` state | `--database-url <uri>`, `--migrations-dir <dir>`, `--lock-timeout-ms <ms>`, `--schema <name>`, `--resolve-failed-nontx <ver>`, `--mark-applied`, `--delete-record`, `--json` |
 | `camavel migrate:status` | List applied, pending, checksum-mismatched, and `failed_nontx` migrations | `--database-url <uri>`, `--migrations-dir <dir>`, `--lock-timeout-ms <ms>`, `--schema <name>`, `--json` |
 | `camavel migrate:pretend` | Preview SQL statements without executing them | `--dialect postgres\|sqlite`, `--migrations-dir <dir>`, `--only-pending`, `--database-url <uri>`, `--schema <name>`, `--json` |
-| `camavel migrate:check-drift` | Compare live database catalog against a fresh migration replay | `--database-url <uri>`, `--migrations-dir <dir>`, `--postgres-parity-url <uri>`, `--skip-dialect-parity`, `--lock-timeout-ms <ms>`, `--schema <name>`, `--json` |
+| `camavel migrate:check-drift` | Compare live SQLite 3 or PostgreSQL 16 catalog against a fresh migration replay | `--database-url <uri>`, `--migrations-dir <dir>`, `--postgres-parity-url <uri>`, `--skip-dialect-parity`, `--lock-timeout-ms <ms>`, `--schema <name>`, `--json` |
 | `camavel db:check` | Prepare every `Query_registry` statement against live PostgreSQL 16 (`libpq`) | `--database-url <uri>`, `--sqlite-url <uri>`, `--app-bin <path>`, `--json` |
 
 ### Routing and contracts
 
 | Command | Synopsis | Key flags |
 | --- | --- | --- |
-| `camavel route:list` | List registered HTTP routes, methods, groups, access tiers, and params | `--group web\|api`, `--app-bin <path>`, `--json` |
-| `camavel contract:generate` | Generate or check TypeScript contracts, route helpers, and custom fixtures | `--out` / `-o <dir>`, `--fixtures-dir <dir>`, `--check`, `--app-bin <path>`, `--json` |
+| `camavel route:list` | List registered HTTP routes, methods, groups (`web`, `api`), access tiers (`public`, `authenticated`, `verified`), and params (dev-only `/_dev/mail` mounts outside production) | `--group web\|api`, `--app-bin <path>`, `--json` |
+| `camavel contract:generate` | Generate or check TypeScript contracts (`scalars.ts`, `patch.ts`, `types.ts`, `routes.ts`, `manifest.json`) and custom fixtures | `--out` / `-o <dir>`, `--fixtures-dir <dir>`, `--check`, `--app-bin <path>`, `--json` |
 
 ### Code generators (`make:*`)
 
 | Command | Synopsis | Key flags |
 | --- | --- | --- |
-| `camavel make:migration <name>` | Generate a new SQL migration file | `--migrations-dir <dir>`, `--nontx`, `--sqlite-override`, `--postgres-override`, `--sequential`, `--json` |
+| `camavel make:migration <name>` | Generate a new SQL migration file (`--sqlite-override` for dialect companion) | `--migrations-dir <dir>`, `--nontx`, `--sqlite-override`, `--postgres-override`, `--sequential`, `--json` |
 | `camavel make:controller <Name>` | Generate formatted `.mli`/`.ml` HTTP controller | `--resource`, `--html`, `--root <dir>`, `--force`, `--json` |
-| `camavel make:request <Name>` | Generate formatted `.mli`/`.ml` request validation module | `--root <dir>`, `--force`, `--json` |
+| `camavel make:request <Name>` | Generate formatted `.mli`/`.ml` applicative `Camavel.Validation.Syntax` + `Camavel.Form_request` validator | `--root <dir>`, `--force`, `--json` |
 | `camavel make:model <Name>` | Generate formatted `.mli`/`.ml` model module | `--migration`, `--root <dir>`, `--force`, `--json` |
 | `camavel make:job <Name>` | Generate formatted `.mli`/`.ml` background job module | `--queue <name>`, `--root <dir>`, `--force`, `--json` |
-| `camavel make:policy <Name>` | Generate formatted `.mli`/`.ml` pure policy module | `--root <dir>`, `--force`, `--json` |
-| `camavel make:mail <Name>` | Generate formatted `.mli`/`.ml` mailable module | `--root <dir>`, `--force`, `--json` |
+| `camavel make:policy <Name>` | Generate formatted `.mli`/`.ml` pure `Camavel.Gate.decision` policy module | `--root <dir>`, `--force`, `--json` |
+| `camavel make:mail <Name>` | Generate formatted `.mli`/`.ml` dual-body `'a Camavel.Mail.Mailable.t` module | `--root <dir>`, `--force`, `--json` |
+
+## Unified skill and documentation snippet checking
+
+Run `camavel skills:check --json` inside any scaffolded project to validate all six `.agents/skills/*/SKILL.md` guides (YAML frontmatter, `<= 160` line cap, editorial hygiene, and `ocamlc.opt -stop-after typing` compilation).
+
+Inside the Camavel repository, pass `--include-docs` to also verify every `ocaml check` and `ocaml check compile-fail` fence (including `(* expect-error: ... *)` diagnostic assertions) across `docs/`:
+
+```bash
+dune exec camavel -- skills:check --include-docs --json
+```

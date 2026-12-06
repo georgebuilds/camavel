@@ -7,14 +7,14 @@ description: "Combine Camavel_db.Query.Scope filters, pagination, explicit Batch
 
 Loading parent rows and then querying an associated user or attachment row inside a `List.map` loop turns one list endpoint into `1 + N` database roundtrips. Camavel prevents N+1 regressions by combining composable scopes, `Batch_loader`, and `Query_counter`.
 
-## 1. Compose scopes and batch-load authors
+## 1. Compose scopes and batch-load authors and attachments
 
-Fetch a bounded page of posts with `Camavel_db.Query.Scope.all`, then pass the returned list into `Models.Publishing.load_authors` to resolve every distinct author in a single batched query:
+Fetch a bounded page of posts with `Camavel_db.Query.Scope.all`, then pass the returned list into `Models.Publishing.load_authors` and `Models.Attachments.batch_load_for_posts_tx` to resolve every distinct author and every post's attachment collection in batched SQL queries:
 
 ```ocaml check
 let fetch_team_feed_within_budget (pool : Camavel_db.Pool.t)
     (team : Starter_shared.Ids.Team_slug.t) =
-  Camavel_test.Query_counter.with_max_queries ~label:"team_feed" ~max:3
+  Camavel_test.Query_counter.with_max_queries ~label:"team_feed" ~max:4
     (fun () ->
       let scope =
         Camavel_db.Query.Scope.all
@@ -29,7 +29,11 @@ let fetch_team_feed_within_budget (pool : Camavel_db.Pool.t)
           ~per_page:20 pool
       in
       let authors = Starter_app.Models.Publishing.load_authors pool page.items in
-      (page, authors))
+      let attachments =
+        Camavel_db.Tx.transaction pool (fun tx ->
+            Ok (Starter_app.Models.Attachments.batch_load_for_posts_tx tx page.items))
+      in
+      (page, authors, attachments))
 ```
 
 ## 2. Lock the ceiling in database tests

@@ -56,6 +56,14 @@
 
 (cram
  (deps
+  (package camavel)
+  (package camavel_shared)
+  (package camavel_db)
+  (package camavel_http)
+  (package camavel_migrations)
+  (package camavel_html)
+  (package camavel_inertia)
+  (package camavel_test)
   (package camavel_cli)
   %{bin:camavel}
   starter_migrations))

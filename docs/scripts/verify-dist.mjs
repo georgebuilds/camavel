@@ -81,6 +81,14 @@ const REQUIRED_SEARCH_TERMS = [
   'Camavel_html',
   'Camavel_inertia',
   'camavel_driver_s3',
+  'Auth_harness',
+  'Reset_token',
+  'savepoint_on_unique_field',
+  'Attachment_policy',
+  'Mime_sniff',
+  'Password_reset_mail',
+  'Mail_assertions',
+  'mail_outbox_audit',
 ]
 
 const TRADEMARK_DISCLAIMER =
@@ -135,6 +143,28 @@ const AI_ATTRIBUTION_RE = new RegExp(
     '|' +
     ['Anti', 'gravity'].join('') +
     '|AI\\b))',
+  'i',
+)
+const PREVIEW_PLACEHOLDER_RE = new RegExp(
+  '\\b(?:' +
+    ['pre', 'view'].join('') +
+    '\\s+(?:' +
+    ['st', 'ub'].join('') +
+    '|' +
+    ['chap', 'ter'].join('') +
+    '|' +
+    ['place', 'holder'].join('') +
+    ')|' +
+    ['alpha\\s+workspace\\s+', 'preview'].join('') +
+    '|' +
+    ['place', 'holder\\s+copy'].join('') +
+    '|' +
+    ['coming\\s+', 'soon'].join('') +
+    '|' +
+    ['TO', 'DO:'].join('') +
+    '|' +
+    ['T', 'BD\\b'].join('') +
+    ')',
   'i',
 )
 
@@ -253,6 +283,9 @@ for (const file of allHtmlFiles) {
   }
   if (AI_ATTRIBUTION_RE.test(html)) {
     errors.push(`${relFile}: contains AI or agent attribution`)
+  }
+  if (PREVIEW_PLACEHOLDER_RE.test(html)) {
+    errors.push(`${relFile}: contains leftover preview or placeholder copy`)
   }
 
   if (effectiveSiteId) {
@@ -423,6 +456,9 @@ if (existsSync(llmsPath)) {
   if (AI_ATTRIBUTION_RE.test(llmsText)) {
     errors.push('llms.txt: contains AI or agent attribution')
   }
+  if (PREVIEW_PLACEHOLDER_RE.test(llmsText)) {
+    errors.push('llms.txt: contains leftover preview or placeholder copy')
+  }
   for (const m of llmsText.matchAll(/\]\((https?:\/\/[^)\s]+)\)/g)) {
     llmsLinkCount += 1
     const parsed = new URL(m[1])
@@ -447,8 +483,8 @@ if (existsSync(llmsPath)) {
 if (existsSync(llmsFullPath)) {
   const llmsFullText = readFileSync(llmsFullPath, 'utf8')
   llmsFullBytes = statSync(llmsFullPath).size
-  if (llmsFullBytes <= 20000) {
-    errors.push(`llms-full.txt: expected > 20,000 bytes, got ${llmsFullBytes}`)
+  if (llmsFullBytes < 45000) {
+    errors.push(`llms-full.txt: expected >= 45,000 bytes, got ${llmsFullBytes}`)
   }
   if (!llmsFullText.includes(BASE)) {
     errors.push(`llms-full.txt: does not reference base path ${BASE}`)
@@ -465,8 +501,34 @@ if (existsSync(llmsFullPath)) {
   if (AI_ATTRIBUTION_RE.test(llmsFullText)) {
     errors.push('llms-full.txt: contains AI or agent attribution')
   }
+  if (PREVIEW_PLACEHOLDER_RE.test(llmsFullText)) {
+    errors.push('llms-full.txt: contains leftover preview or placeholder copy')
+  }
   if (/\{\{\s*[a-zA-Z0-9_.]+\s*\}\}/.test(llmsFullText)) {
     errors.push('llms-full.txt: contains unresolved Vue template interpolation')
+  }
+  for (const requiredGuide of [
+    'guide/authentication-and-sessions.html',
+    'guide/validation-and-patches.html',
+    'guide/policies-and-security.html',
+    'guide/uploads-and-storage.html',
+    'guide/mail-and-capture.html',
+  ]) {
+    if (!llmsFullText.includes(requiredGuide)) {
+      errors.push(`llms-full.txt: missing required guide section ${requiredGuide}`)
+    }
+  }
+  let prevChapterIdx = -1
+  for (let ch = 1; ch <= 7; ch += 1) {
+    const marker = `# Chapter ${ch}:`
+    const idx = llmsFullText.indexOf(marker)
+    if (idx === -1) {
+      errors.push(`llms-full.txt: missing tutorial heading "${marker}"`)
+    } else if (idx <= prevChapterIdx) {
+      errors.push(`llms-full.txt: tutorial heading "${marker}" appears out of reading order`)
+    } else {
+      prevChapterIdx = idx
+    }
   }
 }
 

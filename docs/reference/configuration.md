@@ -47,6 +47,12 @@ description: "Complete reference of Camavel core and starter environment variabl
 | `TRUSTED_PROXIES` | No | `""` (`Trusted_proxy.none`) | Comma-separated IPv4/IPv6 CIDRs, bare IPs, or `"unix"` parsed by `Camavel_http.Trusted_proxy`. Normalized sorted CIDRs are included in `Config.fingerprint`. |
 | `HSTS_MAX_AGE_SECONDS` | No | `31536000` in `production`, `0` otherwise | Non-negative integer. Emits `Strict-Transport-Security` when `> 0` and `Trusted_proxy.is_https` holds. In `Config.fingerprint`. |
 | `CONTENT_SECURITY_POLICY` | No | Strict `'self'` production policy | Optional non-empty single-line CSP override (CR/LF rejected at boot). In `Config.fingerprint`. |
+| `CACHE_DRIVER` | No | `database` in `development`/`production`, `memory` in `test` | `database` (`Camavel.Cache.Sql` over `cache_entries`, `Shared_multi_instance`) or `memory` (`Camavel.Cache.Memory`, `Process_local`). In `Config.fingerprint`. |
+| `CACHE_KEY_PREFIX` | No | Slugified `APP_NAME` (e.g. `camavel`) | 1..64 bytes free of control characters; prepended as `<prefix>:<key>` by `Camavel.Cache`. In `Config.fingerprint`. |
+| `CACHE_L1_MAX_ENTRIES` | No | `4096` | Integer between `16` and `1048576` bounding the process-local `env.local_cache` LRU capacity. In `Config.fingerprint`. |
+| `RATE_LIMIT_DRIVER` | No | `database` in `development`/`production`, `memory` in `test` | `database` (`Camavel_http.Rate_limit.Store.sql` over `rate_limit_windows`) or `memory`. Production rejects `memory` unless `ALLOW_MEMORY_RATE_LIMIT_IN_PRODUCTION=true`. In `Config.fingerprint`. |
+| `ALLOW_MEMORY_RATE_LIMIT_IN_PRODUCTION` | No | `false` | Boolean (`true`, `false`, `1`, `0`) explicitly acknowledging single-node in-memory rate limits in production. In `Config.fingerprint`. |
+| `SCHEDULE_TIMEZONE` | No | `UTC` | Validated at boot via `Camavel.Schedule.Timezone.of_string` (`UTC`, `Z`, fixed ISO offsets such as `+02:00` / `-06:00`, or IANA TZif identifiers such as `America/Chicago` or `Europe/London`). In `Config.fingerprint`. |
 
 ## Starter application variables (`starter/app/config.ml`)
 

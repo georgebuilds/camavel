@@ -15,7 +15,7 @@ Migrations live in `database/migrations/` (in the monorepo starter: `starter/dat
 - `NNNN_<name>.sqlite.sql`: optional SQLite 3 companion override.
 - `NNNN_<name>.postgres.sql`: optional explicit PostgreSQL override.
 
-The starter application ships with seven reviewed migrations (`0001` through `0007`):
+The starter application ships with eight reviewed migrations (`0001` through `0008`):
 
 | Version | Filename | Tables / changes |
 | --- | --- | --- |
@@ -26,6 +26,7 @@ The starter application ships with seven reviewed migrations (`0001` through `00
 | `0005` | `0005_create_password_resets_and_auth_throttles.sql` | `password_reset_tokens` (SHA-256 hashes) and `auth_rate_buckets` |
 | `0006` | `0006_add_attachment_checksum_and_visibility.sql` | `post_attachments.sha256_hex`, `visibility`, `uploaded_by`, and `idx_post_attachments_uploaded_by` |
 | `0007` | `0007_create_mail_outbox_audit.sql` | `mail_outbox_audit` transactional outbox audit table and composite indexes |
+| `0008` | `0008_create_cache_and_scheduler_locks.sql` | `cache_entries`, `rate_limit_windows`, and `scheduler_leases` for shared SQL caching, distributed rate limiting, and overlap-safe cron scheduling |
 
 Do not edit an already-applied migration file. Append a new migration instead.
 

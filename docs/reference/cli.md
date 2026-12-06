@@ -1,11 +1,11 @@
 ---
 title: camavel CLI
-description: "Complete 23-command camavel CLI reference, queue workers and failed_jobs replay, make:* generators, migrations 0001..0007, skills:check --include-docs, deterministic schemaVersion 1 JSON envelopes, and exit codes 0 through 5."
+description: "Complete 26-command camavel CLI reference, queue workers and failed_jobs replay, task scheduler commands, make:* generators, migrations 0001..0008, skills:check --include-docs, deterministic schemaVersion 1 JSON envelopes, and exit codes 0 through 5."
 ---
 
 # `camavel` CLI
 
-The `camavel` binary exposes 23 subcommands with consistent human-readable output, machine-readable `--json` envelopes on `stdout`, diagnostics on `stderr`, and semantic exit codes `0` through `5`.
+The `camavel` binary exposes 26 subcommands with consistent human-readable output, machine-readable `--json` envelopes on `stdout`, diagnostics on `stderr`, and semantic exit codes `0` through `5`.
 
 ## JSON envelope contract (`--json`)
 
@@ -39,7 +39,7 @@ When a command fails, `ok` is `false` and `errors` contains structured `{ "code"
 | `4` | `Runtime_io_error` | Database connection failure, lock timeout, blocked `failed_nontx`, or filesystem I/O failure |
 | `5` | `Drift_or_query_mismatch` | Schema drift (`migrate:check-drift`), migration checksum tamper, or `db:check` query mismatch |
 
-## All 23 subcommands
+## All 26 subcommands
 
 ### Project, diagnostics, and dev loop
 
@@ -47,16 +47,16 @@ When a command fails, `ok` is `false` and `errors` contains structured `{ "code"
 | --- | --- | --- |
 | `camavel version` | Display framework and OCaml target version | `--json` |
 | `camavel doctor` | Verify OCaml, Dune, `ocamlformat`, Node, and native C libraries | `--require-postgres`, `--json` |
-| `camavel new <dir>` | Scaffold a new Camavel project with migrations `0001..0007` and 6 `.agents/skills/` guides (defaults to SQLite 3) | `--name <slug>`, `--db sqlite\|postgres`, `--framework-path <dir>`, `--force`, `--json` |
+| `camavel new <dir>` | Scaffold a new Camavel project with migrations `0001..0008` and 6 `.agents/skills/` guides (defaults to SQLite 3) | `--name <slug>`, `--db sqlite\|postgres`, `--framework-path <dir>`, `--force`, `--json` |
 | `camavel dev` | Run port-holding hot-reload supervisor (`Dev_supervisor`) and Vite 6 (with dev-only `/_dev/mail` inbox) | `--host`, `--port` / `-p`, `--mode proxy-unix-fd\|direct-fd`, `--worker-target`, `--socket-dir`, `--drain-timeout`, `--ready-timeout`, `--swap-park-timeout`, `--no-vite`, `--vite-port`, `--json-events`, `--root`, `--json` |
 | `camavel tinker` | Open `dune utop` preloaded with `Dev.with_env` and `Dev.with_tx`, or evaluate an expression | `--eval <expr>`, `--root <dir>`, `--json` |
 | `camavel skills:check` | Compile-check `.agents/skills/*/SKILL.md` OCaml snippets and optional `docs/` `ocaml check` / `ocaml check compile-fail` snippets | `--root <dir>`, `--include-docs`, `--docs-dir <dir>`, `--min-doc-snippets <n>`, `--min-doc-compile-fail <n>`, `--json` |
 
-### Database and migrations (`0001..0007`)
+### Database and migrations (`0001..0008`)
 
 | Command | Synopsis | Key flags |
 | --- | --- | --- |
-| `camavel migrate` | Apply pending SQL migrations (`0001..0007` in the starter) or resolve `failed_nontx` state | `--database-url <uri>`, `--migrations-dir <dir>`, `--lock-timeout-ms <ms>`, `--schema <name>`, `--resolve-failed-nontx <ver>`, `--mark-applied`, `--delete-record`, `--json` |
+| `camavel migrate` | Apply pending SQL migrations (`0001..0008` in the starter) or resolve `failed_nontx` state | `--database-url <uri>`, `--migrations-dir <dir>`, `--lock-timeout-ms <ms>`, `--schema <name>`, `--resolve-failed-nontx <ver>`, `--mark-applied`, `--delete-record`, `--json` |
 | `camavel migrate:status` | List applied, pending, checksum-mismatched, and `failed_nontx` migrations | `--database-url <uri>`, `--migrations-dir <dir>`, `--lock-timeout-ms <ms>`, `--schema <name>`, `--json` |
 | `camavel migrate:pretend` | Preview SQL statements without executing them | `--dialect postgres\|sqlite`, `--migrations-dir <dir>`, `--only-pending`, `--database-url <uri>`, `--schema <name>`, `--json` |
 | `camavel migrate:check-drift` | Compare live SQLite 3 or PostgreSQL 16 catalog against a fresh migration replay | `--database-url <uri>`, `--migrations-dir <dir>`, `--postgres-parity-url <uri>`, `--skip-dialect-parity`, `--lock-timeout-ms <ms>`, `--schema <name>`, `--json` |
@@ -76,6 +76,14 @@ When a command fails, `ok` is `false` and `errors` contains structured `{ "code"
 | `camavel queue:work` | Run concurrent, lease-fenced background workers with dedicated PostgreSQL `LISTEN` wakeup and graceful `SIGTERM` draining | `--queues <csv>`, `--concurrency <n>`, `--once`, `--max-jobs <n>`, `--poll-interval-ms <ms>`, `--lease-s <sec>`, `--drain-timeout-s <sec>`, `--worker-id <id>`, `--no-listen`, `--ready-file <path>`, `--database-url <uri>`, `--app-bin <path>`, `--json` |
 | `camavel queue:failed` | Inspect archived dead-letter rows in `failed_jobs` ordered by `failed_at DESC, id DESC` | `--queue <name>`, `--limit <n>`, `--database-url <uri>`, `--json` |
 | `camavel queue:retry (<id> \| --all)` | Replay one failed job by ID or all matching rows back into `jobs` (`attempts = 0`) and emit PostgreSQL `NOTIFY` | `--all`, `--queue <name>`, `--max-attempts <n>`, `--database-url <uri>`, `--json` |
+
+### Task scheduler (`camavel schedule:*`)
+
+| Command | Synopsis | Key flags |
+| --- | --- | --- |
+| `camavel schedule:list` | List registered cron tasks, timezones, overlap policies, and next due UTC timestamps | `--now <ISO8601>`, `--app-bin <path>`, `--json` |
+| `camavel schedule:run` | Evaluate and execute one minute-aligned scheduler tick with overlap lease coordination | `--now <ISO8601>`, `--max-concurrency <n>`, `--database-url <uri>`, `--app-bin <path>`, `--json` |
+| `camavel schedule:work` | Run the continuous minute-aligned scheduler daemon with graceful `SIGTERM` drain | `--poll-interval-ms <ms>`, `--drain-timeout <sec>`, `--max-concurrency <n>`, `--database-url <uri>`, `--ready-file <path>`, `--app-bin <path>`, `--json` |
 
 ### Code generators (`make:*`)
 

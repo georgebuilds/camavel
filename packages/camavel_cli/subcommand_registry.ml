@@ -37,6 +37,12 @@ let canonical_specs : (string * string) list =
     ("queue:failed", "Inspect archived dead-letter rows in failed_jobs.");
     ( "queue:retry",
       "Replay one failed job by ID or all matching rows from failed_jobs." );
+    ("schedule:list", "List registered scheduled tasks and next due timestamps.");
+    ( "schedule:run",
+      "Evaluate and execute due scheduled tasks for one minute tick." );
+    ( "schedule:work",
+      "Run the continuous minute-aligned task scheduler with graceful SIGTERM \
+       drain." );
     ("make:migration", "Generate a new timestamped SQL migration file.");
     ("make:controller", "Generate a new HTTP controller module.");
     ("make:request", "Generate a new request validation module.");

@@ -46,6 +46,16 @@ module Source : sig
   end
 end
 
+type cache_driver = In_memory | Sql_shared
+
+val cache_driver_to_string : cache_driver -> string
+val cache_driver_of_string : string -> (cache_driver, string) result
+
+type rate_limit_driver = Rate_limit_memory | Rate_limit_sql
+
+val rate_limit_driver_to_string : rate_limit_driver -> string
+val rate_limit_driver_of_string : string -> (rate_limit_driver, string) result
+
 type t = {
   app_env : App_env.t;
   app_name : string;
@@ -80,6 +90,12 @@ type t = {
   trusted_proxies : Camavel_http.Trusted_proxy.t;
   hsts_max_age_s : int;
   csp_override : string option;
+  cache_driver : cache_driver;
+  cache_key_prefix : string;
+  cache_l1_max_entries : int;
+  rate_limit_driver : rate_limit_driver;
+  allow_memory_rate_limit_in_production : bool;
+  schedule_timezone : Schedule_cron.Timezone.t;
 }
 
 val decode : Source.t -> (t, Boot_error.t) result
@@ -118,6 +134,12 @@ val make_test :
   ?trusted_proxies:Camavel_http.Trusted_proxy.t ->
   ?hsts_max_age_s:int ->
   ?csp_override:string ->
+  ?cache_driver:cache_driver ->
+  ?cache_key_prefix:string ->
+  ?cache_l1_max_entries:int ->
+  ?rate_limit_driver:rate_limit_driver ->
+  ?allow_memory_rate_limit_in_production:bool ->
+  ?schedule_timezone:Schedule_cron.Timezone.t ->
   unit ->
   t
 

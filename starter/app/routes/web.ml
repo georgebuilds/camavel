@@ -63,5 +63,11 @@ let bindings =
     R.public W.healthz C.healthz;
   ]
 
+let default_rate_limits ~proxies =
+  [
+    Camavel_http.Rate_limit.Rule.per_minute ~name:"starter.web" ~limit:120
+      ~key_by:(Camavel_http.Rate_limit.Key_by.user_or_ip ~proxies ());
+  ]
+
 let dev_entries ~config ~fs ?load_session () =
   Camavel.Mail.Dev_inspector.router_entries ~config ~fs ?load_session ()

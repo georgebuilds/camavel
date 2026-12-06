@@ -47,6 +47,7 @@ let default_registry () =
   Subcommand_registry.register_or_replace reg Cmd_new.subcommand;
   Subcommand_registry.register_or_replace reg Cmd_skills.subcommand;
   Cmd_queue.register_all reg;
+  Cmd_schedule.register_all reg;
   List.iter (Subcommand_registry.register_or_replace reg) Cmd_make.subcommands;
   reg
 

@@ -424,5 +424,26 @@ let () =
     exit
       (Camavel.Worker_cli.run_from_argv ~argv:Sys.argv
          ~build_registry:Starter_app.Jobs.Job_registry.build ())
+  else if
+    Array.length Sys.argv >= 2
+    && String.equal Sys.argv.(1) "--camavel-schedule-list"
+  then
+    exit
+      (Camavel.Schedule_cli.run_list_from_argv ~argv:Sys.argv
+         ~build_registry:Starter_app.Console.Schedule_kernel.build ())
+  else if
+    Array.length Sys.argv >= 2
+    && String.equal Sys.argv.(1) "--camavel-schedule-run"
+  then
+    exit
+      (Camavel.Schedule_cli.run_tick_from_argv ~argv:Sys.argv
+         ~build_registry:Starter_app.Console.Schedule_kernel.build ())
+  else if
+    Array.length Sys.argv >= 2
+    && String.equal Sys.argv.(1) "--camavel-schedule-work"
+  then
+    exit
+      (Camavel.Schedule_cli.run_work_from_argv ~argv:Sys.argv
+         ~build_registry:Starter_app.Console.Schedule_kernel.build ())
   else if Array.mem "--smoke" Sys.argv then run_smoke ()
   else run_server ()

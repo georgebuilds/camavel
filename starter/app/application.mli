@@ -17,5 +17,7 @@ val make_handler :
     reset_url:string ->
     unit) ->
   ?on_error_log:(Camavel.Error_boundary.scrubbed_log_entry -> unit) ->
+  ?web_rate_limits:Camavel_http.Rate_limit.Rule.t list ->
+  ?api_rate_limits:Camavel_http.Rate_limit.Rule.t list ->
   Camavel.Env.t ->
   Camavel_http.Middleware.handler

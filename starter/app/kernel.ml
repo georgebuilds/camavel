@@ -12,6 +12,9 @@ let register_queries () =
   Camavel_db.Failed_jobs.ensure_registered ();
   Camavel.Auth.ensure_registered ();
   Camavel.Mail.ensure_registered ();
+  Camavel.Cache.Sql.register_queries ();
+  Camavel_http.Rate_limit.Store.register_queries ();
+  Camavel.Schedule.register_queries ();
   Models.Accounts.ensure_registered ();
   Models.Publishing.ensure_registered ();
   Models.Attachments.ensure_registered ();

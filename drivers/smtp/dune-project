@@ -1,0 +1,37 @@
+(lang dune 3.25)
+
+(name camavel_driver_smtp)
+(version 0.1.0)
+(generate_opam_files true)
+(license MIT)
+(authors "George Fernandez and contributors")
+(maintainers "maintainers@camavel.local")
+(homepage "https://georgebuilds.github.io/camavel/")
+(bug_reports "https://github.com/georgebuilds/camavel/issues")
+(source (github georgebuilds/camavel))
+
+(package
+ (name camavel_driver_smtp)
+ (synopsis
+  "Optional isolated RFC 5321/5322 SMTP and HTTP transactional mail driver for Camavel")
+ (description
+  "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (isolated SMTP STARTTLS/AUTH PLAIN and Postmark/Resend HTTPS JSON mail drivers).")
+ (depends
+  (ocaml (and (>= 5.5.0) (< 5.6.0)))
+  (dune (>= 3.25))
+  (camavel (= :version))
+  (eio (and (>= 1.6) (< 1.7)))
+  (cstruct (>= 6.0))
+  (http (>= 6.0))
+  (cohttp (>= 6.3))
+  (cohttp-eio (>= 6.3))
+  (mirage-crypto (>= 2.0))
+  (mirage-crypto-rng (>= 1.0))
+  (digestif (>= 1.2))
+  (base64 (>= 3.5))
+  (eqaf (>= 0.9))
+  (ptime (>= 1.1))
+  (uri (>= 4.4))
+  (yojson (>= 2.1))
+  (alcotest (and :with-test (>= 1.7)))
+  (qcheck-core (and :with-test (>= 0.21)))))

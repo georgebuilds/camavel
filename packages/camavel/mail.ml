@@ -114,3 +114,21 @@ module Fake = struct
 end
 
 let ensure_registered = Outbox.ensure_registered
+
+module Driver = struct
+  module type S = sig
+    type driver
+
+    val driver_name : string
+    val send : driver -> message -> (receipt, error) result
+    val to_mail : driver -> t
+  end
+
+  let make ~driver_name ~send =
+    let validated_send msg =
+      match validate_message msg with
+      | Error _ as err -> err
+      | Ok () -> send msg
+    in
+    { driver_name; send = validated_send }
+end

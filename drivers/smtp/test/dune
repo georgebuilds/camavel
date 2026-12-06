@@ -1,0 +1,29 @@
+(test
+ (name smtp_driver_test)
+ (package camavel_driver_smtp)
+ (modes byte exe)
+ (deps smtp_driver_test.bc smtp_driver_test.exe)
+ (action
+  (run
+   /bin/sh
+   -c
+   "CAML_LD_LIBRARY_PATH=\"${OCAMLPATH:+$(printf '%s' \"$OCAMLPATH\" | tr ':' '\\n' | sed 's|$|/stublibs|' | paste -sd: -):}${CAML_LD_LIBRARY_PATH:-}\" exec \"$1\""
+   _
+   %{test}))
+ (libraries
+  camavel
+  camavel_driver_smtp
+  unix
+  eio
+  eio_main
+  cstruct
+  http
+  cohttp
+  cohttp-eio
+  base64
+  eqaf
+  ptime
+  uri
+  yojson
+  alcotest
+  qcheck-core))

@@ -112,4 +112,31 @@ let verify_storage_fake_and_keys () =
   (Camavel.Storage.Fake.keys fake, Camavel.Storage.Fake.delete_calls fake)
 ```
 
+## Optional S3 production driver (`camavel_driver_s3`)
+
+Production deployments that store attachments in Amazon S3, Cloudflare R2, or MinIO opt into the isolated `camavel_driver_s3` package under `drivers/s3/` without adding cloud dependencies to the default starter lockfile.
+
+`Camavel.Storage.Driver` preserves all seven record fields on `Camavel.Storage.t` while attaching optional presigners through an internal mutex-guarded ephemeron table (`Storage.Driver.presign`). Calling `Storage.Driver.presign` on `Storage.Local` returns `Error (`Unsupported_by_driver "local")`, whereas an S3-backed `Storage.t` returns a signed `Storage.presigned_url`:
+
+```ocaml check
+let request_presigned_download (storage : Camavel.Storage.t) (key : string) =
+  Camavel.Storage.Driver.presign storage ~key ~http_method:`GET
+    ~expires_in_s:300 ()
+```
+
+Key capabilities of `Camavel_driver_s3`:
+
+- **Pure-OCaml AWS SigV4 (`Camavel_driver_s3.Sigv4`):** Implements RFC 3986 URI and query canonicalization, 4-step HMAC-SHA256 signing key derivation, header signing, presigned `GET` and `PUT` URL signing with `[1, 604800]` second TTL bounds, and multi-chunk `STREAMING-AWS4-HMAC-SHA256-PAYLOAD` chunk signatures without third-party AWS SDKs.
+- **AWS S3, Cloudflare R2, and MinIO addressing (`S3_driver.Config`):** Supports virtual-hosted URLs (`https://<bucket>.s3.<region>.amazonaws.com/<key>`), Cloudflare R2 (`S3_driver.Config.cloudflare_r2` with `region = "auto"`), and MinIO path-style endpoints (`S3_driver.Config.minio`) while preserving non-default `:port` suffixes in signed `Host` headers and redacting `Secret.t` credentials in `Config.pp`.
+- **Constant-memory streaming `put_stream` and `get_stream`:** Stages unknown-length streams in `64 KiB` chunks into an ephemeral `0o600` scratch file to compute exact `byte_size` and `Digestif.SHA256` while enforcing `?max_bytes`, then sends a fixed-length HTTP/1.1 `PUT` (`Content-Length`, not raw chunked transfer encoding) and unlinks the scratch file under `Fun.protect`.
+- **Pluggable TLS wrapper:** Accepts an explicit `?https` two-way Eio flow wrapper so production executables wire `Tls_eio` at startup without pulling TLS packages into the minimum starter switch.
+
+Build and test the isolated S3 overlay from the repository root after running `dune build @install`:
+
+```sh
+OCAMLPATH="$PWD/_build/install/default/lib" \
+  dune build --profile ci --workspace dune-workspace.s3 --root drivers/s3 \
+  @all @install @runtest @check @fmt
+```
+
 Continue with [Chapter 5: File uploads and local storage](/tutorial/05-uploads-and-storage) and [Migrations and schema drift](/guide/migrations).

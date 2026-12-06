@@ -3,7 +3,7 @@ name: "camavel_driver_s3"
 version: "0.1.0"
 synopsis: "Optional isolated S3 SigV4 storage driver overlay for Camavel"
 description:
-  "Pure-OCaml AWS SigV4 storage driver over cohttp-eio and mirage-crypto, isolated outside the default Camavel workspace."
+  "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (pure-OCaml AWS SigV4 S3, Cloudflare R2, and MinIO storage driver)."
 maintainer: "maintainers@camavel.local"
 authors: "George Fernandez and contributors"
 license: "MIT"
@@ -23,6 +23,7 @@ depends: [
   "base-unix" {= "base"}
   "base64" {= "3.5.2"}
   "bigstringaf" {= "0.10.0"}
+  "camavel" {= "0.1.0"}
   "cmdliner" {= "2.1.2"}
   "cohttp" {= "6.3.0"}
   "cohttp-eio" {= "6.3.0"}
@@ -45,6 +46,7 @@ depends: [
   "lwt-dllist" {= "1.1.0"}
   "macaddr" {= "5.6.2"}
   "mirage-crypto" {= "2.4.1"}
+  "mirage-crypto-rng" {= "2.4.1"}
   "mtime" {= "2.2.0"}
   "ocaml" {= "5.5.2"}
   "ocaml-base-compiler" {= "5.5.2"}
@@ -64,6 +66,7 @@ depends: [
   "ppxlib_jane" {= "v0.17.4"}
   "psq" {= "0.2.1"}
   "ptime" {= "1.2.0"}
+  "qcheck-core" {= "0.91" & with-test}
   "re" {= "1.14.0"}
   "seq" {= "base"}
   "sexplib0" {= "v0.17.0"}

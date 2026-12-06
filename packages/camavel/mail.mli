@@ -338,3 +338,19 @@ module Fake : sig
 end
 
 val ensure_registered : unit -> unit
+
+module Driver : sig
+  module type S = sig
+    type driver
+
+    val driver_name : string
+    val send : driver -> message -> (receipt, error) result
+    val to_mail : driver -> t
+  end
+
+  val make :
+    driver_name:string -> send:(message -> (receipt, error) result) -> t
+  (** Constructs a [Mail.t] that runs [Mail.validate_message] before delegating
+      to [send], guaranteeing defense-in-depth CRLF, NUL, recipient, and
+      non-empty plain-text enforcement across every external mail driver. *)
+end

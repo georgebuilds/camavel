@@ -7,12 +7,17 @@ Usage:
   python3 scripts/audit-licenses.py --mode minimum --lockfile camavel.opam.locked --dune-dir .
   python3 scripts/audit-licenses.py --mode s3-overlay --package camavel_driver_s3 \
       --dune-dir drivers/s3 --workspace dune-workspace.s3 --json
+  python3 scripts/audit-licenses.py --mode smtp-overlay --package camavel_driver_smtp \
+      --dune-dir drivers/smtp --workspace dune-workspace.drivers --json
+  python3 scripts/audit-licenses.py --mode drivers-overlay \
+      --dune-dir drivers --workspace dune-workspace.drivers --json
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -75,6 +80,13 @@ WORKSPACE_MINIMUM_PACKAGES: Set[str] = {
 
 WORKSPACE_OVERLAY_PACKAGES: Set[str] = {
     "camavel_driver_s3",
+    "camavel_driver_smtp",
+}
+
+OVERLAY_MODES: Set[str] = {
+    "s3-overlay",
+    "smtp-overlay",
+    "drivers-overlay",
 }
 
 # Packages strictly forbidden inside Tier 1 runtime closure.
@@ -110,6 +122,16 @@ FORBIDDEN_S3_MINIMUM: Set[str] = {
     "awsm-s3",
     "ocaml-s3",
     "camavel_driver_s3",
+}
+
+# SMTP libraries and isolated SMTP driver package forbidden inside the minimum starter plan.
+FORBIDDEN_SMTP_MINIMUM: Set[str] = {
+    "camavel_driver_smtp",
+    "colombe",
+    "mrmime",
+    "sendmail",
+    "sendmail-lwt",
+    "letters",
 }
 
 # Build-watcher RPC libraries permitted strictly in camavel_cli (and CLI tests),
@@ -291,7 +313,7 @@ def audit_packages(
     findings: List[AuditFinding] = []
     forbidden_tier1 = set(FORBIDDEN_RUNTIME_MINIMUM)
     if mode == "minimum":
-        forbidden_tier1 |= FORBIDDEN_S3_MINIMUM
+        forbidden_tier1 |= FORBIDDEN_S3_MINIMUM | FORBIDDEN_SMTP_MINIMUM
 
     # 1. Cross-check that no Tier 2 dev-only tool or forbidden library leaked into Dune linking.
     for lib in sorted(linked_libs):
@@ -426,8 +448,8 @@ def audit_packages(
     return findings
 
 
-def run_cmd(cmd: List[str], cwd: Optional[Path] = None) -> str:
-    proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
+def run_cmd(cmd: List[str], cwd: Optional[Path] = None, env: Optional[Dict[str, str]] = None) -> str:
+    proc = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, check=False)
     if proc.returncode != 0:
         raise RuntimeError(f"Command failed ({proc.returncode}): {' '.join(cmd)}\n{proc.stderr}")
     return proc.stdout
@@ -467,32 +489,67 @@ def extract_hard_dep_names(depends_text: str, include_with_test: bool) -> Set[st
     return deps
 
 
+def _repo_root_from_script() -> Path:
+    return Path(__file__).resolve().parent.parent
+
+
+def _load_opam_file(opam_path: Path) -> Tuple[str, PackageRecord, Set[str]]:
+    pkg_name = opam_path.stem
+    text = opam_path.read_text(encoding="utf-8")
+    ver_m = re.search(r'^version:\s*"([^"]+)"', text, flags=re.M)
+    lic_m = re.search(r"^license:\s*(.+)$", text, flags=re.M)
+    version = ver_m.group(1).strip() if ver_m else "0.1.0"
+    license_raw = lic_m.group(1).strip() if lic_m else ""
+    dep_m = re.search(r"depends:\s*\[(.*?)\]", text, flags=re.S)
+    deps = extract_hard_dep_names(dep_m.group(1), include_with_test=True) if dep_m else set()
+    return pkg_name, PackageRecord(pkg_name, version, license_raw), deps
+
+
 def load_local_opam_packages(
     dune_dir: Optional[Path], mode: str
 ) -> Tuple[Dict[str, PackageRecord], Dict[str, Set[str]]]:
     """Load generated workspace .opam files directly for uninstalled local packages."""
     records: Dict[str, PackageRecord] = {}
     deps_map: Dict[str, Set[str]] = {}
+
+    if mode in OVERLAY_MODES:
+        search_dirs: List[Path] = []
+        if dune_dir is not None and dune_dir.exists():
+            search_dirs.append(dune_dir)
+            for child in sorted(dune_dir.iterdir()):
+                if child.is_dir() and child.name in {"s3", "smtp"}:
+                    search_dirs.append(child)
+        for sdir in search_dirs:
+            for opam_path in sorted(sdir.glob("*.opam")):
+                pkg_name = opam_path.stem
+                if pkg_name not in WORKSPACE_OVERLAY_PACKAGES:
+                    continue
+                name, rec, deps = _load_opam_file(opam_path)
+                records[name] = rec
+                deps_map[name] = deps
+        # Also load workspace-root camavel*.opam manifests so overlay closures
+        # resolve uninstalled local core dependencies cleanly.
+        repo_root = _repo_root_from_script()
+        if repo_root.exists():
+            for opam_path in sorted(repo_root.glob("camavel*.opam")):
+                pkg_name = opam_path.stem
+                if pkg_name not in WORKSPACE_MINIMUM_PACKAGES:
+                    continue
+                name, rec, deps = _load_opam_file(opam_path)
+                records.setdefault(name, rec)
+                deps_map.setdefault(name, deps)
+        return records, deps_map
+
     if dune_dir is None or not dune_dir.exists():
         return records, deps_map
 
-    allowed_local = (
-        WORKSPACE_OVERLAY_PACKAGES if mode == "s3-overlay" else WORKSPACE_MINIMUM_PACKAGES
-    )
     for opam_path in sorted(dune_dir.glob("*.opam")):
         pkg_name = opam_path.stem
-        if pkg_name not in allowed_local:
+        if pkg_name not in WORKSPACE_MINIMUM_PACKAGES:
             continue
-        text = opam_path.read_text(encoding="utf-8")
-        ver_m = re.search(r'^version:\s*"([^"]+)"', text, flags=re.M)
-        lic_m = re.search(r"^license:\s*(.+)$", text, flags=re.M)
-        version = ver_m.group(1).strip() if ver_m else "0.1.0"
-        license_raw = lic_m.group(1).strip() if lic_m else ""
-        records[pkg_name] = PackageRecord(pkg_name, version, license_raw)
-        dep_m = re.search(r"depends:\s*\[(.*?)\]", text, flags=re.S)
-        deps_map[pkg_name] = (
-            extract_hard_dep_names(dep_m.group(1), include_with_test=True) if dep_m else set()
-        )
+        name, rec, deps = _load_opam_file(opam_path)
+        records[name] = rec
+        deps_map[name] = deps
     return records, deps_map
 
 
@@ -549,33 +606,26 @@ def query_opam_switch(
                 "\n".join(current_dep_lines), include_with_test=False
             )
 
+    root_packages = [p.strip() for p in package.split(",") if p.strip()]
     queue: List[str] = []
-    if package in local_records:
-        queue.append(package)
-    elif package in all_pkgs:
-        dep_raw = run_cmd(["opam", "show", "--safe", "--color=never", "-f", "depends:", package])
-        queue.append(package)
-        deps_by_pkg[package] = extract_hard_dep_names(dep_raw, include_with_test=True)
-    else:
-        package_opam = (dune_dir / f"{package}.opam") if dune_dir else None
-        if package_opam is not None and package_opam.exists():
-            text = package_opam.read_text(encoding="utf-8")
-            ver_m = re.search(r'^version:\s*"([^"]+)"', text, flags=re.M)
-            lic_m = re.search(r"^license:\s*(.+)$", text, flags=re.M)
-            all_pkgs[package] = PackageRecord(
-                package,
-                ver_m.group(1).strip() if ver_m else "0.1.0",
-                lic_m.group(1).strip() if lic_m else "",
-            )
-            dep_m = re.search(r"depends:\s*\[(.*?)\]", text, flags=re.S)
-            deps_by_pkg[package] = (
-                extract_hard_dep_names(dep_m.group(1), include_with_test=True) if dep_m else set()
-            )
-            queue.append(package)
+    for root_pkg in root_packages:
+        if root_pkg in local_records:
+            queue.append(root_pkg)
+        elif root_pkg in all_pkgs:
+            dep_raw = run_cmd(["opam", "show", "--safe", "--color=never", "-f", "depends:", root_pkg])
+            queue.append(root_pkg)
+            deps_by_pkg[root_pkg] = extract_hard_dep_names(dep_raw, include_with_test=True)
         else:
-            raise RuntimeError(
-                f"Package '{package}' is not installed in switch and no .opam file was found in {dune_dir}."
-            )
+            package_opam = (dune_dir / f"{root_pkg}.opam") if dune_dir else None
+            if package_opam is not None and package_opam.exists():
+                name, rec, deps = _load_opam_file(package_opam)
+                all_pkgs[name] = rec
+                deps_by_pkg[name] = deps
+                queue.append(name)
+            else:
+                raise RuntimeError(
+                    f"Package '{root_pkg}' is not installed in switch and no .opam file was found in {dune_dir}."
+                )
 
     runtime_closure: Set[str] = set()
     visited: Set[str] = set()
@@ -702,7 +752,7 @@ def parse_dune_external_lib_deps(raw: str) -> Tuple[Set[str], List[DuneStanzaDep
 
 
 def query_dune_linked_libs(
-    dune_dir: Path, workspace_file: Optional[Path] = None
+    dune_dir: Path, workspace_file: Optional[Path] = None, mode: str = "minimum"
 ) -> Tuple[Set[str], List[DuneStanzaDeps]]:
     cmd = ["dune", "describe", "external-lib-deps", "--root", str(dune_dir)]
     if workspace_file is not None:
@@ -712,35 +762,48 @@ def query_dune_linked_libs(
         cm = re.search(r"\(name\s+([a-zA-Z0-9_\-]+)\)", ws_text)
         if cm:
             cmd.extend(["--context", cm.group(1)])
-    out = run_cmd(cmd)
+    env = dict(os.environ)
+    if mode in OVERLAY_MODES:
+        local_install_lib = _repo_root_from_script() / "_build" / "install" / "default" / "lib"
+        if local_install_lib.exists():
+            existing = env.get("OCAMLPATH", "")
+            parts = [p for p in existing.split(":") if p]
+            lib_str = str(local_install_lib)
+            if lib_str not in parts:
+                env["OCAMLPATH"] = ":".join([lib_str] + parts)
+    out = run_cmd(cmd, env=env)
     return parse_dune_external_lib_deps(out)
 
 
 def parse_lockfile_packages(
-    lockfile: Path, dune_dir: Optional[Path], mode: str
+    lockfile_spec: str, dune_dir: Optional[Path], mode: str
 ) -> Tuple[Dict[str, PackageRecord], Set[str]]:
-    """Parse package names and versions from .opam.locked and resolve licenses."""
-    text = lockfile.read_text(encoding="utf-8")
-    m = re.search(r"depends:\s*\[(.*?)\]", text, flags=re.S)
-    if not m:
-        raise RuntimeError(f"Could not find depends block in {lockfile}")
+    """Parse package names and versions from one or more comma-separated .opam.locked files."""
+    lockfiles = [Path(p.strip()) for p in lockfile_spec.split(",") if p.strip()]
     entries: List[Tuple[str, str, str]] = []
-    for line in m.group(1).splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        pm = re.search(r'"([a-zA-Z0-9_.\-+]+)"\s*\{([^}]*)\}', stripped)
-        if not pm:
-            continue
-        name, constraints = pm.group(1), pm.group(2)
-        vm = re.search(r'=\s*"([^"]+)"', constraints)
-        if not vm:
-            continue
-        entries.append((name, vm.group(1), constraints))
+    for lockfile in lockfiles:
+        text = lockfile.read_text(encoding="utf-8")
+        m = re.search(r"depends:\s*\[(.*?)\]", text, flags=re.S)
+        if not m:
+            raise RuntimeError(f"Could not find depends block in {lockfile}")
+        for line in m.group(1).splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            pm = re.search(r'"([a-zA-Z0-9_.\-+]+)"\s*\{([^}]*)\}', stripped)
+            if not pm:
+                continue
+            name, constraints = pm.group(1), pm.group(2)
+            vm = re.search(r'=\s*"([^"]+)"', constraints)
+            if not vm:
+                continue
+            entries.append((name, vm.group(1), constraints))
 
-    local_records, _ = load_local_opam_packages(dune_dir or lockfile.parent, mode)
+    local_records, _ = load_local_opam_packages(
+        dune_dir or (lockfiles[0].parent if lockfiles else None), mode
+    )
     lic_by_name: Dict[str, str] = {k: v.license_raw for k, v in local_records.items()}
-    remote_specs = [f"{n}.{v}" for n, v, _ in entries if n not in local_records]
+    remote_specs = sorted({f"{n}.{v}" for n, v, _ in entries if n not in local_records})
     if remote_specs:
         raw = run_cmd(["opam", "show", "--safe", "--color=never", "-f", "name,license:"] + remote_specs)
         cur_name: Optional[str] = None
@@ -1007,18 +1070,138 @@ def run_selftest() -> int:
         "F8 failed: expected csexp Dev-RPC-Leak in packages/camavel"
     )
 
-    print("audit-licenses.py selftest: PASS (8/8 fixtures F1..F8 verified)")
+    # F9 (Negative): Injected camavel_driver_smtp or colombe in minimum mode must fail.
+    f9_pkgs = dict(
+        baseline_pkgs,
+        **{
+            "camavel_driver_smtp": PackageRecord("camavel_driver_smtp", "0.1.0", '"MIT"'),
+            "colombe": PackageRecord("colombe", "0.10.0", '"MIT"'),
+        },
+    )
+    res_smtp = [
+        f
+        for f in audit_packages(
+            f9_pkgs,
+            baseline_runtime | {"camavel_driver_smtp"},
+            baseline_linked | {"camavel_driver_smtp"},
+            "minimum",
+            stanzas=baseline_stanzas,
+        )
+        if f.severity == "FAIL"
+    ]
+    assert any(f.package == "camavel_driver_smtp" for f in res_smtp), (
+        "F9 failed: expected camavel_driver_smtp rejection in minimum mode"
+    )
+    res_colombe = [
+        f
+        for f in audit_packages(
+            f9_pkgs,
+            baseline_runtime | {"colombe"},
+            baseline_linked | {"colombe"},
+            "minimum",
+            stanzas=baseline_stanzas,
+        )
+        if f.severity == "FAIL"
+    ]
+    assert any(f.package == "colombe" for f in res_colombe), (
+        "F9 failed: expected colombe rejection in minimum mode"
+    )
+
+    # F10 (Overlay): Clean drivers-overlay passes; copyleft GPL/LGPL in smtp-overlay or drivers-overlay fails.
+    f10_clean_pkgs = dict(
+        baseline_pkgs,
+        **{
+            "camavel_driver_s3": PackageRecord("camavel_driver_s3", "0.1.0", '"MIT"'),
+            "camavel_driver_smtp": PackageRecord("camavel_driver_smtp", "0.1.0", '"MIT"'),
+            "cohttp-eio": PackageRecord("cohttp-eio", "6.3.0", '"ISC"'),
+            "base64": PackageRecord("base64", "3.5.2", '"ISC"'),
+            "yojson": PackageRecord("yojson", "3.0.0", '"BSD-3-Clause"'),
+        },
+    )
+    f10_overlay_runtime = baseline_runtime | {
+        "camavel_driver_s3",
+        "camavel_driver_smtp",
+        "cohttp-eio",
+        "base64",
+        "yojson",
+    }
+    res_f10_clean = [
+        f
+        for f in audit_packages(
+            f10_clean_pkgs,
+            f10_overlay_runtime,
+            {"eio", "cohttp-eio", "base64", "yojson"},
+            "drivers-overlay",
+        )
+        if f.severity == "FAIL"
+    ]
+    assert not res_f10_clean, f"F10 failed: expected clean drivers-overlay pass, got: {res_f10_clean}"
+    f10_gpl_pkgs = dict(
+        f10_clean_pkgs,
+        **{"gpl-smtp-helper": PackageRecord("gpl-smtp-helper", "1.0.0", '"GPL-3.0-only"')},
+    )
+    res_f10_smtp_gpl = [
+        f
+        for f in audit_packages(
+            f10_gpl_pkgs,
+            f10_overlay_runtime | {"gpl-smtp-helper"},
+            {"eio", "cohttp-eio", "gpl-smtp-helper"},
+            "smtp-overlay",
+        )
+        if f.severity == "FAIL"
+    ]
+    assert any(f.package == "gpl-smtp-helper" for f in res_f10_smtp_gpl), (
+        "F10 failed: expected GPL-3.0 rejection in smtp-overlay"
+    )
+    res_f10_drv_gpl = [
+        f
+        for f in audit_packages(
+            f10_gpl_pkgs,
+            f10_overlay_runtime | {"gpl-smtp-helper"},
+            {"eio", "cohttp-eio", "gpl-smtp-helper"},
+            "drivers-overlay",
+        )
+        if f.severity == "FAIL"
+    ]
+    assert any(f.package == "gpl-smtp-helper" for f in res_f10_drv_gpl), (
+        "F10 failed: expected GPL-3.0 rejection in drivers-overlay"
+    )
+
+    print("audit-licenses.py selftest: PASS (10/10 fixtures F1..F10 verified)")
     return 0
+
+
+def default_package_for_mode(mode: str) -> str:
+    if mode == "s3-overlay":
+        return "camavel_driver_s3"
+    if mode == "smtp-overlay":
+        return "camavel_driver_smtp"
+    if mode == "drivers-overlay":
+        return "camavel_driver_s3,camavel_driver_smtp"
+    return "camavel_cli"
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Camavel automated license and dependency audit")
-    parser.add_argument("--selftest", action="store_true", help="Run built-in positive and negative fixtures (F1..F8)")
-    parser.add_argument("--mode", choices=["minimum", "s3-overlay"], default="minimum")
-    parser.add_argument("--package", default="camavel_cli", help="Root opam package for Tier 1 closure")
+    parser.add_argument("--selftest", action="store_true", help="Run built-in positive and negative fixtures (F1..F10)")
+    parser.add_argument(
+        "--mode",
+        choices=["minimum", "s3-overlay", "smtp-overlay", "drivers-overlay"],
+        default="minimum",
+    )
+    parser.add_argument(
+        "--package",
+        default=None,
+        help="Root opam package(s) (comma-separated) for Tier 1 closure",
+    )
     parser.add_argument("--dune-dir", type=Path, default=None, help="Dune workspace root for external-lib-deps check")
     parser.add_argument("--workspace", type=Path, default=None, help="Optional Dune workspace file")
-    parser.add_argument("--lockfile", type=Path, default=None, help="Audit a .opam.locked file directly")
+    parser.add_argument(
+        "--lockfile",
+        type=str,
+        default=None,
+        help="Audit one or more comma-separated .opam.locked files directly",
+    )
     parser.add_argument(
         "--forbid-dev-rpc-in-target",
         action="append",
@@ -1031,6 +1214,7 @@ def main() -> int:
     if args.selftest:
         return run_selftest()
 
+    package = args.package if args.package is not None else default_package_for_mode(args.mode)
     forbid_targets = args.forbid_dev_rpc_targets if hasattr(args, "forbid_dev_rpc_targets") else args.forbid_dev_rpc_in_target
     if not forbid_targets:
         forbid_targets = ["starter/bin/main.exe"]
@@ -1038,10 +1222,10 @@ def main() -> int:
     if args.lockfile is not None:
         all_pkgs, runtime_closure = parse_lockfile_packages(args.lockfile, args.dune_dir, args.mode)
     else:
-        all_pkgs, runtime_closure = query_opam_switch(args.package, args.dune_dir, args.mode)
+        all_pkgs, runtime_closure = query_opam_switch(package, args.dune_dir, args.mode)
 
     if args.dune_dir is not None:
-        linked_libs, stanzas = query_dune_linked_libs(args.dune_dir, args.workspace)
+        linked_libs, stanzas = query_dune_linked_libs(args.dune_dir, args.workspace, mode=args.mode)
     else:
         linked_libs, stanzas = set(), []
 
@@ -1060,7 +1244,7 @@ def main() -> int:
         payload = {
             "schemaVersion": 1,
             "mode": args.mode,
-            "package": args.package,
+            "package": package,
             "ok": len(failures) == 0,
             "tier1Count": len(runtime_closure),
             "switchPackageCount": len(all_pkgs),
@@ -1072,7 +1256,7 @@ def main() -> int:
         }
         print(json.dumps(payload, indent=2))
     else:
-        print(f"Audit mode={args.mode} package={args.package} tier1={len(runtime_closure)} switch={len(all_pkgs)}")
+        print(f"Audit mode={args.mode} package={package} tier1={len(runtime_closure)} switch={len(all_pkgs)}")
         for info in infos:
             print(f"  [INFO][{info.tier}] {info.package}.{info.version} ({info.license_raw}): {info.reason}")
         for fail in failures:

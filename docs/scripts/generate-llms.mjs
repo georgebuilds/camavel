@@ -370,7 +370,7 @@ function discoverMliModules(dir) {
   return out.sort()
 }
 
-function parseDuneProjectPackages(projectText, defaultPlan, pathForPkg) {
+function parseDuneProjectPackages(projectText, defaultPlan, workspaceLabel, pathForPkg) {
   const duneLang = extractOrThrow(projectText, /\(lang\s+dune\s+([0-9.]+)\)/, 'lang dune')
   const version = extractOrThrow(projectText, /\(version\s+([^\s)]+)\)/, 'version')
   const license = extractOrThrow(projectText, /\(license\s+([^\s)]+)\)/, 'license')
@@ -387,6 +387,7 @@ function parseDuneProjectPackages(projectText, defaultPlan, pathForPkg) {
       license,
       synopsis,
       defaultPlan,
+      workspaceLabel,
       modules: discoverMliModules(pkgPath),
       executables: name === 'camavel_cli' ? ['camavel'] : [],
     })
@@ -398,6 +399,7 @@ function readRepoContext() {
   const lockedText = readFileSync(join(REPO_ROOT, 'camavel.opam.locked'), 'utf8').replace(/\r\n/g, '\n')
   const rootDuneText = readFileSync(join(REPO_ROOT, 'dune-project'), 'utf8').replace(/\r\n/g, '\n')
   const s3DunePath = join(REPO_ROOT, 'drivers/s3/dune-project')
+  const smtpDunePath = join(REPO_ROOT, 'drivers/smtp/dune-project')
   const fmtText = readFileSync(join(REPO_ROOT, '.ocamlformat'), 'utf8').replace(/\r\n/g, '\n')
   const starterPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'starter/package.json'), 'utf8'))
   const ciText = readFileSync(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8').replace(/\r\n/g, '\n')
@@ -417,15 +419,30 @@ function readRepoContext() {
   const inertia = `v${inertiaVue.split('.')[0]}`
 
   const lockedPackageCount = (lockedText.match(/^\s*"[^"]+"\s*\{=/gm) ?? []).length
-  const rootParsed = parseDuneProjectPackages(rootDuneText, true, (name) => `packages/${name}`)
+  const rootParsed = parseDuneProjectPackages(
+    rootDuneText,
+    true,
+    'Default MIT',
+    (name) => `packages/${name}`,
+  )
   const packages = [...rootParsed.packages]
   if (existsSync(s3DunePath)) {
     const s3Parsed = parseDuneProjectPackages(
       readFileSync(s3DunePath, 'utf8').replace(/\r\n/g, '\n'),
       false,
+      'S3 overlay (dune-workspace.s3 / dune-workspace.drivers)',
       () => 'drivers/s3',
     )
     packages.push(...s3Parsed.packages)
+  }
+  if (existsSync(smtpDunePath)) {
+    const smtpParsed = parseDuneProjectPackages(
+      readFileSync(smtpDunePath, 'utf8').replace(/\r\n/g, '\n'),
+      false,
+      'SMTP/HTTP mail overlay (dune-workspace.drivers)',
+      () => 'drivers/smtp',
+    )
+    packages.push(...smtpParsed.packages)
   }
 
   return {
@@ -463,9 +480,7 @@ function renderPackagesTableMarkdown(workspace) {
     const comps = []
     if (pkg.modules.length > 0) comps.push(`library (${pkg.modules.length} .mli)`)
     for (const exe of pkg.executables) comps.push(`\`exe:${exe}\``)
-    return `| \`${pkg.name}\` | \`${pkg.path}\` | \`${pkg.version}\` | ${pkg.license} | ${
-      pkg.defaultPlan ? 'Default MIT' : 'S3 overlay (dune-workspace.s3)'
-    } | ${comps.join(', ')} |`
+    return `| \`${pkg.name}\` | \`${pkg.path}\` | \`${pkg.version}\` | ${pkg.license} | ${pkg.workspaceLabel} | ${comps.join(', ')} |`
   })
 
   const moduleSections = workspace.packages

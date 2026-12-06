@@ -833,6 +833,99 @@ let test_uuid_v7_and_config_test_client_hardening () =
     "encode_multipart strips CR/LF from content_type" false
     (contains_substring ~sub:"\r\nX-Injected" mp_body)
 
+let test_storage_driver_and_presign () =
+  Eio_main.run @@ fun stdenv ->
+  let fs = Eio.Stdenv.fs stdenv in
+  let clock = Eio.Stdenv.clock stdenv in
+  let tmp_root =
+    Filename.concat
+      (Filename.get_temp_dir_name ())
+      (Printf.sprintf "camavel_storage_drv_%d_%d" (Unix.getpid ())
+         (int_of_float (Unix.gettimeofday () *. 1000.0) mod 100000))
+  in
+  let tmp_dir = Eio.Path.(fs / tmp_root) in
+  Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 tmp_dir;
+  Fun.protect
+    ~finally:(fun () ->
+      try Eio.Path.rmtree ~missing_ok:true tmp_dir with _ -> ())
+    (fun () ->
+      let local =
+        Camavel.Storage.Local.make ~fs:tmp_dir ~clock ~root:"uploads"
+      in
+      (match
+         Camavel.Storage.Driver.presign local ~key:"docs/readme.txt"
+           ~http_method:`GET ~expires_in_s:300 ()
+       with
+      | Error (`Unsupported_by_driver "local") -> ()
+      | Error err ->
+          Alcotest.fail
+            (Format.asprintf "Expected Unsupported_by_driver local, got %a"
+               Camavel.Storage.pp_presign_error err)
+      | Ok _ -> Alcotest.fail "Expected presign error on Storage.Local");
+      let fake = Camavel.Storage.Fake.make ~clock () in
+      let fake_svc = Camavel.Storage.Fake.service fake in
+      (match
+         Camavel.Storage.Driver.presign fake_svc ~key:"docs/readme.txt"
+           ~http_method:`GET ~expires_in_s:300 ()
+       with
+      | Error (`Unsupported_by_driver "fake") -> ()
+      | _ -> Alcotest.fail "Expected Unsupported_by_driver fake");
+      let called_key = ref None in
+      let custom_svc =
+        Camavel.Storage.Driver.make ~driver_name:"custom_s3"
+          ~put:(fun ~key ~content_type data ->
+            called_key := Some key;
+            fake_svc.put ~key ~content_type data)
+          ~put_stream:(fun ~key ~content_type ?max_bytes src ->
+            fake_svc.put_stream ~key ~content_type ?max_bytes src)
+          ~get:(fun ~key -> fake_svc.get ~key)
+          ~with_stream:(fun ~key fn -> fake_svc.with_stream ~key fn)
+          ~exists:(fun ~key -> fake_svc.exists ~key)
+          ~delete:(fun ~key -> fake_svc.delete ~key)
+          ~presign:(fun ~key ~http_method ~expires_in_s ?content_type () ->
+            if expires_in_s < 1 || expires_in_s > 604_800 then
+              Error (`Invalid_presign_ttl expires_in_s)
+            else
+              let required_headers =
+                match content_type with
+                | Some ct -> [ ("Host", "bucket.test"); ("Content-Type", ct) ]
+                | None -> [ ("Host", "bucket.test") ]
+              in
+              Ok
+                {
+                  Camavel.Storage.url = "https://bucket.test/" ^ key;
+                  http_method;
+                  expires_at_s = 1000.0 +. float_of_int expires_in_s;
+                  required_headers;
+                })
+          ()
+      in
+      (match
+         custom_svc.put ~key:"../escape.txt" ~content_type:"text/plain" "bad"
+       with
+      | Error (`Invalid_key _) -> ()
+      | _ -> Alcotest.fail "Driver.make should validate keys before put");
+      Alcotest.(check (option string))
+        "put callback not invoked for invalid key" None !called_key;
+      (match
+         Camavel.Storage.Driver.presign custom_svc ~key:"../escape.txt"
+           ~http_method:`GET ~expires_in_s:60 ()
+       with
+      | Error (`Invalid_key _) -> ()
+      | _ -> Alcotest.fail "Driver.presign should validate keys");
+      let presigned =
+        Result.get_ok
+          (Camavel.Storage.Driver.presign custom_svc ~key:"reports/q4.pdf"
+             ~http_method:`PUT ~expires_in_s:900 ~content_type:"application/pdf"
+             ())
+      in
+      Alcotest.(check string)
+        "presigned url" "https://bucket.test/reports/q4.pdf" presigned.url;
+      Alcotest.(check bool)
+        "required Content-Type header present" true
+        (List.assoc_opt "Content-Type" presigned.required_headers
+        = Some "application/pdf"))
+
 let () =
   Alcotest.run "camavel_core"
     [
@@ -842,6 +935,11 @@ let () =
             test_secret_decode_and_redaction;
           Alcotest.test_case "HKDF-SHA256 subkey derivation" `Quick
             test_secret_hkdf_subkeys;
+        ] );
+      ( "Storage_driver",
+        [
+          Alcotest.test_case "Storage.Driver make, validation, and presign"
+            `Quick test_storage_driver_and_presign;
         ] );
       ( "Uuid_v7_and_config_pp",
         [

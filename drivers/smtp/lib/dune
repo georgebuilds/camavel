@@ -1,0 +1,24 @@
+(env
+ (_
+  (flags
+   (:standard -w +70 -warn-error +70))))
+
+(library
+ (name camavel_driver_smtp)
+ (public_name camavel_driver_smtp)
+ (modes byte native)
+ (libraries
+  camavel
+  eio
+  cstruct
+  http
+  cohttp
+  cohttp-eio
+  mirage-crypto
+  mirage-crypto-rng
+  digestif.c
+  base64
+  eqaf
+  ptime
+  uri
+  yojson))

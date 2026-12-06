@@ -3,7 +3,7 @@ opam-version: "2.0"
 version: "0.1.0"
 synopsis: "Optional isolated S3 SigV4 storage driver overlay for Camavel"
 description:
-  "Pure-OCaml AWS SigV4 storage driver over cohttp-eio and mirage-crypto, isolated outside the default Camavel workspace."
+  "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (pure-OCaml AWS SigV4 S3, Cloudflare R2, and MinIO storage driver)."
 maintainer: ["maintainers@camavel.local"]
 authors: ["George Fernandez and contributors"]
 license: "MIT"
@@ -12,13 +12,20 @@ bug-reports: "https://github.com/georgebuilds/camavel/issues"
 depends: [
   "ocaml" {>= "5.5.0" & < "5.6.0"}
   "dune" {>= "3.25"}
+  "camavel" {= version}
   "eio" {>= "1.6" & < "1.7"}
+  "cstruct" {>= "6.0"}
+  "http" {>= "6.0"}
+  "cohttp" {>= "6.3"}
   "cohttp-eio" {>= "6.3"}
-  "mirage-crypto" {>= "1.0"}
+  "mirage-crypto" {>= "2.0"}
+  "mirage-crypto-rng" {>= "1.0"}
   "digestif" {>= "1.2"}
+  "eqaf" {>= "0.9"}
   "ptime" {>= "1.1"}
   "uri" {>= "4.4"}
   "alcotest" {with-test & >= "1.7"}
+  "qcheck-core" {with-test & >= "0.21"}
   "odoc" {with-doc}
 ]
 build: [

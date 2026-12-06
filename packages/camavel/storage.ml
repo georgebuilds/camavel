@@ -537,7 +537,7 @@ module Local = struct
     in
     let svc =
       {
-        driver_name = "local_disk";
+        driver_name = "local";
         put;
         put_stream;
         get;
@@ -917,3 +917,130 @@ let pp_error fmt = function
   | `Quota_exceeded limit ->
       Format.fprintf fmt "storage upload exceeded quota of %Ld bytes" limit
   | `Io_error msg -> Format.fprintf fmt "storage I/O error: %s" msg
+
+type presign_method = [ `GET | `PUT ]
+
+type presigned_url = {
+  url : string;
+  http_method : presign_method;
+  expires_at_s : float;
+  required_headers : (string * string) list;
+}
+
+type presign_error =
+  [ error | `Invalid_presign_ttl of int | `Unsupported_by_driver of string ]
+
+let pp_presign_error fmt = function
+  | #error as e -> pp_error fmt e
+  | `Invalid_presign_ttl ttl ->
+      Format.fprintf fmt
+        "invalid presign TTL %d seconds (must be between 1 and 604800)" ttl
+  | `Unsupported_by_driver driver ->
+      Format.fprintf fmt "storage driver %S does not support presigned URLs"
+        driver
+
+type presigner =
+  key:string ->
+  http_method:presign_method ->
+  expires_in_s:int ->
+  ?content_type:string ->
+  unit ->
+  (presigned_url, presign_error) result
+
+module Storage_identity_table = Ephemeron.K1.Make (struct
+  type nonrec t = t
+
+  let equal a b = a == b
+  let hash svc = Hashtbl.hash svc.driver_name
+end)
+
+let presign_mutex = Mutex.create ()
+
+let presign_registry : presigner Storage_identity_table.t =
+  Storage_identity_table.create 16
+
+let register_presigner svc fn =
+  Mutex.lock presign_mutex;
+  Fun.protect
+    ~finally:(fun () -> Mutex.unlock presign_mutex)
+    (fun () -> Storage_identity_table.replace presign_registry svc fn)
+
+let lookup_presigner svc =
+  Mutex.lock presign_mutex;
+  Fun.protect
+    ~finally:(fun () -> Mutex.unlock presign_mutex)
+    (fun () -> Storage_identity_table.find_opt presign_registry svc)
+
+module Driver = struct
+  module type S = sig
+    type driver
+
+    val driver_name : string
+    val to_storage : driver -> t
+  end
+
+  let make ~driver_name ~put ~put_stream ~get
+      ~(with_stream :
+         'a.
+         key:string ->
+         (Eio.Flow.source_ty Eio.Resource.t -> object_meta -> 'a) ->
+         ('a, error) result) ~exists ~delete ?presign () =
+    let checked_put ~key ~content_type data =
+      match validate_key key with
+      | Error (`Invalid_key k) -> Error (`Invalid_key k)
+      | Ok valid_key -> put ~key:valid_key ~content_type data
+    in
+    let checked_put_stream ~key ~content_type ?max_bytes source =
+      match validate_key key with
+      | Error (`Invalid_key k) -> Error (`Invalid_key k)
+      | Ok valid_key ->
+          put_stream ~key:valid_key ~content_type ?max_bytes source
+    in
+    let checked_get ~key =
+      match validate_key key with
+      | Error (`Invalid_key k) -> Error (`Invalid_key k)
+      | Ok valid_key -> get ~key:valid_key
+    in
+    let checked_with_stream :
+        'a.
+        key:string ->
+        (Eio.Flow.source_ty Eio.Resource.t -> object_meta -> 'a) ->
+        ('a, error) result =
+     fun ~key fn ->
+      match validate_key key with
+      | Error (`Invalid_key k) -> Error (`Invalid_key k)
+      | Ok valid_key -> with_stream ~key:valid_key fn
+    in
+    let checked_exists ~key =
+      match validate_key key with
+      | Error (`Invalid_key k) -> Error (`Invalid_key k)
+      | Ok valid_key -> exists ~key:valid_key
+    in
+    let checked_delete ~key =
+      match validate_key key with
+      | Error (`Invalid_key k) -> Error (`Invalid_key k)
+      | Ok valid_key -> delete ~key:valid_key
+    in
+    let svc =
+      {
+        driver_name;
+        put = checked_put;
+        put_stream = checked_put_stream;
+        get = checked_get;
+        with_stream = checked_with_stream;
+        exists = checked_exists;
+        delete = checked_delete;
+      }
+    in
+    Option.iter (register_presigner svc) presign;
+    svc
+
+  let presign svc ~key ~http_method ~expires_in_s ?content_type () =
+    match validate_key key with
+    | Error (`Invalid_key k) -> Error (`Invalid_key k)
+    | Ok valid_key -> (
+        match lookup_presigner svc with
+        | Some fn ->
+            fn ~key:valid_key ~http_method ~expires_in_s ?content_type ()
+        | None -> Error (`Unsupported_by_driver svc.driver_name))
+end

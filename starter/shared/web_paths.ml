@@ -2,6 +2,9 @@ open Camavel_shared.Route
 
 let post_id_param = Param.id ~name:"post_id" (module Ids.Post_id)
 
+let attachment_id_param =
+  Param.id ~name:"attachment_id" (module Ids.Attachment_id)
+
 let posts_index =
   make ~name:"posts.index" ~group:Group.Web ~meth:Method.GET
     ~access:Auth.Authenticated (Path.s "posts")
@@ -35,6 +38,23 @@ let posts_publish =
     ~access:Auth.Verified
     Path.(s "posts" /: post_id_param / "publish")
 
+let post_attachments_store =
+  make ~name:"post_attachments.store" ~group:Group.Web ~meth:Method.POST
+    ~access:Auth.Authenticated
+    Path.(s "posts" /: post_id_param / "attachments")
+
+let post_attachments_download =
+  make ~name:"post_attachments.download" ~group:Group.Web ~meth:Method.GET
+    ~access:Auth.Authenticated
+    Path.(
+      s "posts" /: post_id_param / "attachments" /+: attachment_id_param
+      / "download")
+
+let post_attachments_delete =
+  make ~name:"post_attachments.delete" ~group:Group.Web ~meth:Method.DELETE
+    ~access:Auth.Authenticated
+    Path.(s "posts" /: post_id_param / "attachments" /+: attachment_id_param)
+
 let html_posts_index =
   make ~name:"html.posts.index" ~group:Group.Web ~meth:Method.GET
     ~access:Auth.Authenticated
@@ -54,6 +74,18 @@ let html_posts_update =
   make ~name:"html.posts.update" ~group:Group.Web ~meth:Method.PATCH
     ~access:Auth.Authenticated
     Path.(s "html" / "posts" /: post_id_param)
+
+let html_post_attachments_store =
+  make ~name:"html.post_attachments.store" ~group:Group.Web ~meth:Method.POST
+    ~access:Auth.Authenticated
+    Path.(s "html" / "posts" /: post_id_param / "attachments")
+
+let html_post_attachments_delete =
+  make ~name:"html.post_attachments.delete" ~group:Group.Web ~meth:Method.DELETE
+    ~access:Auth.Authenticated
+    Path.(
+      s "html" / "posts" /: post_id_param / "attachments"
+      /+: attachment_id_param)
 
 let posts_html_index = html_posts_index
 let posts_html_edit = html_posts_edit
@@ -152,10 +184,15 @@ let all_meta =
     meta posts_update;
     meta posts_delete;
     meta posts_publish;
+    meta post_attachments_store;
+    meta post_attachments_download;
+    meta post_attachments_delete;
     meta html_posts_index;
     meta html_posts_store;
     meta html_posts_edit;
     meta html_posts_update;
+    meta html_post_attachments_store;
+    meta html_post_attachments_delete;
     meta register_show;
     meta register_store;
     meta login_show;

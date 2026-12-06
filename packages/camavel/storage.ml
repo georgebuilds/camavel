@@ -1,3 +1,93 @@
+(* MIT License. Traversal-proof storage keys, atomic local disk storage, and fault-injecting fakes. *)
+
+let rng_initialized = Atomic.make false
+
+let ensure_rng () =
+  if not (Atomic.get rng_initialized) then
+    if Atomic.compare_and_set rng_initialized false true then
+      Mirage_crypto_rng_unix.use_default ()
+
+let generate_uuid_v4 () =
+  ensure_rng ();
+  let raw = Mirage_crypto_rng.generate 16 in
+  let b = Bytes.of_string raw in
+  let b6 = Char.code (Bytes.get b 6) in
+  let b8 = Char.code (Bytes.get b 8) in
+  Bytes.set b 6 (Char.chr (b6 land 0x0f lor 0x40));
+  Bytes.set b 8 (Char.chr (b8 land 0x3f lor 0x80));
+  let byte i = Char.code (Bytes.get b i) in
+  Printf.sprintf
+    "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x"
+    (byte 0) (byte 1) (byte 2) (byte 3) (byte 4) (byte 5) (byte 6) (byte 7)
+    (byte 8) (byte 9) (byte 10) (byte 11) (byte 12) (byte 13) (byte 14)
+    (byte 15)
+
+module Key = struct
+  type t = string
+
+  let is_allowed_segment_char = function
+    | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '.' | '_' | '-' -> true
+    | _ -> false
+
+  let has_forbidden_raw_byte s =
+    let len = String.length s in
+    let rec loop i =
+      if i >= len then false
+      else
+        let c = s.[i] in
+        let code = Char.code c in
+        if code <= 0x1F || code = 0x7F || c = '\\' then true else loop (i + 1)
+    in
+    loop 0
+
+  let is_valid_segment seg =
+    let len = String.length seg in
+    if len < 1 || len > 120 then false
+    else if seg = "." || seg = ".." || seg.[0] = '.' then false
+    else
+      let rec loop i =
+        if i >= len then true
+        else if is_allowed_segment_char seg.[i] then loop (i + 1)
+        else false
+      in
+      loop 0
+
+  let of_string raw =
+    let len = String.length raw in
+    if len = 0 || len > 512 then Error (`Invalid_key raw)
+    else if raw.[0] = '/' || raw.[len - 1] = '/' || has_forbidden_raw_byte raw
+    then Error (`Invalid_key raw)
+    else
+      let segments = String.split_on_char '/' raw in
+      let nseg = List.length segments in
+      if nseg < 1 || nseg > 8 then Error (`Invalid_key raw)
+      else if List.for_all is_valid_segment segments then Ok raw
+      else Error (`Invalid_key raw)
+
+  let generate ?namespace () =
+    let uuid = generate_uuid_v4 () in
+    let s1 = String.sub uuid 0 2 in
+    let s2 = String.sub uuid 2 2 in
+    let raw =
+      match namespace with
+      | None -> Printf.sprintf "%s/%s/%s" s1 s2 uuid
+      | Some ns ->
+          let trimmed = String.trim ns in
+          if trimmed = "" then Printf.sprintf "%s/%s/%s" s1 s2 uuid
+          else Printf.sprintf "%s/%s/%s/%s" trimmed s1 s2 uuid
+    in
+    match of_string raw with
+    | Ok key -> key
+    | Error (`Invalid_key k) ->
+        invalid_arg
+          (Printf.sprintf "Camavel.Storage.Key.generate: invalid namespace %S" k)
+
+  let to_string t = t
+  let equal = String.equal
+  let compare = String.compare
+  let pp fmt t = Format.pp_print_string fmt t
+end
+
 type object_meta = {
   key : string;
   size_bytes : int64;
@@ -32,33 +122,98 @@ type t = {
   delete : key:string -> (unit, error) result;
 }
 
-let tmp_counter = Atomic.make 0
-
-let next_tmp_suffix () =
-  let n = Atomic.fetch_and_add tmp_counter 1 + 1 in
-  Printf.sprintf "%d_%d" (Unix.getpid ()) n
-
 let validate_key raw =
-  if raw = "" then Error (`Invalid_key raw)
-  else if
-    raw.[0] = '/'
-    || raw.[String.length raw - 1] = '/'
-    || String.contains raw '\\' || String.contains raw '\000'
-  then Error (`Invalid_key raw)
-  else
-    let segments = String.split_on_char '/' raw in
-    let bad =
-      List.exists (fun seg -> seg = "" || seg = "." || seg = "..") segments
-    in
-    if bad then Error (`Invalid_key raw) else Ok raw
+  match Key.of_string raw with
+  | Ok k -> Ok (Key.to_string k)
+  | Error (`Invalid_key k) -> Error (`Invalid_key k)
 
-let meta_path_for root_path key =
+type fake_op =
+  [ `Put | `Put_stream | `Promote | `Get | `With_stream | `Exists | `Delete ]
+
+type fake_handle = {
+  clock : float Eio.Time.clock_ty Eio.Resource.t option;
+  mutex : Eio.Mutex.t;
+  objects : (string, string * object_meta) Hashtbl.t;
+  mutable next_error : error option;
+  op_errors : (fake_op, error) Hashtbl.t;
+  mutable delete_log : string list;
+}
+
+type backend_info =
+  | Local_backend of {
+      fs : Eio.Fs.dir_ty Eio.Path.t;
+      clock : float Eio.Time.clock_ty Eio.Resource.t;
+      root : string;
+    }
+  | Fake_backend of fake_handle
+
+let registry_mutex = Mutex.create ()
+let registry : (t Weak.t * backend_info) list ref = ref []
+
+let register_backend (svc : t) (info : backend_info) =
+  Mutex.lock registry_mutex;
+  Fun.protect
+    ~finally:(fun () -> Mutex.unlock registry_mutex)
+    (fun () ->
+      let live =
+        List.filter (fun (w, _) -> Option.is_some (Weak.get w 0)) !registry
+      in
+      let w = Weak.create 1 in
+      Weak.set w 0 (Some svc);
+      registry := (w, info) :: live)
+
+let lookup_backend (svc : t) : backend_info option =
+  Mutex.lock registry_mutex;
+  Fun.protect
+    ~finally:(fun () -> Mutex.unlock registry_mutex)
+    (fun () ->
+      List.find_map
+        (fun (w, info) ->
+          match Weak.get w 0 with
+          | Some x when x == svc -> Some info
+          | _ -> None)
+        !registry)
+
+let consume_fake_fault (h : fake_handle) (op : fake_op) =
+  match Hashtbl.find_opt h.op_errors op with
+  | Some err ->
+      Hashtbl.remove h.op_errors op;
+      Some err
+  | None -> (
+      match h.next_error with
+      | Some err ->
+          h.next_error <- None;
+          Some err
+      | None -> None)
+
+let meta_path_for confined_root key =
   let hash = Digestif.SHA256.(digest_string key |> to_hex) in
-  Eio.Path.(root_path / ".camavel_meta" / (hash ^ ".json"))
+  Eio.Path.(confined_root / ".camavel_meta" / (hash ^ ".json"))
 
-let write_meta root_path (meta : object_meta) =
-  let meta_dir = Eio.Path.(root_path / ".camavel_meta") in
-  Eio.Path.mkdirs ~exists_ok:true ~perm:0o755 meta_dir;
+let ensure_local_dirs ~fs ~root =
+  let root_path = Eio.Path.(fs / root) in
+  Eio.Path.mkdirs ~exists_ok:true ~perm:0o750 root_path;
+  let tmp_dir = Eio.Path.(root_path / ".tmp") in
+  Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 tmp_dir;
+  (root_path, tmp_dir)
+
+let check_no_symlinks confined_root valid_key =
+  let segments = String.split_on_char '/' valid_key in
+  let rec walk acc = function
+    | [] -> Ok ()
+    | seg :: rest -> (
+        let next = Eio.Path.(acc / seg) in
+        match Eio.Path.kind ~follow:false next with
+        | `Symbolic_link ->
+            Error (`Io_error ("Symlink rejected in storage path: " ^ valid_key))
+        | `Not_found -> Ok ()
+        | _ -> walk next rest)
+  in
+  walk confined_root segments
+
+let write_meta confined_root (meta : object_meta) =
+  let meta_dir = Eio.Path.(confined_root / ".camavel_meta") in
+  Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 meta_dir;
   let json =
     `Assoc
       [
@@ -69,215 +224,464 @@ let write_meta root_path (meta : object_meta) =
         ("updatedAtSeconds", `Float meta.updated_at_s);
       ]
   in
-  let final_meta = meta_path_for root_path meta.key in
+  let final_meta = meta_path_for confined_root meta.key in
   let tmp_meta =
-    Eio.Path.(meta_dir / (".tmp_" ^ next_tmp_suffix () ^ ".json"))
+    Eio.Path.(meta_dir / (".tmp_" ^ generate_uuid_v4 () ^ ".json"))
   in
-  Eio.Path.save ~create:(`Or_truncate 0o644) tmp_meta
+  Eio.Path.save ~create:(`Or_truncate 0o600) tmp_meta
     (Yojson.Safe.to_string json);
   Eio.Path.rename tmp_meta final_meta
 
-let read_meta_opt root_path key =
-  let path = meta_path_for root_path key in
-  if not (Eio.Path.is_file path) then None
-  else
-    try
-      match Yojson.Safe.from_string (Eio.Path.load path) with
-      | `Assoc kvs -> (
-          let str k =
-            match List.assoc_opt k kvs with
-            | Some (`String s) -> Some s
-            | _ -> None
-          in
-          let flt k =
-            match List.assoc_opt k kvs with
-            | Some (`Float f) -> Some f
-            | Some (`Int n) -> Some (float_of_int n)
-            | _ -> None
-          in
-          match
-            ( str "key",
-              str "sizeBytes" |> Option.map Int64.of_string_opt |> Option.join,
-              str "contentType",
-              str "sha256Hex",
-              flt "updatedAtSeconds" )
-          with
-          | ( Some k,
-              Some size_bytes,
-              Some content_type,
-              Some sha256_hex,
-              Some updated_at_s ) ->
-              Some
-                { key = k; size_bytes; content_type; sha256_hex; updated_at_s }
-          | _ -> None)
-      | _ -> None
-    with _ -> None
+let read_meta_opt confined_root key =
+  let path = meta_path_for confined_root key in
+  match Eio.Path.kind ~follow:false path with
+  | `Regular_file -> (
+      try
+        match Yojson.Safe.from_string (Eio.Path.load path) with
+        | `Assoc kvs -> (
+            let str k =
+              match List.assoc_opt k kvs with
+              | Some (`String s) -> Some s
+              | _ -> None
+            in
+            let flt k =
+              match List.assoc_opt k kvs with
+              | Some (`Float f) -> Some f
+              | Some (`Int n) -> Some (float_of_int n)
+              | _ -> None
+            in
+            match
+              ( str "key",
+                str "sizeBytes" |> Option.map Int64.of_string_opt |> Option.join,
+                str "contentType",
+                str "sha256Hex",
+                flt "updatedAtSeconds" )
+            with
+            | ( Some k,
+                Some size_bytes,
+                Some content_type,
+                Some sha256_hex,
+                Some updated_at_s ) ->
+                Some
+                  {
+                    key = k;
+                    size_bytes;
+                    content_type;
+                    sha256_hex;
+                    updated_at_s;
+                  }
+            | _ -> None)
+        | _ -> None
+      with _ -> None)
+  | _ -> None
 
-let compute_fallback_meta ~clock ~key file_path =
-  let data = Eio.Path.load file_path in
-  let sha256_hex = Digestif.SHA256.(digest_string data |> to_hex) in
+let compute_fallback_meta ~clock ~key target =
+  let sha_ctx = ref (Digestif.SHA256.init ()) in
+  let total = ref 0L in
+  Eio.Path.with_open_in ~follow:false target (fun flow ->
+      let buf = Cstruct.create 16384 in
+      let rec loop () =
+        match Eio.Flow.single_read flow buf with
+        | n ->
+            let chunk = Cstruct.sub buf 0 n in
+            sha_ctx :=
+              Digestif.SHA256.feed_bigstring !sha_ctx
+                (Cstruct.to_bigarray chunk);
+            total := Int64.add !total (Int64.of_int n);
+            loop ()
+        | exception End_of_file -> ()
+      in
+      loop ());
   {
     key;
-    size_bytes = Int64.of_int (String.length data);
+    size_bytes = !total;
     content_type = "application/octet-stream";
-    sha256_hex;
+    sha256_hex = Digestif.SHA256.(get !sha_ctx |> to_hex);
     updated_at_s = Eio.Time.now clock;
   }
 
-let local_disk ~fs ~clock ~root =
+let read_all_nofollow target =
+  let buf = Buffer.create 4096 in
+  Eio.Path.with_open_in ~follow:false target (fun flow ->
+      Eio.Flow.copy flow (Eio.Flow.buffer_sink buf));
+  Buffer.contents buf
+
+let with_local_subtree ~fs ~root fn =
+  let root_path, _tmp_dir = ensure_local_dirs ~fs ~root in
+  Eio.Path.with_subtree root_path fn
+
+let with_existing_local_subtree ~fs ~root ~on_missing fn =
   let root_path = Eio.Path.(fs / root) in
-  let put_stream ~key ~content_type ?max_bytes source =
-    match validate_key key with
-    | Error (`Invalid_key k) -> Error (`Invalid_key k)
-    | Ok valid_key -> (
-        try
-          let target = Eio.Path.(root_path / valid_key) in
-          let parent_dir =
-            match Eio.Path.split target with
-            | Some (dir, _) -> dir
-            | None -> root_path
-          in
-          Eio.Path.mkdirs ~exists_ok:true ~perm:0o755 parent_dir;
-          let tmp_name = ".camavel_tmp_" ^ next_tmp_suffix () in
-          let tmp_path = Eio.Path.(parent_dir / tmp_name) in
-          let cleanup_tmp () =
-            try Eio.Path.unlink ~missing_ok:true tmp_path with _ -> ()
-          in
-          let stream_result =
-            Fun.protect ~finally:cleanup_tmp (fun () ->
-                let ctx = ref (Digestif.SHA256.init ()) in
-                let total = ref 0L in
-                let exceeded = ref None in
-                Eio.Path.with_open_out ~create:(`Exclusive 0o644) tmp_path
-                  (fun sink ->
-                    let buf = Cstruct.create 16384 in
-                    let rec copy_loop () =
-                      match Eio.Flow.single_read source buf with
-                      | n -> (
-                          let next_total = Int64.add !total (Int64.of_int n) in
-                          match max_bytes with
-                          | Some limit when Int64.compare next_total limit > 0
-                            ->
-                              exceeded := Some limit
-                          | _ ->
-                              let chunk = Cstruct.sub buf 0 n in
-                              ctx :=
-                                Digestif.SHA256.feed_bigstring !ctx
-                                  (Cstruct.to_bigarray chunk);
-                              Eio.Flow.write sink [ chunk ];
-                              total := next_total;
-                              copy_loop ())
-                      | exception End_of_file -> ()
+  match Eio.Path.kind ~follow:false root_path with
+  | `Not_found -> on_missing ()
+  | `Directory -> Eio.Path.with_subtree root_path fn
+  | _ -> Error (`Io_error ("Storage root is not a directory: " ^ root))
+
+let ensure_parent_dirs target =
+  match Eio.Path.split target with
+  | Some (dir, _) -> Eio.Path.mkdirs ~exists_ok:true ~perm:0o750 dir
+  | None -> ()
+
+module Local = struct
+  let make ~fs ~clock ~root =
+    let put_stream ~key ~content_type ?max_bytes source =
+      match validate_key key with
+      | Error (`Invalid_key k) -> Error (`Invalid_key k)
+      | Ok valid_key -> (
+          try
+            with_local_subtree ~fs ~root (fun confined_root ->
+                match check_no_symlinks confined_root valid_key with
+                | Error _ as err -> err
+                | Ok () ->
+                    let tmp_dir = Eio.Path.(confined_root / ".tmp") in
+                    Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 tmp_dir;
+                    let tmp_name = generate_uuid_v4 () ^ ".part" in
+                    let tmp_path = Eio.Path.(tmp_dir / tmp_name) in
+                    let target = Eio.Path.(confined_root / valid_key) in
+                    let cleanup_tmp () =
+                      Eio.Cancel.protect (fun () ->
+                          try Eio.Path.unlink ~missing_ok:true tmp_path
+                          with _ -> ())
                     in
-                    copy_loop ());
-                match !exceeded with
-                | Some limit -> Error (`Quota_exceeded limit)
-                | None ->
-                    let sha256_hex = Digestif.SHA256.(get !ctx |> to_hex) in
-                    let meta =
-                      {
-                        key = valid_key;
-                        size_bytes = !total;
-                        content_type;
-                        sha256_hex;
-                        updated_at_s = Eio.Time.now clock;
-                      }
-                    in
-                    Eio.Path.rename tmp_path target;
-                    write_meta root_path meta;
-                    Ok meta)
-          in
-          stream_result
-        with exn -> Error (`Io_error (Printexc.to_string exn)))
+                    Fun.protect ~finally:cleanup_tmp (fun () ->
+                        let ctx = ref (Digestif.SHA256.init ()) in
+                        let total = ref 0L in
+                        let exceeded = ref None in
+                        Eio.Path.with_open_out ~follow:false
+                          ~create:(`Exclusive 0o600) tmp_path (fun sink ->
+                            let buf = Cstruct.create 16384 in
+                            let rec copy_loop () =
+                              match Eio.Flow.single_read source buf with
+                              | n -> (
+                                  let next_total =
+                                    Int64.add !total (Int64.of_int n)
+                                  in
+                                  match max_bytes with
+                                  | Some limit
+                                    when Int64.compare next_total limit > 0 ->
+                                      exceeded := Some limit
+                                  | _ ->
+                                      let chunk = Cstruct.sub buf 0 n in
+                                      ctx :=
+                                        Digestif.SHA256.feed_bigstring !ctx
+                                          (Cstruct.to_bigarray chunk);
+                                      Eio.Flow.write sink [ chunk ];
+                                      total := next_total;
+                                      copy_loop ())
+                              | exception End_of_file -> ()
+                            in
+                            copy_loop ());
+                        match !exceeded with
+                        | Some limit -> Error (`Quota_exceeded limit)
+                        | None ->
+                            ensure_parent_dirs target;
+                            let sha256_hex =
+                              Digestif.SHA256.(get !ctx |> to_hex)
+                            in
+                            let meta =
+                              {
+                                key = valid_key;
+                                size_bytes = !total;
+                                content_type;
+                                sha256_hex;
+                                updated_at_s = Eio.Time.now clock;
+                              }
+                            in
+                            Eio.Path.rename tmp_path target;
+                            write_meta confined_root meta;
+                            Ok meta))
+          with
+          | Eio.Cancel.Cancelled _ as exn -> raise exn
+          | exn -> Error (`Io_error (Printexc.to_string exn)))
+    in
+    let put ~key ~content_type data =
+      let src = Eio.Flow.string_source data in
+      put_stream ~key ~content_type (src :> Eio.Flow.source_ty Eio.Resource.t)
+    in
+    let get ~key =
+      match validate_key key with
+      | Error (`Invalid_key k) -> Error (`Invalid_key k)
+      | Ok valid_key -> (
+          try
+            with_existing_local_subtree ~fs ~root
+              ~on_missing:(fun () -> Error (`Not_found valid_key))
+              (fun confined_root ->
+                match check_no_symlinks confined_root valid_key with
+                | Error _ as err -> err
+                | Ok () -> (
+                    let target = Eio.Path.(confined_root / valid_key) in
+                    match Eio.Path.kind ~follow:false target with
+                    | `Regular_file ->
+                        let data = read_all_nofollow target in
+                        let meta =
+                          match read_meta_opt confined_root valid_key with
+                          | Some m -> m
+                          | None ->
+                              {
+                                key = valid_key;
+                                size_bytes = Int64.of_int (String.length data);
+                                content_type = "application/octet-stream";
+                                sha256_hex =
+                                  Digestif.SHA256.(digest_string data |> to_hex);
+                                updated_at_s = Eio.Time.now clock;
+                              }
+                        in
+                        Ok (data, meta)
+                    | `Symbolic_link ->
+                        Error
+                          (`Io_error
+                             ("Symlink rejected in storage path: " ^ valid_key))
+                    | _ -> Error (`Not_found valid_key)))
+          with
+          | Eio.Cancel.Cancelled _ as exn -> raise exn
+          | exn -> Error (`Io_error (Printexc.to_string exn)))
+    in
+    let with_stream :
+        'a.
+        key:string ->
+        (Eio.Flow.source_ty Eio.Resource.t -> object_meta -> 'a) ->
+        ('a, error) result =
+     fun ~key fn ->
+      match validate_key key with
+      | Error (`Invalid_key k) -> Error (`Invalid_key k)
+      | Ok valid_key -> (
+          try
+            with_existing_local_subtree ~fs ~root
+              ~on_missing:(fun () -> Error (`Not_found valid_key))
+              (fun confined_root ->
+                match check_no_symlinks confined_root valid_key with
+                | Error _ as err -> err
+                | Ok () -> (
+                    let target = Eio.Path.(confined_root / valid_key) in
+                    match Eio.Path.kind ~follow:false target with
+                    | `Regular_file ->
+                        let meta =
+                          match read_meta_opt confined_root valid_key with
+                          | Some m -> m
+                          | None ->
+                              compute_fallback_meta ~clock ~key:valid_key target
+                        in
+                        let result =
+                          Eio.Path.with_open_in ~follow:false target
+                            (fun flow ->
+                              fn
+                                (flow :> Eio.Flow.source_ty Eio.Resource.t)
+                                meta)
+                        in
+                        Ok result
+                    | `Symbolic_link ->
+                        Error
+                          (`Io_error
+                             ("Symlink rejected in storage path: " ^ valid_key))
+                    | _ -> Error (`Not_found valid_key)))
+          with
+          | Eio.Cancel.Cancelled _ as exn -> raise exn
+          | exn -> Error (`Io_error (Printexc.to_string exn)))
+    in
+    let exists ~key =
+      match validate_key key with
+      | Error (`Invalid_key k) -> Error (`Invalid_key k)
+      | Ok valid_key -> (
+          try
+            with_existing_local_subtree ~fs ~root
+              ~on_missing:(fun () -> Ok false)
+              (fun confined_root ->
+                match check_no_symlinks confined_root valid_key with
+                | Error _ as err -> err
+                | Ok () -> (
+                    let target = Eio.Path.(confined_root / valid_key) in
+                    match Eio.Path.kind ~follow:false target with
+                    | `Regular_file -> Ok true
+                    | `Not_found -> Ok false
+                    | `Symbolic_link ->
+                        Error
+                          (`Io_error
+                             ("Symlink rejected in storage path: " ^ valid_key))
+                    | _ -> Ok false))
+          with
+          | Eio.Cancel.Cancelled _ as exn -> raise exn
+          | exn -> Error (`Io_error (Printexc.to_string exn)))
+    in
+    let delete ~key =
+      match validate_key key with
+      | Error (`Invalid_key k) -> Error (`Invalid_key k)
+      | Ok valid_key -> (
+          try
+            with_existing_local_subtree ~fs ~root
+              ~on_missing:(fun () -> Ok ())
+              (fun confined_root ->
+                match check_no_symlinks confined_root valid_key with
+                | Error _ as err -> err
+                | Ok () ->
+                    let target = Eio.Path.(confined_root / valid_key) in
+                    Eio.Path.unlink ~missing_ok:true target;
+                    Eio.Path.unlink ~missing_ok:true
+                      (meta_path_for confined_root valid_key);
+                    Ok ())
+          with
+          | Eio.Cancel.Cancelled _ as exn -> raise exn
+          | exn -> Error (`Io_error (Printexc.to_string exn)))
+    in
+    let svc =
+      {
+        driver_name = "local_disk";
+        put;
+        put_stream;
+        get;
+        with_stream;
+        exists;
+        delete;
+      }
+    in
+    register_backend svc (Local_backend { fs; clock; root });
+    svc
+
+  let sweep_stale_tmp ~fs ~clock ~root ?(max_age_s = 3600.0) () =
+    try
+      let root_path = Eio.Path.(fs / root) in
+      match Eio.Path.kind ~follow:false root_path with
+      | `Not_found -> Ok 0
+      | `Directory ->
+          Eio.Path.with_subtree root_path (fun confined_root ->
+              let tmp_dir = Eio.Path.(confined_root / ".tmp") in
+              match Eio.Path.kind ~follow:false tmp_dir with
+              | `Directory ->
+                  let now = Eio.Time.now clock in
+                  let cutoff = now -. max_age_s in
+                  let entries = Eio.Path.read_dir tmp_dir in
+                  let removed = ref 0 in
+                  List.iter
+                    (fun name ->
+                      if Filename.check_suffix name ".part" then
+                        let p = Eio.Path.(tmp_dir / name) in
+                        try
+                          let st = Eio.Path.stat ~follow:false p in
+                          if st.kind = `Regular_file && st.mtime < cutoff then (
+                            Eio.Path.unlink ~missing_ok:true p;
+                            incr removed)
+                        with _ -> ())
+                    entries;
+                  Ok !removed
+              | _ -> Ok 0)
+      | _ -> Ok 0
+    with
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
+    | exn -> Error (`Io_error (Printexc.to_string exn))
+end
+
+let local_disk = Local.make
+
+let staging_dir svc ~fallback_fs =
+  try
+    match lookup_backend svc with
+    | Some (Local_backend { fs; root; _ }) ->
+        let _root_path, tmp_dir = ensure_local_dirs ~fs ~root in
+        Ok tmp_dir
+    | _ ->
+        let dir =
+          match Eio.Path.native fallback_fs with
+          | Some ("/" | "") ->
+              let sub =
+                Filename.concat
+                  (Filename.get_temp_dir_name ())
+                  (Printf.sprintf "camavel-staging-%d" (Unix.getpid ()))
+              in
+              Eio.Path.(fallback_fs / sub)
+          | _ -> Eio.Path.(fallback_fs / ".tmp")
+        in
+        Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 dir;
+        Ok dir
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn -> Error (`Io_error (Printexc.to_string exn))
+
+let paths_match_same_file a b =
+  match (Eio.Path.native a, Eio.Path.native b) with
+  | Some pa, Some pb -> String.equal pa pb
+  | _ -> false
+
+let promote_via_stream svc ~key (staged : Camavel_http.Multipart.staged_file) =
+  let res =
+    try
+      Eio.Path.with_open_in ~follow:false staged.temp_path (fun flow ->
+          svc.put_stream ~key:(Key.to_string key) ~content_type:staged.mime_type
+            (flow :> Eio.Flow.source_ty Eio.Resource.t))
+    with
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
+    | exn -> Error (`Io_error (Printexc.to_string exn))
   in
-  let put ~key ~content_type data =
-    let src = Eio.Flow.string_source data in
-    put_stream ~key ~content_type (src :> Eio.Flow.source_ty Eio.Resource.t)
-  in
-  let get ~key =
-    match validate_key key with
-    | Error (`Invalid_key k) -> Error (`Invalid_key k)
-    | Ok valid_key -> (
-        try
-          let target = Eio.Path.(root_path / valid_key) in
-          if not (Eio.Path.is_file target) then Error (`Not_found valid_key)
-          else
-            let data = Eio.Path.load target in
-            let meta =
-              match read_meta_opt root_path valid_key with
-              | Some m -> m
-              | None ->
-                  {
-                    key = valid_key;
-                    size_bytes = Int64.of_int (String.length data);
-                    content_type = "application/octet-stream";
-                    sha256_hex = Digestif.SHA256.(digest_string data |> to_hex);
-                    updated_at_s = Eio.Time.now clock;
-                  }
-            in
-            Ok (data, meta)
-        with exn -> Error (`Io_error (Printexc.to_string exn)))
-  in
-  let with_stream :
-      'a.
-      key:string ->
-      (Eio.Flow.source_ty Eio.Resource.t -> object_meta -> 'a) ->
-      ('a, error) result =
-   fun ~key fn ->
-    match validate_key key with
-    | Error (`Invalid_key k) -> Error (`Invalid_key k)
-    | Ok valid_key -> (
-        try
-          let target = Eio.Path.(root_path / valid_key) in
-          if not (Eio.Path.is_file target) then Error (`Not_found valid_key)
-          else
-            let meta =
-              match read_meta_opt root_path valid_key with
-              | Some m -> m
-              | None -> compute_fallback_meta ~clock ~key:valid_key target
-            in
-            let result =
-              Eio.Path.with_open_in target (fun flow ->
-                  fn (flow :> Eio.Flow.source_ty Eio.Resource.t) meta)
-            in
-            Ok result
-        with exn -> Error (`Io_error (Printexc.to_string exn)))
-  in
-  let exists ~key =
-    match validate_key key with
-    | Error (`Invalid_key k) -> Error (`Invalid_key k)
-    | Ok valid_key -> (
-        try Ok (Eio.Path.is_file Eio.Path.(root_path / valid_key))
-        with exn -> Error (`Io_error (Printexc.to_string exn)))
-  in
-  let delete ~key =
-    match validate_key key with
-    | Error (`Invalid_key k) -> Error (`Invalid_key k)
-    | Ok valid_key -> (
-        try
-          let target = Eio.Path.(root_path / valid_key) in
-          Eio.Path.unlink ~missing_ok:true target;
-          Eio.Path.unlink ~missing_ok:true (meta_path_for root_path valid_key);
-          Ok ()
-        with exn -> Error (`Io_error (Printexc.to_string exn)))
-  in
-  {
-    driver_name = "local_disk";
-    put;
-    put_stream;
-    get;
-    with_stream;
-    exists;
-    delete;
-  }
+  staged.cleanup ();
+  match res with
+  | Error _ as err -> err
+  | Ok meta ->
+      if
+        String.equal meta.sha256_hex staged.sha256_hex
+        && Int64.equal meta.size_bytes staged.byte_size
+      then Ok (key, meta)
+      else (
+        ignore (svc.delete ~key:(Key.to_string key));
+        Error
+          (`Io_error
+             "Promoted storage object checksum or size did not match staged \
+              upload"))
+
+let store_staged svc ?namespace (staged : Camavel_http.Multipart.staged_file) =
+  let key = Key.generate ?namespace () in
+  let valid_key = Key.to_string key in
+  match lookup_backend svc with
+  | Some (Local_backend { fs; clock; root }) -> (
+      match Eio.Path.split staged.temp_path with
+      | Some (_dir, part_name) ->
+          let root_path, tmp_dir = ensure_local_dirs ~fs ~root in
+          let expected_tmp = Eio.Path.(tmp_dir / part_name) in
+          if paths_match_same_file staged.temp_path expected_tmp then (
+            try
+              Eio.Path.with_subtree root_path (fun confined_root ->
+                  match check_no_symlinks confined_root valid_key with
+                  | Error _ as err ->
+                      staged.cleanup ();
+                      err
+                  | Ok () ->
+                      let src = Eio.Path.(confined_root / ".tmp" / part_name) in
+                      let target = Eio.Path.(confined_root / valid_key) in
+                      ensure_parent_dirs target;
+                      Eio.Path.rename src target;
+                      staged.mark_promoted ();
+                      let meta =
+                        {
+                          key = valid_key;
+                          size_bytes = staged.byte_size;
+                          content_type = staged.mime_type;
+                          sha256_hex = staged.sha256_hex;
+                          updated_at_s = Eio.Time.now clock;
+                        }
+                      in
+                      write_meta confined_root meta;
+                      Ok (key, meta))
+            with
+            | Eio.Cancel.Cancelled _ as exn ->
+                staged.cleanup ();
+                raise exn
+            | exn ->
+                staged.cleanup ();
+                Error (`Io_error (Printexc.to_string exn)))
+          else promote_via_stream svc ~key staged
+      | None -> promote_via_stream svc ~key staged)
+  | Some (Fake_backend h) -> (
+      let fault =
+        Eio.Mutex.use_rw ~protect:true h.mutex (fun () ->
+            consume_fake_fault h `Promote)
+      in
+      match fault with
+      | Some err ->
+          staged.cleanup ();
+          Error err
+      | None -> promote_via_stream svc ~key staged)
+  | None -> promote_via_stream svc ~key staged
 
 module Fake = struct
-  type handle = {
-    clock : float Eio.Time.clock_ty Eio.Resource.t option;
-    mutex : Eio.Mutex.t;
-    objects : (string, string * object_meta) Hashtbl.t;
-    mutable next_error : error option;
-  }
+  type op = fake_op
+  type handle = fake_handle
 
   let make ?clock () =
     {
@@ -285,15 +689,23 @@ module Fake = struct
       mutex = Eio.Mutex.create ();
       objects = Hashtbl.create 32;
       next_error = None;
+      op_errors = Hashtbl.create 8;
+      delete_log = [];
     }
 
   let fail_next h err =
     Eio.Mutex.use_rw ~protect:true h.mutex (fun () -> h.next_error <- Some err)
 
+  let fail_next_on h op err =
+    Eio.Mutex.use_rw ~protect:true h.mutex (fun () ->
+        Hashtbl.replace h.op_errors op err)
+
   let clear h =
     Eio.Mutex.use_rw ~protect:true h.mutex (fun () ->
         Hashtbl.clear h.objects;
-        h.next_error <- None)
+        h.next_error <- None;
+        Hashtbl.clear h.op_errors;
+        h.delete_log <- [])
 
   let keys h =
     Eio.Mutex.use_ro h.mutex (fun () ->
@@ -302,23 +714,20 @@ module Fake = struct
   let inspect h ~key =
     Eio.Mutex.use_ro h.mutex (fun () -> Hashtbl.find_opt h.objects key)
 
-  let consume_fault h =
-    match h.next_error with
-    | Some err ->
-        h.next_error <- None;
-        Some err
-    | None -> None
+  let delete_calls h =
+    Eio.Mutex.use_ro h.mutex (fun () -> List.rev h.delete_log)
 
   let now_s h =
     match h.clock with Some c -> Eio.Time.now c | None -> Unix.gettimeofday ()
 
   let service h =
-    let put_stream ~key ~content_type ?max_bytes source =
+    let put_stream_with_op ~op ~key ~content_type ?max_bytes source =
       match validate_key key with
       | Error (`Invalid_key k) -> Error (`Invalid_key k)
       | Ok valid_key -> (
           let fault =
-            Eio.Mutex.use_rw ~protect:true h.mutex (fun () -> consume_fault h)
+            Eio.Mutex.use_rw ~protect:true h.mutex (fun () ->
+                consume_fake_fault h op)
           in
           match fault with
           | Some err -> Error err
@@ -359,29 +768,34 @@ module Fake = struct
                       Hashtbl.replace h.objects valid_key (data, meta));
                   Ok meta))
     in
+    let put_stream ~key ~content_type ?max_bytes source =
+      put_stream_with_op ~op:`Put_stream ~key ~content_type ?max_bytes source
+    in
     let put ~key ~content_type data =
       let src = Eio.Flow.string_source data in
-      put_stream ~key ~content_type (src :> Eio.Flow.source_ty Eio.Resource.t)
+      put_stream_with_op ~op:`Put ~key ~content_type
+        (src :> Eio.Flow.source_ty Eio.Resource.t)
     in
-    let get ~key =
+    let get_with_op ~op ~key =
       match validate_key key with
       | Error (`Invalid_key k) -> Error (`Invalid_key k)
       | Ok valid_key ->
           Eio.Mutex.use_rw ~protect:true h.mutex (fun () ->
-              match consume_fault h with
+              match consume_fake_fault h op with
               | Some err -> Error err
               | None -> (
                   match Hashtbl.find_opt h.objects valid_key with
                   | Some pair -> Ok pair
                   | None -> Error (`Not_found valid_key)))
     in
+    let get ~key = get_with_op ~op:`Get ~key in
     let with_stream :
         'a.
         key:string ->
         (Eio.Flow.source_ty Eio.Resource.t -> object_meta -> 'a) ->
         ('a, error) result =
      fun ~key fn ->
-      match get ~key with
+      match get_with_op ~op:`With_stream ~key with
       | Error _ as err -> err
       | Ok (data, meta) ->
           let src = Eio.Flow.string_source data in
@@ -392,7 +806,7 @@ module Fake = struct
       | Error (`Invalid_key k) -> Error (`Invalid_key k)
       | Ok valid_key ->
           Eio.Mutex.use_rw ~protect:true h.mutex (fun () ->
-              match consume_fault h with
+              match consume_fake_fault h `Exists with
               | Some err -> Error err
               | None -> Ok (Hashtbl.mem h.objects valid_key))
     in
@@ -401,13 +815,26 @@ module Fake = struct
       | Error (`Invalid_key k) -> Error (`Invalid_key k)
       | Ok valid_key ->
           Eio.Mutex.use_rw ~protect:true h.mutex (fun () ->
-              match consume_fault h with
+              h.delete_log <- valid_key :: h.delete_log;
+              match consume_fake_fault h `Delete with
               | Some err -> Error err
               | None ->
                   Hashtbl.remove h.objects valid_key;
                   Ok ())
     in
-    { driver_name = "fake"; put; put_stream; get; with_stream; exists; delete }
+    let svc =
+      {
+        driver_name = "fake";
+        put;
+        put_stream;
+        get;
+        with_stream;
+        exists;
+        delete;
+      }
+    in
+    register_backend svc (Fake_backend h);
+    svc
 end
 
 let pp_error fmt = function

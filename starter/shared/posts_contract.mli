@@ -24,6 +24,22 @@ type post_dto = {
   updated_at : string;
 }
 
+type attachment_visibility_dto = Private | Team
+
+type attachment_dto = {
+  id : Ids.Attachment_id.t;
+  post_id : Ids.Post_id.t;
+  original_filename : string;
+  mime_type : string;
+  byte_size : int64;
+  sha256_hex : string;
+  visibility : attachment_visibility_dto;
+  uploaded_by : Ids.User_id.t option;
+  download_url : string;
+  delete_url : string;
+  created_at : string;
+}
+
 type posts_index_props = {
   posts : post_dto list;
   total_count : Ids.Int32_count.t;
@@ -32,7 +48,18 @@ type posts_index_props = {
 }
 
 type posts_create_props = { team_slug : Ids.Team_slug.t; store_url : string }
-type posts_edit_props = { post : post_dto; update_url : string }
+
+type posts_edit_props = {
+  post : post_dto;
+  attachments : attachment_dto list;
+  update_url : string;
+  upload_attachment_url : string;
+}
+
+type post_attachments_list_dto = {
+  post_id : Ids.Post_id.t;
+  attachments : attachment_dto list;
+}
 
 type create_post_input = {
   title : string;
@@ -53,6 +80,9 @@ type update_post_input = {
 val hex_color : Hex_color.t Contract.t
 val post_status_dto : post_status_dto Contract.t
 val post_dto : post_dto Contract.t
+val attachment_visibility_dto : attachment_visibility_dto Contract.t
+val attachment_dto : attachment_dto Contract.t
+val post_attachments_list_dto : post_attachments_list_dto Contract.t
 val posts_index_props : posts_index_props Contract.t
 val posts_create_props : posts_create_props Contract.t
 val posts_edit_props : posts_edit_props Contract.t

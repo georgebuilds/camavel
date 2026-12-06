@@ -261,6 +261,108 @@ let patch_htmx_form t ?target ?(with_csrf = true) path fields =
   request t ~headers ~body:(encode_form fields) ~with_csrf Route.Method.PATCH
     path
 
+type multipart_part =
+  | Field_part of { name : string; value : string }
+  | File_part of {
+      name : string;
+      filename : string;
+      content_type : string option;
+      content : string;
+    }
+
+let escape_quoted_param s =
+  let buf = Buffer.create (String.length s) in
+  String.iter
+    (function
+      | '"' -> Buffer.add_string buf "\\\""
+      | '\\' -> Buffer.add_string buf "\\\\"
+      | '\r' | '\n' -> ()
+      | c -> Buffer.add_char buf c)
+    s;
+  Buffer.contents buf
+
+let encode_multipart ?(boundary = "----CamavelTestBoundary7MA4YWxkTrZu0gW")
+    parts =
+  let buf = Buffer.create 1024 in
+  List.iter
+    (fun part ->
+      Buffer.add_string buf "--";
+      Buffer.add_string buf boundary;
+      Buffer.add_string buf "\r\n";
+      match part with
+      | Field_part { name; value } ->
+          Buffer.add_string buf
+            (Printf.sprintf
+               "Content-Disposition: form-data; name=\"%s\"\r\n\r\n"
+               (escape_quoted_param name));
+          Buffer.add_string buf value;
+          Buffer.add_string buf "\r\n"
+      | File_part { name; filename; content_type; content } ->
+          Buffer.add_string buf
+            (Printf.sprintf
+               "Content-Disposition: form-data; name=\"%s\"; filename=\"%s\"\r\n"
+               (escape_quoted_param name)
+               (escape_quoted_param filename));
+          (match content_type with
+          | Some ct ->
+              Buffer.add_string buf (Printf.sprintf "Content-Type: %s\r\n" ct)
+          | None -> ());
+          Buffer.add_string buf "\r\n";
+          Buffer.add_string buf content;
+          Buffer.add_string buf "\r\n")
+    parts;
+  Buffer.add_string buf "--";
+  Buffer.add_string buf boundary;
+  Buffer.add_string buf "--\r\n";
+  ( Printf.sprintf "multipart/form-data; boundary=%s" boundary,
+    Buffer.contents buf )
+
+let post_multipart t ?(headers = []) ?boundary ?with_csrf target parts =
+  let ct, body = encode_multipart ?boundary parts in
+  let hdrs =
+    if header_mem headers "Content-Type" then headers
+    else ("Content-Type", ct) :: headers
+  in
+  request t ~headers:hdrs ~body ?with_csrf Route.Method.POST target
+
+let post_inertia_multipart t ?version ?error_bag ?boundary ?with_csrf target
+    parts =
+  let ct, body = encode_multipart ?boundary parts in
+  let headers =
+    [
+      ("X-Inertia", "true");
+      ("Content-Type", ct);
+      ("Accept", "text/html, application/xhtml+xml, application/json");
+    ]
+    |> add_opt_header "X-Inertia-Version" version
+    |> add_opt_header "X-Inertia-Error-Bag" error_bag
+  in
+  request t ~headers ~body ?with_csrf Route.Method.POST target
+
+let post_htmx_multipart t ?target ?boundary ?(with_csrf = true) path parts =
+  let ct, body = encode_multipart ?boundary parts in
+  let headers =
+    ("Content-Type", ct) :: htmx_headers t ?target ~include_csrf:with_csrf ()
+  in
+  request t ~headers ~body ~with_csrf Route.Method.POST path
+
+let delete t ?(headers = []) ?with_csrf target =
+  request t ~headers ~body:"" ?with_csrf Route.Method.DELETE target
+
+let delete_inertia t ?version ?with_csrf target =
+  let headers =
+    [
+      ("X-Inertia", "true");
+      ("Accept", "text/html, application/xhtml+xml, application/json");
+    ]
+    |> add_opt_header "X-Inertia-Version" version
+  in
+  request t ~headers ~body:"" ?with_csrf Route.Method.DELETE target
+
+let delete_htmx t ?target ?(with_csrf = true) path =
+  let headers = htmx_headers t ?target ~include_csrf:with_csrf () in
+  request t ~headers ~body:"" ~with_csrf Route.Method.DELETE path
+
 let is_redirect_status = function
   | 301 | 302 | 303 | 307 | 308 -> true
   | _ -> false

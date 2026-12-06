@@ -306,7 +306,7 @@ let test_route_url_multi_param_and_validate_unique () =
   let all_starter =
     Starter_shared.Web_paths.all_meta @ Starter_shared.Api_paths.all_meta
   in
-  Alcotest.(check int) "34 starter routes" 34 (List.length all_starter);
+  Alcotest.(check int) "43 starter routes" 43 (List.length all_starter);
   Alcotest.(check bool)
     "starter routes unique" true
     (Result.is_ok (Route.Meta.validate_unique all_starter));

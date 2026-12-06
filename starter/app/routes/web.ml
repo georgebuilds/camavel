@@ -4,9 +4,13 @@ module R = Camavel_http.Router
 module W = Starter_shared.Web_paths
 module C = Http.Controllers.Posts
 module A = Http.Controllers.Auth
+module Att = Http.Controllers.Post_attachments
 
 let max_post_body_bytes = 65_536
 let max_auth_body_bytes = 16_384
+
+let max_attachment_body_bytes =
+  Http.Requests.Upload_attachment.upload_limits.max_total_bytes
 
 let bindings =
   [
@@ -44,10 +48,17 @@ let bindings =
     R.authenticated ~max_body_bytes:max_post_body_bytes W.posts_update C.update;
     R.authenticated W.posts_delete C.delete;
     R.verified ~max_body_bytes:max_post_body_bytes W.posts_publish C.publish;
+    R.authenticated ~max_body_bytes:max_attachment_body_bytes
+      W.post_attachments_store Att.store_web;
+    R.authenticated W.post_attachments_download Att.download;
+    R.authenticated W.post_attachments_delete Att.delete_web;
     R.authenticated W.html_posts_index C.html_index;
     R.authenticated ~max_body_bytes:max_post_body_bytes W.html_posts_store
       C.html_store;
     R.authenticated W.html_posts_edit C.html_edit;
     R.authenticated ~max_body_bytes:max_post_body_bytes W.html_posts_update
       C.html_update;
+    R.authenticated ~max_body_bytes:max_attachment_body_bytes
+      W.html_post_attachments_store Att.store_html;
+    R.authenticated W.html_post_attachments_delete Att.delete_html;
   ]

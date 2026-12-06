@@ -22,4 +22,5 @@ let register_queries () =
   Camavel.Auth.ensure_registered ();
   Models.Accounts.ensure_registered ();
   Models.Publishing.ensure_registered ();
+  Models.Attachments.ensure_registered ();
   Jobs.Notify_post_published.ensure_registered ()

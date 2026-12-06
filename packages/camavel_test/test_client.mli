@@ -129,6 +129,63 @@ val patch_htmx_form :
   (string * string) list ->
   test_response
 
+(** {1 Multipart upload and DELETE helpers} *)
+
+type multipart_part =
+  | Field_part of { name : string; value : string }
+  | File_part of {
+      name : string;
+      filename : string;
+      content_type : string option;
+      content : string;
+    }
+
+val encode_multipart :
+  ?boundary:string -> multipart_part list -> string * string
+(** Returns [(content_type_header, encoded_body)] formatted with CRLF
+    boundaries. *)
+
+val post_multipart :
+  t ->
+  ?headers:(string * string) list ->
+  ?boundary:string ->
+  ?with_csrf:bool ->
+  string ->
+  multipart_part list ->
+  test_response
+
+val post_inertia_multipart :
+  t ->
+  ?version:string ->
+  ?error_bag:string ->
+  ?boundary:string ->
+  ?with_csrf:bool ->
+  string ->
+  multipart_part list ->
+  test_response
+
+val post_htmx_multipart :
+  t ->
+  ?target:string ->
+  ?boundary:string ->
+  ?with_csrf:bool ->
+  string ->
+  multipart_part list ->
+  test_response
+
+val delete :
+  t ->
+  ?headers:(string * string) list ->
+  ?with_csrf:bool ->
+  string ->
+  test_response
+
+val delete_inertia :
+  t -> ?version:string -> ?with_csrf:bool -> string -> test_response
+
+val delete_htmx :
+  t -> ?target:string -> ?with_csrf:bool -> string -> test_response
+
 val follow_redirect :
   t ->
   ?as_inertia:bool ->

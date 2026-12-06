@@ -108,6 +108,17 @@ let copy_all_starter ~dst =
         write_file (Filename.concat dst fname) (read_file sp))
     (Sys.readdir starter_migrations_dir)
 
+let copy_starter_up_to ~max_prefix ~dst =
+  Array.iter
+    (fun fname ->
+      let sp = Filename.concat starter_migrations_dir fname in
+      if
+        (not (Sys.is_directory sp))
+        && String.length fname >= 4
+        && String.sub fname 0 4 <= max_prefix
+      then write_file (Filename.concat dst fname) (read_file sp))
+    (Sys.readdir starter_migrations_dir)
+
 let with_temp_sqlite f =
   let path =
     Filename.concat
@@ -759,7 +770,7 @@ let test_cross_dialect_parity_negative_cases () =
       () =
     with_temp_pg_schema (fun ~admin_url ~schema ->
         with_temp_dir (fun mig_dir ->
-            copy_all_starter ~dst:mig_dir;
+            copy_starter_up_to ~max_prefix:"0004" ~dst:mig_dir;
             write_file
               (Filename.concat mig_dir
                  "0004_add_post_subtitle_and_attachment_ref.sqlite.sql")

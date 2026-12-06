@@ -7,10 +7,23 @@ val posts_edit : (Ids.Post_id.t, Auth.authenticated) t
 val posts_update : (Ids.Post_id.t, Auth.authenticated) t
 val posts_delete : (Ids.Post_id.t, Auth.authenticated) t
 val posts_publish : (Ids.Post_id.t, Auth.verified) t
+val post_attachments_store : (Ids.Post_id.t, Auth.authenticated) t
+
+val post_attachments_download :
+  (Ids.Post_id.t * Ids.Attachment_id.t, Auth.authenticated) t
+
+val post_attachments_delete :
+  (Ids.Post_id.t * Ids.Attachment_id.t, Auth.authenticated) t
+
 val html_posts_index : (unit, Auth.authenticated) t
 val html_posts_store : (unit, Auth.authenticated) t
 val html_posts_edit : (Ids.Post_id.t, Auth.authenticated) t
 val html_posts_update : (Ids.Post_id.t, Auth.authenticated) t
+val html_post_attachments_store : (Ids.Post_id.t, Auth.authenticated) t
+
+val html_post_attachments_delete :
+  (Ids.Post_id.t * Ids.Attachment_id.t, Auth.authenticated) t
+
 val posts_html_index : (unit, Auth.authenticated) t
 val posts_html_edit : (Ids.Post_id.t, Auth.authenticated) t
 val register_show : (unit, Auth.public) t

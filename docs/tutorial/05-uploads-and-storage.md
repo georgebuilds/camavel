@@ -1,32 +1,51 @@
 ---
 title: "Chapter 5: File uploads and local storage"
-description: "Pre-1.0 alpha preview of Chapter 5 covering migration 0006, streaming multipart_form-eio uploads, magic-byte sniffing, atomic Storage.Local, and authorized downloads."
+description: "Chapter 5 covering migration 0006, streaming multipart_form-eio uploads, 512-byte magic-byte sniffing, atomic Storage.Local promotion, and RFC 5987 authorized downloads."
 ---
 
 # Chapter 5: File uploads and local storage
 
-::: info Alpha workspace preview
-This guide previews upcoming pre-1.0 alpha interfaces for streaming file uploads and atomic local storage and will be expanded with runnable starter walkthroughs as those modules land on `main`. For the application scaffold, migrations `0001` through `0004`, and `camavel` CLI shipping on `main` today, start with [Getting started](/guide/getting-started) and [Chapter 1: Setup and migrations](/tutorial/01-setup-and-migrations).
-:::
+Chapter 5 adds bounded-memory streaming file uploads, atomic local storage, and policy-checked RFC 5987 downloads to the starter publishing workspace across Inertia/Vue 3 (`Posts/Edit.vue`), `Camavel_html`/HTMX (`/html/posts/:post_id/edit`), and JSON APIs (`/api/posts/:post_id/attachments`).
 
-## What this chapter will cover
+## Schema migration `0006`
 
-Chapter 5 adds safe, bounded-memory file uploads and authorized downloads for post attachments:
+Migration `0006_add_attachment_checksum_and_visibility.sql` (and its `.sqlite.sql` companion) extends `post_attachments` without modifying migrations `0001` through `0005`:
 
-1. **Migration `0006_add_attachment_checksum_and_visibility.sql` (+ `.sqlite.sql`):** Adds `sha256_hex`, `visibility` (`'private' | 'team'`), and `uploaded_by` foreign key to `post_attachments`.
-2. **Streaming `Camavel_http.Multipart`:** Parses multipart bodies over `multipart_form-eio` with constant RAM, enforcing per-part and total byte caps (`413`) and magic-byte MIME sniffing to block disguised HTML, SVG, or executable uploads.
-3. **Atomic `Camavel.Storage.Local`:** Stages uploads in `storage/app/.tmp/`, promotes committed files with `Eio.Path.rename`, rejects path traversal keys, and removes `.tmp` files immediately on cancellation or validation errors.
-4. **Authorized attachment downloads:** Checks `Attachment_policy` before streaming files with `Content-Disposition: attachment; filename*=UTF-8''...` and `X-Content-Type-Options: nosniff`.
+- `sha256_hex`: 64-character lowercase hexadecimal SHA-256 digest (`NOT NULL` with check constraint).
+- `visibility`: `'private'` or `'team'` (default `'team'`).
+- `uploaded_by`: nullable foreign key referencing `users(id) ON DELETE SET NULL`, indexed by `idx_post_attachments_uploaded_by`.
+
+Verify schema parity across SQLite 3 and PostgreSQL 16:
+
+```bash
+camavel migrate --migrations-dir starter/database/migrations --json
+camavel migrate:check-drift --migrations-dir starter/database/migrations --json
+camavel db:check --json
+```
+
+## Streaming intake, atomic promotion, and compensating rollback
+
+Every upload controller keeps filesystem I/O strictly outside `Camavel_db.Tx.t`:
+
+1. Load the parent post and authorize `Starter_app.Policies.Attachment_policy.can_upload` before calling `Camavel_http.Multipart.parse_request`, so unauthorized callers receive `403 Forbidden` with zero `.part` files written.
+2. Parse and sniff the multipart stream into `storage/app/.tmp/<uuid>.part` (`0o600`), computing `sha256_hex` in a single pass.
+3. Promote the staged file atomically with `Camavel.Storage.store_staged env.storage ~namespace:"attachments" staged_file`.
+4. Re-verify policy and the 20-attachment-per-post limit inside `Camavel_db.Tx.transaction`, inserting the `post_attachments` row. On any transaction error or fiber cancellation, unlink the promoted blob outside `Tx.t` under `Eio.Cancel.protect`.
 
 ```ocaml
-(* Preview: staging an attachment outside Tx.t before recording metadata *)
-let store_attachment env ~principal ~post_id ~part =
-  let* staged = Camavel.Storage.Local.put_stream env.storage ~policy part in
-  match Models.Publishing.attach_file env.db ~post_id ~uploaded_by:principal.user_id staged with
-  | Ok record -> Ok record
-  | Error err ->
-      Camavel.Storage.Local.delete_best_effort env.storage staged.storage_key;
-      Error err
+let store_staged_and_record ~env ~principal ~post_id ~validated =
+  match Camavel.Storage.store_staged env.Camavel.Env.storage
+          ~namespace:"attachments" validated.Starter_app.Http.Requests.Upload_attachment.file
+  with
+  | Error err -> Error (`Storage err)
+  | Ok (storage_key, _meta) ->
+      Starter_app.Http.Controllers.Post_attachments.persist_promoted_attachment
+        ~env ~principal ~post_id ~storage_key ~validated ()
+      |> Result.map_error (fun err -> `Domain err)
 ```
+
+## Hardened RFC 5987 streaming downloads
+
+`GET /posts/:post_id/attachments/:attachment_id/download` (and `/api/posts/:post_id/attachments/:attachment_id/download`) authorizes `Attachment_policy.can_download`, verifies the blob exists before committing status `200`, and emits `Camavel_http.Content_disposition.download_headers` (`Content-Disposition: attachment; filename="..."; filename*=UTF-8''...`, `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store`, `Content-Security-Policy: sandbox`, `Cross-Origin-Resource-Policy: same-origin`, and `ETag`) while streaming file bytes via `Camavel_http.Response.stream`.
 
 See also [Uploads and local storage](/guide/uploads-and-storage) and [Chapter 6: Typed mail and dev capture](/tutorial/06-typed-mail-and-capture).

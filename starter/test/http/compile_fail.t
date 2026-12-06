@@ -135,3 +135,42 @@ Set up isolated project workspace containing the real starter_shared sources:
   $ dune build @melange > eio_mel.out 2>&1; echo "eio_mel_rc=$?"; grep -E "Error:|Unbound module Eio" eio_mel.out
   eio_mel_rc=1
   Error: Unbound module Eio
+
+5. Camavel.Storage.Key.t cannot be wrapped in Contract.t or imported in starter/shared/:
+
+  $ rm -f bad_eio_shared.ml
+  $ cat > dune <<'EOF'
+  > (executable
+  >  (name bad_storage_key_contract)
+  >  (modules bad_storage_key_contract)
+  >  (libraries camavel camavel_shared))
+  > (library
+  >  (name bad_storage_key_shared)
+  >  (modes :standard melange)
+  >  (modules bad_storage_key_shared))
+  > (melange.emit
+  >  (target bad_storage_key_out)
+  >  (alias melange)
+  >  (modules)
+  >  (libraries bad_storage_key_shared)
+  >  (module_systems esm))
+  > EOF
+
+  $ cat > bad_storage_key_contract.ml <<'EOF'
+  > let (_ : Camavel.Storage.Key.t Camavel_shared.Contract.t) =
+  >   Camavel_shared.Contract.string
+  > EOF
+
+  $ cat > bad_storage_key_shared.ml <<'EOF'
+  > let (_ : Camavel.Storage.Key.t option) = None
+  > EOF
+
+  $ dune build bad_storage_key_contract.exe > sk_contract.out 2>&1; echo "sk_contract_rc=$?"; grep -E "Error:|Storage\.Key\.t" sk_contract.out
+  sk_contract_rc=1
+  Error: The value Camavel_shared.Contract.string has type
+           Camavel.Storage.Key.t Camavel_shared.Contract.t
+         Type string is not compatible with type Camavel.Storage.Key.t
+
+  $ dune build @melange > sk_melange.out 2>&1; echo "sk_melange_rc=$?"; grep -E "Error:|Unbound module Camavel" sk_melange.out
+  sk_melange_rc=1
+  Error: Unbound module Camavel

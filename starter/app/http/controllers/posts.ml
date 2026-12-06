@@ -162,11 +162,26 @@ let edit (ctx : Context.t) principal post_id req =
       | Error err -> Camavel.Gate.to_response req err
       | Ok () ->
           let dto = Domain.Posts.to_dto post in
+          let team =
+            Starter_shared.Ids.Team_slug.to_string ctx.default_team_slug
+          in
+          let attachments =
+            Models.Attachments.list_for_post ctx.env.db post_id
+            |> List.filter (fun (att : Models.Attachments.record) ->
+                Camavel.Gate.is_allowed
+                  (Policies.Attachment_policy.can_download
+                     ~principal_team_slug:team principal post
+                     ~visibility:att.visibility ~uploaded_by:att.uploaded_by))
+            |> List.map Models.Attachments.to_dto
+          in
           Inertia.render ~config:ctx.inertia ~session ~req
             ~title:("Edit: " ^ dto.title) posts_edit_page
             {
               post = dto;
+              attachments;
               update_url = Route.url Web_paths.posts_update post_id;
+              upload_attachment_url =
+                Route.url Web_paths.post_attachments_store post_id;
             })
 
 let perform_update (ctx : Context.t) (principal : Http.Session.Principal.t)
@@ -224,7 +239,8 @@ let publish (ctx : Context.t) verified post_id req =
 let delete (ctx : Context.t) principal post_id req =
   let session = Context.session_exn req in
   match
-    Services.Publishing_service.delete_post ~db:ctx.env.db ~principal ~post_id
+    Services.Publishing_service.delete_post_with_storage
+      ~storage:ctx.env.storage ~db:ctx.env.db ~principal ~post_id
   with
   | Error `Not_found ->
       Http.Response.text Http.Status.not_found "Post not found"
@@ -331,11 +347,24 @@ let html_edit (ctx : Context.t) principal post_id req =
       | Error err -> Camavel.Gate.to_response req err
       | Ok () ->
           let dto = Domain.Posts.to_dto post in
+          let team =
+            Starter_shared.Ids.Team_slug.to_string ctx.default_team_slug
+          in
+          let attachments =
+            Models.Attachments.list_for_post ctx.env.db post_id
+            |> List.filter (fun (att : Models.Attachments.record) ->
+                Camavel.Gate.is_allowed
+                  (Policies.Attachment_policy.can_download
+                     ~principal_team_slug:team principal post
+                     ~visibility:att.visibility ~uploaded_by:att.uploaded_by))
+            |> List.map Models.Attachments.to_dto
+          in
           let flash_success = pop_flash_string session "success" in
           let errors = pop_merged_errors session in
           let vm : Views.Posts_html.edit_vm =
             {
               post = dto;
+              attachments;
               principal;
               csrf_token = Http.Csrf.token session;
               title_value = dto.title;
@@ -395,6 +424,7 @@ let html_update (ctx : Context.t) principal post_id req =
               ?conflict_message () : Views.Posts_html.edit_vm =
             {
               post;
+              attachments = [];
               principal;
               csrf_token = Http.Csrf.token session;
               title_value = title_v;

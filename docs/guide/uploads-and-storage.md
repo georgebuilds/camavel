@@ -1,39 +1,47 @@
 ---
 title: Uploads and local storage
-description: "Pre-1.0 alpha preview of streaming multipart_form-eio uploads, magic-byte MIME sniffing, atomic local storage staging, and authorized attachment downloads."
+description: "Streaming multipart_form-eio uploads, 512-byte magic-signature MIME sniffing, traversal-proof atomic local storage, and RFC 5987 authorized downloads."
 ---
 
 # Uploads and local storage
 
-::: info Alpha workspace preview
-This guide previews upcoming pre-1.0 alpha interfaces for streaming file uploads and atomic local storage and will be expanded with runnable starter walkthroughs as those modules land on `main`. For the application scaffold, migrations `0001` through `0004`, and `camavel` CLI shipping on `main` today, start with [Getting started](/guide/getting-started) and [Chapter 1: Setup and migrations](/tutorial/01-setup-and-migrations).
-:::
+Camavel streams `multipart/form-data` uploads directly to disk with bounded memory, verifies file content from the first 512 bytes rather than trusting client headers or extensions, promotes staging files atomically inside a confined local storage root, and serves authorized downloads with hardened response headers.
 
-## Foundations already on `main`
+## Streaming multipart intake and magic-byte sniffing
 
-The repository already ships the storage capability interface, multipart dependencies, and starter attachment schema:
+`Camavel_http.Multipart.parse_request` consumes `Camavel_http.Request.body_stream` through `multipart_form-eio` on a child `Eio.Switch.t`:
 
-- `Camavel.Storage` defines the pluggable closure record interface on `Camavel.Env.t`, with an in-memory fake in `Camavel_test.Env_mock`.
-- `multipart_form` and `multipart_form-eio` are pinned in `camavel.opam.locked` and `dune-project`.
-- Migration `0004_add_post_subtitle_and_attachment_ref.sql` creates `post_attachments` with unique `storage_key` and positive `byte_size` constraints.
-- `Camavel_http` enforces streaming request byte limits with early `413 Content Too Large` rejection and constant bounded memory.
-
-## Upcoming alpha interfaces
-
-The uploads and local storage module builds on these foundations with:
-
-- **`Camavel_http.Multipart`:** Streaming `multipart_form-eio` parser enforcing per-part and total byte caps, rejecting disguised HTML, SVG, or executable payloads via magic-byte MIME sniffing.
-- **`Camavel.Storage.Local`:** Traversal-proof storage keys staged in `storage/app/.tmp/` and promoted atomically via `Eio.Path.rename`, cleaning up temporary files immediately when an upload is cancelled or rejected.
-- **Migration `0006` and starter attachment routes:** Adds `sha256_hex`, `visibility`, and `uploaded_by` to `post_attachments`, plus authorized upload, delete, and download endpoints emitting `Content-Disposition: attachment; filename*=UTF-8''...` and `X-Content-Type-Options: nosniff`.
+- Enforces five explicit limits (`max_files`, `max_fields`, `max_field_bytes`, `max_file_bytes`, and `max_total_bytes`), returning deterministic `413 Content Too Large` responses with `Connection: close` when exceeded.
+- Inspects at most the first 512 bytes with `Camavel_http.Mime_sniff.sniff` before writing past the initial prefix, allowing `application/pdf`, `image/png`, `image/jpeg`, `image/webp`, and valid UTF-8 `text/plain`, while rejecting empty files, disguised HTML/SVG/XML, executable binaries (ELF, PE/MZ, Mach-O, WebAssembly), shebang scripts, and `%PDF-` active-content polyglots.
+- Computes an incremental `Digestif.SHA256` hex digest in a single streaming pass into `0o600` `.part` staging files and unlinks staging files immediately on validation errors, limit overflows, or fiber cancellation.
 
 ```ocaml
-(* Preview streaming upload policy configuration *)
-let attachment_policy =
-  Camavel_http.Multipart.Policy.make
-    ~max_part_bytes:(5 * 1024 * 1024)
-    ~max_total_bytes:(10 * 1024 * 1024)
-    ~allowed_mimes:[ "image/png"; "image/jpeg"; "application/pdf" ]
-    ()
+let upload_limits : Camavel_http.Multipart.limits =
+  {
+    max_files = 1;
+    max_fields = 12;
+    max_field_bytes = 4096;
+    max_file_bytes = 10_485_760L;
+    max_total_bytes = 10_616_832;
+    allowed_mimes = Camavel_http.Mime_sniff.default_allowlist;
+  }
 ```
 
-Track progress on [Roadmap and status](/reference/roadmap) and [Chapter 5: File uploads and local storage](/tutorial/05-uploads-and-storage).
+## Traversal-proof keys and atomic local storage
+
+`Camavel.Storage` separates server-owned object keys from public wire contracts:
+
+- `Camavel.Storage.Key.t` is an abstract CSPRNG UUIDv4 key generated via `Mirage_crypto_rng` and excluded from `Camavel_shared.Contract.t` so internal storage paths cannot serialize into Inertia props or JSON DTOs.
+- `Camavel.Storage.Local` confines operations under `storage/app/` using lexical validation, `Eio.Path.with_subtree`, and `~follow:false` symlink rejection.
+- `Camavel.Storage.store_staged` promotes verified `.tmp/<uuid>.part` files into permanent storage via atomic same-filesystem `Eio.Path.rename`, and `Camavel.Storage.Local.sweep_stale_tmp` reclaims stale orphan `.part` files safely.
+- `Camavel.Storage.Fake` supports deterministic per-operation fault injection (`fail_next_on`) and `delete_calls` inspection for tests.
+
+## Compensating cleanup and RFC 5987 downloads
+
+Filesystem I/O stays outside `Camavel_db.Tx.t`:
+
+1. Upload controllers verify `Attachment_policy.can_upload` before reading the request body, stream and promote the verified blob outside `Tx.t`, and then insert metadata into `post_attachments` (migration `0006`) inside `Camavel_db.Tx.transaction`. If the database transaction returns an error or cancels, a compensating `storage.delete` call runs under `Eio.Cancel.protect` so zero orphan blobs remain.
+2. Delete endpoints commit the database row deletion first and unlink blobs strictly post-commit (including cascading parent post deletions).
+3. Download endpoints verify `Attachment_policy.can_download` and blob existence before streaming with `Camavel_http.Content_disposition.download_headers` (`Content-Disposition: attachment; filename="..."; filename*=UTF-8''...`, `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store`, `Content-Security-Policy: sandbox`, `Cross-Origin-Resource-Policy: same-origin`, and `ETag`).
+
+See also [Chapter 5: File uploads and local storage](/tutorial/05-uploads-and-storage) and [Migrations and schema drift](/guide/migrations).

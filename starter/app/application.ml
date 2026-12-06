@@ -341,7 +341,9 @@ let make_handler ?inertia_assets ?(default_team_slug = "acme") ?password_cost
     {
       trusted_proxies = env.config.trusted_proxies;
       headers = headers_policy;
-      default_max_body_bytes = env.config.max_body_bytes;
+      default_max_body_bytes =
+        max env.config.max_body_bytes
+          Http.Requests.Upload_attachment.upload_limits.max_total_bytes;
       leak_guard = Camavel.Error_boundary.leak_guard_of_config env.config;
     }
   in

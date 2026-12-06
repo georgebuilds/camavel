@@ -27,10 +27,10 @@ type subject = {
   visibility : visibility;
 }
 
-let is_owner_or_uploader user_id (subj : subject) =
-  Ids.User_id.equal user_id subj.post_author_id
+let is_owner_or_uploader user_id ~post_author_id ~uploaded_by =
+  Ids.User_id.equal user_id post_author_id
   ||
-  match subj.uploaded_by with
+  match uploaded_by with
   | Some uploader -> Ids.User_id.equal user_id uploader
   | None -> false
 
@@ -47,7 +47,8 @@ let download ~(principal : Principal.t option) ~active_team (subj : subject) =
       match subj.visibility with
       | Private ->
           Camavel.Gate.allow_if
-            (is_owner_or_uploader p.user_id subj)
+            (is_owner_or_uploader p.user_id ~post_author_id:subj.post_author_id
+               ~uploaded_by:subj.uploaded_by)
             ~reason:
               "Only the post author or uploader can download a private \
                attachment."
@@ -59,7 +60,10 @@ let download ~(principal : Principal.t option) ~active_team (subj : subject) =
           in
           let draft_or_owner_check =
             Camavel.Gate.allow_if
-              (subj.post_is_published || is_owner_or_uploader p.user_id subj)
+              (subj.post_is_published
+              || is_owner_or_uploader p.user_id
+                   ~post_author_id:subj.post_author_id
+                   ~uploaded_by:subj.uploaded_by)
               ~reason:
                 "Only the post author or uploader can download attachments on \
                  a draft post."
@@ -68,5 +72,43 @@ let download ~(principal : Principal.t option) ~active_team (subj : subject) =
 
 let delete ~(principal : Principal.t) (subj : subject) =
   Camavel.Gate.allow_if
-    (is_owner_or_uploader principal.user_id subj)
+    (is_owner_or_uploader principal.user_id ~post_author_id:subj.post_author_id
+       ~uploaded_by:subj.uploaded_by)
+    ~reason:"Only the post author or uploader can delete this attachment."
+
+let can_upload (principal : Principal.t) (post : Domain.Posts.post) =
+  Camavel.Gate.allow_if
+    (Post_policy.can_edit principal post)
+    ~reason:"Only the post author can upload attachments to this post."
+
+let can_view_list ~principal_team_slug (principal : Principal.t)
+    (post : Domain.Posts.post) =
+  let post_team = Domain.Team_slug.to_string post.team_slug in
+  Camavel.Gate.allow_if
+    (String.equal principal_team_slug post_team
+    || Ids.User_id.equal principal.user_id post.author_id)
+    ~reason:"Attachments are scoped to their workspace team."
+
+let can_download ~principal_team_slug (principal : Principal.t)
+    (post : Domain.Posts.post) ~visibility ~uploaded_by =
+  let owner_or_uploader =
+    is_owner_or_uploader principal.user_id ~post_author_id:post.author_id
+      ~uploaded_by
+  in
+  match visibility with
+  | Private ->
+      Camavel.Gate.allow_if owner_or_uploader
+        ~reason:
+          "Only the post author or uploader can download a private attachment."
+  | Team ->
+      let post_team = Domain.Team_slug.to_string post.team_slug in
+      Camavel.Gate.allow_if
+        (String.equal principal_team_slug post_team || owner_or_uploader)
+        ~reason:"Attachments are scoped to their workspace team."
+
+let can_delete (principal : Principal.t) (post : Domain.Posts.post) ~uploaded_by
+    =
+  Camavel.Gate.allow_if
+    (is_owner_or_uploader principal.user_id ~post_author_id:post.author_id
+       ~uploaded_by)
     ~reason:"Only the post author or uploader can delete this attachment."

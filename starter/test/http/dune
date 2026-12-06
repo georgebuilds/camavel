@@ -1,5 +1,5 @@
 (tests
- (names http_engine_test router_test contract_qcheck_test)
+ (names http_engine_test router_test contract_qcheck_test multipart_test)
  (modes exe)
  (deps
   (source_tree ../fixtures/contracts))

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { Link, usePage } from "@inertiajs/vue3";
-import type { PostsEditProps } from "../../generated/types";
+import { Link, router, usePage } from "@inertiajs/vue3";
+import type { AttachmentDto, PostsEditProps } from "../../generated/types";
 import { usePatchForm, type VersionConflictFlash } from "../../generated/patch";
 import { routes } from "../../generated/routes";
 
@@ -120,6 +120,62 @@ function submitUpdate() {
 
 const revisionSeqType = computed(() => typeof props.post.revision_seq);
 const revisionSeqString = computed(() => String(props.post.revision_seq));
+
+const selectedFile = ref<File | null>(null);
+const attachmentVisibility = ref<"team" | "private">("team");
+const uploadingAttachment = ref(false);
+const fileInputRef = ref<HTMLInputElement | null>(null);
+
+const attachmentErrors = computed(() => {
+  const errs = page.props.errors as Record<string, unknown> | undefined;
+  const bag = errs?.attachmentUpload as Record<string, string> | undefined;
+  if (bag) {
+    return bag;
+  }
+  const top = errs as Record<string, string> | undefined;
+  return {
+    file: typeof top?.file === "string" ? top.file : undefined,
+    visibility: typeof top?.visibility === "string" ? top.visibility : undefined,
+  };
+});
+
+function onFileChange(event: Event) {
+  const input = event.target as HTMLInputElement;
+  selectedFile.value = input.files?.[0] ?? null;
+}
+
+function submitAttachmentUpload() {
+  const formData = new FormData();
+  if (selectedFile.value) {
+    formData.append("file", selectedFile.value);
+  }
+  formData.append("visibility", attachmentVisibility.value);
+  uploadingAttachment.value = true;
+  router.post(props.upload_attachment_url, formData, {
+    forceFormData: true,
+    errorBag: "attachmentUpload",
+    preserveScroll: true,
+    onSuccess: () => {
+      selectedFile.value = null;
+      if (fileInputRef.value) {
+        fileInputRef.value.value = "";
+      }
+    },
+    onFinish: () => {
+      uploadingAttachment.value = false;
+    },
+  });
+}
+
+function deleteAttachment(att: AttachmentDto) {
+  router.delete(att.delete_url, {
+    preserveScroll: true,
+  });
+}
+
+function formatByteSize(size: bigint): string {
+  return `${String(size)} bytes`;
+}
 </script>
 
 <template>
@@ -275,6 +331,103 @@ const revisionSeqString = computed(() => String(props.post.revision_seq));
             </button>
           </div>
         </form>
+      </section>
+
+      <section class="cm-card" data-testid="attachments-panel">
+        <h2>Attachments</h2>
+
+        <form @submit.prevent="submitAttachmentUpload" data-testid="attachment-upload-form" novalidate>
+          <div class="cm-field">
+            <label for="attachment-file" class="cm-label">
+              Upload file (PDF, PNG, JPEG, WebP, or UTF-8 text)
+            </label>
+            <input
+              ref="fileInputRef"
+              id="attachment-file"
+              data-testid="input-attachment-file"
+              type="file"
+              class="cm-input"
+              @change="onFileChange"
+            />
+            <p
+              v-if="attachmentErrors.file"
+              role="alert"
+              class="cm-field-errors"
+              data-testid="error-attachment-file"
+            >
+              {{ attachmentErrors.file }}
+            </p>
+          </div>
+
+          <div class="cm-field">
+            <label for="attachment-visibility" class="cm-label">Visibility</label>
+            <select
+              id="attachment-visibility"
+              v-model="attachmentVisibility"
+              data-testid="input-attachment-visibility"
+              class="cm-input"
+            >
+              <option value="team">Team</option>
+              <option value="private">Private</option>
+            </select>
+            <p
+              v-if="attachmentErrors.visibility"
+              role="alert"
+              class="cm-field-errors"
+              data-testid="error-attachment-visibility"
+            >
+              {{ attachmentErrors.visibility }}
+            </p>
+          </div>
+
+          <div class="cm-actions">
+            <button
+              type="submit"
+              class="cm-btn cm-btn-primary"
+              :disabled="uploadingAttachment"
+              data-testid="submit-attachment"
+            >
+              Upload attachment
+            </button>
+          </div>
+        </form>
+
+        <p v-if="props.attachments.length === 0" class="cm-post-meta" data-testid="attachments-empty">
+          No attachments yet.
+        </p>
+
+        <ul v-else class="cm-post-list" data-testid="attachments-list">
+          <li
+            v-for="att in props.attachments"
+            :key="att.id"
+            class="cm-post-item"
+            :data-attachment-id="att.id"
+          >
+            <div>
+              <strong>{{ att.original_filename }}</strong>
+              <div class="cm-post-meta">
+                {{ att.mime_type }} | {{ formatByteSize(att.byte_size) }} | {{ att.visibility.kind }}
+              </div>
+            </div>
+            <div class="cm-actions">
+              <a
+                :href="att.download_url"
+                class="cm-btn cm-btn-secondary"
+                data-testid="attachment-download"
+              >
+                Download
+              </a>
+              <button
+                type="button"
+                class="cm-btn cm-btn-secondary"
+                data-testid="attachment-delete"
+                @click="deleteAttachment(att)"
+              >
+                Delete
+              </button>
+            </div>
+          </li>
+        </ul>
       </section>
     </main>
   </div>

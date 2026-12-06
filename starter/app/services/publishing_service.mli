@@ -39,3 +39,14 @@ val delete_post :
   (unit, [ `Not_found | `Forbidden of Camavel.Gate.Error.t ]) result
 (** Re-evaluates [Post_policy.delete] inside [Camavel_db.Tx.transaction] before
     executing [DELETE FROM posts WHERE id = ?]. *)
+
+val delete_post_with_storage :
+  storage:Camavel.Storage.t ->
+  db:Camavel_db.Pool.t ->
+  principal:Camavel_http.Session.Principal.t ->
+  post_id:Starter_shared.Ids.Post_id.t ->
+  (unit, [ `Not_found | `Forbidden of Camavel.Gate.Error.t ]) result
+(** Re-evaluates [Post_policy.delete] inside [Camavel_db.Tx.transaction],
+    captures child attachment storage keys before executing
+    [DELETE FROM posts WHERE id = ?], and unlinks those blobs from [storage]
+    strictly after the database transaction commits. *)

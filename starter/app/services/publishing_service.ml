@@ -67,16 +67,38 @@ let publish_post ~clock ~db ~verified ~post_id =
                        });
                   Ok published)))
 
-let delete_post ~db ~(principal : Camavel_http.Session.Principal.t) ~post_id =
-  Camavel_db.Tx.transaction db (fun tx ->
-      match Models.Publishing.find_post_tx tx post_id with
-      | None -> Error `Not_found
-      | Some existing -> (
-          match
-            Camavel.Gate.authorize
-              (Policies.Post_policy.delete ~principal existing)
-          with
-          | Error err -> Error (`Forbidden err)
-          | Ok () ->
-              Models.Publishing.delete_post_tx tx ~post_id;
-              Ok ()))
+let delete_post_impl ~storage_opt ~db
+    ~(principal : Camavel_http.Session.Principal.t) ~post_id =
+  match
+    Camavel_db.Tx.transaction db (fun tx ->
+        match Models.Publishing.find_post_tx tx post_id with
+        | None -> Error `Not_found
+        | Some existing -> (
+            match
+              Camavel.Gate.authorize
+                (Policies.Post_policy.delete ~principal existing)
+            with
+            | Error err -> Error (`Forbidden err)
+            | Ok () ->
+                let keys =
+                  Models.Attachments.list_keys_for_post_tx tx post_id
+                in
+                Models.Publishing.delete_post_tx tx ~post_id;
+                Ok keys))
+  with
+  | Error _ as err -> err
+  | Ok keys ->
+      Option.iter
+        (fun (st : Camavel.Storage.t) ->
+          List.iter
+            (fun key ->
+              ignore (st.delete ~key:(Camavel.Storage.Key.to_string key)))
+            keys)
+        storage_opt;
+      Ok ()
+
+let delete_post ~db ~principal ~post_id =
+  delete_post_impl ~storage_opt:None ~db ~principal ~post_id
+
+let delete_post_with_storage ~storage ~db ~principal ~post_id =
+  delete_post_impl ~storage_opt:(Some storage) ~db ~principal ~post_id

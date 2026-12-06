@@ -180,3 +180,30 @@
   eio.mock
   yojson
   alcotest))
+
+(test
+ (name attachments_feature_test)
+ (modules attachments_feature_test)
+ (deps
+  (source_tree ../../database/migrations))
+ (libraries
+  starter_app
+  starter_shared
+  starter_test_support
+  camavel
+  camavel_shared
+  camavel_db
+  camavel_migrations
+  camavel_http
+  camavel_html
+  camavel_inertia
+  camavel_test
+  caqti
+  caqti-eio
+  eio
+  eio_main
+  uri
+  unix
+  digestif.c
+  yojson
+  alcotest))

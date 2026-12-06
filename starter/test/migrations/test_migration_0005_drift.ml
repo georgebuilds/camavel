@@ -128,10 +128,11 @@ let test_migration_0005_drift_and_db_check () =
       Alcotest.(check bool)
         "sqlite migrate ok=true" true
         Yojson.Safe.Util.(member "ok" j_sq_up |> to_bool);
-      Alcotest.(check int)
-        "sqlite appliedCount >= 5" 5
-        Yojson.Safe.Util.(
-          member "data" j_sq_up |> member "appliedCount" |> to_int);
+      Alcotest.(check bool)
+        "sqlite appliedCount >= 5" true
+        (Yojson.Safe.Util.(
+           member "data" j_sq_up |> member "appliedCount" |> to_int)
+        >= 5);
 
       let rc_sq_dr, out_sq_dr, err_sq_dr =
         run_cmd camavel_bin

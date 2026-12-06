@@ -38,6 +38,22 @@ type post_dto = {
   updated_at : string;
 }
 
+type attachment_visibility_dto = Private | Team
+
+type attachment_dto = {
+  id : Ids.Attachment_id.t;
+  post_id : Ids.Post_id.t;
+  original_filename : string;
+  mime_type : string;
+  byte_size : int64;
+  sha256_hex : string;
+  visibility : attachment_visibility_dto;
+  uploaded_by : Ids.User_id.t option;
+  download_url : string;
+  delete_url : string;
+  created_at : string;
+}
+
 type posts_index_props = {
   posts : post_dto list;
   total_count : Ids.Int32_count.t;
@@ -46,7 +62,18 @@ type posts_index_props = {
 }
 
 type posts_create_props = { team_slug : Ids.Team_slug.t; store_url : string }
-type posts_edit_props = { post : post_dto; update_url : string }
+
+type posts_edit_props = {
+  post : post_dto;
+  attachments : attachment_dto list;
+  update_url : string;
+  upload_attachment_url : string;
+}
+
+type post_attachments_list_dto = {
+  post_id : Ids.Post_id.t;
+  attachments : attachment_dto list;
+}
 
 type create_post_input = {
   title : string;
@@ -161,12 +188,92 @@ let posts_create_props =
     |> Contract.Obj.field "store_url" Contract.string
          (fun (p : posts_create_props) -> p.store_url))
 
+let attachment_visibility_dto =
+  Contract.variant ~name:"AttachmentVisibilityDto" ~discriminator:"kind"
+    [
+      Contract.case ~tag:"private" ~fields:(Contract.Obj.make ())
+        ~inject:(fun () -> Private)
+        ~project:(function Private -> Some () | Team -> None);
+      Contract.case ~tag:"team" ~fields:(Contract.Obj.make ())
+        ~inject:(fun () -> Team)
+        ~project:(function Team -> Some () | Private -> None);
+    ]
+
+let attachment_dto =
+  Contract.object_ ~name:"AttachmentDto"
+    (Contract.Obj.make
+       (fun
+         id
+         post_id
+         original_filename
+         mime_type
+         byte_size
+         sha256_hex
+         visibility
+         uploaded_by
+         download_url
+         delete_url
+         created_at
+       ->
+         {
+           id;
+           post_id;
+           original_filename;
+           mime_type;
+           byte_size;
+           sha256_hex;
+           visibility;
+           uploaded_by;
+           download_url;
+           delete_url;
+           created_at;
+         })
+    |> Contract.Obj.field "id"
+         (Contract.id (module Ids.Attachment_id))
+         (fun (a : attachment_dto) -> a.id)
+    |> Contract.Obj.field "post_id"
+         (Contract.id (module Ids.Post_id))
+         (fun (a : attachment_dto) -> a.post_id)
+    |> Contract.Obj.field "original_filename" Contract.string
+         (fun (a : attachment_dto) -> a.original_filename)
+    |> Contract.Obj.field "mime_type" Contract.string
+         (fun (a : attachment_dto) -> a.mime_type)
+    |> Contract.Obj.field "byte_size" Contract.int64_bigint
+         (fun (a : attachment_dto) -> a.byte_size)
+    |> Contract.Obj.field "sha256_hex" Contract.string
+         (fun (a : attachment_dto) -> a.sha256_hex)
+    |> Contract.Obj.field "visibility" attachment_visibility_dto
+         (fun (a : attachment_dto) -> a.visibility)
+    |> Contract.Obj.field "uploaded_by"
+         (Contract.option (Contract.id (module Ids.User_id)))
+         (fun (a : attachment_dto) -> a.uploaded_by)
+    |> Contract.Obj.field "download_url" Contract.string
+         (fun (a : attachment_dto) -> a.download_url)
+    |> Contract.Obj.field "delete_url" Contract.string
+         (fun (a : attachment_dto) -> a.delete_url)
+    |> Contract.Obj.field "created_at" Contract.rfc3339_utc
+         (fun (a : attachment_dto) -> a.created_at))
+
+let post_attachments_list_dto =
+  Contract.object_ ~name:"PostAttachmentsListDto"
+    (Contract.Obj.make (fun post_id attachments -> { post_id; attachments })
+    |> Contract.Obj.field "post_id"
+         (Contract.id (module Ids.Post_id))
+         (fun (p : post_attachments_list_dto) -> p.post_id)
+    |> Contract.Obj.field "attachments" (Contract.list attachment_dto)
+         (fun (p : post_attachments_list_dto) -> p.attachments))
+
 let posts_edit_props =
   Contract.object_ ~name:"PostsEditProps"
-    (Contract.Obj.make (fun post update_url -> { post; update_url })
+    (Contract.Obj.make (fun post attachments update_url upload_attachment_url ->
+         { post; attachments; update_url; upload_attachment_url })
     |> Contract.Obj.field "post" post_dto (fun (p : posts_edit_props) -> p.post)
+    |> Contract.Obj.field "attachments" (Contract.list attachment_dto)
+         (fun (p : posts_edit_props) -> p.attachments)
     |> Contract.Obj.field "update_url" Contract.string
-         (fun (p : posts_edit_props) -> p.update_url))
+         (fun (p : posts_edit_props) -> p.update_url)
+    |> Contract.Obj.field "upload_attachment_url" Contract.string
+         (fun (p : posts_edit_props) -> p.upload_attachment_url))
 
 let create_post_input =
   Contract.object_ ~name:"CreatePostInput"
@@ -202,6 +309,9 @@ let all =
   [
     Contract.Any post_status_dto;
     Contract.Any post_dto;
+    Contract.Any attachment_visibility_dto;
+    Contract.Any attachment_dto;
+    Contract.Any post_attachments_list_dto;
     Contract.Any posts_index_props;
     Contract.Any posts_create_props;
     Contract.Any posts_edit_props;

@@ -28,3 +28,20 @@
   camavel_http
   alcotest
   qcheck-core))
+
+(test
+ (name storage_and_sniff_test)
+ (modules storage_and_sniff_test)
+ (modes byte exe)
+ (deps
+  (package camavel_db))
+ (libraries
+  camavel
+  camavel_http
+  eio
+  eio_main
+  eio.mock
+  digestif.c
+  unix
+  alcotest
+  qcheck-core))

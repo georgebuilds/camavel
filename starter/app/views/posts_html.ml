@@ -19,8 +19,17 @@ type index_vm = {
   flash_error : string option;
 }
 
+type attachments_vm = {
+  post_id : Starter_shared.Ids.Post_id.t;
+  attachments : Starter_shared.Posts_contract.attachment_dto list;
+  csrf_token : Camavel_http.Csrf.token;
+  errors : Fe.t;
+  flash_success : string option;
+}
+
 type edit_vm = {
   post : Starter_shared.Posts_contract.post_dto;
+  attachments : Starter_shared.Posts_contract.attachment_dto list;
   principal : Camavel_http.Session.Principal.t;
   csrf_token : Camavel_http.Csrf.token;
   title_value : string;
@@ -312,15 +321,172 @@ let edit_panel_node (vm : edit_vm) =
         ];
     ]
 
+let visibility_label = function
+  | Starter_shared.Posts_contract.Private -> "private"
+  | Starter_shared.Posts_contract.Team -> "team"
+
+let attachments_panel_node (vm : attachments_vm) =
+  let errs_assoc = Fe.to_assoc vm.errors in
+  let panel_state = if errs_assoc = [] then "clean" else "invalid" in
+  H.section
+    [
+      H.id "post-attachments-panel";
+      H.class_ "cm-card";
+      H.data "state" panel_state;
+      H.data "testid" "htmx-attachments-panel";
+    ]
+    [
+      H.h2 [] [ H.txt "Attachments" ];
+      H.of_option
+        (fun msg ->
+          H.div
+            [
+              H.role "status";
+              H.class_ "cm-flash cm-flash-success";
+              H.data "testid" "htmx-attachments-flash";
+            ]
+            [ H.txt msg ])
+        vm.flash_success;
+      H.Forms.error_summary errs_assoc;
+      H.form_route ~csrf:vm.csrf_token
+        ~attrs:
+          [
+            H.attr "enctype" "multipart/form-data";
+            H.attr "hx-encoding" "multipart/form-data";
+            Hx.post Web_paths.html_post_attachments_store vm.post_id;
+            Hx.target "#post-attachments-panel";
+            Hx.swap `Outer_html;
+            Hx.csrf_header vm.csrf_token;
+            H.novalidate true;
+            H.data "testid" "htmx-attachment-upload-form";
+          ]
+        Web_paths.html_post_attachments_store vm.post_id
+        [
+          H.div
+            [ H.class_ "cm-field" ]
+            [
+              H.label
+                [ H.for_ "attachment-file"; H.class_ "cm-label" ]
+                [ H.txt "File (PDF, PNG, JPEG, WebP, or UTF-8 text)" ];
+              H.input
+                [
+                  H.id "attachment-file";
+                  H.type_ "file";
+                  H.name "file";
+                  H.class_ "cm-input";
+                  H.data "testid" "htmx-attachment-file";
+                ];
+              H.Forms.field_error ~field_id:"attachment-file"
+                (Fe.for_field "file" vm.errors);
+            ];
+          H.div
+            [ H.class_ "cm-field" ]
+            [
+              H.label
+                [ H.for_ "attachment-visibility"; H.class_ "cm-label" ]
+                [ H.txt "Visibility" ];
+              H.select
+                [
+                  H.id "attachment-visibility";
+                  H.name "visibility";
+                  H.class_ "cm-input";
+                  H.data "testid" "htmx-attachment-visibility";
+                ]
+                [
+                  H.option_ [ H.value "team" ] [ H.txt "Team" ];
+                  H.option_ [ H.value "private" ] [ H.txt "Private" ];
+                ];
+              H.Forms.field_error ~field_id:"attachment-visibility"
+                (Fe.for_field "visibility" vm.errors);
+            ];
+          H.button
+            [
+              H.type_ "submit";
+              H.class_ "cm-btn cm-btn-primary";
+              H.data "testid" "htmx-attachment-submit";
+            ]
+            [ H.txt "Upload attachment" ];
+        ];
+      (match vm.attachments with
+      | [] ->
+          H.p
+            [
+              H.class_ "cm-post-meta"; H.data "testid" "htmx-attachments-empty";
+            ]
+            [ H.txt "No attachments yet." ]
+      | items ->
+          H.ul
+            [ H.class_ "cm-post-list"; H.data "testid" "htmx-attachments-list" ]
+            (List.map
+               (fun (att : Starter_shared.Posts_contract.attachment_dto) ->
+                 let att_id_s =
+                   Starter_shared.Ids.Attachment_id.to_string att.id
+                 in
+                 H.li
+                   [ H.class_ "cm-post-item"; H.data "attachment-id" att_id_s ]
+                   [
+                     H.div []
+                       [
+                         H.strong [] [ H.txt att.original_filename ];
+                         H.div
+                           [ H.class_ "cm-post-meta" ]
+                           [
+                             H.txt att.mime_type;
+                             H.txt " | ";
+                             H.int64 att.byte_size;
+                             H.txt " bytes | ";
+                             H.txt (visibility_label att.visibility);
+                           ];
+                       ];
+                     H.div
+                       [ H.class_ "cm-actions" ]
+                       [
+                         H.a_route
+                           ~attrs:
+                             [
+                               H.class_ "cm-btn cm-btn-secondary";
+                               H.data "testid" "htmx-attachment-download";
+                             ]
+                           Web_paths.post_attachments_download
+                           (att.post_id, att.id)
+                           [ H.txt "Download" ];
+                         H.button
+                           [
+                             H.type_ "button";
+                             H.class_ "cm-btn cm-btn-secondary";
+                             Hx.delete Web_paths.html_post_attachments_delete
+                               (att.post_id, att.id);
+                             Hx.target "#post-attachments-panel";
+                             Hx.swap `Outer_html;
+                             Hx.csrf_header vm.csrf_token;
+                             H.data "testid" "htmx-attachment-delete";
+                           ]
+                           [ H.txt "Delete" ];
+                       ];
+                   ])
+               items));
+    ]
+
+let render_attachments_partial vm = H.to_string (attachments_panel_node vm)
 let render_edit_partial vm = H.to_string (edit_panel_node vm)
 
 let render_edit_page vm =
+  let att_vm : attachments_vm =
+    {
+      post_id = vm.post.id;
+      attachments = vm.attachments;
+      csrf_token = vm.csrf_token;
+      errors = Fe.empty;
+      flash_success = None;
+    }
+  in
   shell ~title:("Edit: " ^ vm.post.title)
     ~principal_email:(Some vm.principal.email) ~active_nav:`Html
     ~flash_success:None ~flash_error:None
     [
       H.div [ H.class_ "cm-header-row" ] [ H.h1 [] [ H.txt "Edit Post" ] ];
       edit_panel_node vm;
+      attachments_panel_node att_vm;
     ]
 
 let render_login_page () =

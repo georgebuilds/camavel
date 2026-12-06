@@ -54,7 +54,12 @@ Set up isolated project workspace containing the real starter_shared sources:
 
   $ cat > bad_bare_int.ml <<'EOF'
   > let _props : Starter_shared.Posts_contract.posts_index_props =
-  >   { posts = []; total_count = 42 }
+  >   {
+  >     posts = [];
+  >     total_count = 42;
+  >     create_url = "/posts/create";
+  >     html_companion_url = "/html/posts";
+  >   }
   > EOF
 
   $ cat > bad_secret_contract.ml <<'EOF'

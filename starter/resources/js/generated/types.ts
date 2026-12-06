@@ -22,11 +22,26 @@ export interface PostDto {
 export interface PostsIndexProps {
   posts: PostDto[];
   total_count: Int32Count;
+  create_url: string;
+  html_companion_url: string;
+}
+
+export interface PostsCreateProps {
+  team_slug: TeamSlug;
+  store_url: string;
 }
 
 export interface PostsEditProps {
   post: PostDto;
   update_url: string;
+}
+
+export interface CreatePostInput {
+  title: string;
+  slug: string;
+  subtitle: string | null;
+  body: string;
+  publish_now: boolean;
 }
 
 export interface UpdatePostInput {

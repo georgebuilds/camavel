@@ -1,0 +1,12 @@
+(test
+ (name test_camavel_html)
+ (package camavel_html)
+ (libraries
+  camavel_html
+  camavel_shared
+  camavel_http
+  alcotest
+  qcheck-core
+  yojson
+  eio
+  eio_main))

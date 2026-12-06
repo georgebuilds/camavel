@@ -3,8 +3,8 @@
   "customFixturesVerified": 1,
   "files": {
     "patch.ts": "sha256:5bb0a797f602b4e4bef2c13fc82ae0daa4c07ea59c2664c7361dc4c20e6043f4",
-    "routes.ts": "sha256:f253868876e3650ad0f2e0f1388af723bd4fd26fe84909ff64be5c4d451e847a",
+    "routes.ts": "sha256:cfb139c15192cd4651e52682deca49ebaffd1e6e6258639ef0397eb45bd419f7",
     "scalars.ts": "sha256:48f4986576418eafcd29d4994c2f25a0a3d98fd900c0bbec34dc4593065c9020",
-    "types.ts": "sha256:4184c8bf2966c6e7b0dc8c4762cc8ab16b743048519b3d2ccf1ae1c36f50eb25"
+    "types.ts": "sha256:db04881f72e269c7781b8ae917b3bebde5546ae9e73069f3658df6314d1bcf32"
   }
 }

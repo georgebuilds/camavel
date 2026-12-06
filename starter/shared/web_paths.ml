@@ -35,15 +35,28 @@ let posts_publish =
     ~access:Auth.Verified
     Path.(s "posts" /: post_id_param / "publish")
 
-let posts_html_index =
-  make ~name:"posts.html_index" ~group:Group.Web ~meth:Method.GET
+let html_posts_index =
+  make ~name:"html.posts.index" ~group:Group.Web ~meth:Method.GET
     ~access:Auth.Authenticated
     Path.(s "html" / "posts")
 
-let posts_html_edit =
-  make ~name:"posts.html_edit" ~group:Group.Web ~meth:Method.GET
+let html_posts_store =
+  make ~name:"html.posts.store" ~group:Group.Web ~meth:Method.POST
+    ~access:Auth.Authenticated
+    Path.(s "html" / "posts")
+
+let html_posts_edit =
+  make ~name:"html.posts.edit" ~group:Group.Web ~meth:Method.GET
     ~access:Auth.Authenticated
     Path.(s "html" / "posts" /: post_id_param / "edit")
+
+let html_posts_update =
+  make ~name:"html.posts.update" ~group:Group.Web ~meth:Method.PATCH
+    ~access:Auth.Authenticated
+    Path.(s "html" / "posts" /: post_id_param)
+
+let posts_html_index = html_posts_index
+let posts_html_edit = html_posts_edit
 
 let login_show =
   make ~name:"login.show" ~group:Group.Web ~meth:Method.GET ~access:Auth.Public
@@ -62,8 +75,10 @@ let all_meta =
     meta posts_update;
     meta posts_delete;
     meta posts_publish;
-    meta posts_html_index;
-    meta posts_html_edit;
+    meta html_posts_index;
+    meta html_posts_store;
+    meta html_posts_edit;
+    meta html_posts_update;
     meta login_show;
     meta healthz;
   ]

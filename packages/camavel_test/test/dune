@@ -5,6 +5,7 @@
 
 (test
  (name test_square_1_1)
+ (modules test_square_1_1)
  (package camavel_test)
  (modes byte exe)
  (deps
@@ -22,6 +23,21 @@
   argon2
   cmdliner
   unix
+  eio
+  eio_main
+  yojson
+  alcotest))
+
+(test
+ (name test_test_client)
+ (modules test_test_client)
+ (package camavel_test)
+ (libraries
+  camavel_shared
+  camavel_http
+  camavel_html
+  camavel_inertia
+  camavel_test
   eio
   eio_main
   yojson

@@ -1,0 +1,48 @@
+(env
+ (_
+  (flags
+   (:standard -w -70))))
+
+(test
+ (name test_posts_inertia)
+ (modules test_posts_inertia)
+ (deps
+  (source_tree ../../database/migrations))
+ (libraries
+  starter_app
+  starter_shared
+  starter_test_support
+  camavel
+  camavel_shared
+  camavel_db
+  camavel_http
+  camavel_html
+  camavel_inertia
+  camavel_test
+  caqti
+  eio
+  eio_main
+  yojson
+  alcotest))
+
+(test
+ (name test_posts_htmx)
+ (modules test_posts_htmx)
+ (deps
+  (source_tree ../../database/migrations))
+ (libraries
+  starter_app
+  starter_shared
+  starter_test_support
+  camavel
+  camavel_shared
+  camavel_db
+  camavel_http
+  camavel_html
+  camavel_inertia
+  camavel_test
+  caqti
+  eio
+  eio_main
+  yojson
+  alcotest))

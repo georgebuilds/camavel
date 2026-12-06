@@ -1,0 +1,61 @@
+(* MIT License. Inertia v3 HTML5 root shell view rendered via Camavel_html. *)
+
+module H = Camavel_html
+
+type props = {
+  app_id : string;
+  escaped_page_json : string;
+  title : string;
+  entry_js : string;
+  entry_css : string list;
+  dev_vite_origin : string option;
+  lang : string;
+  body_class : string;
+}
+
+let render (props : props) : string =
+  let asset_tags =
+    match props.dev_vite_origin with
+    | Some origin ->
+        [
+          H.script [ H.type_ "module"; H.src (origin ^ "/@vite/client") ] [];
+          H.script
+            [ H.type_ "module"; H.src (origin ^ "/" ^ props.entry_js) ]
+            [];
+        ]
+    | None ->
+        let css_links =
+          List.map
+            (fun href_path ->
+              H.link [ H.rel "stylesheet"; H.attr "href" href_path ])
+            props.entry_css
+        in
+        css_links
+        @ [
+            H.script [ H.type_ "module"; H.defer true; H.src props.entry_js ] [];
+          ]
+  in
+  H.document
+    (H.html
+       [ H.lang props.lang ]
+       [
+         H.head []
+           ([
+              H.meta [ H.charset "utf-8" ];
+              H.meta
+                [
+                  H.name "viewport";
+                  H.content "width=device-width, initial-scale=1";
+                ];
+              H.title [] [ H.txt props.title ];
+            ]
+           @ asset_tags);
+         H.body
+           [ H.class_ props.body_class ]
+           [
+             H.div [ H.id props.app_id ] [];
+             H.preescaped_json_script
+               ~attrs:[ H.data "page" props.app_id ]
+               ~escaped_json:props.escaped_page_json ();
+           ];
+       ])

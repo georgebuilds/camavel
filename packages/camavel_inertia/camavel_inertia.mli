@@ -1,1 +1,96 @@
-module Page = Page
+(* MIT License. Client-agnostic Inertia v3 server protocol engine for Camavel. *)
+
+module Vite = Vite
+module Root_view = Root_view
+
+module Page : sig
+  type 'props spec = {
+    component : string;
+    props : 'props Camavel_shared.Contract.t;
+  }
+
+  val make :
+    component:string -> props:'props Camavel_shared.Contract.t -> 'props spec
+end
+
+module Config : sig
+  type shared_resolver =
+    Camavel_http.Request.t ->
+    Camavel_http.Session.t ->
+    (string * Yojson.Safe.t) list
+
+  type t = {
+    app_id : string;
+    asset_version : unit -> string;
+    entry_js : string;
+    entry_css : string list;
+    dev_vite_origin : string option;
+    shared_props : shared_resolver;
+    render_root : Root_view.props -> string;
+  }
+
+  val make :
+    ?app_id:string ->
+    ?shared_props:shared_resolver ->
+    ?render_root:(Root_view.props -> string) ->
+    asset_version:(unit -> string) ->
+    Vite.resolved_assets ->
+    t
+end
+
+val escape_json_for_script : Yojson.Safe.t -> string
+(** Serializes [Yojson.Safe.t] and delegates directly to
+    [Camavel_html.escape_json_for_script]. *)
+
+val is_inertia_request : Camavel_http.Request.t -> bool
+(** True when header [X-Inertia] trims case-insensitively to ["true"]. *)
+
+val error_bag_of_request : Camavel_http.Request.t -> string
+(** Returns trimmed [X-Inertia-Error-Bag] header when non-empty, or ["default"].
+*)
+
+val check_version :
+  Config.t -> Camavel_http.Request.t -> Camavel_http.Response.t option
+(** On [GET] requests where [is_inertia_request req] is [true] and
+    [X-Inertia-Version] is present and unequal to [config.asset_version ()],
+    returns [Some resp] with HTTP [409 Conflict], empty body,
+    [X-Inertia-Location: <raw_target>], and [Vary: X-Inertia]. *)
+
+val location : req:Camavel_http.Request.t -> string -> Camavel_http.Response.t
+(** External redirect: returns [409 Conflict] with [X-Inertia-Location] on
+    Inertia XHR requests, and [302 Found] with [Location] on standard browser
+    requests. *)
+
+val render :
+  config:Config.t ->
+  session:Camavel_http.Session.t ->
+  req:Camavel_http.Request.t ->
+  title:string ->
+  ?shared:(string * Yojson.Safe.t) list ->
+  ?lazy_props:(string * (unit -> Yojson.Safe.t)) list ->
+  'props Page.spec ->
+  'props ->
+  Camavel_http.Response.t
+
+val redirect :
+  req:Camavel_http.Request.t -> location:string -> Camavel_http.Response.t
+(** Coerces redirect status to [303 See Other] when [req] method is [PUT],
+    [PATCH], [DELETE], or [QUERY]; emits [302 Found] on [GET] and [POST]. *)
+
+val redirect_to :
+  req:Camavel_http.Request.t ->
+  ('params, _) Camavel_shared.Route.t ->
+  'params ->
+  Camavel_http.Response.t
+
+val redirect_with_errors :
+  session:Camavel_http.Session.t ->
+  req:Camavel_http.Request.t ->
+  fallback:string ->
+  (string * string list) list ->
+  Camavel_http.Response.t
+(** Scopes field errors under [error_bag_of_request req] in [session], resolves
+    a same-origin path from [Referer] (rejecting external origins,
+    scheme-relative URLs, or missing paths in favor of [fallback]), and returns
+    [303 See Other] on [PUT]/[PATCH]/[DELETE]/[QUERY] or [302 Found] on
+    [POST]/[GET]. *)

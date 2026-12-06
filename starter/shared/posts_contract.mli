@@ -27,9 +27,20 @@ type post_dto = {
 type posts_index_props = {
   posts : post_dto list;
   total_count : Ids.Int32_count.t;
+  create_url : string;
+  html_companion_url : string;
 }
 
+type posts_create_props = { team_slug : Ids.Team_slug.t; store_url : string }
 type posts_edit_props = { post : post_dto; update_url : string }
+
+type create_post_input = {
+  title : string;
+  slug : string;
+  subtitle : string option;
+  body : string;
+  publish_now : bool;
+}
 
 type update_post_input = {
   title : string Patch.t;
@@ -42,6 +53,8 @@ val hex_color : Hex_color.t Contract.t
 val post_status_dto : post_status_dto Contract.t
 val post_dto : post_dto Contract.t
 val posts_index_props : posts_index_props Contract.t
+val posts_create_props : posts_create_props Contract.t
 val posts_edit_props : posts_edit_props Contract.t
+val create_post_input : create_post_input Contract.t
 val update_post_input : update_post_input Contract.t
 val all : Contract.any list

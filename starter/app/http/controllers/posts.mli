@@ -1,0 +1,77 @@
+(* MIT License. Posts CRUD controllers across Inertia v3, HTML/HTMX, and JSON API. *)
+
+val index :
+  Context.t ->
+  Camavel_http.Session.Principal.t ->
+  unit ->
+  Camavel_http.Request.t ->
+  Camavel_http.Response.t
+
+val create :
+  Context.t ->
+  Camavel_http.Session.Principal.t ->
+  unit ->
+  Camavel_http.Request.t ->
+  Camavel_http.Response.t
+
+val store :
+  Context.t ->
+  Camavel_http.Session.Principal.t ->
+  unit ->
+  Camavel_http.Request.t ->
+  Camavel_http.Response.t
+
+val edit :
+  Context.t ->
+  Camavel_http.Session.Principal.t ->
+  Starter_shared.Ids.Post_id.t ->
+  Camavel_http.Request.t ->
+  Camavel_http.Response.t
+
+val update :
+  Context.t ->
+  Camavel_http.Session.Principal.t ->
+  Starter_shared.Ids.Post_id.t ->
+  Camavel_http.Request.t ->
+  Camavel_http.Response.t
+
+val html_index :
+  Context.t ->
+  Camavel_http.Session.Principal.t ->
+  unit ->
+  Camavel_http.Request.t ->
+  Camavel_http.Response.t
+
+val html_store :
+  Context.t ->
+  Camavel_http.Session.Principal.t ->
+  unit ->
+  Camavel_http.Request.t ->
+  Camavel_http.Response.t
+
+val html_edit :
+  Context.t ->
+  Camavel_http.Session.Principal.t ->
+  Starter_shared.Ids.Post_id.t ->
+  Camavel_http.Request.t ->
+  Camavel_http.Response.t
+
+val html_update :
+  Context.t ->
+  Camavel_http.Session.Principal.t ->
+  Starter_shared.Ids.Post_id.t ->
+  Camavel_http.Request.t ->
+  Camavel_http.Response.t
+
+val show_api :
+  Context.t ->
+  Camavel_http.Session.Principal.t ->
+  Starter_shared.Ids.Post_id.t ->
+  Camavel_http.Request.t ->
+  Camavel_http.Response.t
+
+val login_show :
+  Context.t -> unit -> Camavel_http.Request.t -> Camavel_http.Response.t
+
+val healthz :
+  Context.t -> unit -> Camavel_http.Request.t -> Camavel_http.Response.t

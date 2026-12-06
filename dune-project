@@ -46,7 +46,7 @@
   (ocaml (and (>= 5.5.0) (< 5.6.0)))
   (dune (>= 3.25))
   (camavel_shared (= :version))
-  (uri (>= 4.4))))
+  (camavel_http (= :version))))
 
 (package
  (name camavel_migrations)

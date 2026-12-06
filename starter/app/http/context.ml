@@ -1,0 +1,25 @@
+(* MIT License. Request-scoped attributes and application context for starter controllers. *)
+
+type t = {
+  env : Camavel.Env.t;
+  inertia : Camavel_inertia.Config.t;
+  default_team_slug : Starter_shared.Ids.Team_slug.t;
+}
+
+let session_key : Camavel_http.Session.t Camavel_http.Request.Attr.key =
+  Camavel_http.Request.Attr.create_key ~name:"starter.session" ()
+
+let form_fields_key : (string * string list) list Camavel_http.Request.Attr.key
+    =
+  Camavel_http.Request.Attr.create_key ~name:"starter.form_fields" ()
+
+let session_exn req =
+  match Camavel_http.Request.attr session_key req with
+  | Some s -> s
+  | None ->
+      failwith "Starter_app.Http.Context.session_exn: missing session attr"
+
+let form_fields req =
+  match Camavel_http.Request.attr form_fields_key req with
+  | Some fields -> fields
+  | None -> Uri.query_of_encoded (Camavel_http.Request.body req)

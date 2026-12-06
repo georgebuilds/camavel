@@ -1,1 +1,307 @@
-module Page = Page
+(* MIT License. Client-agnostic Inertia v3 server protocol engine for Camavel. *)
+
+module Vite = Vite
+module Root_view = Root_view
+
+module Page = struct
+  type 'props spec = {
+    component : string;
+    props : 'props Camavel_shared.Contract.t;
+  }
+
+  let make ~component ~props = { component; props }
+end
+
+module Config = struct
+  type shared_resolver =
+    Camavel_http.Request.t ->
+    Camavel_http.Session.t ->
+    (string * Yojson.Safe.t) list
+
+  type t = {
+    app_id : string;
+    asset_version : unit -> string;
+    entry_js : string;
+    entry_css : string list;
+    dev_vite_origin : string option;
+    shared_props : shared_resolver;
+    render_root : Root_view.props -> string;
+  }
+
+  let default_shared_props _req _session = []
+
+  let make ?(app_id = "app") ?(shared_props = default_shared_props)
+      ?(render_root = Root_view.render) ~asset_version
+      (assets : Vite.resolved_assets) =
+    {
+      app_id;
+      asset_version;
+      entry_js = assets.entry_js;
+      entry_css = assets.entry_css;
+      dev_vite_origin = assets.dev_vite_origin;
+      shared_props;
+      render_root;
+    }
+end
+
+let escape_json_for_script (j : Yojson.Safe.t) : string =
+  Camavel_html.escape_json_for_script (Yojson.Safe.to_string j)
+
+let is_inertia_request req =
+  match Camavel_http.Request.header req "X-Inertia" with
+  | Some v -> String.equal (String.lowercase_ascii (String.trim v)) "true"
+  | None -> false
+
+let error_bag_of_request req =
+  match Camavel_http.Request.header req "X-Inertia-Error-Bag" with
+  | Some v ->
+      let trimmed = String.trim v in
+      if String.length trimmed > 0 then trimmed else "default"
+  | None -> "default"
+
+let check_version (config : Config.t) req =
+  if
+    Camavel_http.Request.meth req = Camavel_shared.Route.Method.GET
+    && is_inertia_request req
+  then
+    match Camavel_http.Request.header req "X-Inertia-Version" with
+    | Some client_ver
+      when not (String.equal (String.trim client_ver) (config.asset_version ()))
+      ->
+        Some
+          (Camavel_http.Response.empty Camavel_http.Status.conflict
+          |> Camavel_http.Response.with_header "X-Inertia-Location"
+               (Camavel_http.Request.raw_target req)
+          |> Camavel_http.Response.add_vary "X-Inertia")
+    | _ -> None
+  else None
+
+let location ~req url =
+  if is_inertia_request req then
+    Camavel_http.Response.empty Camavel_http.Status.conflict
+    |> Camavel_http.Response.with_header "X-Inertia-Location" url
+    |> Camavel_http.Response.add_vary "X-Inertia"
+  else Camavel_http.Response.redirect ~status:Camavel_http.Status.found url
+
+let errors_to_yojson (bags : (string * Camavel_http.Field_errors.t) list) :
+    Yojson.Safe.t =
+  let bag_to_obj errs =
+    let pairs =
+      Camavel_http.Field_errors.to_assoc errs
+      |> List.filter_map (fun (field, msgs) ->
+          match msgs with hd :: _ -> Some (field, `String hd) | [] -> None)
+    in
+    `Assoc pairs
+  in
+  match bags with
+  | [] -> `Assoc []
+  | [ ("default", errs) ] -> bag_to_obj errs
+  | many -> `Assoc (List.map (fun (bag, errs) -> (bag, bag_to_obj errs)) many)
+
+let parse_csv_header req name =
+  match Camavel_http.Request.header req name with
+  | None -> None
+  | Some s ->
+      let items =
+        String.split_on_char ',' s |> List.map String.trim
+        |> List.filter (fun x -> String.length x > 0)
+      in
+      Some items
+
+let upsert_assoc pairs (k, v) =
+  let rest = List.filter (fun (k0, _) -> not (String.equal k0 k)) pairs in
+  rest @ [ (k, v) ]
+
+let merge_assoc base overrides = List.fold_left upsert_assoc base overrides
+
+let render ~(config : Config.t) ~session ~req ~title ?(shared = [])
+    ?(lazy_props = []) (spec : 'props Page.spec) (props_val : 'props) =
+  let encoded_props =
+    match Camavel_http.Contract_yojson.encode spec.props props_val with
+    | `Assoc fields -> fields
+    | other -> [ ("value", other) ]
+  in
+  let resolved_shared = config.shared_props req session in
+  let merged_shared = merge_assoc resolved_shared shared in
+  let popped_errors = Camavel_http.Session.pop_errors session in
+  let errors_json = errors_to_yojson popped_errors in
+  let shared_with_errors = upsert_assoc merged_shared ("errors", errors_json) in
+  let shared_prop_names =
+    List.map (fun (k, _) -> `String k) shared_with_errors
+  in
+  let regular_props = merge_assoc shared_with_errors encoded_props in
+  let filtered_props =
+    let is_partial =
+      match Camavel_http.Request.header req "X-Inertia-Partial-Component" with
+      | Some c -> String.equal (String.trim c) spec.component
+      | None -> false
+    in
+    if not is_partial then regular_props
+    else
+      let only_opt = parse_csv_header req "X-Inertia-Partial-Data" in
+      let except_list =
+        Option.value ~default:[]
+          (parse_csv_header req "X-Inertia-Partial-Except")
+      in
+      let reset_list =
+        Option.value ~default:[] (parse_csv_header req "X-Inertia-Reset")
+      in
+      let step1 =
+        match only_opt with
+        | None -> regular_props
+        | Some only_keys ->
+            List.filter
+              (fun (k, _) ->
+                String.equal k "errors" || List.mem k only_keys
+                || List.mem k reset_list)
+              regular_props
+      in
+      let evaluated_lazy =
+        List.filter_map
+          (fun (k, thunk) ->
+            let requested =
+              match only_opt with
+              | Some only_keys -> List.mem k only_keys || List.mem k reset_list
+              | None -> List.mem k reset_list
+            in
+            if requested && not (List.mem k except_list) then Some (k, thunk ())
+            else None)
+          lazy_props
+      in
+      let combined = merge_assoc step1 evaluated_lazy in
+      List.filter (fun (k, _) -> not (List.mem k except_list)) combined
+  in
+  let flash_fields = Camavel_http.Session.pop_flash session in
+  let base_fields =
+    [
+      ("component", `String spec.component);
+      ("props", `Assoc filtered_props);
+      ("sharedProps", `List shared_prop_names);
+      ("url", `String (Camavel_http.Request.raw_target req));
+      ("version", `String (config.asset_version ()));
+    ]
+  in
+  let with_flash =
+    if flash_fields = [] then base_fields
+    else base_fields @ [ ("flash", `Assoc flash_fields) ]
+  in
+  let with_bigint =
+    if Camavel_shared.Contract.uses_bigint spec.props then
+      with_flash
+      @ [ ("bigIntegers", `Bool true); ("preserveBigIntegers", `Bool true) ]
+    else with_flash
+  in
+  let page_json = `Assoc with_bigint in
+  if is_inertia_request req then
+    Camavel_http.Response.json Camavel_http.Status.ok page_json
+    |> Camavel_http.Response.with_header "X-Inertia" "true"
+    |> Camavel_http.Response.add_vary "X-Inertia"
+  else
+    let html =
+      config.render_root
+        {
+          app_id = config.app_id;
+          escaped_page_json = escape_json_for_script page_json;
+          title;
+          entry_js = config.entry_js;
+          entry_css = config.entry_css;
+          dev_vite_origin = config.dev_vite_origin;
+          lang = "en";
+          body_class = "cm-body";
+        }
+    in
+    Camavel_http.Response.html Camavel_http.Status.ok html
+    |> Camavel_http.Response.add_vary "X-Inertia"
+
+let redirect ~req ~location =
+  let status =
+    match Camavel_http.Request.meth req with
+    | Camavel_shared.Route.Method.PUT | PATCH | DELETE | QUERY ->
+        Camavel_http.Status.see_other
+    | GET | POST | HEAD | OPTIONS -> Camavel_http.Status.found
+  in
+  Camavel_http.Response.redirect ~status location
+
+let redirect_to ~req route params =
+  redirect ~req ~location:(Camavel_shared.Route.url route params)
+
+let normalize_authority ~scheme_opt ~host ~port_opt =
+  let h = String.lowercase_ascii (String.trim host) in
+  if h = "" then None
+  else
+    let sch = Option.map String.lowercase_ascii scheme_opt in
+    let port_str =
+      match (sch, port_opt) with
+      | Some "http", Some 80 -> ""
+      | Some "https", Some 443 -> ""
+      | _, Some p -> Printf.sprintf ":%d" p
+      | _, None -> ""
+    in
+    Some (h ^ port_str)
+
+let expected_request_authority req =
+  match Camavel_http.Request.header req "Host" with
+  | Some raw when String.trim raw <> "" ->
+      let u = Uri.of_string ("http://" ^ String.trim raw) in
+      Option.bind (Uri.host u) (fun host ->
+          normalize_authority ~scheme_opt:(Some "http") ~host
+            ~port_opt:(Uri.port u))
+  | _ -> (
+      match Camavel_http.Request.header req "Origin" with
+      | Some raw when String.trim raw <> "" ->
+          let u = Uri.of_string (String.trim raw) in
+          Option.bind (Uri.host u) (fun host ->
+              normalize_authority ~scheme_opt:(Uri.scheme u) ~host
+                ~port_opt:(Uri.port u))
+      | _ -> None)
+
+let safe_referer_target ~req ~fallback =
+  match Camavel_http.Request.header req "Referer" with
+  | None -> fallback
+  | Some raw -> (
+      let trimmed = String.trim raw in
+      if
+        trimmed = ""
+        || String.contains trimmed '\r'
+        || String.contains trimmed '\n'
+        || String.starts_with ~prefix:"//" trimmed
+        || String.starts_with ~prefix:"/\\" trimmed
+      then fallback
+      else
+        let u = Uri.of_string trimmed in
+        let origin_ok =
+          match (Uri.scheme u, Uri.host u) with
+          | None, None -> true
+          | Some sch, Some host -> (
+              let sch_l = String.lowercase_ascii sch in
+              if sch_l <> "http" && sch_l <> "https" then false
+              else
+                match
+                  ( expected_request_authority req,
+                    normalize_authority ~scheme_opt:(Some sch_l) ~host
+                      ~port_opt:(Uri.port u) )
+                with
+                | Some exp, Some got -> String.equal exp got
+                | _ -> false)
+          | _ -> false
+        in
+        if not origin_ok then fallback
+        else
+          let p = Uri.path u in
+          if
+            String.length p = 0
+            || p.[0] <> '/'
+            || String.starts_with ~prefix:"//" p
+            || String.starts_with ~prefix:"/\\" p
+          then fallback
+          else
+            match Uri.verbatim_query u with
+            | Some q when q <> "" -> p ^ "?" ^ q
+            | _ -> p)
+
+let redirect_with_errors ~session ~req ~fallback errs =
+  let bag = error_bag_of_request req in
+  let fe = Camavel_http.Field_errors.of_assoc errs in
+  Camavel_http.Session.put_errors session ~bag fe;
+  let target = safe_referer_target ~req ~fallback in
+  redirect ~req ~location:target

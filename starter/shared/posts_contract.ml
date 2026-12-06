@@ -41,9 +41,20 @@ type post_dto = {
 type posts_index_props = {
   posts : post_dto list;
   total_count : Ids.Int32_count.t;
+  create_url : string;
+  html_companion_url : string;
 }
 
+type posts_create_props = { team_slug : Ids.Team_slug.t; store_url : string }
 type posts_edit_props = { post : post_dto; update_url : string }
+
+type create_post_input = {
+  title : string;
+  slug : string;
+  subtitle : string option;
+  body : string;
+  publish_now : bool;
+}
 
 type update_post_input = {
   title : string Patch.t;
@@ -129,11 +140,25 @@ let post_dto =
 
 let posts_index_props =
   Contract.object_ ~name:"PostsIndexProps"
-    (Contract.Obj.make (fun posts total_count -> { posts; total_count })
+    (Contract.Obj.make (fun posts total_count create_url html_companion_url ->
+         { posts; total_count; create_url; html_companion_url })
     |> Contract.Obj.field "posts" (Contract.list post_dto)
          (fun (p : posts_index_props) -> p.posts)
     |> Contract.Obj.field "total_count" Contract.int32_count
-         (fun (p : posts_index_props) -> p.total_count))
+         (fun (p : posts_index_props) -> p.total_count)
+    |> Contract.Obj.field "create_url" Contract.string
+         (fun (p : posts_index_props) -> p.create_url)
+    |> Contract.Obj.field "html_companion_url" Contract.string
+         (fun (p : posts_index_props) -> p.html_companion_url))
+
+let posts_create_props =
+  Contract.object_ ~name:"PostsCreateProps"
+    (Contract.Obj.make (fun team_slug store_url -> { team_slug; store_url })
+    |> Contract.Obj.field "team_slug"
+         (Contract.id (module Ids.Team_slug))
+         (fun (p : posts_create_props) -> p.team_slug)
+    |> Contract.Obj.field "store_url" Contract.string
+         (fun (p : posts_create_props) -> p.store_url))
 
 let posts_edit_props =
   Contract.object_ ~name:"PostsEditProps"
@@ -141,6 +166,21 @@ let posts_edit_props =
     |> Contract.Obj.field "post" post_dto (fun (p : posts_edit_props) -> p.post)
     |> Contract.Obj.field "update_url" Contract.string
          (fun (p : posts_edit_props) -> p.update_url))
+
+let create_post_input =
+  Contract.object_ ~name:"CreatePostInput"
+    (Contract.Obj.make (fun title slug subtitle body publish_now ->
+         { title; slug; subtitle; body; publish_now })
+    |> Contract.Obj.field "title" Contract.string
+         (fun (i : create_post_input) -> i.title)
+    |> Contract.Obj.field "slug" Contract.string (fun (i : create_post_input) ->
+        i.slug)
+    |> Contract.Obj.field "subtitle" (Contract.option Contract.string)
+         (fun (i : create_post_input) -> i.subtitle)
+    |> Contract.Obj.field "body" Contract.string (fun (i : create_post_input) ->
+        i.body)
+    |> Contract.Obj.field "publish_now" Contract.bool
+         (fun (i : create_post_input) -> i.publish_now))
 
 let update_post_input =
   Contract.object_ ~name:"UpdatePostInput"
@@ -160,7 +200,9 @@ let all =
     Contract.Any post_status_dto;
     Contract.Any post_dto;
     Contract.Any posts_index_props;
+    Contract.Any posts_create_props;
     Contract.Any posts_edit_props;
+    Contract.Any create_post_input;
     Contract.Any update_post_input;
     Contract.Any hex_color;
   ]

@@ -24,11 +24,17 @@ export const routes = {
   postsPublish(post_id: PostId): string {
     return `/posts/${encodeURIComponent(post_id)}/publish`;
   },
-  postsHtmlIndex(): string {
+  htmlPostsIndex(): string {
     return `/html/posts`;
   },
-  postsHtmlEdit(post_id: PostId): string {
+  htmlPostsStore(): string {
+    return `/html/posts`;
+  },
+  htmlPostsEdit(post_id: PostId): string {
     return `/html/posts/${encodeURIComponent(post_id)}/edit`;
+  },
+  htmlPostsUpdate(post_id: PostId): string {
+    return `/html/posts/${encodeURIComponent(post_id)}`;
   },
   loginShow(): string {
     return `/login`;

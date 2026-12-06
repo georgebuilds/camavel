@@ -1,0 +1,13 @@
+(test
+ (name test_camavel_inertia)
+ (package camavel_inertia)
+ (libraries
+  camavel_inertia
+  camavel_html
+  camavel_http
+  camavel_shared
+  alcotest
+  yojson
+  unix
+  eio
+  eio_main))

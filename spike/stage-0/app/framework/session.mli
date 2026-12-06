@@ -22,6 +22,8 @@ end
 type t
 
 val cookie_name : string
+val cookie_header : secure:bool -> string -> string
+val sha256_token : string -> string
 val csrf_secret : t -> string
 val principal : t -> Principal.t option
 val set_principal : t -> Principal.t option -> unit

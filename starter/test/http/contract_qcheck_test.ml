@@ -353,8 +353,10 @@ let rec rm_rf path =
 
 let mk_temp_dir prefix =
   let dir =
-    Printf.sprintf "/tmp/%s_%d_%d" prefix (Unix.getpid ())
-      (int_of_float (Unix.gettimeofday () *. 1_000_000.0))
+    Filename.concat
+      (Filename.get_temp_dir_name ())
+      (Printf.sprintf "%s_%d_%d" prefix (Unix.getpid ())
+         (int_of_float (Unix.gettimeofday () *. 1_000_000.0)))
   in
   Unix.mkdir dir 0o755;
   dir

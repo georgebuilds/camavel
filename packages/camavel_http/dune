@@ -4,6 +4,9 @@
  (modes byte native)
  (libraries
   camavel_shared
+  camavel_db
+  caqti
+  caqti.classic
   unix
   eio
   eio.unix

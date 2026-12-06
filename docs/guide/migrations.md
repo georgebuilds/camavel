@@ -15,7 +15,7 @@ Migrations live in `database/migrations/` (in the monorepo starter: `starter/dat
 - `NNNN_<name>.sqlite.sql`: optional SQLite 3 companion override.
 - `NNNN_<name>.postgres.sql`: optional explicit PostgreSQL override.
 
-The starter application ships with four frozen migrations (`0001` through `0004`):
+The starter application ships with five reviewed migrations (`0001` through `0005`):
 
 | Version | Filename | Tables / changes |
 | --- | --- | --- |
@@ -23,6 +23,7 @@ The starter application ships with four frozen migrations (`0001` through `0004`
 | `0002` | `0002_create_posts.sql` | `posts` with `UNIQUE (team_slug, slug)` and optimistic `version` |
 | `0003` | `0003_create_jobs.sql` | `jobs` (with partial ready index) and `failed_jobs` |
 | `0004` | `0004_add_post_subtitle_and_attachment_ref.sql` | `posts.subtitle` check constraint and `post_attachments` table |
+| `0005` | `0005_create_password_resets_and_auth_throttles.sql` | `password_reset_tokens` (SHA-256 hashes) and `auth_rate_buckets` |
 
 Do not edit an already-applied migration file. Append a new migration instead.
 

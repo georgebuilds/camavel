@@ -90,6 +90,10 @@ let shared_props_resolver _req session =
           [
             ("id", `String (Camavel_shared.Ids.User_id.to_string p.user_id));
             ("email", `String p.email);
+            ( "email_verified_at",
+              match p.email_verified_at with
+              | Some ts -> `String ts
+              | None -> `Null );
           ]
   in
   [ ("auth", `Assoc [ ("user", user_json) ]) ]
@@ -152,8 +156,42 @@ let rebuild_request_with_method ~meth ~body req =
   | Some s -> Http_lib.Request.with_attr Http.Context.session_key s base
   | None -> base
 
-let make_handler ?inertia_assets ?(default_team_slug = "acme")
-    (env : Camavel.Env.t) : Http_lib.Middleware.handler =
+let default_notify_password_reset (env : Camavel.Env.t) ~email ~reset_url =
+  let text_body =
+    Printf.sprintf
+      "You requested a password reset for your %s account.\n\n\
+       Reset your password using the link below (valid for 60 minutes):\n\
+       %s\n\n\
+       If you did not request a password reset, you can safely ignore this \
+       message."
+      env.config.app_name reset_url
+  in
+  let html_body =
+    Printf.sprintf
+      "<p>You requested a password reset for your %s account.</p><p><a \
+       href=\"%s\">Reset your password</a></p>"
+      env.config.app_name reset_url
+  in
+  let msg : Camavel.Mail.message =
+    {
+      from_ =
+        { name = Some env.config.app_name; email = "noreply@camavel.local" };
+      to_ = [ { name = None; email } ];
+      cc = [];
+      bcc = [];
+      reply_to = None;
+      subject = Printf.sprintf "Reset your %s password" env.config.app_name;
+      html_body = Some html_body;
+      text_body;
+      headers = [];
+      idempotency_key = None;
+    }
+  in
+  ignore (env.mail.send msg)
+
+let make_handler ?inertia_assets ?(default_team_slug = "acme") ?password_cost
+    ?throttle_policy ?notify_password_reset (env : Camavel.Env.t) :
+    Http_lib.Middleware.handler =
   let assets = resolve_assets env inertia_assets in
   let inertia =
     Inertia.Config.make
@@ -165,7 +203,19 @@ let make_handler ?inertia_assets ?(default_team_slug = "acme")
     | Ok s -> s
     | Error msg -> failwith ("Invalid default_team_slug: " ^ msg)
   in
-  let ctx : Http.Context.t = { env; inertia; default_team_slug = team_slug } in
+  let auth =
+    Camavel.Auth.create ~env ~repo:Models.Accounts.auth_repository
+      ?password_cost ?throttle_policy ()
+  in
+  let notify_password_reset =
+    match notify_password_reset with
+    | Some fn -> fn
+    | None -> default_notify_password_reset env
+  in
+  let ctx : Http.Context.t =
+    { env; inertia; default_team_slug = team_slug; auth; notify_password_reset }
+  in
+  let ttl_policy = Camavel.Config.session_ttl_policy env.config in
   let load_principal req =
     match Http_lib.Request.attr Http.Context.session_key req with
     | Some session -> Http_lib.Session.principal session
@@ -177,6 +227,16 @@ let make_handler ?inertia_assets ?(default_team_slug = "acme")
         Http_lib.Response.json Http_lib.Status.unauthorized
           (`Assoc [ ("error", `String "unauthenticated") ])
     | Route.Group.Web ->
+        (if Http_lib.Request.meth req = Route.Method.GET then
+           match Http_lib.Request.attr Http.Context.session_key req with
+           | Some session ->
+               let target =
+                 Camavel.Auth.sanitize_intended_path ~default:""
+                   (Some (Http_lib.Request.raw_target req))
+               in
+               if String.length target > 0 then
+                 Http_lib.Session.put session ~key:"intended_url" target
+           | None -> ());
         if Html.is_htmx req then
           Http_lib.Response.empty Http_lib.Status.ok
           |> Html.Hx.with_redirect
@@ -288,17 +348,34 @@ let make_handler ?inertia_assets ?(default_team_slug = "acme")
           | Error resp -> resp
           | Ok final_req -> router_handler final_req
         in
+        let omit =
+          Http_lib.Session.is_invalidated session
+          && Option.is_none (Http_lib.Session.principal session)
+          && Http_lib.Session.peek_flash session = []
+          && Http_lib.Session.peek_errors session = []
+        in
         match env.sessions.persist ~clock:env.clock session with
         | Error _ ->
             Http_lib.Response.text Http_lib.Status.internal_server_error
               "Failed to persist session"
         | Ok cookie_val ->
+            let session_cookie =
+              if omit || String.length cookie_val = 0 then
+                Http_lib.Session.clear_cookie_header
+                  ~cookie_name:env.sessions.cookie_name
+                  ~secure:env.config.secure_cookies
+              else
+                let max_age_s =
+                  if Http_lib.Session.remember_me session then
+                    ttl_policy.remember_idle_ttl_s
+                  else ttl_policy.idle_ttl_s
+                in
+                Http_lib.Session.cookie_header
+                  ~cookie_name:env.sessions.cookie_name ~max_age_s
+                  ~secure:env.config.secure_cookies cookie_val
+            in
             resp
-            |> Http_lib.Response.add_set_cookie
-                 (Http_lib.Session.cookie_header
-                    ~cookie_name:env.sessions.cookie_name
-                    ~max_age_s:env.sessions.ttl_s
-                    ~secure:env.config.secure_cookies cookie_val)
+            |> Http_lib.Response.add_set_cookie session_cookie
             |> Http_lib.Response.add_set_cookie
                  (Http_lib.Csrf.xsrf_cookie_header
                     ~secure:env.config.secure_cookies session))

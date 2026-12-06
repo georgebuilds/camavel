@@ -1,5 +1,6 @@
 (test
  (name test_camavel_core)
+ (modules test_camavel_core)
  (modes byte exe)
  (deps
   (package camavel_db))
@@ -18,6 +19,33 @@
   base64
   alcotest
   qcheck-core))
+
+(test
+ (name test_auth_password)
+ (modules test_auth_password)
+ (modes byte exe)
+ (libraries camavel argon2 eio eio_main alcotest))
+
+(test
+ (name test_auth_flows)
+ (modules test_auth_flows)
+ (modes byte exe)
+ (deps
+  (package camavel_db)
+  (source_tree ../../../starter/database/migrations))
+ (libraries
+  camavel
+  camavel_db
+  camavel_http
+  camavel_shared
+  camavel_test
+  caqti
+  caqti.classic
+  eio
+  eio_main
+  eio.mock
+  ptime
+  alcotest))
 
 (cram
  (deps

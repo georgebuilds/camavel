@@ -46,3 +46,73 @@
   eio_main
   yojson
   alcotest))
+
+(test
+ (name test_auth_reset_and_throttle)
+ (modules test_auth_reset_and_throttle)
+ (deps
+  (source_tree ../../database/migrations))
+ (libraries
+  starter_app
+  starter_shared
+  starter_test_support
+  camavel
+  camavel_shared
+  camavel_db
+  camavel_http
+  camavel_html
+  camavel_inertia
+  camavel_test
+  caqti
+  caqti.classic
+  eio
+  eio_main
+  eio.mock
+  yojson
+  alcotest))
+
+(test
+ (name test_auth_inertia)
+ (modules test_auth_inertia)
+ (deps
+  (source_tree ../../database/migrations))
+ (libraries
+  starter_app
+  starter_shared
+  starter_test_support
+  camavel
+  camavel_shared
+  camavel_db
+  camavel_http
+  camavel_html
+  camavel_inertia
+  camavel_test
+  caqti
+  eio
+  eio_main
+  eio.mock
+  yojson
+  alcotest))
+
+(test
+ (name test_auth_htmx_and_api)
+ (modules test_auth_htmx_and_api)
+ (deps
+  (source_tree ../../database/migrations))
+ (libraries
+  starter_app
+  starter_shared
+  starter_test_support
+  camavel
+  camavel_shared
+  camavel_db
+  camavel_http
+  camavel_html
+  camavel_inertia
+  camavel_test
+  caqti
+  eio
+  eio_main
+  eio.mock
+  yojson
+  alcotest))

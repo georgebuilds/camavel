@@ -476,8 +476,10 @@ let test_vite_manifest_and_dev_mode () =
   | _ -> Alcotest.fail "Expected Invalid_dev_origin");
   (* Production manifest with transitive imports & deduplicated CSS *)
   let tmp =
-    Printf.sprintf "/tmp/camavel_vite_test_%d_%d" (Unix.getpid ())
-      (int_of_float (Unix.gettimeofday () *. 1_000_000.0))
+    Filename.concat
+      (Filename.get_temp_dir_name ())
+      (Printf.sprintf "camavel_vite_test_%d_%d" (Unix.getpid ())
+         (int_of_float (Unix.gettimeofday () *. 1_000_000.0)))
   in
   Unix.mkdir tmp 0o755;
   Fun.protect

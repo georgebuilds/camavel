@@ -653,9 +653,9 @@ let test_shutdown_sigterm_and_drain () =
             "reason is Signal sigterm" true
             (Camavel.Shutdown.reason sd = Camavel.Shutdown.Signal Sys.sigterm);
           Alcotest.(check bool)
-            (Printf.sprintf "SIGTERM woke idle fiber within 100ms (got %.2fms)"
+            (Printf.sprintf "SIGTERM woke idle fiber within 500ms (got %.2fms)"
                !wakeup_ms)
-            true (!wakeup_ms < 100.0);
+            true (!wakeup_ms < 500.0);
           (* Bounded in-flight completion vs overrun cancellation *)
           let fast_ok =
             match

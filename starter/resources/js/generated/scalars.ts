@@ -2,6 +2,7 @@
 
 export type PostId = string & { readonly __brand: "PostId" };
 export type TeamSlug = string & { readonly __brand: "TeamSlug" };
+export type UserId = string & { readonly __brand: "UserId" };
 
 export type Int32Count = number;
 export type Int64BigInt = bigint;

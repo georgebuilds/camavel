@@ -19,6 +19,17 @@ val with_sqlite_pool :
     yields the pool and URI, drains on exit, and removes [.sqlite3], [-wal], and
     [-shm] files inside [Fun.protect]. *)
 
+val postgres_available : ?admin_url:string -> unit -> bool
+(** Returns [true] when a PostgreSQL server responds to [SELECT 1] at
+    [admin_url] (or the configured test PostgreSQL URL). *)
+
+val skip_unless_postgres : ?admin_url:string -> unit -> unit
+(** Calls [Alcotest.skip ()] when no PostgreSQL test environment variable
+    ([CAMAVEL_TEST_PG_URL], [TEST_PG_ADMIN_URL], [TEST_DATABASE_URL], or
+    [DATABASE_URL] with a [postgres] scheme) is set and the default local
+    PostgreSQL server is unreachable. Never skips when a PostgreSQL environment
+    variable is configured so CI PostgreSQL suites fail loudly on errors. *)
+
 val with_postgres_pool :
   ?admin_url:string ->
   ?isolation:pg_isolation ->
@@ -30,8 +41,8 @@ val with_postgres_pool :
     [isolation = Disposable_database]), runs [migrations_dir], yields the pool
     and URI, asserts zero [idle in transaction] sessions on teardown, and drops
     the schema or database cleanly inside [Fun.protect]. Reads
-    [CAMAVEL_TEST_PG_URL] (falling back to
-    [postgresql://postgres:postgres@127.0.0.1:5432/postgres]). *)
+    [CAMAVEL_TEST_PG_URL] / [TEST_DATABASE_URL] / [DATABASE_URL] (falling back
+    to [postgresql://postgres:postgres@127.0.0.1:5432/postgres]). *)
 
 val dual_dialect_cases :
   ?migrations_dir:string ->

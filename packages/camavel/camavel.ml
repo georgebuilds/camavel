@@ -16,6 +16,7 @@ module Cache = Cache
 module Shutdown = Shutdown
 module Env = Env
 module Dev = Dev
+module Auth = Auth
 
 let ensure_runtime_shims () =
   Camavel_db.ensure_bytecode_shim ();

@@ -59,8 +59,10 @@ let rec rm_rf path =
 
 let test_contract_generate_cli_drift () =
   let tmp =
-    Printf.sprintf "/tmp/camavel_cli_cg_%d_%d" (Unix.getpid ())
-      (int_of_float (Unix.gettimeofday () *. 1_000_000.0))
+    Filename.concat
+      (Filename.get_temp_dir_name ())
+      (Printf.sprintf "camavel_cli_cg_%d_%d" (Unix.getpid ())
+         (int_of_float (Unix.gettimeofday () *. 1_000_000.0)))
   in
   Unix.mkdir tmp 0o755;
   let out_dir = Filename.concat tmp "gen" in

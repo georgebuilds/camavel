@@ -63,16 +63,52 @@ let with_sqlite_pool ?(max_size = 4) ?migrations_dir fn =
                           Camavel_db.Pool.close pool))
                     (fun () -> fn pool uri)))))
 
+let is_pg_url s =
+  let t = String.lowercase_ascii (String.trim s) in
+  String.starts_with ~prefix:"postgres://" t
+  || String.starts_with ~prefix:"postgresql://" t
+
+let first_pg_env () =
+  let rec pick = function
+    | [] -> None
+    | k :: rest -> (
+        match Sys.getenv_opt k with
+        | Some u when is_pg_url u -> Some (String.trim u)
+        | _ -> pick rest)
+  in
+  pick
+    [
+      "CAMAVEL_TEST_PG_URL";
+      "TEST_PG_ADMIN_URL";
+      "TEST_DATABASE_URL";
+      "DATABASE_URL";
+    ]
+
 let resolve_pg_admin_url ?admin_url () =
   match admin_url with
   | Some u when String.length (String.trim u) > 0 -> String.trim u
-  | _ -> (
-      match Sys.getenv_opt "CAMAVEL_TEST_PG_URL" with
-      | Some u when String.length (String.trim u) > 0 -> String.trim u
-      | _ -> default_pg_admin_url)
+  | _ -> Option.value (first_pg_env ()) ~default:default_pg_admin_url
+
+let postgres_required () =
+  Option.is_some (first_pg_env ())
+  ||
+  match Sys.getenv_opt "CAMAVEL_REQUIRE_PG" with
+  | Some ("1" | "true" | "TRUE") -> true
+  | _ -> false
+
+let postgres_available ?admin_url () =
+  let conninfo = resolve_pg_admin_url ?admin_url () in
+  match Camavel_db.Pool.Admin.pg_exec ~conninfo "SELECT 1" with
+  | Ok () -> true
+  | Error _ -> false
+
+let skip_unless_postgres ?admin_url () =
+  if (not (postgres_required ())) && not (postgres_available ?admin_url ()) then
+    Alcotest.skip ()
 
 let with_postgres_pool ?admin_url ?(isolation = Disposable_schema)
     ?(max_size = 4) ?migrations_dir fn =
+  skip_unless_postgres ?admin_url ();
   Harness.run_eio (fun stdenv ->
       let admin_str = resolve_pg_admin_url ?admin_url () in
       let admin_uri = Uri.of_string admin_str in

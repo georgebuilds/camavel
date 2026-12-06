@@ -3,13 +3,15 @@
  (public_name camavel)
  (modes byte native)
  (libraries
+  camavel.argon2_preload
   camavel_shared
   camavel_db
   camavel_migrations
   camavel_http
   camavel_html
   camavel_inertia
-  camavel.argon2_preload
+  caqti
+  caqti.classic
   argon2
   unix
   eio

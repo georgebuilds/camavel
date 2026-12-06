@@ -1,0 +1,23 @@
+(env
+ (_
+  (flags
+   (:standard -w -70))))
+
+(test
+ (name test_migration_0005_drift)
+ (modules test_migration_0005_drift)
+ (deps
+  (package camavel_cli)
+  %{bin:camavel}
+  ../../bin/main.exe
+  (source_tree ../../database/migrations))
+ (libraries
+  starter_app
+  camavel
+  camavel_db
+  camavel_migrations
+  camavel_test
+  uri
+  unix
+  yojson
+  alcotest))

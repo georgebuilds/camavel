@@ -36,8 +36,59 @@ export const routes = {
   htmlPostsUpdate(post_id: PostId): string {
     return `/html/posts/${encodeURIComponent(post_id)}`;
   },
+  registerShow(): string {
+    return `/register`;
+  },
+  registerStore(): string {
+    return `/register`;
+  },
   loginShow(): string {
     return `/login`;
+  },
+  loginStore(): string {
+    return `/login`;
+  },
+  logout(): string {
+    return `/logout`;
+  },
+  forgotPasswordShow(): string {
+    return `/forgot-password`;
+  },
+  forgotPasswordStore(): string {
+    return `/forgot-password`;
+  },
+  resetPasswordShow(): string {
+    return `/reset-password`;
+  },
+  resetPasswordStore(): string {
+    return `/reset-password`;
+  },
+  htmlRegisterShow(): string {
+    return `/html/register`;
+  },
+  htmlRegisterStore(): string {
+    return `/html/register`;
+  },
+  htmlLoginShow(): string {
+    return `/html/login`;
+  },
+  htmlLoginStore(): string {
+    return `/html/login`;
+  },
+  htmlLogout(): string {
+    return `/html/logout`;
+  },
+  htmlForgotPasswordShow(): string {
+    return `/html/forgot-password`;
+  },
+  htmlForgotPasswordStore(): string {
+    return `/html/forgot-password`;
+  },
+  htmlResetPasswordShow(): string {
+    return `/html/reset-password`;
+  },
+  htmlResetPasswordStore(): string {
+    return `/html/reset-password`;
   },
   healthz(): string {
     return `/healthz`;

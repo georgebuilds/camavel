@@ -285,13 +285,10 @@ let test_dev_with_tx_sqlite_and_postgres () =
       Alcotest.(check int) "sqlite with_tx SELECT 1" 1 one);
 
   (* 2. PostgreSQL 16 live Starter_app.Dev.with_tx + zero leaked pg_stat_activity sessions *)
-  let admin_url =
-    Option.value
-      (Sys.getenv_opt "CAMAVEL_TEST_PG_URL")
-      ~default:"postgresql://postgres:postgres@127.0.0.1:5432/postgres"
-  in
-  Camavel_test.Db_harness.with_postgres_pool ~admin_url ~migrations_dir
-    (fun _pool uri ->
+  let captured_admin_url = ref "" in
+  Camavel_test.Db_harness.with_postgres_pool ~migrations_dir (fun _pool uri ->
+      captured_admin_url :=
+        Uri.remove_query_param uri "options" |> Uri.to_string;
       let db_url = Uri.to_string uri in
       let two =
         Starter_app.Dev.with_tx ~database_url:db_url (fun tx ->
@@ -303,7 +300,7 @@ let test_dev_with_tx_sqlite_and_postgres () =
       in
       Alcotest.(check int) "postgres with_tx SELECT 2" 2 two);
   match
-    Camavel_db.Pool.Admin.pg_count_backends ~conninfo:admin_url
+    Camavel_db.Pool.Admin.pg_count_backends ~conninfo:!captured_admin_url
       ~application_name:"camavel_tinker_unit_test"
   with
   | Ok count ->

@@ -1,5 +1,6 @@
 (test
  (name test_session_csrf)
+ (modules test_session_csrf)
  (modes byte exe)
  (deps
   (package camavel_db))
@@ -14,3 +15,25 @@
   yojson
   alcotest
   qcheck-core))
+
+(test
+ (name test_session_store_db)
+ (modules test_session_store_db)
+ (modes byte exe)
+ (deps
+  (package camavel_db)
+  (source_tree ../../../starter/database/migrations))
+ (libraries
+  camavel_http
+  camavel_db
+  camavel_shared
+  caqti
+  caqti.classic
+  eio
+  eio_main
+  eio.mock
+  ptime
+  uri
+  unix
+  yojson
+  alcotest))

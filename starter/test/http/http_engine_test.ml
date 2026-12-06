@@ -605,7 +605,7 @@ let test_inherited_fd_tcp_and_unix_handoff () =
           connect_tcp port));
   (* 2. Parent-owned Unix domain socket handed across 2 worker lifetimes *)
   let sock_path =
-    Printf.sprintf "/tmp/camavel_http_handoff_%d.sock" (Unix.getpid ())
+    Printf.sprintf "./camavel_http_handoff_%d.sock" (Unix.getpid ())
   in
   let unix_fd = bind_unix_fd sock_path in
   Fun.protect
@@ -617,7 +617,7 @@ let test_inherited_fd_tcp_and_unix_handoff () =
           connect_unix sock_path));
   (* 3. Direct Unix_domain bind in Server.serve *)
   let direct_sock =
-    Printf.sprintf "/tmp/camavel_http_direct_%d.sock" (Unix.getpid ())
+    Printf.sprintf "./camavel_http_direct_%d.sock" (Unix.getpid ())
   in
   Fun.protect
     ~finally:(fun () -> try Unix.unlink direct_sock with _ -> ())

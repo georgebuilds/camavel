@@ -29,4 +29,11 @@ val create_user :
   email_verified_at:string option ->
   (user, [ `Email_taken ]) result
 
+val update_password_hash :
+  Camavel_db.Tx.t ->
+  id:Starter_shared.Ids.User_id.t ->
+  password_hash:string ->
+  unit
+
+val auth_repository : Camavel.Auth.repository
 val ensure_registered : unit -> unit

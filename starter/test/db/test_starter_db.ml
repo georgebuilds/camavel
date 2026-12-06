@@ -163,14 +163,12 @@ let test_harness_cleanup () =
     (Sys.file_exists (!captured_sqlite_path ^ "-shm"));
 
   (* 2. Disposable PostgreSQL schema dropped cleanly on teardown *)
-  let admin_url =
-    Option.value
-      (Sys.getenv_opt "CAMAVEL_TEST_PG_URL")
-      ~default:"postgresql://postgres:postgres@127.0.0.1:5432/postgres"
-  in
   let captured_schema = ref "" in
-  Camavel_test.Db_harness.with_postgres_pool ~admin_url ~migrations_dir:mdir
+  let captured_admin_url = ref "" in
+  Camavel_test.Db_harness.with_postgres_pool ~migrations_dir:mdir
     (fun pool uri ->
+      captured_admin_url :=
+        Uri.remove_query_param uri "options" |> Uri.to_string;
       (match Uri.get_query_param uri "options" with
       | Some opts -> (
           match String.split_on_char '=' opts with
@@ -184,7 +182,9 @@ let test_harness_cleanup () =
        = '%s'"
       !captured_schema
   in
-  match Camavel_db.Pool.Admin.pg_query_int ~conninfo:admin_url check_sql with
+  match
+    Camavel_db.Pool.Admin.pg_query_int ~conninfo:!captured_admin_url check_sql
+  with
   | Ok cnt -> Alcotest.(check int) "disposable schema dropped" 0 cnt
   | Error msg -> Alcotest.fail ("Schema existence check error: " ^ msg)
 

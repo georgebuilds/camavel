@@ -132,8 +132,12 @@ type t = {
   allow_sqlite_in_production : bool;
   db_pool_max_size : int;
   secure_cookies : bool;
+  session_driver : Camavel_http.Session_store.driver_kind;
   session_cookie_name : string;
   session_ttl_s : int;
+  session_idle_ttl_s : int;
+  session_absolute_ttl_s : int;
+  session_remember_ttl_s : int;
   allowed_origins : string list;
   asset_version : string;
   dev_vite_origin : string option;
@@ -582,8 +586,27 @@ let decode src =
               %S)"
              name)
   in
-  let session_ttl_res =
-    parse_int_positive ~key:"SESSION_TTL_SECONDS" ~default:7200 src
+  let session_driver_res =
+    match Source.optional_nonempty src ~key:"SESSION_DRIVER" with
+    | None -> Ok Camavel_http.Session_store.Database
+    | Some raw -> (
+        match Camavel_http.Session_store.driver_kind_of_string raw with
+        | Ok d -> Ok d
+        | Error msg ->
+            issue ~key:"SESSION_DRIVER" ~code:"invalid_session_driver" msg)
+  in
+  let session_idle_ttl_res =
+    match Source.optional_nonempty src ~key:"SESSION_IDLE_TTL_SECONDS" with
+    | Some _ ->
+        parse_int_positive ~key:"SESSION_IDLE_TTL_SECONDS" ~default:7200 src
+    | None -> parse_int_positive ~key:"SESSION_TTL_SECONDS" ~default:7200 src
+  in
+  let session_absolute_ttl_res =
+    parse_int_positive ~key:"SESSION_ABSOLUTE_TTL_SECONDS" ~default:86_400 src
+  in
+  let session_remember_ttl_res =
+    parse_int_positive ~key:"SESSION_REMEMBER_TTL_SECONDS" ~default:2_592_000
+      src
   in
   let allowed_origins_res =
     parse_allowed_origins ~app_env:eff_app_env ~app_url:eff_app_url
@@ -644,8 +667,11 @@ let decode src =
   and+ allow_sqlite_in_production = allow_sqlite_res
   and+ db_pool_max_size = db_pool_max_res
   and+ secure_cookies = secure_cookies_res
+  and+ session_driver = session_driver_res
   and+ session_cookie_name = session_cookie_name_res
-  and+ session_ttl_s = session_ttl_res
+  and+ session_idle_ttl_s = session_idle_ttl_res
+  and+ session_absolute_ttl_s = session_absolute_ttl_res
+  and+ session_remember_ttl_s = session_remember_ttl_res
   and+ allowed_origins = allowed_origins_res
   and+ asset_version = asset_version_res
   and+ dev_vite_origin = dev_vite_origin_res
@@ -669,8 +695,12 @@ let decode src =
     allow_sqlite_in_production;
     db_pool_max_size;
     secure_cookies;
+    session_driver;
     session_cookie_name;
-    session_ttl_s;
+    session_ttl_s = session_idle_ttl_s;
+    session_idle_ttl_s;
+    session_absolute_ttl_s;
+    session_remember_ttl_s;
     allowed_origins;
     asset_version;
     dev_vite_origin;
@@ -756,8 +786,15 @@ let fingerprint cfg =
         ("allowSqliteInProduction", `Bool cfg.allow_sqlite_in_production);
         ("dbPoolMaxSize", `Int cfg.db_pool_max_size);
         ("secureCookies", `Bool cfg.secure_cookies);
+        ( "sessionDriver",
+          `String
+            (Camavel_http.Session_store.driver_kind_to_string cfg.session_driver)
+        );
         ("sessionCookieName", `String cfg.session_cookie_name);
         ("sessionTtlSeconds", `Int cfg.session_ttl_s);
+        ("sessionIdleTtlSeconds", `Int cfg.session_idle_ttl_s);
+        ("sessionAbsoluteTtlSeconds", `Int cfg.session_absolute_ttl_s);
+        ("sessionRememberTtlSeconds", `Int cfg.session_remember_ttl_s);
         ("allowedOrigins", `List sorted_origins);
         ("assetVersion", `String cfg.asset_version);
         ( "devViteOrigin",
@@ -776,10 +813,20 @@ let fingerprint cfg =
   in
   Digestif.SHA256.(digest_string (Yojson.Safe.to_string canonical) |> to_hex)
 
+let session_ttl_policy (cfg : t) : Camavel_http.Session_store.ttl_policy =
+  let remember_idle_ttl_s = min 1_209_600 cfg.session_remember_ttl_s in
+  {
+    Camavel_http.Session_store.idle_ttl_s = cfg.session_idle_ttl_s;
+    absolute_ttl_s = cfg.session_absolute_ttl_s;
+    remember_idle_ttl_s;
+    remember_absolute_ttl_s = cfg.session_remember_ttl_s;
+  }
+
 let make_test ?(app_env = App_env.Test) ?(database_url = "sqlite3::memory:")
     ?(app_key_raw = "0123456789abcdef0123456789abcdef")
     ?(asset_version = "test") ?(request_deadline_s = 30.0)
-    ?(shutdown_drain_s = 5.0) () =
+    ?(shutdown_drain_s = 5.0)
+    ?(session_driver = Camavel_http.Session_store.Database) () =
   let app_key =
     match Secret.decode_app_key app_key_raw with
     | Ok k -> k
@@ -807,8 +854,12 @@ let make_test ?(app_env = App_env.Test) ?(database_url = "sqlite3::memory:")
     allow_sqlite_in_production = false;
     db_pool_max_size = 4;
     secure_cookies = App_env.equal app_env App_env.Production;
+    session_driver;
     session_cookie_name = "camavel_session";
     session_ttl_s = 7200;
+    session_idle_ttl_s = 7200;
+    session_absolute_ttl_s = 86_400;
+    session_remember_ttl_s = 2_592_000;
     allowed_origins = [ "http://127.0.0.1:8000"; "http://localhost:8000" ];
     asset_version;
     dev_vite_origin = None;

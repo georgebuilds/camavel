@@ -28,6 +28,16 @@ let run_with_root_fs ~root_fs ~initial_time ~config ?sessions ?db fn =
           let mock_net = Eio_mock.Net.make "camavel_mock_net" in
           let dm = Eio_mock.Domain_manager.create () in
           let executor_pool = Eio.Executor_pool.create ~sw ~domain_count:1 dm in
+          let sessions =
+            match (sessions, db) with
+            | Some s, _ -> Some s
+            | None, None ->
+                Some
+                  (Camavel_http.Session_store.in_memory
+                     ~policy:(Camavel.Config.session_ttl_policy config)
+                     ~cookie_name:config.session_cookie_name ())
+            | None, Some _ -> None
+          in
           let db =
             match db with
             | Some pool -> pool

@@ -72,6 +72,22 @@ let insert_user_sqlite_req =
       @@ "INSERT INTO users (id, email, password_hash, email_verified_at) \
           VALUES (?, ?, ?, ?) RETURNING " ^ sqlite_select_cols)
 
+let update_password_hash_pg_req =
+  Camavel_db.Query_registry.register ~dialects:`Postgres_only
+    ~name:"Starter_app.Models.Accounts.update_password_hash_pg"
+    ~module_path:"starter/app/models/accounts.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t2 string string) ->. Caqti_type.unit)
+      @@ "UPDATE users SET password_hash = ? WHERE id = ?::text::uuid")
+
+let update_password_hash_sqlite_req =
+  Camavel_db.Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Starter_app.Models.Accounts.update_password_hash_sqlite"
+    ~module_path:"starter/app/models/accounts.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t2 string string) ->. Caqti_type.unit)
+      @@ "UPDATE users SET password_hash = ? WHERE id = ?")
+
 let find_by_email pool email =
   let req =
     match Camavel_db.Pool.dialect pool with
@@ -163,5 +179,43 @@ let create_user tx ~id ~email ~password_hash ~email_verified_at =
       match decode_user row with
       | Some u -> Ok u
       | None -> failwith "Starter_app.Models.Accounts.create_user: invalid row")
+
+let update_password_hash tx ~id ~password_hash =
+  let req =
+    match Camavel_db.Tx.dialect tx with
+    | Camavel_db.Dialect.Postgres -> update_password_hash_pg_req
+    | Camavel_db.Dialect.Sqlite -> update_password_hash_sqlite_req
+  in
+  Camavel_db.Query.exec ~name:"accounts.update_password_hash" tx req
+    (password_hash, Starter_shared.Ids.User_id.to_string id)
+
+let to_auth_record (u : user) : Camavel.Auth.account_record =
+  {
+    user_id = u.id;
+    email = u.email;
+    password_hash = u.password_hash;
+    email_verified_at = u.email_verified_at;
+  }
+
+let auth_repository : Camavel.Auth.repository =
+  {
+    find_by_email =
+      (fun pool email -> Option.map to_auth_record (find_by_email pool email));
+    find_by_id =
+      (fun pool uid -> Option.map to_auth_record (find_by_id pool uid));
+    insert_user =
+      (fun tx ~user_id ~email ~password_hash ->
+        match
+          create_user tx ~id:user_id ~email
+            ~password_hash:(Camavel.Auth.Password.to_phc_string password_hash)
+            ~email_verified_at:None
+        with
+        | Ok u -> Ok (to_auth_record u)
+        | Error `Email_taken -> Error `Email_taken);
+    update_password_hash =
+      (fun tx ~user_id ~password_hash ->
+        update_password_hash tx ~id:user_id
+          ~password_hash:(Camavel.Auth.Password.to_phc_string password_hash));
+  }
 
 let ensure_registered () = ()

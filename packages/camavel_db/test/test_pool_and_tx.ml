@@ -48,12 +48,30 @@ let test_sqlite_pragmas () =
       Alcotest.(check int) "foreign_keys = 1" 1 fk;
       Alcotest.(check int) "busy_timeout = 5000" 5000 bt)
 
-let test_pg_session_and_drain () =
-  let admin_url =
-    Option.value
-      (Sys.getenv_opt "CAMAVEL_TEST_PG_URL")
-      ~default:"postgresql://postgres:postgres@127.0.0.1:5432/postgres"
+let resolve_pg_url () =
+  let is_pg s =
+    let t = String.lowercase_ascii (String.trim s) in
+    String.starts_with ~prefix:"postgres://" t
+    || String.starts_with ~prefix:"postgresql://" t
   in
+  let rec pick = function
+    | [] -> "postgresql://postgres:postgres@127.0.0.1:5432/postgres"
+    | k :: rest -> (
+        match Sys.getenv_opt k with
+        | Some u when is_pg u -> String.trim u
+        | _ -> pick rest)
+  in
+  pick
+    [
+      "CAMAVEL_TEST_PG_URL";
+      "TEST_PG_ADMIN_URL";
+      "TEST_DATABASE_URL";
+      "DATABASE_URL";
+    ]
+
+let test_pg_session_and_drain () =
+  let admin_url = resolve_pg_url () in
+  Camavel_test.Db_harness.skip_unless_postgres ~admin_url ();
   let app_name =
     Printf.sprintf "camavel_drain_probe_%d_%d" (Unix.getpid ())
       (int_of_float (Unix.gettimeofday () *. 1000.0) mod 100000)

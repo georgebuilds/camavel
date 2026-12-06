@@ -40,6 +40,21 @@ val principal : t -> Principal.t option
 val set_principal : t -> Principal.t option -> unit
 val regenerate : ?rotate_csrf:bool -> t -> unit
 val rotate_id : t -> unit
+
+val invalidate : t -> unit
+(** Clears [principal], key/value [data], [flash], and [errors], records the
+    previous SHA-256 token digest as retired, and generates a fresh anonymous
+    session token and CSRF secret. *)
+
+val is_invalidated : t -> bool
+
+val drain_retired_token_hashes : t -> string list
+(** Returns and clears the list of 64-char SHA-256 digests superseded during
+    this request by [regenerate], [rotate_id], or [invalidate]. *)
+
+val created_at_s : t -> float
+val remember_me : t -> bool
+val set_remember_me : t -> bool -> unit
 val get : t -> key:string -> string option
 val put : t -> key:string -> string -> unit
 val remove : t -> key:string -> unit
@@ -101,4 +116,35 @@ module Store : sig
 
   val cookie_aead : codec:Codec.codec -> ttl_s:int -> cookie_name:string -> t
   val in_memory : ?cookie_name:string -> ?ttl_s:int -> unit -> t
+end
+
+(**/**)
+
+module Internal : sig
+  val fresh_at : now_s:float -> t
+  val clone : t -> t
+
+  val rehydrate :
+    id:string ->
+    csrf_secret:string ->
+    principal:Principal.t option ->
+    data:(string * string) list ->
+    flash:Flash.t ->
+    errors:(string * Field_errors.t) list ->
+    created_at_s:float ->
+    remember_me:bool ->
+    t
+
+  val payload_to_yojson : t -> Yojson.Safe.t
+
+  val payload_of_yojson :
+    default_created_at_s:float ->
+    Yojson.Safe.t ->
+    ( float
+      * bool
+      * (string * string) list
+      * Flash.t
+      * (string * Field_errors.t) list,
+      string )
+    result
 end

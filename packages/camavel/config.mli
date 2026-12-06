@@ -57,8 +57,12 @@ type t = {
   allow_sqlite_in_production : bool;
   db_pool_max_size : int;
   secure_cookies : bool;
+  session_driver : Camavel_http.Session_store.driver_kind;
   session_cookie_name : string;
   session_ttl_s : int;
+  session_idle_ttl_s : int;
+  session_absolute_ttl_s : int;
+  session_remember_ttl_s : int;
   allowed_origins : string list;
   asset_version : string;
   dev_vite_origin : string option;
@@ -91,6 +95,8 @@ val fingerprint : t -> string
 (** Lowercase 64-hex SHA-256 digest over canonical non-secret configuration JSON
     ([schemaVersion: 1]). Excludes [app_key] and database credentials. *)
 
+val session_ttl_policy : t -> Camavel_http.Session_store.ttl_policy
+
 val make_test :
   ?app_env:App_env.t ->
   ?database_url:string ->
@@ -98,6 +104,7 @@ val make_test :
   ?asset_version:string ->
   ?request_deadline_s:float ->
   ?shutdown_drain_s:float ->
+  ?session_driver:Camavel_http.Session_store.driver_kind ->
   unit ->
   t
 

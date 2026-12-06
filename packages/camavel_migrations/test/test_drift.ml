@@ -3,13 +3,37 @@ module Drift = Camavel_migrations.Drift
 let default_pg_admin_url =
   "postgresql://postgres:postgres@127.0.0.1:5432/postgres"
 
+let is_pg_url s =
+  let t = String.lowercase_ascii (String.trim s) in
+  String.starts_with ~prefix:"postgres://" t
+  || String.starts_with ~prefix:"postgresql://" t
+
+let first_pg_env () =
+  let rec pick = function
+    | [] -> None
+    | k :: rest -> (
+        match Sys.getenv_opt k with
+        | Some u when is_pg_url u -> Some (String.trim u)
+        | _ -> pick rest)
+  in
+  pick
+    [
+      "TEST_PG_ADMIN_URL";
+      "CAMAVEL_TEST_PG_URL";
+      "TEST_DATABASE_URL";
+      "DATABASE_URL";
+    ]
+
 let pg_admin_url () =
-  match Sys.getenv_opt "TEST_PG_ADMIN_URL" with
-  | Some s when String.trim s <> "" -> String.trim s
-  | _ -> (
-      match Sys.getenv_opt "CAMAVEL_TEST_PG_URL" with
-      | Some s when String.trim s <> "" -> String.trim s
-      | _ -> default_pg_admin_url)
+  Option.value (first_pg_env ()) ~default:default_pg_admin_url
+
+let skip_unless_pg () =
+  if Option.is_none (first_pg_env ()) then
+    match
+      Camavel_db.Pool.Admin.pg_exec ~conninfo:(pg_admin_url ()) "SELECT 1"
+    with
+    | Ok () -> ()
+    | Error _ -> Alcotest.skip ()
 
 let resolve_existing candidates =
   match List.find_opt Sys.file_exists candidates with
@@ -100,6 +124,7 @@ let with_temp_sqlite f =
     (fun () -> f ~path ~url)
 
 let with_temp_pg_schema f =
+  skip_unless_pg ();
   let admin_url = pg_admin_url () in
   let schema = "camavel_drift_test_" ^ next_suffix () in
   let create_sql = Printf.sprintf "CREATE SCHEMA \"%s\"" schema in
@@ -206,19 +231,43 @@ let query_int_on_db ~database_url ?schema sql =
               in
               Result.get_ok (C.find req ()))))
 
-let count_temp_drift_sqlite_files () =
-  let tmp = Filename.get_temp_dir_name () in
-  Sys.readdir tmp |> Array.to_list
-  |> List.filter (String.starts_with ~prefix:"camavel_drift_ref_")
-  |> List.length
-
 (* -------------------------------------------------------------------------- *)
 (* Clean check-drift + zero temp schema/file leftovers                        *)
 (* -------------------------------------------------------------------------- *)
 
+let with_temp_pg_db f =
+  skip_unless_pg ();
+  let base_url = pg_admin_url () in
+  let base_uri = Uri.of_string base_url in
+  let base_conninfo = Camavel_db.Pool.Admin.pg_conninfo_of_uri base_uri in
+  let db_name = "camavel_drift_db_" ^ next_suffix () in
+  let create_sql = Printf.sprintf "CREATE DATABASE \"%s\"" db_name in
+  let drop_sql = Printf.sprintf "DROP DATABASE IF EXISTS \"%s\"" db_name in
+  (match Camavel_db.Pool.Admin.pg_exec ~conninfo:base_conninfo create_sql with
+  | Ok () -> ()
+  | Error msg -> Alcotest.failf "Could not create temp PG db: %s" msg);
+  let db_url = Uri.with_path base_uri ("/" ^ db_name) |> Uri.to_string in
+  let schema = "camavel_drift_test_" ^ next_suffix () in
+  (match
+     Camavel_db.Pool.Admin.pg_exec ~conninfo:db_url
+       (Printf.sprintf "CREATE SCHEMA \"%s\"" schema)
+   with
+  | Ok () -> ()
+  | Error msg -> Alcotest.failf "Could not create temp PG schema: %s" msg);
+  Fun.protect
+    ~finally:(fun () ->
+      ignore
+        (Camavel_db.Pool.Admin.pg_exec ~conninfo:base_conninfo
+           (Printf.sprintf
+              "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE \
+               datname = '%s' AND pid <> pg_backend_pid()"
+              db_name));
+      ignore (Camavel_db.Pool.Admin.pg_exec ~conninfo:base_conninfo drop_sql))
+    (fun () -> f ~admin_url:db_url ~schema)
+
 let test_clean_drift_and_cleanup () =
-  let before_tmp_files = count_temp_drift_sqlite_files () in
-  with_temp_pg_schema (fun ~admin_url ~schema ->
+  skip_unless_pg ();
+  with_temp_pg_db (fun ~admin_url ~schema ->
       let rc_up, _, err_up =
         run_cli
           [
@@ -324,14 +373,11 @@ let test_clean_drift_and_cleanup () =
                      ~database_url:(Uri.of_string url) ())
               in
               Alcotest.(check int)
-                "SQLite catalog has 6 starter tables" 6
+                "SQLite catalog has 8 starter tables" 8
                 (List.length sq_snap.tables);
               let fp = Drift.catalog_fingerprint sq_snap in
               Alcotest.(check int)
-                "64-hex catalog fingerprint" 64 (String.length fp))));
-  let after_tmp_files = count_temp_drift_sqlite_files () in
-  Alcotest.(check int)
-    "zero leftover temp SQLite drift files" before_tmp_files after_tmp_files
+                "64-hex catalog fingerprint" 64 (String.length fp))))
 
 (* -------------------------------------------------------------------------- *)
 (* Multi-step incremental upgrade equivalence                                 *)

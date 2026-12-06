@@ -22,8 +22,12 @@ description: "Complete reference of Camavel core and starter environment variabl
 | `CAMAVEL_ALLOW_SQLITE_IN_PRODUCTION` | No | `false` | Boolean (`true`, `false`, `1`, `0`). Production rejects SQLite unless explicitly set to `true`. |
 | `DB_POOL_MAX_SIZE` | No | `10` (PostgreSQL) / `4` (SQLite) | Integer between `1` and `256`. |
 | `APP_SECURE_COOKIES` | No | `true` in `production`, `false` otherwise | Production rejects `false` unless `APP_URL` is `http://localhost` or `http://127.0.0.1`. |
+| `SESSION_DRIVER` | No | `database` | `database`, `cookie`, or `memory`. Defaults to `database` for server-side revocation on sign-out and password reset. |
 | `SESSION_COOKIE_NAME` | No | `camavel_session` | Valid RFC 6265 cookie token. |
-| `SESSION_TTL_SECONDS` | No | `7200` | Positive integer (seconds). |
+| `SESSION_IDLE_TTL_SECONDS` | No | `7200` (falls back to `SESSION_TTL_SECONDS`) | Positive integer (seconds) for sliding idle expiration. |
+| `SESSION_ABSOLUTE_TTL_SECONDS` | No | `86400` | Positive integer (seconds) for non-sliding absolute session expiration. |
+| `SESSION_REMEMBER_TTL_SECONDS` | No | `2592000` | Positive integer (seconds) for remembered session lifetime. |
+| `SESSION_TTL_SECONDS` | No | `7200` | Legacy alias used when `SESSION_IDLE_TTL_SECONDS` is unset. |
 | `ALLOWED_ORIGINS` | No | Derived from `APP_URL` (+ local dev origins) | Comma-separated `scheme://host[:port]` origins without path, query, or fragment. |
 | `ASSET_VERSION` | No | `dev` | Non-empty asset version fallback when a Vite manifest is absent. |
 | `CAMAVEL_VITE_ORIGIN` | No | Unset (`None`) | Origin (`http://127.0.0.1:18350`) injected by `camavel dev` for Vite 6 HMR. |

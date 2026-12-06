@@ -34,13 +34,19 @@ jobs:
 
       - name: Install native C libraries (macOS)
         if: runner.os == 'macOS'
-        run: brew install pkgconf libpq sqlite argon2 libffi
+        run: |
+          brew install pkgconf libpq sqlite argon2 libffi
+          BREW_PREFIX="$(brew --prefix)"
+          echo "${BREW_PREFIX}/opt/libpq/bin" >> "$GITHUB_PATH"
+          echo "${BREW_PREFIX}/opt/sqlite/bin" >> "$GITHUB_PATH"
+          echo "LIBRARY_PATH=${BREW_PREFIX}/opt/libpq/lib:${BREW_PREFIX}/opt/sqlite/lib:${BREW_PREFIX}/opt/libffi/lib:${BREW_PREFIX}/lib" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=${BREW_PREFIX}/opt/libpq/lib/pkgconfig:${BREW_PREFIX}/opt/sqlite/lib/pkgconfig:${BREW_PREFIX}/opt/libffi/lib/pkgconfig:${BREW_PREFIX}/lib/pkgconfig" >> "$GITHUB_ENV"
 
       - name: Setup OCaml 5.5.2 and locked opam switch
         uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.5.2"
-          dune-cache: true
+          cache: true
 
       - name: Install locked workspace dependencies
         run: |
@@ -82,7 +88,7 @@ jobs:
         uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.5.2"
-          dune-cache: true
+          cache: true
 
       - name: Build and audit isolated S3 overlay workspace
         run: |
@@ -124,7 +130,7 @@ jobs:
         uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.5.2"
-          dune-cache: true
+          cache: true
 
       - uses: actions/setup-node@v7
         with:
@@ -176,7 +182,7 @@ jobs:
         uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.5.2"
-          dune-cache: true
+          cache: true
 
       - uses: actions/setup-node@v7
         with:
@@ -199,6 +205,7 @@ jobs:
       - name: Smoke-test camavel new and make:* generators on zero-Docker SQLite
         run: |
           set -euo pipefail
+          export OPAMSWITCH="$PWD"
           TMP_APP="$(mktemp -d)/smoke-blog"
           CAMAVEL_BIN="$PWD/_build/default/packages/camavel_cli/bin/main.exe"
           opam exec -- "$CAMAVEL_BIN" new "$TMP_APP" --framework-path "$PWD" --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['database']=='sqlite'"

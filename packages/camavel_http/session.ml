@@ -79,13 +79,16 @@ type t = {
   mutable data : (string * string) list;
   mutable flash : Flash.t;
   mutable errors : (string * Field_errors.t) list;
-  mutable superseded_ids : string list;
+  mutable retired_hashes : string list;
+  mutable invalidated : bool;
+  created_at_s : float;
+  mutable remember_me : bool;
 }
 
 let max_cookie_bytes = 4096
 let sha256_token s = Digestif.SHA256.(digest_string s |> to_hex)
 
-let fresh () =
+let fresh_at ~now_s =
   {
     id = random_hex 32;
     csrf_secret = random_hex 32;
@@ -93,7 +96,10 @@ let fresh () =
     data = [];
     flash = [];
     errors = [];
-    superseded_ids = [];
+    retired_hashes = [];
+    invalidated = false;
+    created_at_s = now_s;
+    remember_me = false;
   }
 
 let clone s =
@@ -104,22 +110,54 @@ let clone s =
     data = s.data;
     flash = s.flash;
     errors = s.errors;
-    superseded_ids = s.superseded_ids;
+    retired_hashes = s.retired_hashes;
+    invalidated = s.invalidated;
+    created_at_s = s.created_at_s;
+    remember_me = s.remember_me;
   }
 
 let id s = s.id
 let csrf_secret s = s.csrf_secret
 let principal s = s.principal
-let set_principal s p = s.principal <- p
+
+let set_principal s p =
+  s.principal <- p;
+  if Option.is_some p then s.invalidated <- false
+
+let push_retired_hash s raw_id =
+  let h = sha256_token raw_id in
+  if not (List.mem h s.retired_hashes) then
+    s.retired_hashes <- h :: s.retired_hashes
 
 let rotate_id s =
-  s.superseded_ids <- s.id :: s.superseded_ids;
+  push_retired_hash s s.id;
   s.id <- random_hex 32
 
 let regenerate ?(rotate_csrf = true) s =
   rotate_id s;
   if rotate_csrf then s.csrf_secret <- random_hex 32
 
+let invalidate s =
+  push_retired_hash s s.id;
+  s.principal <- None;
+  s.data <- [];
+  s.flash <- [];
+  s.errors <- [];
+  s.remember_me <- false;
+  s.invalidated <- true;
+  s.id <- random_hex 32;
+  s.csrf_secret <- random_hex 32
+
+let is_invalidated s = s.invalidated
+
+let drain_retired_token_hashes s =
+  let drained = List.rev s.retired_hashes in
+  s.retired_hashes <- [];
+  drained
+
+let created_at_s s = s.created_at_s
+let remember_me s = s.remember_me
+let set_remember_me s b = s.remember_me <- b
 let get s ~key = List.assoc_opt key s.data
 
 let put s ~key value =
@@ -241,6 +279,8 @@ module Codec = struct
            ("d", data_json);
            ("f", flash_json);
            ("e", errors_json);
+           ("cat", `Float s.created_at_s);
+           ("rm", `Bool s.remember_me);
            ("iat", `Int iat);
            ("exp", `Int exp);
          ])
@@ -266,9 +306,20 @@ module Codec = struct
               get_int "iat",
               get_int "exp" )
           with
-          | Some 1, Some sid, Some csrf, Some _iat, Some exp -> (
+          | Some 1, Some sid, Some csrf, Some iat, Some exp -> (
               if now_s >= float_of_int exp then Error `Expired
               else
+                let created_at_s =
+                  match List.assoc_opt "cat" kvs with
+                  | Some (`Float f) -> f
+                  | Some (`Int n) -> float_of_int n
+                  | _ -> float_of_int iat
+                in
+                let remember_me =
+                  match List.assoc_opt "rm" kvs with
+                  | Some (`Bool b) -> b
+                  | _ -> false
+                in
                 let principal =
                   match List.assoc_opt "p" kvs with
                   | Some `Null | None -> Ok None
@@ -344,7 +395,10 @@ module Codec = struct
                         data;
                         flash;
                         errors;
-                        superseded_ids = [];
+                        retired_hashes = [];
+                        invalidated = false;
+                        created_at_s;
+                        remember_me;
                       }
                 | _ -> Error `Malformed)
           | _ -> Error `Malformed)
@@ -453,11 +507,12 @@ module Store = struct
           | Some raw when String.length raw > 0 -> (
               match Codec.decode codec ~now_s raw with
               | Ok s -> s
-              | Error _ -> fresh ())
-          | _ -> fresh ());
+              | Error _ -> fresh_at ~now_s)
+          | _ -> fresh_at ~now_s);
       persist =
         (fun ~clock s ->
           let now_s = Eio.Time.now clock in
+          ignore (drain_retired_token_hashes s);
           match Codec.encode codec ~now_s s with
           | Ok value -> Ok value
           | Error (`Cookie_too_large n) -> Error (`Cookie_too_large n));
@@ -486,20 +541,118 @@ module Store = struct
                       clone entry.snapshot
                   | Some _ ->
                       Hashtbl.remove table key;
-                      fresh ()
-                  | None -> fresh ())
-              | _ -> fresh ()));
+                      fresh_at ~now_s:now
+                  | None -> fresh_at ~now_s:now)
+              | _ -> fresh_at ~now_s:now));
       persist =
         (fun ~clock s ->
           let now = Eio.Time.now clock in
           Eio.Mutex.use_rw ~protect:true mutex (fun () ->
               List.iter
-                (fun old_id -> Hashtbl.remove table (sha256_token old_id))
-                s.superseded_ids;
-              s.superseded_ids <- [];
-              let snap = clone s in
-              Hashtbl.replace table (sha256_token s.id)
-                { snapshot = snap; expires_at = now +. float_of_int ttl_s };
-              Ok s.id));
+                (fun old_hash -> Hashtbl.remove table old_hash)
+                (drain_retired_token_hashes s);
+              let omit =
+                s.invalidated && Option.is_none s.principal && s.flash = []
+                && s.errors = []
+              in
+              if omit then (
+                Hashtbl.remove table (sha256_token s.id);
+                Ok "")
+              else
+                let snap = clone s in
+                Hashtbl.replace table (sha256_token s.id)
+                  { snapshot = snap; expires_at = now +. float_of_int ttl_s };
+                Ok s.id));
     }
+end
+
+module Internal = struct
+  let fresh_at = fresh_at
+  let clone = clone
+
+  let rehydrate ~id ~csrf_secret ~principal ~data ~flash ~errors ~created_at_s
+      ~remember_me =
+    {
+      id;
+      csrf_secret;
+      principal;
+      data;
+      flash;
+      errors;
+      retired_hashes = [];
+      invalidated = false;
+      created_at_s;
+      remember_me;
+    }
+
+  let payload_to_yojson (s : t) : Yojson.Safe.t =
+    let data_json = `Assoc (List.map (fun (k, v) -> (k, `String v)) s.data) in
+    let flash_json = `Assoc s.flash in
+    let errors_json =
+      `Assoc
+        (List.map
+           (fun (bag, errs) -> (bag, Field_errors.to_yojson errs))
+           s.errors)
+    in
+    `Assoc
+      [
+        ("v", `Int 1);
+        ("created_at_s", `Float s.created_at_s);
+        ("remember_me", `Bool s.remember_me);
+        ("data", data_json);
+        ("flash", flash_json);
+        ("errors", errors_json);
+      ]
+
+  let payload_of_yojson ~default_created_at_s (json : Yojson.Safe.t) =
+    match json with
+    | `Assoc [] -> Ok (default_created_at_s, false, [], [], [])
+    | `Assoc kvs -> (
+        let created_at_s =
+          match List.assoc_opt "created_at_s" kvs with
+          | Some (`Float f) when Float.is_finite f -> f
+          | Some (`Int n) -> float_of_int n
+          | _ -> default_created_at_s
+        in
+        let remember_me =
+          match List.assoc_opt "remember_me" kvs with
+          | Some (`Bool b) -> b
+          | _ -> false
+        in
+        let data =
+          match List.assoc_opt "data" kvs with
+          | None | Some `Null -> Ok []
+          | Some (`Assoc items) ->
+              let rec loop acc = function
+                | [] -> Ok (List.rev acc)
+                | (k, `String v) :: rest -> loop ((k, v) :: acc) rest
+                | _ :: _ -> Error "Invalid session data map"
+              in
+              loop [] items
+          | Some _ -> Error "Session data field must be an object"
+        in
+        let flash =
+          match List.assoc_opt "flash" kvs with
+          | None | Some `Null -> Ok []
+          | Some (`Assoc items) -> Ok items
+          | Some _ -> Error "Session flash field must be an object"
+        in
+        let errors =
+          match List.assoc_opt "errors" kvs with
+          | None | Some `Null -> Ok []
+          | Some (`Assoc bags) ->
+              let rec loop acc = function
+                | [] -> Ok (List.rev acc)
+                | (bag, v) :: rest -> (
+                    match Field_errors.of_yojson v with
+                    | Ok fe -> loop ((bag, fe) :: acc) rest
+                    | Error msg -> Error msg)
+              in
+              loop [] bags
+          | Some _ -> Error "Session errors field must be an object"
+        in
+        match (data, flash, errors) with
+        | Ok d, Ok f, Ok e -> Ok (created_at_s, remember_me, d, f, e)
+        | Error e, _, _ | _, Error e, _ | _, _, Error e -> Error e)
+    | _ -> Error "Session payload must be a JSON object"
 end

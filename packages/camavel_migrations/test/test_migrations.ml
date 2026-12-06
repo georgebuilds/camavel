@@ -4,13 +4,37 @@ module Ledger = Camavel_migrations.Ledger
 let default_pg_admin_url =
   "postgresql://postgres:postgres@127.0.0.1:5432/postgres"
 
+let is_pg_url s =
+  let t = String.lowercase_ascii (String.trim s) in
+  String.starts_with ~prefix:"postgres://" t
+  || String.starts_with ~prefix:"postgresql://" t
+
+let first_pg_env () =
+  let rec pick = function
+    | [] -> None
+    | k :: rest -> (
+        match Sys.getenv_opt k with
+        | Some u when is_pg_url u -> Some (String.trim u)
+        | _ -> pick rest)
+  in
+  pick
+    [
+      "TEST_PG_ADMIN_URL";
+      "CAMAVEL_TEST_PG_URL";
+      "TEST_DATABASE_URL";
+      "DATABASE_URL";
+    ]
+
 let pg_admin_url () =
-  match Sys.getenv_opt "TEST_PG_ADMIN_URL" with
-  | Some s when String.trim s <> "" -> String.trim s
-  | _ -> (
-      match Sys.getenv_opt "CAMAVEL_TEST_PG_URL" with
-      | Some s when String.trim s <> "" -> String.trim s
-      | _ -> default_pg_admin_url)
+  Option.value (first_pg_env ()) ~default:default_pg_admin_url
+
+let skip_unless_pg () =
+  if Option.is_none (first_pg_env ()) then
+    match
+      Camavel_db.Pool.Admin.pg_exec ~conninfo:(pg_admin_url ()) "SELECT 1"
+    with
+    | Ok () -> ()
+    | Error _ -> Alcotest.skip ()
 
 let resolve_existing candidates =
   match List.find_opt Sys.file_exists candidates with
@@ -93,6 +117,7 @@ let with_temp_sqlite f =
     (fun () -> f ~path ~url)
 
 let with_temp_pg_schema f =
+  skip_unless_pg ();
   let admin_url = pg_admin_url () in
   let schema = "camavel_mig_test_" ^ next_suffix () in
   let create_sql = Printf.sprintf "CREATE SCHEMA \"%s\"" schema in
@@ -204,7 +229,7 @@ let verify_fresh_and_idempotent ~database_url ?schema ~dialect_name () =
   Alcotest.(check int) "schemaVersion 1" 1 (member "schemaVersion" j0 |> to_int);
   Alcotest.(check bool) "initial status ok" true (member "ok" j0 |> to_bool);
   Alcotest.(check int)
-    "initial pendingCount=4" 4
+    "initial pendingCount=5" 5
     (member "data" j0 |> member "pendingCount" |> to_int);
   (* Verify schema_migrations was NOT created by status *)
   Eio_main.run (fun env ->
@@ -249,15 +274,15 @@ let verify_fresh_and_idempotent ~database_url ?schema ~dialect_name () =
   let j1 = parse_single_line_json out1 in
   Alcotest.(check bool) "fresh migrate ok" true (member "ok" j1 |> to_bool);
   let d1 = member "data" j1 in
-  Alcotest.(check int) "appliedCount=4" 4 (member "appliedCount" d1 |> to_int);
+  Alcotest.(check int) "appliedCount=5" 5 (member "appliedCount" d1 |> to_int);
   Alcotest.(check int)
     "alreadyAppliedCount=0" 0
     (member "alreadyAppliedCount" d1 |> to_int);
   Alcotest.(check (list string))
-    "appliedVersions 0001..0004"
-    [ "0001"; "0002"; "0003"; "0004" ]
+    "appliedVersions 0001..0005"
+    [ "0001"; "0002"; "0003"; "0004"; "0005" ]
     (member "appliedVersions" d1 |> to_list |> List.map to_string);
-  (* 3. Idempotent re-run -> 0 applied, 4 already applied *)
+  (* 3. Idempotent re-run -> 0 applied, 5 already applied *)
   let rc2, out2, _err2 =
     run_cli
       ([
@@ -277,7 +302,7 @@ let verify_fresh_and_idempotent ~database_url ?schema ~dialect_name () =
     "rerun appliedCount=0" 0
     (member "appliedCount" d2 |> to_int);
   Alcotest.(check int)
-    "rerun alreadyAppliedCount=4" 4
+    "rerun alreadyAppliedCount=5" 5
     (member "alreadyAppliedCount" d2 |> to_int);
   (* 4. Verify 6-column schema_migrations ledger rows directly *)
   Eio_main.run (fun env ->
@@ -302,7 +327,7 @@ let verify_fresh_and_idempotent ~database_url ?schema ~dialect_name () =
                   ignore (C.exec req ())
               | None -> ());
               let rows = Result.get_ok (Ledger.list_rows ~dialect conn) in
-              Alcotest.(check int) "4 ledger rows" 4 (List.length rows);
+              Alcotest.(check int) "5 ledger rows" 5 (List.length rows);
               List.iter
                 (fun (r : Ledger.row) ->
                   Alcotest.(check int)
@@ -331,7 +356,7 @@ let verify_fresh_and_idempotent ~database_url ?schema ~dialect_name () =
   Alcotest.(check int) (dialect_name ^ " pretend exit 0") 0 rc3;
   let j3 = parse_single_line_json out3 in
   Alcotest.(check int)
-    "pretend migrationCount=4" 4
+    "pretend migrationCount=5" 5
     (member "data" j3 |> member "migrationCount" |> to_int)
 
 let test_fresh_apply_both_dialects () =
@@ -360,9 +385,9 @@ let verify_tamper ~database_url ?schema ~dialect_name () =
           @ schema_args)
       in
       Alcotest.(check int) (dialect_name ^ " initial migrate") 0 rc;
-      (* Add pending 0005 that must NOT run after tamper *)
+      (* Add pending 0006 that must NOT run after tamper *)
       write_file
-        (Filename.concat mig_dir "0005_should_not_run.sql")
+        (Filename.concat mig_dir "0006_should_not_run.sql")
         "CREATE TABLE should_not_exist (id INT);\n";
       (* Tamper single byte in 0002 *)
       let target_file =
@@ -442,7 +467,7 @@ let verify_tamper ~database_url ?schema ~dialect_name () =
                   | None -> ());
                   let rows = Result.get_ok (Ledger.list_rows ~dialect conn) in
                   Alcotest.(check int)
-                    "pending 0005 was not applied" 4 (List.length rows)))))
+                    "pending 0006 was not applied" 5 (List.length rows)))))
 
 let test_checksum_tamper_both_dialects () =
   with_temp_sqlite (fun ~path:_ ~url ->
@@ -572,7 +597,7 @@ let test_pg_advisory_lock () =
       let c1 = member "data" j1 |> member "appliedCount" |> to_int in
       let c2 = member "data" j2 |> member "appliedCount" |> to_int in
       Alcotest.(check (list int))
-        "two-process race applies 4 + 0" [ 0; 4 ]
+        "two-process race applies 5 + 0" [ 0; 5 ]
         (List.sort Int.compare [ c1; c2 ]))
 
 let test_sqlite_wal_concurrency () =
@@ -602,7 +627,7 @@ let test_sqlite_wal_concurrency () =
       let c1 = member "data" j1 |> member "appliedCount" |> to_int in
       let c2 = member "data" j2 |> member "appliedCount" |> to_int in
       Alcotest.(check (list int))
-        "sqlite two-process race applies 4 + 0" [ 0; 4 ]
+        "sqlite two-process race applies 5 + 0" [ 0; 5 ]
         (List.sort Int.compare [ c1; c2 ]));
   (* 2. Competing BEGIN IMMEDIATE writer exceeding timeout -> exit 4 lock_timeout *)
   with_temp_sqlite (fun ~path:_ ~url ->
@@ -702,16 +727,16 @@ let test_sqlite_wal_concurrency () =
                   | Error err -> Alcotest.fail (Runner.error_to_string err)
                   | Ok summary ->
                       Alcotest.(check int)
-                        "delayed release applied 4" 4
+                        "delayed release applied 5" 5
                         (List.length summary.applied)))))
 
 let test_nontx_concurrently_and_recovery () =
   with_temp_pg_schema (fun ~admin_url ~schema ->
       with_temp_dir (fun mig_dir ->
           copy_dir ~src:starter_migrations_dir ~dst:mig_dir;
-          (* Add 0005 with CREATE INDEX CONCURRENTLY *)
+          (* Add 0006 with CREATE INDEX CONCURRENTLY *)
           write_file
-            (Filename.concat mig_dir "0005_concurrent_posts_idx.sql")
+            (Filename.concat mig_dir "0006_concurrent_posts_idx.sql")
             "-- camavel: transaction=false\n\
              CREATE INDEX CONCURRENTLY idx_posts_title_conc ON posts (title);\n";
           let rc1, out1, err1 =
@@ -733,11 +758,11 @@ let test_nontx_concurrently_and_recovery () =
           let j1 = parse_single_line_json out1 in
           let open Yojson.Safe.Util in
           Alcotest.(check int)
-            "applied 5 including nontx" 5
+            "applied 6 including nontx" 6
             (member "data" j1 |> member "appliedCount" |> to_int);
-          (* Add 0006 broken non-transactional migration failing at statement 2 *)
-          let p6 = Filename.concat mig_dir "0006_broken_nontx.sql" in
-          write_file p6
+          (* Add 0007 broken non-transactional migration failing at statement 2 *)
+          let p7_broken = Filename.concat mig_dir "0007_broken_nontx.sql" in
+          write_file p7_broken
             "-- camavel: transaction=false\n\
              CREATE TABLE nontx_partial (id INT);\n\
              SELECT * FROM definitely_missing_table_xyz;\n";
@@ -773,13 +798,13 @@ let test_nontx_concurrently_and_recovery () =
           Alcotest.(check (list string))
             "exact recovery commands in JSON"
             [
-              "camavel migrate --resolve-failed-nontx 0006 --mark-applied";
-              "camavel migrate --resolve-failed-nontx 0006 --delete-record";
+              "camavel migrate --resolve-failed-nontx 0007 --mark-applied";
+              "camavel migrate --resolve-failed-nontx 0007 --delete-record";
             ]
             rec_cmds;
           Alcotest.(check bool)
             "recovery command in stderr" true
-            (contains_sub ~needle:"--resolve-failed-nontx 0006 --delete-record"
+            (contains_sub ~needle:"--resolve-failed-nontx 0007 --delete-record"
                err2);
           (* Subsequent migrate run is blocked with exit 4 blocked_by_failed_nontx *)
           let rc3, out3, err3 =
@@ -803,7 +828,7 @@ let test_nontx_concurrently_and_recovery () =
             (member "code" e3 |> to_string);
           Alcotest.(check bool)
             "blocked stderr includes --mark-applied" true
-            (contains_sub ~needle:"--resolve-failed-nontx 0006 --mark-applied"
+            (contains_sub ~needle:"--resolve-failed-nontx 0007 --mark-applied"
                err3);
           (* Recover via --delete-record, fix migration, and re-run *)
           ignore
@@ -819,14 +844,14 @@ let test_nontx_concurrently_and_recovery () =
                 "--schema";
                 schema;
                 "--resolve-failed-nontx";
-                "0006";
+                "0007";
                 "--delete-record";
                 "--json";
               ]
           in
           Alcotest.(check int) ("resolve --delete-record exit 0: " ^ err4) 0 rc4;
           ignore (parse_single_line_json out4);
-          write_file p6
+          write_file p7_broken
             "-- camavel: transaction=false\n\
              CREATE TABLE nontx_partial (id INT);\n";
           let rc5, out5, err5 =
@@ -842,14 +867,14 @@ let test_nontx_concurrently_and_recovery () =
                 "--json";
               ]
           in
-          Alcotest.(check int) ("re-run fixed 0006 exit 0: " ^ err5) 0 rc5;
+          Alcotest.(check int) ("re-run fixed 0007 exit 0: " ^ err5) 0 rc5;
           let j5 = parse_single_line_json out5 in
           Alcotest.(check int)
-            "fixed 0006 applied" 1
+            "fixed 0007 applied" 1
             (member "data" j5 |> member "appliedCount" |> to_int);
-          (* Now test --mark-applied recovery on 0007 *)
-          let p7 = Filename.concat mig_dir "0007_mark_applied_nontx.sql" in
-          write_file p7
+          (* Now test --mark-applied recovery on 0008 *)
+          let p8 = Filename.concat mig_dir "0008_mark_applied_nontx.sql" in
+          write_file p8
             "-- camavel: transaction=false\n\
              CREATE TABLE nontx_mark_tbl (id INT);\n\
              SELECT * FROM missing_second_stmt_xyz;\n";
@@ -866,7 +891,7 @@ let test_nontx_concurrently_and_recovery () =
                 "--json";
               ]
           in
-          Alcotest.(check int) "0007 fails nontx exit 4" 4 rc6;
+          Alcotest.(check int) "0008 fails nontx exit 4" 4 rc6;
           let rc7, out7, err7 =
             run_cli
               [
@@ -876,7 +901,7 @@ let test_nontx_concurrently_and_recovery () =
                 "--schema";
                 schema;
                 "--resolve-failed-nontx";
-                "0007";
+                "0008";
                 "--mark-applied";
                 "--json";
               ]

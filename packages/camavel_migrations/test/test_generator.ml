@@ -10,8 +10,10 @@ let rec rm_rf path =
 
 let with_temp_dir f =
   let dir =
-    Printf.sprintf "/tmp/camavel_gen_%d_%d" (Unix.getpid ())
-      (int_of_float (Unix.gettimeofday () *. 1_000_000.0))
+    Filename.concat
+      (Filename.get_temp_dir_name ())
+      (Printf.sprintf "camavel_gen_%d_%d" (Unix.getpid ())
+         (int_of_float (Unix.gettimeofday () *. 1_000_000.0)))
   in
   Unix.mkdir dir 0o755;
   Fun.protect ~finally:(fun () -> rm_rf dir) (fun () -> f dir)

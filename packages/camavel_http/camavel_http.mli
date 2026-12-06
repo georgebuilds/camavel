@@ -15,6 +15,7 @@ module Fd_import = Fd_import
 module Server = Server
 module Field_errors = Field_errors
 module Session = Session
+module Session_store = Session_store
 module Csrf = Csrf
 module Deadline = Deadline
 module Router = Router

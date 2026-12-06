@@ -1,0 +1,26 @@
+(lang dune 3.25)
+
+(name camavel_driver_s3)
+(version 0.1.0)
+(generate_opam_files true)
+(license MIT)
+(authors "George Fernandez and contributors")
+(maintainers "maintainers@camavel.local")
+(homepage "https://georgebuilds.github.io/camavel/")
+(bug_reports "https://github.com/georgebuilds/camavel/issues")
+(source (github georgebuilds/camavel))
+
+(package
+ (name camavel_driver_s3)
+ (synopsis "Optional isolated S3 SigV4 storage driver overlay for Camavel")
+ (description "Pure-OCaml AWS SigV4 storage driver over cohttp-eio and mirage-crypto, isolated outside the default Camavel workspace.")
+ (depends
+  (ocaml (and (>= 5.5.0) (< 5.6.0)))
+  (dune (>= 3.25))
+  (eio (and (>= 1.6) (< 1.7)))
+  (cohttp-eio (>= 6.3))
+  (mirage-crypto (>= 1.0))
+  (digestif (>= 1.2))
+  (ptime (>= 1.1))
+  (uri (>= 4.4))
+  (alcotest (and :with-test (>= 1.7)))))

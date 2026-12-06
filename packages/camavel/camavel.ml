@@ -1,0 +1,14 @@
+module Shared = Camavel_shared
+module Db = Camavel_db
+module Migrations = Camavel_migrations
+module Http = Camavel_http
+module Html = Camavel_html
+module Inertia = Camavel_inertia
+module Version = Version
+module Application = Application
+
+let ensure_runtime_shims () =
+  Camavel_db.ensure_bytecode_shim ();
+  Camavel_argon2_preload.Argon2_preload.ensure_preloaded ()
+
+let () = ensure_runtime_shims ()

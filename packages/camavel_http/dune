@@ -1,0 +1,25 @@
+(library
+ (name camavel_http)
+ (public_name camavel_http)
+ (modes byte native)
+ (libraries
+  camavel_shared
+  camavel_db
+  unix
+  eio
+  eio_main
+  http
+  cohttp
+  cohttp-eio
+  routes
+  uri
+  yojson
+  ptime
+  ptime.clock.os
+  multipart_form
+  multipart_form-eio
+  mirage-crypto-rng
+  mirage-crypto-rng.unix
+  digestif.c
+  base64
+  eqaf))

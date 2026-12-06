@@ -1,0 +1,9 @@
+;; Dual-mode camavel.shared sublibrary re-exporting camavel_shared cleanly.
+
+(library
+ (name camavel_dot_shared)
+ (public_name camavel.shared)
+ (modes :standard melange)
+ (modules)
+ (libraries
+  (re_export camavel_shared)))

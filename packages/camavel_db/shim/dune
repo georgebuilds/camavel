@@ -1,0 +1,9 @@
+(library
+ (name camavel_db_pg_bytecode_shim)
+ (public_name camavel_db.pg_bytecode_shim)
+ (modules pg_bytecode_shim)
+ (library_flags -linkall)
+ (modes byte native)
+ (foreign_stubs
+  (language c)
+  (names pg_bytecode_shim_stubs)))

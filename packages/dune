@@ -1,0 +1,6 @@
+;; Every library implementation module inside packages/camavel*/ requires an explicit .mli file.
+
+(env
+ (_
+  (flags
+   (:standard -w +70 -warn-error +70))))

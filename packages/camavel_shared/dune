@@ -1,0 +1,6 @@
+;; Strictly Stdlib-only: do not add unix, eio, yojson, or uri here.
+
+(library
+ (name camavel_shared)
+ (public_name camavel_shared)
+ (modes :standard melange))

@@ -1,0 +1,13 @@
+(library
+ (name camavel_inertia)
+ (public_name camavel_inertia)
+ (modes byte native)
+ (libraries
+  camavel_shared
+  camavel_http
+  camavel_html
+  unix
+  eio
+  uri
+  yojson
+  digestif.c))

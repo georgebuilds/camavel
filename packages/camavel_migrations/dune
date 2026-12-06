@@ -1,0 +1,16 @@
+(library
+ (name camavel_migrations)
+ (public_name camavel_migrations)
+ (modes byte native)
+ (libraries
+  camavel_shared
+  camavel_db
+  unix
+  eio
+  caqti
+  caqti-eio
+  caqti-eio.unix
+  digestif.c
+  uri
+  ptime
+  yojson))

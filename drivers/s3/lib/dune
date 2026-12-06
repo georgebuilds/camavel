@@ -1,0 +1,5 @@
+(library
+ (name camavel_driver_s3)
+ (public_name camavel_driver_s3)
+ (modes byte native)
+ (libraries eio cohttp-eio mirage-crypto digestif ptime uri))

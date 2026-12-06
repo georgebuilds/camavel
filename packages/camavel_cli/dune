@@ -1,0 +1,18 @@
+(library
+ (name camavel_cli)
+ (public_name camavel_cli)
+ (modes byte native)
+ (libraries
+  camavel
+  camavel_shared
+  camavel_db
+  camavel_migrations
+  camavel_http
+  camavel_inertia
+  unix
+  eio
+  eio_main
+  cmdliner
+  yojson
+  dune-rpc
+  csexp))

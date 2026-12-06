@@ -1,0 +1,6 @@
+(test
+ (name starter_smoke_test)
+ (modes byte exe)
+ (deps
+  (package camavel_db))
+ (libraries starter_app starter_shared camavel camavel_test argon2 alcotest))

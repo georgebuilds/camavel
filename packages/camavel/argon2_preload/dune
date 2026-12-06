@@ -1,0 +1,16 @@
+(rule
+ (target argon2_link_flags.sexp)
+ (action
+  (with-stdout-to
+   %{target}
+   (run ocaml %{dep:gen_argon2_flags.ml}))))
+
+(library
+ (name camavel_argon2_preload)
+ (public_name camavel.argon2_preload)
+ (modules argon2_preload)
+ (library_flags
+  -linkall
+  (:include argon2_link_flags.sexp))
+ (modes byte native)
+ (libraries ctypes-foreign))

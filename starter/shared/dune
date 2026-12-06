@@ -1,0 +1,11 @@
+(library
+ (name starter_shared)
+ (modes :standard melange)
+ (libraries camavel.shared))
+
+(melange.emit
+ (target melange_canary)
+ (alias melange)
+ (modules)
+ (libraries starter_shared)
+ (module_systems esm))

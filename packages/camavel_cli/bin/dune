@@ -1,0 +1,11 @@
+(env
+ (_
+  (flags
+   (:standard -w -70))))
+
+(executable
+ (name main)
+ (public_name camavel)
+ (package camavel_cli)
+ (modes byte exe)
+ (libraries camavel_cli))

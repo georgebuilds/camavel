@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Automated two-tier SPDX license and forbidden-package audit.
+"""Automated two-tier SPDX license and forbidden-package audit for Camavel.
 
 Usage:
   python3 scripts/audit-licenses.py --selftest
-  python3 scripts/audit-licenses.py --mode minimum --package camavel_app --dune-dir .
-  python3 scripts/audit-licenses.py --mode s3-overlay --package camavel_driver_s3 --dune-dir packages/camavel-driver-s3
-  python3 scripts/audit-licenses.py --lockfile camavel_app.opam.locked --mode minimum
+  python3 scripts/audit-licenses.py --mode minimum --package camavel_cli --dune-dir . --json
+  python3 scripts/audit-licenses.py --mode minimum --lockfile camavel.opam.locked --dune-dir .
+  python3 scripts/audit-licenses.py --mode s3-overlay --package camavel_driver_s3 \
+      --dune-dir drivers/s3 --workspace dune-workspace.s3 --json
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 ALLOWED_SPDX_ATOMS_LOWER: Set[str] = {
     s.lower()
@@ -55,14 +56,28 @@ VERIFIED_COMPILER_BASE_MARKERS: Set[str] = {
     "seq",
 }
 
-# Verified virtual system-probe packages whose opam license tags describe the
-# probed public-domain or permissive system library or toolchain probe.
 VERIFIED_DB_PROBE_LICENSES: Dict[str, Set[str]] = {
     "conf-sqlite3": {"blessing", "MIT", "ISC"},
     "conf-postgresql": {"PostgreSQL", "blessing", "MIT", "ISC"},
 }
 
-# Packages strictly forbidden inside Tier 1 (linked runtime/test closure of spike_app).
+WORKSPACE_MINIMUM_PACKAGES: Set[str] = {
+    "camavel",
+    "camavel_shared",
+    "camavel_db",
+    "camavel_migrations",
+    "camavel_http",
+    "camavel_html",
+    "camavel_inertia",
+    "camavel_test",
+    "camavel_cli",
+}
+
+WORKSPACE_OVERLAY_PACKAGES: Set[str] = {
+    "camavel_driver_s3",
+}
+
+# Packages strictly forbidden inside Tier 1 runtime closure.
 FORBIDDEN_RUNTIME_MINIMUM: Set[str] = {
     "dream",
     "dream-html",
@@ -82,8 +97,7 @@ FORBIDDEN_RUNTIME_MINIMUM: Set[str] = {
     "mirage-crypto-rng-eio",
 }
 
-# S3 SDKs forbidden inside the minimum starter plan (permitted only in s3-overlay
-# if they pass SPDX and zero-Lwt/zero-OpenSSL rules).
+# S3 SDKs and isolated S3 driver packages forbidden inside the minimum starter plan.
 FORBIDDEN_S3_MINIMUM: Set[str] = {
     "aws",
     "aws-s3",
@@ -95,7 +109,26 @@ FORBIDDEN_S3_MINIMUM: Set[str] = {
     "awsm",
     "awsm-s3",
     "ocaml-s3",
+    "camavel_driver_s3",
 }
+
+# Build-watcher RPC libraries permitted strictly in camavel_cli (and CLI tests),
+# never in framework runtime libraries or production starter executables.
+DEV_RPC_PACKAGES: Set[str] = {
+    "dune-rpc",
+    "csexp",
+}
+
+SERVER_RUNTIME_SOURCE_PREFIXES: Tuple[str, ...] = (
+    "packages/camavel_shared",
+    "packages/camavel_db",
+    "packages/camavel_migrations",
+    "packages/camavel_http",
+    "packages/camavel_html",
+    "packages/camavel_inertia",
+    "packages/camavel",
+    "starter/",
+)
 
 # Explicit, audited non-linked build-time and with-dev-setup tools permitted in
 # Tier 2 ONLY when proven absent from dune describe external-lib-deps.
@@ -105,6 +138,7 @@ NON_LINKED_TOOL_ALLOWLIST: Dict[str, str] = {
     "menhirLib": "Build-time parser library for menhir/melange; not linked into server binaries.",
     "menhirSdk": "Build-time parser SDK for menhir/melange; not linked into server binaries.",
     "menhirCST": "Build-time parser CST library for menhir/melange; not linked into server binaries.",
+    "menhirGLR": "Build-time parser library for menhir/melange; not linked into server binaries.",
     "conf-pkg-config": "Build-time OS pkg-config probe (GPL-1.0/2.0-or-later); zero installed files.",
     "conf-gmp": "Build-time OS GMP header probe (GPL-1.0-or-later metadata); zero installed files.",
     "conf-gmp-powm-sec": "Build-time OS GMP sec probe (GPL-1.0-or-later metadata); zero installed files.",
@@ -113,13 +147,12 @@ NON_LINKED_TOOL_ALLOWLIST: Dict[str, str] = {
     "conf-gcc": "Build-time OS C compiler probe; not linked into server binaries.",
     "conf-libffi": "Build-time OS libffi probe; MIT system library.",
     "dune-compiledb": "Build-time compile_commands.json CLI generator for C-stub builds; installs zero library archives.",
-    "utop": "Dev-only interactive REPL (with-dev-setup); not linked into spike_app.",
+    "utop": "Dev-only interactive REPL (with-dev-setup); not linked into runtime executables.",
     "lwt": "Dev-only transitive dependency of utop; strictly forbidden in Tier 1.",
     "lwt_react": "Dev-only transitive dependency of utop; strictly forbidden in Tier 1.",
-    "lambda-term": "Dev-only terminal UI library for utop; not linked into spike_app.",
-    "zed": "Dev-only Unicode text library for utop; not linked into spike_app.",
-    "react": "Dev-only FRP dependency of utop; not linked into spike_app.",
-    "menhirGLR": "Build-time parser library for menhir/melange; not linked into server binaries.",
+    "lambda-term": "Dev-only terminal UI library for utop; not linked into runtime executables.",
+    "zed": "Dev-only Unicode text library for utop; not linked into runtime executables.",
+    "react": "Dev-only FRP dependency of utop; not linked into runtime executables.",
 }
 
 
@@ -138,6 +171,17 @@ class AuditFinding:
     version: str
     license_raw: str
     reason: str
+
+
+@dataclass(frozen=True)
+class DuneStanzaDeps:
+    kind: str
+    names: Tuple[str, ...]
+    extensions: Tuple[str, ...]
+    package: Optional[str]
+    source_dir: str
+    external_deps: Tuple[str, ...]
+    internal_deps: Tuple[str, ...]
 
 
 def split_spdx_atoms(raw: str) -> List[str]:
@@ -186,11 +230,63 @@ def is_spdx_allowed(pkg_name: str, pkg_version: str, license_raw: str) -> Tuple[
     return True, "Allowed SPDX license"
 
 
+def _is_server_runtime_stanza(stanza: DuneStanzaDeps, forbid_targets: Set[str]) -> bool:
+    src = stanza.source_dir.rstrip("/")
+    if src == "packages/camavel_cli" or src.startswith("packages/camavel_cli/"):
+        return False
+    if src == "packages/camavel_test" or src.startswith("packages/camavel_test/"):
+        return False
+    for target in forbid_targets:
+        norm = target.rstrip("/")
+        if src == norm:
+            return True
+        for name in stanza.names:
+            if f"{src}/{name}" == norm:
+                return True
+            for ext in stanza.extensions:
+                if f"{src}/{name}{ext}" == norm:
+                    return True
+    for prefix in SERVER_RUNTIME_SOURCE_PREFIXES:
+        norm_p = prefix.rstrip("/")
+        if src == norm_p or src.startswith(norm_p + "/"):
+            return True
+    return False
+
+
+def _compute_stanza_transitive_external_libs(
+    stanzas: List[DuneStanzaDeps],
+) -> Dict[int, Set[str]]:
+    libs_by_name: Dict[str, int] = {}
+    for idx, st in enumerate(stanzas):
+        if st.kind == "library":
+            for n in st.names:
+                libs_by_name[n] = idx
+
+    resolved: Dict[int, Set[str]] = {}
+    for idx, st in enumerate(stanzas):
+        ext: Set[str] = set(st.external_deps)
+        visited: Set[int] = {idx}
+        stack: List[str] = list(st.internal_deps)
+        while stack:
+            dep_name = stack.pop()
+            dep_idx = libs_by_name.get(dep_name)
+            if dep_idx is None or dep_idx in visited:
+                continue
+            visited.add(dep_idx)
+            dep_st = stanzas[dep_idx]
+            ext.update(dep_st.external_deps)
+            stack.extend(dep_st.internal_deps)
+        resolved[idx] = ext
+    return resolved
+
+
 def audit_packages(
     all_packages: Dict[str, PackageRecord],
     runtime_closure: Set[str],
     linked_libs: Set[str],
     mode: str,
+    stanzas: Optional[List[DuneStanzaDeps]] = None,
+    forbid_dev_rpc_targets: Optional[List[str]] = None,
 ) -> List[AuditFinding]:
     findings: List[AuditFinding] = []
     forbidden_tier1 = set(FORBIDDEN_RUNTIME_MINIMUM)
@@ -201,29 +297,58 @@ def audit_packages(
     for lib in sorted(linked_libs):
         root_pkg = lib.split(".")[0]
         if root_pkg in forbidden_tier1:
+            rec = all_packages.get(root_pkg, PackageRecord(root_pkg, "unknown", ""))
             findings.append(
                 AuditFinding(
                     "FAIL",
                     "Tier-1-Dune",
                     root_pkg,
-                    all_packages.get(root_pkg, PackageRecord(root_pkg, "unknown", "")).version,
-                    all_packages.get(root_pkg, PackageRecord(root_pkg, "unknown", "")).license_raw,
+                    rec.version,
+                    rec.license_raw,
                     f"Forbidden package '{root_pkg}' (library '{lib}') is linked by Dune targets.",
                 )
             )
         if root_pkg in NON_LINKED_TOOL_ALLOWLIST:
+            rec = all_packages.get(root_pkg, PackageRecord(root_pkg, "unknown", ""))
             findings.append(
                 AuditFinding(
                     "FAIL",
                     "Tier-2-Leak",
                     root_pkg,
-                    all_packages.get(root_pkg, PackageRecord(root_pkg, "unknown", "")).version,
-                    all_packages.get(root_pkg, PackageRecord(root_pkg, "unknown", "")).license_raw,
+                    rec.version,
+                    rec.license_raw,
                     f"Non-linked build/dev tool '{root_pkg}' leaked into Dune linked library '{lib}'.",
                 )
             )
 
-    # 2. Audit Tier 1 (strict runtime and test transitive closure).
+    # 2. Enforce stanza-level dev-RPC isolation (dune-rpc / csexp forbidden in server runtime & starter/).
+    if stanzas:
+        forbid_set = set(forbid_dev_rpc_targets or ["starter/bin/main.exe"])
+        transitive_ext = _compute_stanza_transitive_external_libs(stanzas)
+        reported_rpc: Set[Tuple[str, str]] = set()
+        for idx, st in enumerate(stanzas):
+            if not _is_server_runtime_stanza(st, forbid_set):
+                continue
+            for lib in sorted(transitive_ext.get(idx, set())):
+                root_pkg = lib.split(".")[0]
+                if root_pkg in DEV_RPC_PACKAGES:
+                    key = (st.source_dir, root_pkg)
+                    if key in reported_rpc:
+                        continue
+                    reported_rpc.add(key)
+                    rec = all_packages.get(root_pkg, PackageRecord(root_pkg, "unknown", ""))
+                    findings.append(
+                        AuditFinding(
+                            "FAIL",
+                            "Dev-RPC-Leak",
+                            root_pkg,
+                            rec.version,
+                            rec.license_raw,
+                            f"CLI-only library '{lib}' leaked into server runtime stanza '{st.source_dir}' ({','.join(st.names)}).",
+                        )
+                    )
+
+    # 3. Audit Tier 1 (strict runtime and test transitive closure).
     for name in sorted(runtime_closure):
         rec = all_packages.get(name)
         if rec is None:
@@ -258,7 +383,7 @@ def audit_packages(
                 AuditFinding("FAIL", "Tier-1", rec.name, rec.version, rec.license_raw, reason)
             )
 
-    # 3. Audit Tier 2 (remaining switch packages outside Tier 1).
+    # 4. Audit Tier 2 (remaining switch packages outside Tier 1).
     for name in sorted(set(all_packages.keys()) - runtime_closure):
         rec = all_packages[name]
         if name in NON_LINKED_TOOL_ALLOWLIST:
@@ -311,7 +436,6 @@ def run_cmd(cmd: List[str], cwd: Optional[Path] = None) -> str:
 def extract_hard_dep_names(depends_text: str, include_with_test: bool) -> Set[str]:
     """Extract non-dev, non-doc hard dependency package names from an opam depends block."""
     deps: Set[str] = set()
-    # Match "pkg" {constraints} or bare "pkg"
     pos = 0
     n = len(depends_text)
     while pos < n:
@@ -334,7 +458,6 @@ def extract_hard_dep_names(depends_text: str, include_with_test: bool) -> Set[st
                         break
             constraint = rest[:end_idx]
             pos = len(depends_text) - len(rest) + end_idx
-            # Skip dependencies gated exclusively on with-dev-setup, with-doc, or with-test (when false).
             tokens = set(re.findall(r"[a-z\-]+", constraint))
             if "with-dev-setup" in tokens or "with-doc" in tokens:
                 continue
@@ -344,7 +467,40 @@ def extract_hard_dep_names(depends_text: str, include_with_test: bool) -> Set[st
     return deps
 
 
-def query_opam_switch(package: str, package_opam: Optional[Path] = None) -> Tuple[Dict[str, PackageRecord], Set[str]]:
+def load_local_opam_packages(
+    dune_dir: Optional[Path], mode: str
+) -> Tuple[Dict[str, PackageRecord], Dict[str, Set[str]]]:
+    """Load generated workspace .opam files directly for uninstalled local packages."""
+    records: Dict[str, PackageRecord] = {}
+    deps_map: Dict[str, Set[str]] = {}
+    if dune_dir is None or not dune_dir.exists():
+        return records, deps_map
+
+    allowed_local = (
+        WORKSPACE_OVERLAY_PACKAGES if mode == "s3-overlay" else WORKSPACE_MINIMUM_PACKAGES
+    )
+    for opam_path in sorted(dune_dir.glob("*.opam")):
+        pkg_name = opam_path.stem
+        if pkg_name not in allowed_local:
+            continue
+        text = opam_path.read_text(encoding="utf-8")
+        ver_m = re.search(r'^version:\s*"([^"]+)"', text, flags=re.M)
+        lic_m = re.search(r"^license:\s*(.+)$", text, flags=re.M)
+        version = ver_m.group(1).strip() if ver_m else "0.1.0"
+        license_raw = lic_m.group(1).strip() if lic_m else ""
+        records[pkg_name] = PackageRecord(pkg_name, version, license_raw)
+        dep_m = re.search(r"depends:\s*\[(.*?)\]", text, flags=re.S)
+        deps_map[pkg_name] = (
+            extract_hard_dep_names(dep_m.group(1), include_with_test=True) if dep_m else set()
+        )
+    return records, deps_map
+
+
+def query_opam_switch(
+    package: str,
+    dune_dir: Optional[Path],
+    mode: str,
+) -> Tuple[Dict[str, PackageRecord], Set[str]]:
     raw = run_cmd(
         ["opam", "list", "--installed", "--safe", "--color=never", "--columns=name,version,license:"]
     )
@@ -360,31 +516,20 @@ def query_opam_switch(package: str, package_opam: Optional[Path] = None) -> Tupl
         lic = parts[2].strip() if len(parts) == 3 else ""
         all_pkgs[name] = PackageRecord(name, version, lic)
 
-    # Compute exact hard depends: closure (ignoring optional depopts like logs -> lwt
-    # that only activate in dev switches when utop is installed).
-    queue: List[str] = []
-    if package in all_pkgs:
-        dep_raw = run_cmd(["opam", "show", "--safe", "--color=never", "-f", "depends:", package])
-        queue.extend(d for d in extract_hard_dep_names(dep_raw, include_with_test=True) if d in all_pkgs)
-    elif package_opam is not None and package_opam.exists():
-        text = package_opam.read_text(encoding="utf-8")
-        m = re.search(r"depends:\s*\[(.*?)\]", text, flags=re.S)
-        if m:
-            queue.extend(d for d in extract_hard_dep_names(m.group(1), include_with_test=True) if d in all_pkgs)
-    else:
-        raise RuntimeError(
-            f"Package '{package}' is not installed in switch and no .opam file was found to derive Tier 1 roots."
-        )
+    local_records, local_deps = load_local_opam_packages(dune_dir, mode)
+    for pkg_name, rec in local_records.items():
+        all_pkgs.setdefault(pkg_name, rec)
 
-    runtime_closure: Set[str] = set()
-    visited: Set[str] = set()
-    if queue:
-        # Batch query depends: for all installed packages once for speed.
-        installed_specs = [f"{p}.{rec.version}" for p, rec in sorted(all_pkgs.items())]
+    installed_specs = [
+        f"{p}.{rec.version}"
+        for p, rec in sorted(all_pkgs.items())
+        if p not in local_records
+    ]
+    deps_by_pkg: Dict[str, Set[str]] = dict(local_deps)
+    if installed_specs:
         batch_out = run_cmd(
             ["opam", "show", "--safe", "--color=never", "-f", "name,depends:"] + installed_specs
         )
-        deps_by_pkg: Dict[str, Set[str]] = {}
         current_name: Optional[str] = None
         current_dep_lines: List[str] = []
         for bline in batch_out.splitlines():
@@ -404,36 +549,177 @@ def query_opam_switch(package: str, package_opam: Optional[Path] = None) -> Tupl
                 "\n".join(current_dep_lines), include_with_test=False
             )
 
-        while queue:
-            cur = queue.pop()
-            if cur in visited or cur not in all_pkgs:
-                continue
-            visited.add(cur)
-            runtime_closure.add(cur)
-            for nxt in deps_by_pkg.get(cur, set()):
-                if nxt in all_pkgs and nxt not in visited:
-                    queue.append(nxt)
+    queue: List[str] = []
+    if package in local_records:
+        queue.append(package)
+    elif package in all_pkgs:
+        dep_raw = run_cmd(["opam", "show", "--safe", "--color=never", "-f", "depends:", package])
+        queue.append(package)
+        deps_by_pkg[package] = extract_hard_dep_names(dep_raw, include_with_test=True)
+    else:
+        package_opam = (dune_dir / f"{package}.opam") if dune_dir else None
+        if package_opam is not None and package_opam.exists():
+            text = package_opam.read_text(encoding="utf-8")
+            ver_m = re.search(r'^version:\s*"([^"]+)"', text, flags=re.M)
+            lic_m = re.search(r"^license:\s*(.+)$", text, flags=re.M)
+            all_pkgs[package] = PackageRecord(
+                package,
+                ver_m.group(1).strip() if ver_m else "0.1.0",
+                lic_m.group(1).strip() if lic_m else "",
+            )
+            dep_m = re.search(r"depends:\s*\[(.*?)\]", text, flags=re.S)
+            deps_by_pkg[package] = (
+                extract_hard_dep_names(dep_m.group(1), include_with_test=True) if dep_m else set()
+            )
+            queue.append(package)
+        else:
+            raise RuntimeError(
+                f"Package '{package}' is not installed in switch and no .opam file was found in {dune_dir}."
+            )
+
+    runtime_closure: Set[str] = set()
+    visited: Set[str] = set()
+    while queue:
+        cur = queue.pop()
+        if cur in visited or cur not in all_pkgs:
+            continue
+        visited.add(cur)
+        runtime_closure.add(cur)
+        for nxt in deps_by_pkg.get(cur, set()):
+            if nxt in all_pkgs and nxt not in visited:
+                queue.append(nxt)
 
     return all_pkgs, runtime_closure
 
 
-def query_dune_linked_libs(dune_dir: Path, workspace_file: Optional[Path] = None) -> Set[str]:
+def _tokenize_sexp(text: str) -> List[str]:
+    tokens: List[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch.isspace():
+            i += 1
+        elif ch in "()":
+            tokens.append(ch)
+            i += 1
+        elif ch == '"':
+            j = i + 1
+            buf: List[str] = []
+            while j < n and text[j] != '"':
+                if text[j] == "\\" and j + 1 < n:
+                    buf.append(text[j + 1])
+                    j += 2
+                else:
+                    buf.append(text[j])
+                    j += 1
+            tokens.append("".join(buf))
+            i = j + 1
+        else:
+            j = i
+            while j < n and not text[j].isspace() and text[j] not in "()":
+                j += 1
+            tokens.append(text[i:j])
+            i = j
+    return tokens
+
+
+def _parse_sexp(text: str) -> List[Any]:
+    tokens = _tokenize_sexp(text)
+    pos = 0
+
+    def parse_one() -> Any:
+        nonlocal pos
+        tok = tokens[pos]
+        if tok == "(":
+            pos += 1
+            items: List[Any] = []
+            while pos < len(tokens) and tokens[pos] != ")":
+                items.append(parse_one())
+            if pos < len(tokens) and tokens[pos] == ")":
+                pos += 1
+            return items
+        pos += 1
+        return tok
+
+    out: List[Any] = []
+    while pos < len(tokens):
+        out.append(parse_one())
+    return out
+
+
+def parse_dune_external_lib_deps(raw: str) -> Tuple[Set[str], List[DuneStanzaDeps]]:
+    """Parse `dune describe external-lib-deps` output into global libs and per-stanza records."""
+    parsed = _parse_sexp(raw)
+    all_libs: Set[str] = set()
+    stanzas: List[DuneStanzaDeps] = []
+
+    for ctx_node in parsed:
+        if not isinstance(ctx_node, list) or len(ctx_node) < 2:
+            continue
+        entries = ctx_node[1]
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, list) or len(entry) < 2:
+                continue
+            kind = entry[0] if isinstance(entry[0], str) else ""
+            fields = entry[1]
+            if not isinstance(fields, list):
+                continue
+            field_map: Dict[str, Any] = {}
+            for kv in fields:
+                if isinstance(kv, list) and len(kv) >= 2 and isinstance(kv[0], str):
+                    field_map[kv[0]] = kv[1]
+            names = tuple(x for x in field_map.get("names", []) if isinstance(x, str))
+            extensions = tuple(x for x in field_map.get("extensions", []) if isinstance(x, str))
+            pkg_raw = field_map.get("package", [])
+            package = pkg_raw[0] if isinstance(pkg_raw, list) and pkg_raw and isinstance(pkg_raw[0], str) else None
+            source_dir = field_map.get("source_dir", "")
+            if not isinstance(source_dir, str):
+                source_dir = ""
+            ext_deps: List[str] = []
+            for dep in field_map.get("external_deps", []):
+                if isinstance(dep, list) and dep and isinstance(dep[0], str):
+                    ext_deps.append(dep[0])
+                    all_libs.add(dep[0])
+            int_deps: List[str] = []
+            for dep in field_map.get("internal_deps", []):
+                if isinstance(dep, list) and dep and isinstance(dep[0], str):
+                    int_deps.append(dep[0])
+            stanzas.append(
+                DuneStanzaDeps(
+                    kind=kind,
+                    names=names,
+                    extensions=extensions,
+                    package=package,
+                    source_dir=source_dir,
+                    external_deps=tuple(ext_deps),
+                    internal_deps=tuple(int_deps),
+                )
+            )
+    return all_libs, stanzas
+
+
+def query_dune_linked_libs(
+    dune_dir: Path, workspace_file: Optional[Path] = None
+) -> Tuple[Set[str], List[DuneStanzaDeps]]:
     cmd = ["dune", "describe", "external-lib-deps", "--root", str(dune_dir)]
     if workspace_file is not None:
-        cmd.extend(["--workspace", str(workspace_file)])
-        ws_text = workspace_file.read_text(encoding="utf-8")
+        ws_resolved = workspace_file.resolve()
+        cmd.extend(["--workspace", str(ws_resolved)])
+        ws_text = ws_resolved.read_text(encoding="utf-8")
         cm = re.search(r"\(name\s+([a-zA-Z0-9_\-]+)\)", ws_text)
         if cm:
             cmd.extend(["--context", cm.group(1)])
     out = run_cmd(cmd)
-    libs: Set[str] = set()
-    for match in re.finditer(r"\(([a-zA-Z0-9_.\-]+)\s+(?:required|optional)\)", out):
-        libs.add(match.group(1))
-    return libs
+    return parse_dune_external_lib_deps(out)
 
 
-def parse_lockfile_packages(lockfile: Path) -> Tuple[Dict[str, PackageRecord], Set[str]]:
-    """Parse package names and versions from .opam.locked and resolve licenses via batched opam show."""
+def parse_lockfile_packages(
+    lockfile: Path, dune_dir: Optional[Path], mode: str
+) -> Tuple[Dict[str, PackageRecord], Set[str]]:
+    """Parse package names and versions from .opam.locked and resolve licenses."""
     text = lockfile.read_text(encoding="utf-8")
     m = re.search(r"depends:\s*\[(.*?)\]", text, flags=re.S)
     if not m:
@@ -452,10 +738,11 @@ def parse_lockfile_packages(lockfile: Path) -> Tuple[Dict[str, PackageRecord], S
             continue
         entries.append((name, vm.group(1), constraints))
 
-    lic_by_name: Dict[str, str] = {}
-    if entries:
-        specs = [f"{n}.{v}" for n, v, _ in entries]
-        raw = run_cmd(["opam", "show", "--safe", "--color=never", "-f", "name,license:"] + specs)
+    local_records, _ = load_local_opam_packages(dune_dir or lockfile.parent, mode)
+    lic_by_name: Dict[str, str] = {k: v.license_raw for k, v in local_records.items()}
+    remote_specs = [f"{n}.{v}" for n, v, _ in entries if n not in local_records]
+    if remote_specs:
+        raw = run_cmd(["opam", "show", "--safe", "--color=never", "-f", "name,license:"] + remote_specs)
         cur_name: Optional[str] = None
         for rline in raw.splitlines():
             if rline.startswith("name "):
@@ -476,85 +763,296 @@ def parse_lockfile_packages(lockfile: Path) -> Tuple[Dict[str, PackageRecord], S
 
 def run_selftest() -> int:
     baseline_pkgs = {
-        "ocaml": PackageRecord("ocaml", "5.5.0", '"LGPL-2.1-or-later WITH OCaml-LGPL-linking-exception"'),
-        "eio": PackageRecord("eio", "1.6.1", '"ISC"'),
+        "camavel_shared": PackageRecord("camavel_shared", "0.1.0", '"MIT"'),
+        "camavel_db": PackageRecord("camavel_db", "0.1.0", '"MIT"'),
+        "camavel_http": PackageRecord("camavel_http", "0.1.0", '"MIT"'),
+        "camavel": PackageRecord("camavel", "0.1.0", '"MIT"'),
+        "camavel_cli": PackageRecord("camavel_cli", "0.1.0", '"MIT"'),
+        "ocaml": PackageRecord("ocaml", "5.5.2", '"LGPL-2.1-or-later WITH OCaml-LGPL-linking-exception"'),
+        "eio": PackageRecord("eio", "1.6", '"ISC"'),
         "caqti-eio": PackageRecord("caqti-eio", "3.1.0", '"LGPL-3.0-or-later WITH LGPL-3.0-linking-exception"'),
-        "postgresql": PackageRecord("postgresql", "5.1.0", '"LGPL-2.1-or-later WITH OCaml-LGPL-linking-exception"'),
+        "postgresql": PackageRecord("postgresql", "5.4.0", '"LGPL-2.1-or-later WITH OCaml-LGPL-linking-exception"'),
         "conf-sqlite3": PackageRecord("conf-sqlite3", "1", '"blessing"'),
-        "html_of_jsx": PackageRecord("html_of_jsx", "0.1.2", '"MIT"'),
         "argon2": PackageRecord("argon2", "1.0.2", '"MIT"'),
+        "dune-rpc": PackageRecord("dune-rpc", "3.25.0", '"MIT"'),
+        "csexp": PackageRecord("csexp", "1.5.2", '"MIT"'),
         "melange": PackageRecord("melange", "7.0.1-55", '"LGPL-2.1-or-later"'),
         "menhir": PackageRecord("menhir", "20240715", '"GPL-2.0-only"'),
         "conf-pkg-config": PackageRecord("conf-pkg-config", "3", '"GPL-1.0-or-later"'),
-        "utop": PackageRecord("utop", "2.16.0", '"BSD-3-Clause"'),
+        "utop": PackageRecord("utop", "2.18.0", '"BSD-3-Clause"'),
         "lwt": PackageRecord("lwt", "5.9.0", '"MIT"'),
         "lwt_react": PackageRecord("lwt_react", "1.2.0", '"MIT"'),
     }
-    baseline_runtime = {"ocaml", "eio", "caqti-eio", "postgresql", "conf-sqlite3", "html_of_jsx", "argon2"}
-    baseline_linked = {"eio", "caqti-eio", "caqti-eio.unix", "postgresql", "html_of_jsx", "argon2"}
+    baseline_runtime = {
+        "camavel_shared",
+        "camavel_db",
+        "camavel_http",
+        "camavel",
+        "camavel_cli",
+        "ocaml",
+        "eio",
+        "caqti-eio",
+        "postgresql",
+        "conf-sqlite3",
+        "argon2",
+        "dune-rpc",
+        "csexp",
+    }
+    baseline_linked = {
+        "eio",
+        "caqti-eio",
+        "caqti-eio.unix",
+        "postgresql",
+        "argon2",
+        "dune-rpc",
+        "csexp",
+    }
+    baseline_stanzas = [
+        DuneStanzaDeps(
+            kind="library",
+            names=("camavel",),
+            extensions=(),
+            package="camavel",
+            source_dir="packages/camavel",
+            external_deps=("eio", "argon2"),
+            internal_deps=("camavel_db",),
+        ),
+        DuneStanzaDeps(
+            kind="library",
+            names=("camavel_cli",),
+            extensions=(),
+            package="camavel_cli",
+            source_dir="packages/camavel_cli",
+            external_deps=("dune-rpc", "csexp"),
+            internal_deps=("camavel",),
+        ),
+        DuneStanzaDeps(
+            kind="library",
+            names=("starter_app",),
+            extensions=(),
+            package=None,
+            source_dir="starter/app",
+            external_deps=("eio",),
+            internal_deps=("camavel",),
+        ),
+        DuneStanzaDeps(
+            kind="executables",
+            names=("main",),
+            extensions=(".bc", ".exe"),
+            package=None,
+            source_dir="starter/bin",
+            external_deps=("eio_main",),
+            internal_deps=("starter_app", "camavel"),
+        ),
+    ]
 
-    # Fixture 1: Clean baseline must pass with zero FAIL findings.
-    res = [f for f in audit_packages(baseline_pkgs, baseline_runtime, baseline_linked, "minimum") if f.severity == "FAIL"]
-    assert not res, f"Expected clean baseline pass, got: {res}"
+    # F1 (Positive): Clean minimum closure + Tier 2 unlinked + dune-rpc restricted to camavel_cli.
+    res = [
+        f
+        for f in audit_packages(
+            baseline_pkgs, baseline_runtime, baseline_linked, "minimum", stanzas=baseline_stanzas
+        )
+        if f.severity == "FAIL"
+    ]
+    assert not res, f"F1 failed: expected clean baseline pass, got: {res}"
 
-    # Fixture 2: Injected pure-html (GPL-3.0-or-later) must fail.
+    # F2 (Negative): Injected pure-html (GPL-3.0-or-later) in Tier 1 must fail.
     f2_pkgs = dict(baseline_pkgs, **{"pure-html": PackageRecord("pure-html", "4.0.0", '"GPL-3.0-or-later"')})
-    res = [f for f in audit_packages(f2_pkgs, baseline_runtime | {"pure-html"}, baseline_linked | {"pure-html"}, "minimum") if f.severity == "FAIL"]
-    assert any(f.package == "pure-html" for f in res), "Expected pure-html GPL-3.0 rejection"
+    res = [
+        f
+        for f in audit_packages(
+            f2_pkgs, baseline_runtime | {"pure-html"}, baseline_linked | {"pure-html"}, "minimum", stanzas=baseline_stanzas
+        )
+        if f.severity == "FAIL"
+    ]
+    assert any(f.package == "pure-html" for f in res), "F2 failed: expected pure-html GPL-3.0 rejection"
 
-    # Fixture 3: Injected lwt inside Tier 1 runtime closure must fail.
-    res = [f for f in audit_packages(baseline_pkgs, baseline_runtime | {"lwt"}, baseline_linked | {"lwt"}, "minimum") if f.severity == "FAIL"]
-    assert any(f.package == "lwt" for f in res), "Expected Tier 1 lwt rejection"
+    # F3 (Negative): Injected lwt or dream inside Tier 1 runtime closure must fail.
+    res_lwt = [
+        f
+        for f in audit_packages(
+            baseline_pkgs, baseline_runtime | {"lwt"}, baseline_linked | {"lwt"}, "minimum", stanzas=baseline_stanzas
+        )
+        if f.severity == "FAIL"
+    ]
+    assert any(f.package == "lwt" for f in res_lwt), "F3 failed: expected Tier 1 lwt rejection"
+    f3_dream_pkgs = dict(baseline_pkgs, **{"dream": PackageRecord("dream", "1.0.0", '"MIT"')})
+    res_dream = [
+        f
+        for f in audit_packages(
+            f3_dream_pkgs, baseline_runtime | {"dream"}, baseline_linked | {"dream"}, "minimum", stanzas=baseline_stanzas
+        )
+        if f.severity == "FAIL"
+    ]
+    assert any(f.package == "dream" for f in res_dream), "F3 failed: expected Tier 1 dream rejection"
 
-    # Fixture 4: Injected bare LGPL-2.1-only runtime library must fail.
+    # F4 (Negative): Injected bare LGPL-2.1-only runtime library must fail.
     f4_pkgs = dict(baseline_pkgs, **{"bare-lgpl-lib": PackageRecord("bare-lgpl-lib", "1.0.0", '"LGPL-2.1-only"')})
-    res = [f for f in audit_packages(f4_pkgs, baseline_runtime | {"bare-lgpl-lib"}, baseline_linked, "minimum") if f.severity == "FAIL"]
-    assert any(f.package == "bare-lgpl-lib" for f in res), "Expected bare LGPL rejection"
+    res = [
+        f
+        for f in audit_packages(
+            f4_pkgs, baseline_runtime | {"bare-lgpl-lib"}, baseline_linked, "minimum", stanzas=baseline_stanzas
+        )
+        if f.severity == "FAIL"
+    ]
+    assert any(f.package == "bare-lgpl-lib" for f in res), "F4 failed: expected bare LGPL rejection"
 
-    # Fixture 5: Injected eio-ssl in minimum plan must fail.
-    f5_pkgs = dict(baseline_pkgs, **{"eio-ssl": PackageRecord("eio-ssl", "0.3.0", '"BSD-3-Clause"')})
-    res = [f for f in audit_packages(f5_pkgs, baseline_runtime | {"eio-ssl"}, baseline_linked | {"eio-ssl"}, "minimum") if f.severity == "FAIL"]
-    assert any(f.package == "eio-ssl" for f in res), "Expected eio-ssl rejection in minimum mode"
+    # F5 (Negative): Injected eio-ssl or ssl in minimum mode must fail.
+    f5_pkgs = dict(
+        baseline_pkgs,
+        **{
+            "eio-ssl": PackageRecord("eio-ssl", "0.3.0", '"BSD-3-Clause"'),
+            "ssl": PackageRecord("ssl", "0.7.0", '"LGPL-2.1-or-later WITH OCaml-LGPL-linking-exception"'),
+        },
+    )
+    res_eio_ssl = [
+        f
+        for f in audit_packages(
+            f5_pkgs, baseline_runtime | {"eio-ssl"}, baseline_linked | {"eio-ssl"}, "minimum", stanzas=baseline_stanzas
+        )
+        if f.severity == "FAIL"
+    ]
+    assert any(f.package == "eio-ssl" for f in res_eio_ssl), "F5 failed: expected eio-ssl rejection"
+    res_ssl = [
+        f
+        for f in audit_packages(
+            f5_pkgs, baseline_runtime | {"ssl"}, baseline_linked | {"ssl"}, "minimum", stanzas=baseline_stanzas
+        )
+        if f.severity == "FAIL"
+    ]
+    assert any(f.package == "ssl" for f in res_ssl), "F5 failed: expected ssl rejection"
 
-    # Fixture 6: Injected aws-s3-eio in minimum plan must fail, and utop leak into Dune must fail.
-    f6_pkgs = dict(baseline_pkgs, **{"aws-s3-eio": PackageRecord("aws-s3-eio", "1.0.0", '"MIT"')})
-    res = [f for f in audit_packages(f6_pkgs, baseline_runtime | {"aws-s3-eio"}, baseline_linked, "minimum") if f.severity == "FAIL"]
-    assert any(f.package == "aws-s3-eio" for f in res), "Expected S3 SDK rejection in minimum mode"
+    # F6 (Negative): Injected aws-s3-eio or camavel_driver_s3 in minimum mode must fail.
+    f6_pkgs = dict(
+        baseline_pkgs,
+        **{
+            "aws-s3-eio": PackageRecord("aws-s3-eio", "1.0.0", '"MIT"'),
+            "camavel_driver_s3": PackageRecord("camavel_driver_s3", "0.1.0", '"MIT"'),
+        },
+    )
+    res_aws = [
+        f
+        for f in audit_packages(
+            f6_pkgs, baseline_runtime | {"aws-s3-eio"}, baseline_linked, "minimum", stanzas=baseline_stanzas
+        )
+        if f.severity == "FAIL"
+    ]
+    assert any(f.package == "aws-s3-eio" for f in res_aws), "F6 failed: expected aws-s3-eio rejection"
+    res_s3 = [
+        f
+        for f in audit_packages(
+            f6_pkgs, baseline_runtime | {"camavel_driver_s3"}, baseline_linked | {"camavel_driver_s3"}, "minimum", stanzas=baseline_stanzas
+        )
+        if f.severity == "FAIL"
+    ]
+    assert any(f.package == "camavel_driver_s3" for f in res_s3), "F6 failed: expected camavel_driver_s3 rejection"
 
-    res_leak = [f for f in audit_packages(baseline_pkgs, baseline_runtime, baseline_linked | {"utop"}, "minimum") if f.severity == "FAIL"]
-    assert any(f.package == "utop" and f.tier == "Tier-2-Leak" for f in res_leak), "Expected utop link-leak rejection"
+    # F7 (Negative): Injected utop or melange into Dune linked libs must fail with Tier-2-Leak.
+    res_utop = [
+        f
+        for f in audit_packages(
+            baseline_pkgs, baseline_runtime, baseline_linked | {"utop"}, "minimum", stanzas=baseline_stanzas
+        )
+        if f.severity == "FAIL"
+    ]
+    assert any(f.package == "utop" and f.tier == "Tier-2-Leak" for f in res_utop), "F7 failed: expected utop Tier-2-Leak"
+    res_melange = [
+        f
+        for f in audit_packages(
+            baseline_pkgs, baseline_runtime, baseline_linked | {"melange"}, "minimum", stanzas=baseline_stanzas
+        )
+        if f.severity == "FAIL"
+    ]
+    assert any(f.package == "melange" and f.tier == "Tier-2-Leak" for f in res_melange), "F7 failed: expected melange Tier-2-Leak"
 
-    print("audit-licenses.py selftest: PASS (6/6 fixtures verified)")
+    # F8 (Negative): Injected dune-rpc or csexp into starter/app or packages/camavel must fail with Dev-RPC-Leak.
+    leaked_stanzas_app = list(baseline_stanzas)
+    leaked_stanzas_app[2] = DuneStanzaDeps(
+        kind="library",
+        names=("starter_app",),
+        extensions=(),
+        package=None,
+        source_dir="starter/app",
+        external_deps=("eio", "dune-rpc"),
+        internal_deps=("camavel",),
+    )
+    res_rpc_app = [
+        f
+        for f in audit_packages(
+            baseline_pkgs, baseline_runtime, baseline_linked, "minimum", stanzas=leaked_stanzas_app
+        )
+        if f.severity == "FAIL"
+    ]
+    assert any(f.package == "dune-rpc" and f.tier == "Dev-RPC-Leak" for f in res_rpc_app), (
+        "F8 failed: expected dune-rpc Dev-RPC-Leak in starter/app"
+    )
+    leaked_stanzas_core = list(baseline_stanzas)
+    leaked_stanzas_core[0] = DuneStanzaDeps(
+        kind="library",
+        names=("camavel",),
+        extensions=(),
+        package="camavel",
+        source_dir="packages/camavel",
+        external_deps=("eio", "argon2", "csexp"),
+        internal_deps=("camavel_db",),
+    )
+    res_csexp_core = [
+        f
+        for f in audit_packages(
+            baseline_pkgs, baseline_runtime, baseline_linked, "minimum", stanzas=leaked_stanzas_core
+        )
+        if f.severity == "FAIL"
+    ]
+    assert any(f.package == "csexp" and f.tier == "Dev-RPC-Leak" for f in res_csexp_core), (
+        "F8 failed: expected csexp Dev-RPC-Leak in packages/camavel"
+    )
+
+    print("audit-licenses.py selftest: PASS (8/8 fixtures F1..F8 verified)")
     return 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Camavel automated license and dependency audit")
-    parser.add_argument("--selftest", action="store_true", help="Run built-in positive and negative fixtures")
+    parser.add_argument("--selftest", action="store_true", help="Run built-in positive and negative fixtures (F1..F8)")
     parser.add_argument("--mode", choices=["minimum", "s3-overlay"], default="minimum")
-    parser.add_argument("--package", default="spike_app", help="Root opam package for Tier 1 closure")
+    parser.add_argument("--package", default="camavel_cli", help="Root opam package for Tier 1 closure")
     parser.add_argument("--dune-dir", type=Path, default=None, help="Dune workspace root for external-lib-deps check")
     parser.add_argument("--workspace", type=Path, default=None, help="Optional Dune workspace file")
     parser.add_argument("--lockfile", type=Path, default=None, help="Audit a .opam.locked file directly")
+    parser.add_argument(
+        "--forbid-dev-rpc-in-target",
+        action="append",
+        default=[],
+        help="Target path (e.g. starter/bin/main.exe) where dune-rpc and csexp are strictly forbidden",
+    )
     parser.add_argument("--json", action="store_true", help="Emit JSON report on stdout")
     args = parser.parse_args()
 
     if args.selftest:
         return run_selftest()
 
-    if args.lockfile is not None:
-        all_pkgs, runtime_closure = parse_lockfile_packages(args.lockfile)
-        linked_libs: Set[str] = (
-            query_dune_linked_libs(args.dune_dir, args.workspace) if args.dune_dir else set()
-        )
-    else:
-        opam_hint = (args.dune_dir / f"{args.package}.opam") if args.dune_dir else None
-        all_pkgs, runtime_closure = query_opam_switch(args.package, opam_hint)
-        linked_libs = (
-            query_dune_linked_libs(args.dune_dir, args.workspace) if args.dune_dir else set()
-        )
+    forbid_targets = args.forbid_dev_rpc_targets if hasattr(args, "forbid_dev_rpc_targets") else args.forbid_dev_rpc_in_target
+    if not forbid_targets:
+        forbid_targets = ["starter/bin/main.exe"]
 
-    findings = audit_packages(all_pkgs, runtime_closure, linked_libs, args.mode)
+    if args.lockfile is not None:
+        all_pkgs, runtime_closure = parse_lockfile_packages(args.lockfile, args.dune_dir, args.mode)
+    else:
+        all_pkgs, runtime_closure = query_opam_switch(args.package, args.dune_dir, args.mode)
+
+    if args.dune_dir is not None:
+        linked_libs, stanzas = query_dune_linked_libs(args.dune_dir, args.workspace)
+    else:
+        linked_libs, stanzas = set(), []
+
+    findings = audit_packages(
+        all_pkgs,
+        runtime_closure,
+        linked_libs,
+        args.mode,
+        stanzas=stanzas,
+        forbid_dev_rpc_targets=forbid_targets,
+    )
     failures = [f for f in findings if f.severity == "FAIL"]
     infos = [f for f in findings if f.severity == "INFO"]
 
@@ -568,6 +1066,7 @@ def main() -> int:
             "switchPackageCount": len(all_pkgs),
             "linkedLibCount": len(linked_libs),
             "linkedLibs": sorted(linked_libs),
+            "forbidDevRpcTargets": forbid_targets,
             "failures": [f.__dict__ for f in failures],
             "auditedDevTools": [f.__dict__ for f in infos],
         }

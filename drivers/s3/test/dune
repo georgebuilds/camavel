@@ -1,0 +1,4 @@
+(test
+ (name s3_driver_test)
+ (modes byte exe)
+ (libraries camavel_driver_s3 digestif.c alcotest))

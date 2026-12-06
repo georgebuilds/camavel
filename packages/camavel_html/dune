@@ -1,0 +1,5 @@
+(library
+ (name camavel_html)
+ (public_name camavel_html)
+ (modes byte native)
+ (libraries camavel_shared uri))

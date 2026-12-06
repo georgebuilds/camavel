@@ -1,0 +1,23 @@
+(library
+ (name camavel)
+ (public_name camavel)
+ (modes byte native)
+ (libraries
+  camavel_shared
+  camavel_db
+  camavel_migrations
+  camavel_http
+  camavel_html
+  camavel_inertia
+  camavel.argon2_preload
+  argon2
+  unix
+  eio
+  eio_main
+  mirage-crypto-rng
+  mirage-crypto-rng.unix
+  eqaf
+  uri
+  ptime
+  ptime.clock.os
+  yojson))

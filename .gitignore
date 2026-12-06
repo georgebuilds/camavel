@@ -10,10 +10,19 @@ dune.lock/
 *.utop-history
 compile_commands.json
 
-# Frontend local dependencies and build artifacts.
+# SQLite local databases and journal files.
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db-wal
+*.db-shm
+
+# Frontend and docs local dependencies and build artifacts.
 node_modules/
 **/public/build/
 **/storage/dev/
+docs/.vitepress/dist/
+docs/.vitepress/cache/
 
 # Python bytecode caches.
 __pycache__/

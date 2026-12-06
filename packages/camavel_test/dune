@@ -1,0 +1,19 @@
+(library
+ (name camavel_test)
+ (public_name camavel_test)
+ (modes byte native)
+ (libraries
+  camavel
+  camavel_shared
+  camavel_db
+  camavel_migrations
+  camavel_http
+  camavel_html
+  camavel_inertia
+  eio
+  eio.mock
+  eio_main
+  alcotest
+  qcheck-core
+  yojson
+  uri))

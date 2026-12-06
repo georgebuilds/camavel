@@ -1,0 +1,18 @@
+(include_subdirs qualified)
+
+(library
+ (name starter_app)
+ (modes byte native)
+ (libraries
+  camavel
+  starter_shared
+  camavel_db
+  camavel_migrations
+  camavel_http
+  camavel_html
+  camavel_inertia
+  eio
+  eio_main
+  uri
+  ptime
+  yojson))

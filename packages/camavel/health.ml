@@ -80,6 +80,7 @@ let readyz_response ~pool ?shutdown ~telemetry ~(config : config) req =
           [
             ("schemaVersion", `Int 1);
             ("status", `String "ok");
+            ("draining", `Bool false);
             ( "checks",
               `Assoc
                 [ ("shutdown", `String "running"); ("database", `String "ok") ]
@@ -94,6 +95,7 @@ let readyz_response ~pool ?shutdown ~telemetry ~(config : config) req =
           [
             ("schemaVersion", `Int 1);
             ("status", `String "draining");
+            ("draining", `Bool true);
             ( "checks",
               `Assoc
                 [
@@ -115,6 +117,7 @@ let readyz_response ~pool ?shutdown ~telemetry ~(config : config) req =
           [
             ("schemaVersion", `Int 1);
             ("status", `String "db_unhealthy");
+            ("draining", `Bool false);
             ( "checks",
               `Assoc
                 [

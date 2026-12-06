@@ -1,3 +1,6 @@
+(* MIT License. Application binary discovery and process-image replacement for
+   container-native CLI execution. *)
+
 let find_project_root () =
   let rec walk dir =
     if Sys.file_exists (Filename.concat dir "dune-project") then Some dir
@@ -15,6 +18,13 @@ let candidate_paths root =
     Filename.concat root "_build/default/starter/bin/main.bc";
   ]
 
+let container_fallback_paths =
+  [ "./bin/main.exe"; "/usr/local/bin/camavel-web" ]
+
+let is_existing_file path =
+  try Sys.file_exists path && not (Sys.is_directory path)
+  with Sys_error _ -> false
+
 let resolve_app_binary ?app_bin () =
   let explicit =
     match app_bin with
@@ -26,25 +36,32 @@ let resolve_app_binary ?app_bin () =
   in
   match explicit with
   | Some path ->
-      if Sys.file_exists path then Ok path
+      if is_existing_file path then Ok path
       else Error (Printf.sprintf "App binary does not exist: %s" path)
   | None -> (
-      match find_project_root () with
-      | None ->
-          Error
-            "Could not find a Camavel project root (dune-project). Pass \
-             --app-bin PATH or run inside a project directory."
-      | Some root -> (
-          let candidates = candidate_paths root in
-          match List.find_opt Sys.file_exists candidates with
-          | Some found -> Ok found
+      let project_candidates =
+        match find_project_root () with
+        | None -> []
+        | Some root -> candidate_paths root
+      in
+      let all_candidates = project_candidates @ container_fallback_paths in
+      match List.find_opt is_existing_file all_candidates with
+      | Some found -> Ok found
+      | None -> (
+          match find_project_root () with
           | None ->
+              Error
+                "Could not locate an application binary (checked \
+                 CAMAVEL_APP_BIN, ./bin/main.exe, and \
+                 /usr/local/bin/camavel-web). Set CAMAVEL_APP_BIN, pass \
+                 --app-bin PATH, or run inside a project directory."
+          | Some root ->
               Error
                 (Printf.sprintf
                    "Could not find a built application executable under %s \
                     (_build/default/bin/main.exe or \
                     _build/default/starter/bin/main.exe). Run 'dune build' \
-                    first or pass --app-bin PATH."
+                    first, set CAMAVEL_APP_BIN, or pass --app-bin PATH."
                    root)))
 
 let read_all ic =
@@ -59,20 +76,7 @@ let read_all ic =
 
 let run_app_json ~app_bin ~args =
   let argv = Array.of_list (app_bin :: args) in
-  let env =
-    Native_env.detect () |> fun det ->
-    Unix.environment () |> Array.to_list
-    |> List.filter_map (fun kv ->
-        match String.index_opt kv '=' with
-        | None -> None
-        | Some i ->
-            Some
-              ( String.sub kv 0 i,
-                String.sub kv (i + 1) (String.length kv - i - 1) ))
-    |> Native_env.apply_to_env det
-    |> List.map (fun (k, v) -> k ^ "=" ^ v)
-    |> Array.of_list
-  in
+  let env = Native_env.subprocess_env () in
   try
     let ic_out, oc_in, ic_err = Unix.open_process_args_full app_bin argv env in
     close_out oc_in;
@@ -104,3 +108,8 @@ let run_app_json ~app_bin ~args =
         (Printf.sprintf "Failed to execute app binary %s: %s" app_bin
            (Unix.error_message err))
   | Sys_error msg -> Error msg
+
+let exec_app_subcommand ~app_bin ~flag ~args =
+  let argv = Array.of_list (app_bin :: flag :: args) in
+  let env = Native_env.subprocess_env () in
+  Unix.execve app_bin argv env

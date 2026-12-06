@@ -626,7 +626,10 @@ let strip_ipv6_brackets s =
   else s
 
 let parse_bind_host src =
-  match parse_nonempty_default ~key:"HOST" ~default:"127.0.0.1" src with
+  let key =
+    match Source.get src "HOST" with Some _ -> "HOST" | None -> "APP_HOST"
+  in
+  match parse_nonempty_default ~key ~default:"127.0.0.1" src with
   | Error _ as e -> e
   | Ok raw -> (
       let bare = strip_ipv6_brackets raw in
@@ -635,9 +638,10 @@ let parse_bind_host src =
         match Unix.inet_addr_of_string bare with
         | _ -> Ok bare
         | exception Failure _ ->
-            issue ~key:"HOST" ~code:"invalid_bind_host"
+            issue ~key ~code:"invalid_bind_host"
               (Printf.sprintf
-                 "HOST %S must be localhost or a valid IPv4/IPv6 address" raw))
+                 "%s %S must be localhost or a valid IPv4/IPv6 address" key raw)
+      )
 
 let default_executor_domains () =
   let cores = Domain.recommended_domain_count () in
@@ -660,8 +664,11 @@ let decode src =
     parse_nonempty_default ~key:"APP_NAME" ~default:"Camavel" src
   in
   let host_res = parse_bind_host src in
+  let port_key =
+    match Source.get src "PORT" with Some _ -> "PORT" | None -> "APP_PORT"
+  in
   let port_res =
-    parse_int_range ~key:"PORT" ~min:1 ~max:65535 ~default:8000 src
+    parse_int_range ~key:port_key ~min:1 ~max:65535 ~default:8000 src
   in
   let eff_host = match host_res with Ok h -> h | Error _ -> "127.0.0.1" in
   let eff_port = match port_res with Ok p -> p | Error _ -> 8000 in
@@ -700,15 +707,25 @@ let decode src =
       ~default:default_pool_max src
   in
   let default_secure = App_env.equal eff_app_env App_env.Production in
+  let secure_cookies_key =
+    match Source.get src "APP_SECURE_COOKIES" with
+    | Some _ -> "APP_SECURE_COOKIES"
+    | None -> (
+        match Source.get src "SECURE_COOKIES" with
+        | Some _ -> "SECURE_COOKIES"
+        | None -> "APP_SECURE_COOKIES")
+  in
   let secure_cookies_res =
-    match parse_bool ~key:"APP_SECURE_COOKIES" ~default:default_secure src with
+    match parse_bool ~key:secure_cookies_key ~default:default_secure src with
     | Error _ as e -> e
     | Ok false
       when App_env.equal eff_app_env App_env.Production
            && not (is_local_http_url eff_app_url) ->
-        issue ~key:"APP_SECURE_COOKIES" ~code:"insecure_cookies_in_production"
-          "APP_SECURE_COOKIES cannot be false in production unless APP_URL \
-           uses http://localhost or http://127.0.0.1"
+        issue ~key:secure_cookies_key ~code:"insecure_cookies_in_production"
+          (Printf.sprintf
+             "%s cannot be false in production unless APP_URL uses \
+              http://localhost or http://127.0.0.1"
+             secure_cookies_key)
     | Ok b -> Ok b
   in
   let session_cookie_name_res =
@@ -986,8 +1003,16 @@ let decode src =
       2.0
     else 0.0
   in
+  let shutdown_readiness_grace_key =
+    match Source.get src "SHUTDOWN_READINESS_GRACE_SECONDS" with
+    | Some _ -> "SHUTDOWN_READINESS_GRACE_SECONDS"
+    | None -> (
+        match Source.get src "CAMAVEL_READINESS_DRAIN_SECONDS" with
+        | Some _ -> "CAMAVEL_READINESS_DRAIN_SECONDS"
+        | None -> "SHUTDOWN_READINESS_GRACE_SECONDS")
+  in
   let shutdown_readiness_grace_res =
-    parse_float_non_negative ~key:"SHUTDOWN_READINESS_GRACE_SECONDS"
+    parse_float_non_negative ~key:shutdown_readiness_grace_key
       ~default:default_readiness_grace src
   in
   let metrics_bearer_token_res =

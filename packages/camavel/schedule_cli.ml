@@ -228,6 +228,7 @@ let run_work_from_argv ~argv ~build_registry () =
   let max_concurrency = ref 8 in
   let database_url = ref None in
   let ready_file = ref None in
+  let json = ref false in
   let parse_err = ref None in
   let len = Array.length argv in
   let i = ref 2 in
@@ -259,18 +260,29 @@ let run_work_from_argv ~argv ~build_registry () =
     | "--ready-file" when !i + 1 < len ->
         ready_file := Some (String.trim argv.(!i + 1));
         i := !i + 2
-    | "--json" -> incr i
+    | "--json" ->
+        json := true;
+        incr i
     | _ -> incr i
   done;
   match !parse_err with
   | Some msg ->
-      emit_json_error ~command:"schedule:work" ~code:"usage_error" ~message:msg;
+      if !json then
+        emit_json_error ~command:"schedule:work" ~code:"usage_error"
+          ~message:msg
+      else (
+        prerr_endline msg;
+        flush stderr);
       2
   | None -> (
       match load_config_with_override ?database_url:!database_url () with
       | Error msg ->
-          emit_json_error ~command:"schedule:work" ~code:"config_error"
-            ~message:msg;
+          if !json then
+            emit_json_error ~command:"schedule:work" ~code:"config_error"
+              ~message:msg
+          else (
+            prerr_endline msg;
+            flush stderr);
           3
       | Ok cfg -> (
           try
@@ -318,11 +330,23 @@ let run_work_from_argv ~argv ~build_registry () =
                   ("shutdownReason", `String !reason_label);
                 ]
             in
-            emit_json_ok ~command:"schedule:work" ~data;
+            if !json then emit_json_ok ~command:"schedule:work" ~data
+            else
+              Printf.printf
+                "schedule:work (owner=%s, ticks=%d, executed=%d, enqueued=%d, \
+                 failed=%d, stop=%s)\n\
+                 %!"
+                owner_id !ticks_run !executed_total !enqueued_total
+                !failed_total !reason_label;
             0
           with
           | Eio.Cancel.Cancelled _ as exn -> raise exn
           | exn ->
-              emit_json_error ~command:"schedule:work" ~code:"runtime_io_error"
-                ~message:(Printexc.to_string exn);
+              let msg = Printexc.to_string exn in
+              if !json then
+                emit_json_error ~command:"schedule:work"
+                  ~code:"runtime_io_error" ~message:msg
+              else (
+                prerr_endline msg;
+                flush stderr);
               4))

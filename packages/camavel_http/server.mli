@@ -5,6 +5,12 @@ module Config : sig
     request_deadline_s : float;
     default_max_body_bytes : int;
     max_connections : int;
+    readiness_grace_s : float;
+        (** Pre-stop drain window (default [0.0] in tests, configured via
+            [SHUTDOWN_READINESS_GRACE_SECONDS] /
+            [CAMAVEL_READINESS_DRAIN_SECONDS] in production) during which
+            [is_draining ()] is [true] and responses carry [Connection: close]
+            before socket accept halts. *)
     shutdown_drain_s : float;
   }
 

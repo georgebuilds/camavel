@@ -29,6 +29,7 @@ const REQUIRED_FILES = [
   'guide/policies-and-security.html',
   'guide/uploads-and-storage.html',
   'guide/mail-and-capture.html',
+  'guide/deployment-and-operations.html',
   'concepts/index.html',
   'concepts/eio-env-and-tx.html',
   'concepts/architecture.html',
@@ -51,6 +52,7 @@ const REQUIRED_FILES = [
   'cookbook/n-plus-one-free-queries.html',
   'cookbook/testing-strategies.html',
   'cookbook/reusable-extension.html',
+  'cookbook/production-caddy-docker.html',
   'reference/cli.html',
   'reference/configuration.html',
   'reference/error-handling.html',
@@ -89,6 +91,7 @@ const REQUIRED_SEARCH_TERMS = [
   'Password_reset_mail',
   'Mail_assertions',
   'mail_outbox_audit',
+  'Config_check',
 ]
 
 const TRADEMARK_DISCLAIMER =

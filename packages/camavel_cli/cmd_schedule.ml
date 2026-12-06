@@ -175,116 +175,6 @@ let relay_app_envelope ~command ~code ~json =
     let human = List.map (fun (e : Cli_json.error_item) -> e.message) errors in
     (exit_code_of_int code, envelope, human)
 
-let rec waitpid_eintr pid =
-  try Unix.waitpid [] pid
-  with Unix.Unix_error (Unix.EINTR, _, _) -> waitpid_eintr pid
-
-let drain_two_pipes ~stdout_fd ~stderr_fd =
-  let out_buf = Buffer.create 512 in
-  let err_buf = Buffer.create 256 in
-  let tmp = Bytes.create 4096 in
-  let out_open = ref true in
-  let err_open = ref true in
-  let read_into fd buf is_open =
-    try
-      let n = Unix.read fd tmp 0 (Bytes.length tmp) in
-      if n = 0 then is_open := false else Buffer.add_subbytes buf tmp 0 n
-    with
-    | Unix.Unix_error (Unix.EINTR, _, _) -> ()
-    | Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK), _, _) -> ()
-    | Unix.Unix_error _ -> is_open := false
-  in
-  while !out_open || !err_open do
-    let fds =
-      (if !out_open then [ stdout_fd ] else [])
-      @ if !err_open then [ stderr_fd ] else []
-    in
-    let ready =
-      try
-        let r, _, _ = Unix.select fds [] [] 0.5 in
-        r
-      with Unix.Unix_error (Unix.EINTR, _, _) -> []
-    in
-    List.iter
-      (fun fd ->
-        if fd = stdout_fd then read_into stdout_fd out_buf out_open
-        else if fd = stderr_fd then read_into stderr_fd err_buf err_open)
-      ready
-  done;
-  (Buffer.contents out_buf, Buffer.contents err_buf)
-
-let run_subprocess_with_signals ~app_bin ~args =
-  let argv = Array.of_list (app_bin :: args) in
-  let env = Native_env.subprocess_env () in
-  let out_r, out_w = Unix.pipe ~cloexec:true () in
-  let err_r, err_w = Unix.pipe ~cloexec:true () in
-  let close_fd_once fd_ref =
-    match !fd_ref with
-    | None -> ()
-    | Some fd -> (
-        fd_ref := None;
-        try Unix.close fd with Unix.Unix_error _ -> ())
-  in
-  let out_r_ref = ref (Some out_r) in
-  let out_w_ref = ref (Some out_w) in
-  let err_r_ref = ref (Some err_r) in
-  let err_w_ref = ref (Some err_w) in
-  let child_pid = ref 0 in
-  let pending_signal = ref None in
-  let forward_signal signum =
-    let pid = !child_pid in
-    if pid > 0 then try Unix.kill pid signum with Unix.Unix_error _ -> ()
-    else pending_signal := Some signum
-  in
-  let prev_term = Sys.signal Sys.sigterm (Sys.Signal_handle forward_signal) in
-  let prev_int = Sys.signal Sys.sigint (Sys.Signal_handle forward_signal) in
-  Fun.protect
-    ~finally:(fun () ->
-      Sys.set_signal Sys.sigterm prev_term;
-      Sys.set_signal Sys.sigint prev_int;
-      close_fd_once out_r_ref;
-      close_fd_once out_w_ref;
-      close_fd_once err_r_ref;
-      close_fd_once err_w_ref)
-    (fun () ->
-      try
-        let pid =
-          Unix.create_process_env app_bin argv env Unix.stdin out_w err_w
-        in
-        child_pid := pid;
-        (match !pending_signal with
-        | Some s -> ( try Unix.kill pid s with Unix.Unix_error _ -> ())
-        | None -> ());
-        close_fd_once out_w_ref;
-        close_fd_once err_w_ref;
-        let out_s, err_s = drain_two_pipes ~stdout_fd:out_r ~stderr_fd:err_r in
-        let _, status = waitpid_eintr pid in
-        let rc =
-          match status with
-          | Unix.WEXITED c -> c
-          | Unix.WSIGNALED s -> 128 + s
-          | Unix.WSTOPPED s -> 128 + s
-        in
-        let trimmed = String.trim out_s in
-        if String.length trimmed = 0 then
-          Error
-            (Printf.sprintf
-               "Schedule subprocess (%s) produced empty output (exit %d): %s"
-               app_bin rc (String.trim err_s))
-        else
-          match Yojson.Safe.from_string trimmed with
-          | json -> Ok (rc, json)
-          | exception Yojson.Json_error msg ->
-              Error
-                (Printf.sprintf "Invalid JSON from schedule subprocess (%s): %s"
-                   app_bin msg)
-      with
-      | Unix.Unix_error (err, _, _) ->
-          Error
-            (Printf.sprintf "Failed to execute app binary %s: %s" app_bin
-               (Unix.error_message err))
-      | Sys_error msg -> Error msg)
-
 let json_flag =
   Cmdliner.Arg.(
     value & flag
@@ -426,7 +316,7 @@ let make_work_entry () =
       & info [ "ready-file" ] ~docv:"PATH"
           ~doc:"Optional file path written once the scheduler loop is ready.")
   in
-  let action _json poll_ms drain_s max_conc_opt db_url_opt ready_opt app_bin =
+  let action json poll_ms drain_s max_conc_opt db_url_opt ready_opt app_bin =
     if poll_ms < 10 then
       make_error ~command:work_command_name ~code:Exit_code.Usage_error
         ~err_code:"usage_error" ~message:"--poll-interval-ms must be >= 10." ()
@@ -442,13 +332,12 @@ let make_work_entry () =
       | Ok app_bin -> (
           let args =
             [
-              "--camavel-schedule-work";
-              "--json";
               "--poll-interval-ms";
               string_of_int poll_ms;
               "--drain-timeout";
               Printf.sprintf "%.6g" drain_s;
             ]
+            @ (if json then [ "--json" ] else [])
             @ (match max_conc_opt with
               | Some n -> [ "--max-concurrency"; string_of_int n ]
               | None -> [])
@@ -460,13 +349,22 @@ let make_work_entry () =
             | Some p -> [ "--ready-file"; p ]
             | None -> []
           in
-          match run_subprocess_with_signals ~app_bin ~args with
-          | Error msg ->
+          try
+            App_introspect.exec_app_subcommand ~app_bin
+              ~flag:"--camavel-schedule-work" ~args
+          with
+          | Unix.Unix_error (err, _, _) ->
               make_error ~command:work_command_name
                 ~code:Exit_code.Runtime_io_error
-                ~err_code:"app_introspect_failed" ~message:msg ()
-          | Ok (code, json) ->
-              relay_app_envelope ~command:work_command_name ~code ~json)
+                ~err_code:"app_introspect_failed"
+                ~message:
+                  (Printf.sprintf "Failed to exec scheduler binary %s: %s"
+                     app_bin (Unix.error_message err))
+                ()
+          | Sys_error msg ->
+              make_error ~command:work_command_name
+                ~code:Exit_code.Runtime_io_error
+                ~err_code:"app_introspect_failed" ~message:msg ())
   in
   let cmd =
     Cmdliner.Cmd.v info

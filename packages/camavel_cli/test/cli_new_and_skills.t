@@ -42,6 +42,10 @@ Tests for camavel new scaffolding, bundled .agents/skills/ invariants, and camav
   >     assert "```ocaml" in text
   >     for tok in forbidden:
   >         assert tok not in text, f"{sk} contains forbidden token {tok!r}"
+  > for f in ["Dockerfile", ".dockerignore", "compose.prod.yaml", "Caddyfile", ".env.production.example"]:
+  >     assert (root / f).exists(), f"Missing deployment template {f}"
+  > assert "name: acme-blog-prod" in (root / "compose.prod.yaml").read_text(encoding="utf-8")
+  > assert "bin/main.exe" in (root / "Dockerfile").read_text(encoding="utf-8")
   > print("skills_invariants_ok", len(skills))
   > PY
   skills_invariants_ok 6

@@ -17,13 +17,13 @@ description: "Complete reference of Camavel core and starter environment variabl
 | `APP_NAME` | No | `Camavel` | Non-empty trimmed string. In `Config.fingerprint`. |
 | `APP_URL` | No | `http://<HOST>:<PORT>` | Valid `http://` or `https://` URL without embedded userinfo credentials. Anchors password-reset links via `Mail_layout.join_base_url` so untrusted `Host` headers are ignored. In `Config.fingerprint`. |
 | `APP_KEY` | Yes | None | At least 32 decoded bytes (`base64:...`, 64+ hex chars, or raw bytes). Wrapped in `Camavel.Secret.t` (`<REDACTED>`); excluded from `Config.fingerprint`. Derives HKDF subkeys for AEAD cookies, CSRF, and `auth_rate_buckets` HMAC keys. |
-| `HOST` | No | `127.0.0.1` | Validated IPv4/IPv6 bind host or `localhost` (invalid bind hosts fail closed at startup with `invalid_bind_host`). In `Config.fingerprint`. |
-| `PORT` | No | `8000` | Integer between `1` and `65535`. In `Config.fingerprint`. |
+| `HOST` | No | `127.0.0.1` | Validated IPv4/IPv6 bind host or `localhost` (invalid bind hosts fail closed at startup with `invalid_bind_host`). Falls back to `APP_HOST` when `HOST` is unset. In `Config.fingerprint`. |
+| `PORT` | No | `8000` | Integer between `1` and `65535`. Falls back to `APP_PORT` when `PORT` is unset. In `Config.fingerprint`. |
 | `DB_CONNECTION` | No | Inferred from `DATABASE_URL` | `sqlite` or `postgres`. Must match `DATABASE_URL` dialect when both are set. |
 | `DATABASE_URL` | In production / when `DB_CONNECTION=postgres` | `sqlite3://storage/camavel_dev.sqlite3` (`development`) or `sqlite3::memory:` (`test`) | `postgresql://...` or `sqlite3://...`. Wrapped in redacted `Camavel_db.Database_url.t` (password `<REDACTED>`, excluded from `Config.fingerprint`). |
 | `CAMAVEL_ALLOW_SQLITE_IN_PRODUCTION` | No | `false` | Boolean (`true`, `false`, `1`, `0`). Production rejects SQLite unless explicitly set to `true`. In `Config.fingerprint`. |
 | `DB_POOL_MAX_SIZE` | No | `10` (PostgreSQL) / `4` (SQLite) | Integer between `1` and `256`. In `Config.fingerprint`. |
-| `APP_SECURE_COOKIES` | No | `true` in `production`, `false` otherwise | Production rejects `false` unless `APP_URL` is `http://localhost` or `http://127.0.0.1`. In `Config.fingerprint`. |
+| `APP_SECURE_COOKIES` | No | `true` in `production`, `false` otherwise | Production rejects `false` unless `APP_URL` is `http://localhost` or `http://127.0.0.1`. Falls back to `SECURE_COOKIES` when `APP_SECURE_COOKIES` is unset. In `Config.fingerprint`. |
 | `SESSION_DRIVER` | No | `database` | `database`, `cookie`, or `memory` (`Session_store.driver_kind_of_string`). Defaults to `database` for immediate logout and password-reset revocation. In `Config.fingerprint`. |
 | `SESSION_COOKIE_NAME` | No | `camavel_session` | Valid RFC 6265 cookie token. In `Config.fingerprint`. |
 | `SESSION_IDLE_TTL_SECONDS` | No | `7200` (2h; falls back to `SESSION_TTL_SECONDS`) | Positive integer (seconds) for sliding idle expiration. In `Config.fingerprint`. |
@@ -56,7 +56,7 @@ description: "Complete reference of Camavel core and starter environment variabl
 | `LOG_LEVEL` | No | `info` (`warning` in `test`) | `debug`, `info`, `warning` (`warn`), or `error` (`err`). Configures `Camavel.Telemetry.Log` threshold at startup. In `Config.fingerprint`. |
 | `LOG_FORMAT` | No | `json` | `json` (single-line NDJSON) or `pretty`. All fields and messages are scrubbed through `Camavel.Telemetry.Redactor`. In `Config.fingerprint`. |
 | `READYZ_TIMEOUT_SECONDS` | No | `1.0` | Positive finite float bounding `Camavel_db.Pool.ping` (`SELECT 1`) during `GET /readyz` and queue-lag inspection on `GET /metrics`. In `Config.fingerprint`. |
-| `SHUTDOWN_READINESS_GRACE_SECONDS` | No | `2.0` in `production`, `0.0` in `development`/`test` or when `CAMAVEL_LISTEN_FD` is set | Non-negative finite float keeping socket accept open after `SIGTERM` while `GET /readyz` returns `503 {"status":"draining"}` and `Connection: close`. In `Config.fingerprint`. |
+| `SHUTDOWN_READINESS_GRACE_SECONDS` | No | `2.0` in `production`, `0.0` in `development`/`test` or when `CAMAVEL_LISTEN_FD` is set | Non-negative finite float keeping socket accept open after `SIGTERM` while `GET /readyz` returns `503 {"status":"draining","draining":true}` and `Connection: close`. Falls back to `CAMAVEL_READINESS_DRAIN_SECONDS` when unset. In `Config.fingerprint`. |
 | `METRICS_BEARER_TOKEN` | No | Unset (`None`, `GET /metrics` returns `404`) | Optional non-empty bearer credential wrapped in `Camavel.Secret.t` (`<REDACTED>`) and verified in constant time via `Secret.equal`; excluded from `Config.fingerprint`. |
 
 ## Starter application variables (`starter/app/config.ml`)
@@ -66,8 +66,14 @@ description: "Complete reference of Camavel core and starter environment variabl
 | `DEFAULT_TEAM_SLUG` | `acme` | Default team scope used by starter publishing routes and seeders. |
 | `POSTS_PER_PAGE` | `20` | Default pagination size (`1..100`) for `/posts`. |
 
-## Supervisor and test variables
+## Container, preflight, and supervisor variables
 
+- `CAMAVEL_APP_BIN`: Explicit path to the compiled application binary (for example `/usr/local/bin/camavel-web`) used by `camavel` when running outside a Dune checkout. Falls back to `./bin/main.exe` and `/usr/local/bin/camavel-web`.
+- `CAMAVEL_READINESS_DRAIN_SECONDS`: Alias for `SHUTDOWN_READINESS_GRACE_SECONDS` used in production container environments (`1.5` in `compose.prod.yaml`).
+- `CAMAVEL_ALLOW_LOCAL_HTTPS`: Set to `true` only during local Caddy TLS staging so `camavel config:check --env production` permits `https://localhost`.
+- `CAMAVEL_DIRECT_HTTP_EDGE`: Set to `true` only when serving production HTTP directly without a reverse proxy so `camavel config:check --env production` permits an empty `TRUSTED_PROXIES`.
+- `CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION`: Set to `true` only in isolated staging to permit `MAIL_DRIVER=capture` with a warning during `camavel config:check --env production`.
+- `CAMAVEL_ENABLE_CHAOS_PROBES`: Strictly opt-in (`false` by default). Enables `/_chaos/*` endpoints and `camavel.chaos_lease_probe` solely for automated chaos drills; `camavel config:check --env production` rejects it unless `--allow-chaos-probes` is passed.
 - `CAMAVEL_LISTEN_FD` and `CAMAVEL_READY_FD`: Set internally by `camavel dev` when handing off an inherited listening socket and readiness pipe to bytecode workers.
 - `TEST_DATABASE_URL`: Optional PostgreSQL 16 URI used by `Camavel_test.Db_harness` during `dune runtest`.
 

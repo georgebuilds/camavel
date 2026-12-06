@@ -92,7 +92,7 @@ let parse_argv argv =
           | Ok v ->
               database_url := Some (String.trim v);
               loop (i + 2))
-      | "--queues" -> (
+      | "--queues" | "--queue" -> (
           match need_value "--queues" with
           | Error _ as e -> e
           | Ok v -> (
@@ -131,7 +131,7 @@ let parse_argv argv =
                   poll_interval_ms := Some n;
                   loop (i + 2)
               | _ -> Error "--poll-interval-ms must be an integer >= 10."))
-      | "--lease-s" -> (
+      | "--lease-s" | "--lease-seconds" -> (
           match need_value "--lease-s" with
           | Error _ as e -> e
           | Ok v -> (
@@ -140,7 +140,7 @@ let parse_argv argv =
                   lease_s := Some f;
                   loop (i + 2)
               | _ -> Error "--lease-s must be a positive finite number."))
-      | "--drain-timeout-s" -> (
+      | "--drain-timeout-s" | "--drain-timeout" -> (
           match need_value "--drain-timeout-s" with
           | Error _ as e -> e
           | Ok v -> (

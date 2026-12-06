@@ -1,5 +1,6 @@
-(* Build-time generator packing tracked starter/ sources plus root .ocamlformat
-   and LICENSE into a deterministic, lexicographically sorted OCaml manifest. *)
+(* Build-time generator packing tracked starter/ sources plus root .ocamlformat,
+   LICENSE, and standalone deployment templates into a deterministic,
+   lexicographically sorted OCaml manifest. *)
 
 let excluded_dirs =
   [ "node_modules"; "dist"; "_build"; ".git"; "storage"; "build" ]
@@ -22,6 +23,140 @@ let read_file path =
     (fun () ->
       let len = in_channel_length ic in
       really_input_string ic len)
+
+let standalone_dockerfile =
+  {|# syntax=docker/dockerfile:1.7
+
+# -----------------------------------------------------------------------------
+# Native ocamlopt 5.5.2 release binary builder
+# -----------------------------------------------------------------------------
+FROM ocaml/opam:debian-12-ocaml-5.5 AS ocaml-builder
+
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      binutils \
+      file \
+      libargon2-dev \
+      libffi-dev \
+      libgmp-dev \
+      libpq-dev \
+      libsqlite3-dev \
+      m4 \
+      pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+USER opam
+WORKDIR /home/opam/src
+
+COPY --chown=opam:opam dune-project dune ./
+RUN opam update && opam install . camavel_cli --deps-only -y \
+    && opam install camavel_cli -y
+
+COPY --chown=opam:opam .ocamlformat LICENSE ./
+COPY --chown=opam:opam app ./app
+COPY --chown=opam:opam bin ./bin
+COPY --chown=opam:opam shared ./shared
+COPY --chown=opam:opam database ./database
+COPY --chown=opam:opam public ./public
+
+RUN opam exec -- ocamlopt -version | grep -Fx "5.5.2" \
+    && opam exec -- dune build --profile=release bin/main.exe \
+    && mkdir -p /tmp/out \
+    && install -m 0755 _build/default/bin/main.exe /tmp/out/camavel-web \
+    && install -m 0755 "$(opam var bin)/camavel" /tmp/out/camavel \
+    && strip --strip-unneeded /tmp/out/camavel-web /tmp/out/camavel \
+    && file /tmp/out/camavel-web | grep -F "ELF" \
+    && file /tmp/out/camavel | grep -F "ELF"
+
+# -----------------------------------------------------------------------------
+# Node 22 Vite production asset and manifest builder
+# -----------------------------------------------------------------------------
+FROM node:22-bookworm-slim AS asset-builder
+
+WORKDIR /build
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+
+COPY tsconfig.json vite.config.ts ./
+COPY resources ./resources
+COPY public/assets ./public/assets
+RUN npm run typecheck \
+    && npm run build \
+    && test -s public/build/.vite/manifest.json
+
+# -----------------------------------------------------------------------------
+# Minimal non-root Debian Bookworm runtime (UID 10001)
+# -----------------------------------------------------------------------------
+FROM debian:bookworm-slim AS runtime
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      libargon2-1 \
+      libffi8 \
+      libpq5 \
+      libsqlite3-0 \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* \
+    && groupadd --gid 10001 --system camavel \
+    && useradd --uid 10001 --gid 10001 --system \
+         --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin camavel \
+    && install -d -m 0755 -o root -g root \
+         /srv/camavel \
+         /srv/camavel/public \
+         /srv/camavel/database/migrations \
+    && install -d -m 0755 -o 10001 -g 10001 \
+         /var/www/public \
+    && install -d -m 0750 -o 10001 -g 10001 \
+         /srv/camavel/storage \
+         /srv/camavel/storage/app \
+         /srv/camavel/storage/app/.tmp \
+         /srv/camavel/storage/mail-capture
+
+COPY --from=ocaml-builder --chown=root:root /tmp/out/camavel-web /usr/local/bin/camavel-web
+COPY --from=ocaml-builder --chown=root:root /tmp/out/camavel /usr/local/bin/camavel
+COPY --from=asset-builder --chown=root:root /build/public/build /srv/camavel/public/build
+COPY --from=asset-builder --chown=root:root /build/public/assets /srv/camavel/public/assets
+COPY --chown=root:root database/migrations /srv/camavel/database/migrations
+
+WORKDIR /srv/camavel
+USER 10001:10001
+
+ENV APP_ENV=production \
+    HOST=0.0.0.0 \
+    PORT=8000 \
+    APP_HOST=0.0.0.0 \
+    APP_PORT=8000 \
+    PUBLIC_DIR=/srv/camavel/public \
+    STORAGE_LOCAL_ROOT=/srv/camavel/storage/app \
+    MAIL_CAPTURE_DIR=/srv/camavel/storage/mail-capture \
+    CAMAVEL_APP_BIN=/usr/local/bin/camavel-web \
+    SHUTDOWN_READINESS_GRACE_SECONDS=1.5 \
+    CAMAVEL_READINESS_DRAIN_SECONDS=1.5 \
+    SHUTDOWN_DRAIN_SECONDS=15
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=10s --timeout=2s --start-period=5s --retries=3 \
+  CMD ["/usr/local/bin/camavel", "healthcheck", "--probe", "liveness"]
+
+ENTRYPOINT ["/usr/local/bin/camavel-web"]
+|}
+
+let standalone_dockerignore =
+  {|.git
+.github
+_build
+_opam
+node_modules
+public/build
+vendor
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+.env
+.env.*
+!.env.example
+!.env.production.example
+|}
 
 let rec walk ~root ~rel acc =
   let full = if rel = "" then root else Filename.concat root rel in
@@ -47,19 +182,28 @@ let rec walk ~root ~rel acc =
     acc entries
 
 let () =
-  if Array.length Sys.argv <> 5 then (
+  if Array.length Sys.argv <> 8 then (
     prerr_endline
       "usage: gen_starter_bundle <starter_dir> <ocamlformat_file> \
-       <license_file> <output_ml>";
+       <license_file> <caddyfile> <compose_prod_yaml> <env_prod_example> \
+       <output_ml>";
     exit 2);
   let starter_dir = Sys.argv.(1) in
   let ocamlformat_file = Sys.argv.(2) in
   let license_file = Sys.argv.(3) in
-  let output_ml = Sys.argv.(4) in
+  let caddyfile = Sys.argv.(4) in
+  let compose_prod_yaml = Sys.argv.(5) in
+  let env_prod_example = Sys.argv.(6) in
+  let output_ml = Sys.argv.(7) in
   let entries =
     walk ~root:starter_dir ~rel:"" []
     |> List.cons (".ocamlformat", read_file ocamlformat_file)
     |> List.cons ("LICENSE", read_file license_file)
+    |> List.cons ("Dockerfile", standalone_dockerfile)
+    |> List.cons (".dockerignore", standalone_dockerignore)
+    |> List.cons ("Caddyfile", read_file caddyfile)
+    |> List.cons ("compose.prod.yaml", read_file compose_prod_yaml)
+    |> List.cons (".env.production.example", read_file env_prod_example)
     |> List.sort (fun (a, _) (b, _) -> String.compare a b)
   in
   let oc = open_out_bin output_ml in

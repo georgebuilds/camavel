@@ -224,6 +224,12 @@ const SECTIONS = [
         description:
           'Dual-body Camavel.Mail.Mailable records, CRLF header-injection guards, atomic storage/mail-capture, dev-only /_dev/mail inspector, transactional Mail.queue + mail_outbox_audit, and Mail_assertions.',
       },
+      {
+        rel: 'guide/deployment-and-operations.md',
+        title: 'Deployment and operations',
+        description:
+          'Three-phase native ocamlopt 5.5.2 Dockerfile on non-root debian:bookworm-slim (UID 10001), camavel config:check and healthcheck, two-phase SIGTERM drain behind Caddy, and scripts/chaos-drill.py.',
+      },
     ],
   },
   {
@@ -252,6 +258,12 @@ const SECTIONS = [
         title: 'Package a reusable extension',
         description:
           'Compose applicative config decoders, LIFO Application resources, closure-record drivers, and isolated Dune workspaces.',
+      },
+      {
+        rel: 'cookbook/production-caddy-docker.md',
+        title: 'Production Caddy and Docker stack',
+        description:
+          'Deploy Camavel with Caddy 2.9 TLS, immutable hashed Vite asset caching, blocked manifest paths, read-only non-root containers, and PostgreSQL 16.',
       },
     ],
   },

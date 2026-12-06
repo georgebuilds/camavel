@@ -69,104 +69,6 @@ let database_url_arg =
         ~doc:
           "Database connection URI (defaults to DATABASE_URL env var or .env).")
 
-let rec waitpid_eintr pid =
-  try Unix.waitpid [] pid
-  with Unix.Unix_error (Unix.EINTR, _, _) -> waitpid_eintr pid
-
-let drain_two_pipes ~stdout_fd ~stderr_fd =
-  let out_buf = Buffer.create 512 in
-  let err_buf = Buffer.create 256 in
-  let tmp = Bytes.create 4096 in
-  let out_open = ref true in
-  let err_open = ref true in
-  let read_into fd buf is_open =
-    try
-      let n = Unix.read fd tmp 0 (Bytes.length tmp) in
-      if n = 0 then is_open := false else Buffer.add_subbytes buf tmp 0 n
-    with
-    | Unix.Unix_error (Unix.EINTR, _, _) -> ()
-    | Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK), _, _) -> ()
-    | Unix.Unix_error _ -> is_open := false
-  in
-  while !out_open || !err_open do
-    let fds =
-      (if !out_open then [ stdout_fd ] else [])
-      @ if !err_open then [ stderr_fd ] else []
-    in
-    let ready =
-      try
-        let r, _, _ = Unix.select fds [] [] 0.5 in
-        r
-      with Unix.Unix_error (Unix.EINTR, _, _) -> []
-    in
-    List.iter
-      (fun fd ->
-        if fd = stdout_fd then read_into stdout_fd out_buf out_open
-        else if fd = stderr_fd then read_into stderr_fd err_buf err_open)
-      ready
-  done;
-  (Buffer.contents out_buf, Buffer.contents err_buf)
-
-let run_worker_subprocess ~app_bin ~args =
-  let argv = Array.of_list (app_bin :: args) in
-  let env = Native_env.subprocess_env () in
-  let out_r, out_w = Unix.pipe ~cloexec:true () in
-  let err_r, err_w = Unix.pipe ~cloexec:true () in
-  let close_fd_once fd_ref =
-    match !fd_ref with
-    | None -> ()
-    | Some fd -> (
-        fd_ref := None;
-        try Unix.close fd with Unix.Unix_error _ -> ())
-  in
-  let out_r_ref = ref (Some out_r) in
-  let out_w_ref = ref (Some out_w) in
-  let err_r_ref = ref (Some err_r) in
-  let err_w_ref = ref (Some err_w) in
-  let child_pid = ref 0 in
-  let pending_signal = ref None in
-  let forward_signal signum =
-    let pid = !child_pid in
-    if pid > 0 then try Unix.kill pid signum with Unix.Unix_error _ -> ()
-    else pending_signal := Some signum
-  in
-  let prev_term = Sys.signal Sys.sigterm (Sys.Signal_handle forward_signal) in
-  let prev_int = Sys.signal Sys.sigint (Sys.Signal_handle forward_signal) in
-  Fun.protect
-    ~finally:(fun () ->
-      Sys.set_signal Sys.sigterm prev_term;
-      Sys.set_signal Sys.sigint prev_int;
-      close_fd_once out_r_ref;
-      close_fd_once out_w_ref;
-      close_fd_once err_r_ref;
-      close_fd_once err_w_ref)
-    (fun () ->
-      try
-        let pid =
-          Unix.create_process_env app_bin argv env Unix.stdin out_w err_w
-        in
-        child_pid := pid;
-        (match !pending_signal with
-        | Some s -> ( try Unix.kill pid s with Unix.Unix_error _ -> ())
-        | None -> ());
-        close_fd_once out_w_ref;
-        close_fd_once err_w_ref;
-        let out_s, err_s = drain_two_pipes ~stdout_fd:out_r ~stderr_fd:err_r in
-        let _, status = waitpid_eintr pid in
-        let rc =
-          match status with
-          | Unix.WEXITED c -> c
-          | Unix.WSIGNALED s -> 128 + s
-          | Unix.WSTOPPED s -> 128 + s
-        in
-        Ok (rc, out_s, err_s)
-      with
-      | Unix.Unix_error (err, _, _) ->
-          Error
-            (Printf.sprintf "Failed to launch worker binary %s: %s" app_bin
-               (Unix.error_message err))
-      | Sys_error msg -> Error msg)
-
 let parse_error_items json =
   let open Yojson.Safe.Util in
   try
@@ -184,27 +86,6 @@ let parse_error_items json =
         { Cli_json.code; message; details })
   with _ -> []
 
-let format_work_human_line data =
-  let open Yojson.Safe.Util in
-  try
-    let dialect = member "dialect" data |> to_string in
-    let worker_id = member "workerId" data |> to_string in
-    let stop_reason = member "stopReason" data |> to_string in
-    let drained = member "drainedCleanly" data |> to_bool in
-    let claimed = member "claimed" data |> to_int in
-    let succeeded = member "succeeded" data |> to_int in
-    let retried = member "retried" data |> to_int in
-    let failed = member "failedArchived" data |> to_int in
-    let poison = member "poisonArchived" data |> to_int in
-    let renewals = member "leaseRenewals" data |> to_int in
-    let released = member "releasedOnShutdown" data |> to_int in
-    Printf.sprintf
-      "queue:work (%s, worker=%s, stop=%s, drained=%b): claimed=%d \
-       succeeded=%d retried=%d failed=%d poison=%d renewals=%d released=%d"
-      dialect worker_id stop_reason drained claimed succeeded retried failed
-      poison renewals released
-  with _ -> "queue:work completed."
-
 (* -------------------------------------------------------------------------- *)
 (* 1. camavel queue:work                                                      *)
 (* -------------------------------------------------------------------------- *)
@@ -217,7 +98,7 @@ let work_entry ?in_process_runner () : Subcommand_registry.entry =
   let queues_arg =
     Cmdliner.Arg.(
       value & opt string "default,mail"
-      & info [ "queues" ] ~docv:"CSV"
+      & info [ "queues"; "queue" ] ~docv:"CSV"
           ~doc:"Comma-separated list of queue names to process.")
   in
   let concurrency_arg =
@@ -249,15 +130,17 @@ let work_entry ?in_process_runner () : Subcommand_registry.entry =
     Cmdliner.Arg.(
       value
       & opt (some float) None
-      & info [ "lease-s" ] ~docv:"SECONDS"
-          ~doc:"Default job lease duration in seconds.")
+      & info
+          [ "lease-s"; "lease-seconds" ]
+          ~docv:"SECONDS" ~doc:"Default job lease duration in seconds.")
   in
   let drain_timeout_s_arg =
     Cmdliner.Arg.(
       value
       & opt (some float) None
-      & info [ "drain-timeout-s" ] ~docv:"SECONDS"
-          ~doc:"Graceful SIGTERM drain budget in seconds.")
+      & info
+          [ "drain-timeout-s"; "drain-timeout" ]
+          ~docv:"SECONDS" ~doc:"Graceful SIGTERM drain budget in seconds.")
   in
   let worker_id_arg =
     Cmdliner.Arg.(
@@ -288,7 +171,7 @@ let work_entry ?in_process_runner () : Subcommand_registry.entry =
       & info [ "app-bin" ] ~docv:"PATH"
           ~doc:"Path to the compiled application executable.")
   in
-  let action _json queues_csv concurrency once max_jobs poll_interval_ms lease_s
+  let action json queues_csv concurrency once max_jobs poll_interval_ms lease_s
       drain_timeout_s worker_id no_listen ready_file db_url_opt app_bin =
     match parse_queues_csv queues_csv with
     | Error msg ->
@@ -353,15 +236,14 @@ let work_entry ?in_process_runner () : Subcommand_registry.entry =
                           match db_arg_res with
                           | Error res -> res
                           | Ok validated_db_url -> (
-                              let child_args =
+                              let exec_args =
                                 [
-                                  "--camavel-queue-work";
                                   "--queues";
                                   String.concat "," queues;
                                   "--concurrency";
                                   string_of_int concurrency;
-                                  "--json";
                                 ]
+                                @ (if json then [ "--json" ] else [])
                                 @ (if once then [ "--once" ] else [])
                                 @ (match max_jobs with
                                   | None -> []
@@ -392,6 +274,9 @@ let work_entry ?in_process_runner () : Subcommand_registry.entry =
                                 match validated_db_url with
                                 | None -> []
                                 | Some u -> [ "--database-url"; u ]
+                              in
+                              let child_args =
+                                "--camavel-queue-work" :: exec_args
                               in
                               match in_process_runner with
                               | Some runner ->
@@ -433,120 +318,27 @@ let work_entry ?in_process_runner () : Subcommand_registry.entry =
                                         ~err_code:"missing_app_binary"
                                         ~message:msg ()
                                   | Ok bin -> (
-                                      match
-                                        run_worker_subprocess ~app_bin:bin
-                                          ~args:child_args
+                                      try
+                                        App_introspect.exec_app_subcommand
+                                          ~app_bin:bin
+                                          ~flag:"--camavel-queue-work"
+                                          ~args:exec_args
                                       with
-                                      | Error msg ->
+                                      | Unix.Unix_error (err, _, _) ->
                                           make_error_result ~command:name
                                             ~code:Exit_code.Runtime_io_error
                                             ~err_code:"runtime_io_error"
-                                            ~message:msg ()
-                                      | Ok (rc, out_s, err_s) -> (
-                                          let trimmed = String.trim out_s in
-                                          if String.length trimmed = 0 then
-                                            let msg =
-                                              Printf.sprintf
-                                                "Worker process (%s) exited \
-                                                 with code %d without output%s"
-                                                bin rc
-                                                (if
-                                                   String.length
-                                                     (String.trim err_s)
-                                                   > 0
-                                                 then ": " ^ String.trim err_s
-                                                 else "")
-                                            in
-                                            make_error_result ~command:name
-                                              ~code:(Exit_code.of_int rc)
-                                              ~err_code:"worker_process_failed"
-                                              ~message:msg ()
-                                          else
-                                            match
-                                              Yojson.Safe.from_string trimmed
-                                            with
-                                            | exception Yojson.Json_error msg ->
-                                                make_error_result ~command:name
-                                                  ~code:
-                                                    Exit_code.Runtime_io_error
-                                                  ~err_code:
-                                                    "invalid_worker_json"
-                                                  ~message:
-                                                    (Printf.sprintf
-                                                       "Invalid JSON from \
-                                                        worker (%s): %s"
-                                                       bin msg)
-                                                  ()
-                                            | json ->
-                                                let open Yojson.Safe.Util in
-                                                let ok =
-                                                  try
-                                                    member "ok" json |> to_bool
-                                                  with _ -> rc = 0
-                                                in
-                                                let data =
-                                                  try member "data" json
-                                                  with _ -> `Null
-                                                in
-                                                if ok && rc = 0 then
-                                                  let env =
-                                                    Cli_json.ok_envelope
-                                                      ~command:name ~data
-                                                  in
-                                                  ( Exit_code.Ok,
-                                                    env,
-                                                    [
-                                                      format_work_human_line
-                                                        data;
-                                                    ] )
-                                                else
-                                                  let code =
-                                                    if rc = 0 then
-                                                      Exit_code.Runtime_io_error
-                                                    else Exit_code.of_int rc
-                                                  in
-                                                  let errors =
-                                                    match
-                                                      parse_error_items json
-                                                    with
-                                                    | [] ->
-                                                        [
-                                                          {
-                                                            Cli_json.code =
-                                                              Exit_code
-                                                              .default_error_code
-                                                                code;
-                                                            message =
-                                                              (if
-                                                                 String.length
-                                                                   (String.trim
-                                                                      err_s)
-                                                                 > 0
-                                                               then
-                                                                 String.trim
-                                                                   err_s
-                                                               else
-                                                                 "Worker \
-                                                                  process \
-                                                                  failed.");
-                                                            details = None;
-                                                          };
-                                                        ]
-                                                    | items -> items
-                                                  in
-                                                  let env =
-                                                    Cli_json.error_envelope
-                                                      ~command:name ~data
-                                                      ~errors ()
-                                                  in
-                                                  let human =
-                                                    List.map
-                                                      (fun (e :
-                                                             Cli_json.error_item)
-                                                         -> e.message)
-                                                      errors
-                                                  in
-                                                  (code, env, human))))))))))
+                                            ~message:
+                                              (Printf.sprintf
+                                                 "Failed to exec worker binary \
+                                                  %s: %s"
+                                                 bin (Unix.error_message err))
+                                            ()
+                                      | Sys_error msg ->
+                                          make_error_result ~command:name
+                                            ~code:Exit_code.Runtime_io_error
+                                            ~err_code:"runtime_io_error"
+                                            ~message:msg ()))))))))
   in
   let info = Cmdliner.Cmd.info name ~doc:synopsis in
   let cmd =

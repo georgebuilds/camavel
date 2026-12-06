@@ -44,6 +44,8 @@ let default_registry () =
   Subcommand_registry.register_or_replace reg Cmd_dev.subcommand;
   Subcommand_registry.register_or_replace reg Cmd_tinker.subcommand;
   Subcommand_registry.register_or_replace reg Cmd_doctor.subcommand;
+  Subcommand_registry.register_or_replace reg Cmd_config_check.subcommand;
+  Subcommand_registry.register_or_replace reg Cmd_healthcheck.subcommand;
   Subcommand_registry.register_or_replace reg Cmd_new.subcommand;
   Subcommand_registry.register_or_replace reg Cmd_skills.subcommand;
   Cmd_queue.register_all reg;

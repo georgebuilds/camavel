@@ -413,6 +413,7 @@ let run_server () =
                       idle_keepalive_timeout_s = cfg.idle_keepalive_timeout_s;
                       request_deadline_s = cfg.request_deadline_s;
                       default_max_body_bytes = cfg.max_body_bytes;
+                      readiness_grace_s = cfg.shutdown_readiness_grace_s;
                       shutdown_drain_s = cfg.shutdown_drain_s;
                     }
                   in

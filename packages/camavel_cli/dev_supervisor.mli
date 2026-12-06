@@ -1,3 +1,8 @@
+(** Port-holding hot-reload development supervisor coordinating Dune RPC builds,
+    socket handoff, and diagnostic overlays. *)
+
+(** {1 Modules and types} *)
+
 module Diagnostic : sig
   type severity = Error | Warning
 

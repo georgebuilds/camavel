@@ -3,3 +3,7 @@
  (public_name camavel_html)
  (modes byte native)
  (libraries camavel_shared camavel_http))
+
+(documentation
+ (package camavel_html)
+ (mld_files index))

@@ -7,6 +7,22 @@ const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
 const DOCS_DIR = resolve(SCRIPTS_DIR, '..')
 const DIST = resolve(DOCS_DIR, process.env.DOCS_OUT_DIR ?? '.vitepress/dist')
 const MATOMO_PATH = join(DOCS_DIR, '.vitepress', 'matomo.json')
+const VERSIONS_PATH = join(DOCS_DIR, '.vitepress', 'versions.json')
+const EXPECTED_API_PACKAGES = [
+  'camavel_shared',
+  'camavel_db',
+  'camavel_migrations',
+  'camavel_http',
+  'camavel_html',
+  'camavel_inertia',
+  'camavel_inertia_melange',
+  'camavel',
+  'camavel_test',
+  'camavel_cli',
+  'camavel_driver_s3',
+  'camavel_driver_smtp',
+]
+const STATUS_BANNER_RE = /Pre-1\.0 (?:Alpha|Beta)/
 
 const REQUIRED_FILES = [
   'index.html',
@@ -252,10 +268,13 @@ function verifyClientChunks() {
   const combined = chunkTexts.join('\n')
   if (
     !combined.includes('fw-alpha-banner') ||
-    !combined.includes('Pre-1.0 Alpha') ||
+    !STATUS_BANNER_RE.test(combined) ||
     !combined.includes('An independent project inspired by Laravel.')
   ) {
     errors.push('404.html client bundle: missing AlphaBanner markup or non-affiliation notice')
+  }
+  if (!combined.includes('onBeforeRouteChange') && !combined.includes('/api')) {
+    errors.push('Client theme bundle: missing /api/ SPA route bypass')
   }
   if (
     !combined.includes('localhost') ||
@@ -315,10 +334,10 @@ for (const file of allHtmlFiles) {
   if (relFile !== '404.html') {
     if (
       !html.includes('fw-alpha-banner') ||
-      !html.includes('Pre-1.0 Alpha') ||
+      !STATUS_BANNER_RE.test(html) ||
       !html.includes('An independent project inspired by Laravel.')
     ) {
-      errors.push(`${relFile}: missing persistent AlphaBanner or non-affiliation notice`)
+      errors.push(`${relFile}: missing persistent status banner or non-affiliation notice`)
     }
     if (!html.includes(TRADEMARK_DISCLAIMER)) {
       errors.push(`${relFile}: missing verbatim Laravel trademark disclaimer in footer`)
@@ -368,11 +387,6 @@ for (const file of allHtmlFiles) {
         errors.push(`${relFile}: root-relative URL bypasses base (${BASE}): ${raw}`)
         continue
       }
-      if (pathOnly.startsWith(`${BASE}api/`) || pathOnly.startsWith(`${BASE}v0.`)) {
-        brokenLinkOrFragmentCount += 1
-        errors.push(`${relFile}: premature link to deferred public-beta path: ${raw}`)
-        continue
-      }
       candidate = join(DIST, pathOnly.slice(BASE.length))
     } else {
       candidate = resolve(dirname(file), pathOnly)
@@ -410,6 +424,128 @@ for (const file of allHtmlFiles) {
   }
 }
 
+// 6b. Unified /camavel/api/ odoc completeness verification
+const apiManifestPath = join(DIST, 'api', 'manifest.json')
+let apiPackageCount = 0
+let apiHtmlCount = 0
+if (!existsSync(apiManifestPath) || statSync(apiManifestPath).size === 0) {
+  errors.push('Missing or empty dist/api/manifest.json')
+} else {
+  const apiManifest = JSON.parse(readFileSync(apiManifestPath, 'utf8'))
+  if (apiManifest.schemaVersion !== 1 || apiManifest.ok !== true) {
+    errors.push('dist/api/manifest.json: expected schemaVersion === 1 and ok === true')
+  }
+  for (const requiredApiAsset of [
+    'api/index.html',
+    'api/api-theme.css',
+    'api/odoc.support/odoc.css',
+  ]) {
+    const full = join(DIST, requiredApiAsset)
+    if (!existsSync(full) || statSync(full).size === 0) {
+      errors.push(`Missing or empty required API artifact: ${requiredApiAsset}`)
+    }
+  }
+  const listedPkgs = new Map()
+  for (const pkg of apiManifest.data?.packages ?? []) {
+    listedPkgs.set(pkg.name, pkg)
+  }
+  apiPackageCount = listedPkgs.size
+  for (const expectedPkg of EXPECTED_API_PACKAGES) {
+    const entry = listedPkgs.get(expectedPkg)
+    if (!entry) {
+      errors.push(`dist/api/manifest.json: missing expected workspace package ${expectedPkg}`)
+      continue
+    }
+    const pkgIndex = join(DIST, 'api', expectedPkg, 'index.html')
+    if (!existsSync(pkgIndex) || statSync(pkgIndex).size === 0) {
+      errors.push(`Missing or empty API package index: api/${expectedPkg}/index.html`)
+    }
+    if (typeof entry.entryModuleHref === 'string' && entry.entryModuleHref.startsWith(BASE)) {
+      const relMod = entry.entryModuleHref.slice(BASE.length)
+      const fullMod = join(DIST, relMod)
+      if (!existsSync(fullMod) || statSync(fullMod).size === 0) {
+        errors.push(`Missing or empty API entry module page: ${relMod}`)
+      }
+    }
+  }
+  apiHtmlCount = allHtmlFiles.filter((f) =>
+    relative(DIST, f).replace(/\\/g, '/').startsWith('api/'),
+  ).length
+
+  const packagesHtmlPath = join(DIST, 'reference', 'packages.html')
+  if (existsSync(packagesHtmlPath)) {
+    const pkgHtml = readFileSync(packagesHtmlPath, 'utf8')
+    for (const expectedPkg of EXPECTED_API_PACKAGES) {
+      if (!pkgHtml.includes(`${BASE}api/${expectedPkg}/index.html`)) {
+        errors.push(`reference/packages.html: missing /api/ link for package ${expectedPkg}`)
+      }
+    }
+  }
+}
+
+// 6c. Minor-version snapshot parity, link scoping, and upward canonical URL verification
+let verifiedSnapshotCount = 0
+let snapshotHtmlCount = 0
+if (existsSync(VERSIONS_PATH)) {
+  const versionsCfg = JSON.parse(readFileSync(VERSIONS_PATH, 'utf8'))
+  const proseRequiredHtml = REQUIRED_FILES.filter(
+    (rel) =>
+      rel.endsWith('.html') &&
+      rel !== '404.html' &&
+      !rel.startsWith('api/'),
+  )
+  for (const snap of versionsCfg.snapshots ?? []) {
+    const ver = snap.version
+    verifiedSnapshotCount += 1
+    for (const rel of proseRequiredHtml) {
+      const snapRel = `${ver}/${rel}`
+      const full = join(DIST, snapRel)
+      if (!existsSync(full) || statSync(full).size === 0) {
+        errors.push(`Missing or empty snapshot page: ${snapRel}`)
+      }
+    }
+    const snapHtmlFiles = allHtmlFiles.filter((f) =>
+      relative(DIST, f).replace(/\\/g, '/').startsWith(`${ver}/`),
+    )
+    snapshotHtmlCount += snapHtmlFiles.length
+    for (const file of snapHtmlFiles) {
+      const relFile = relative(DIST, file).replace(/\\/g, '/')
+      const html = readFileSync(file, 'utf8')
+      const canonicalMatch = html.match(/<link\b[^>]*rel="canonical"[^>]*href="([^"]+)"/i)
+      if (!canonicalMatch) {
+        errors.push(`${relFile}: missing <link rel="canonical"> tag`)
+      } else {
+        const canonicalHref = canonicalMatch[1]
+        if (canonicalHref.includes(`/${ver}/`)) {
+          errors.push(`${relFile}: canonical URL must point upward to latest docs without /${ver}/: ${canonicalHref}`)
+        }
+        if (!new URL(canonicalHref).pathname.startsWith(BASE)) {
+          errors.push(`${relFile}: canonical URL outside base ${BASE}: ${canonicalHref}`)
+        }
+      }
+      // Verify internal prose links inside <main> stay inside /camavel/<ver>/ or /camavel/api/
+      const mainMatch = html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)
+      if (mainMatch) {
+        for (const m of mainMatch[1].matchAll(/\bhref="([^"]+)"/g)) {
+          const href = m[1]
+          if (!href.startsWith(BASE)) continue
+          const rest = href.slice(BASE.length)
+          if (
+            rest.startsWith(`${ver}/`) ||
+            rest === ver ||
+            rest.startsWith('api/') ||
+            rest === 'api' ||
+            rest.startsWith('assets/')
+          ) {
+            continue
+          }
+          errors.push(`${relFile}: internal <main> link escapes ${BASE}${ver}/: ${href}`)
+        }
+      }
+    }
+  }
+}
+
 // 7. sitemap.xml validation
 let sitemapUrlCount = 0
 const sitemapPath = join(DIST, 'sitemap.xml')
@@ -420,6 +556,9 @@ if (existsSync(sitemapPath)) {
     const pathname = new URL(m[1]).pathname
     if (!pathname.startsWith(BASE)) {
       errors.push(`sitemap.xml: URL outside base ${BASE}: ${m[1]}`)
+    }
+    if (new RegExp(`^${BASE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}v\\d+\\.\\d+/`).test(pathname)) {
+      errors.push(`sitemap.xml: must exclude versioned snapshot URL: ${m[1]}`)
     }
   }
   if (sitemapUrlCount === 0) {
@@ -455,6 +594,12 @@ if (existsSync(llmsPath)) {
   }
   if (!llmsText.includes(`${BASE}llms-full.txt`)) {
     errors.push(`llms.txt: missing link to ${BASE}llms-full.txt`)
+  }
+  if (!llmsText.includes(`${BASE}api/`)) {
+    errors.push(`llms.txt: missing link to ${BASE}api/`)
+  }
+  if (new RegExp(`${BASE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}v\\d+\\.\\d+/`).test(llmsText)) {
+    errors.push('llms.txt: must not contain versioned /v0.x/ snapshot links')
   }
   if (FORBIDDEN_DASH_RE.test(llmsText)) {
     errors.push('llms.txt: contains forbidden U+2014 or U+2015 dash')
@@ -500,6 +645,9 @@ if (existsSync(llmsFullPath)) {
   }
   if (!llmsFullText.includes(BASE)) {
     errors.push(`llms-full.txt: does not reference base path ${BASE}`)
+  }
+  if (new RegExp(`${BASE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}v\\d+\\.\\d+/`).test(llmsFullText)) {
+    errors.push('llms-full.txt: must not contain versioned /v0.x/ snapshot links')
   }
   if (FORBIDDEN_DASH_RE.test(llmsFullText)) {
     errors.push('llms-full.txt: contains forbidden U+2014 or U+2015 dash')
@@ -583,6 +731,8 @@ console.log(
     'verify-dist passed:',
     `${allHtmlFiles.length} HTML pages scanned`,
     `${REQUIRED_FILES.length} required artifacts verified`,
+    `api=${apiPackageCount} packages (${apiHtmlCount} HTML pages)`,
+    `snapshots=${verifiedSnapshotCount} (${snapshotHtmlCount} HTML pages, canonical upward)`,
     `${sitemapUrlCount} sitemap URLs under ${BASE}`,
     `${rootRelativeBypassCount} base-path bypasses`,
     `${brokenLinkOrFragmentCount} broken links/fragments`,

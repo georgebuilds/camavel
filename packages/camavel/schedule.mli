@@ -1,3 +1,8 @@
+(** Declarative recurring task scheduler supporting cron expressions, overlap
+    locks, and timezone evaluation. *)
+
+(** {1 Modules and types} *)
+
 module Timezone = Schedule_cron.Timezone
 module Cron = Schedule_cron.Cron
 

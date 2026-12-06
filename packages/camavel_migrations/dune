@@ -23,3 +23,7 @@
   ptime
   ptime.clock.os
   yojson))
+
+(documentation
+ (package camavel_migrations)
+ (mld_files index))

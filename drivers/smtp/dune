@@ -14,3 +14,7 @@
    (:standard -w +a-4-40-41-42-44-45-48-70))
   (ocamlopt_flags
    (:standard -O3))))
+
+(documentation
+ (package camavel_driver_smtp)
+ (mld_files index))

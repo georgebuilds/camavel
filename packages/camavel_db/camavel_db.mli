@@ -1,3 +1,8 @@
+(** Public umbrella module for Camavel's cancellation-safe Eio database pool,
+    transactions, query helpers, durable job queues, and [Db_check]. *)
+
+(** {1 Modules and types} *)
+
 module Dialect = Dialect
 module Database_url = Database_url
 module Error = Error

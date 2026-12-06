@@ -104,6 +104,27 @@ Standard `option` types collapse two distinct user intentions during partial upd
 3. **Vue 3 TypeScript client:** `camavel contract:generate` emits `Patch<T>`, `VersionConflictPayload<T>`, and the `usePatchForm` composable in `resources/js/generated/patch.ts` (`setField`, `clearField`, `keepField`, `hasChanges`, `rebaseVersion`, `reloadFromServer`).
 4. **Static SQL (`Camavel_db.Patch_sql`):** `Patch_sql.encode_nullable` encodes `Keep -> (0l, None)`, `Clear -> (1l, None)`, and `Set v -> (2l, Some v)` for static SQL `CASE ? WHEN 0 THEN col WHEN 1 THEN NULL ELSE ? END`, while `Patch_sql.encode_required` and `encode_required_sqlite` reject `Clear` on non-nullable columns. Keeping the SQL statement shape static allows `camavel db:check` (`PQprepare`) to verify every partial update against PostgreSQL 16.
 
+```ts check
+import { clear, keep, set, type Patch } from '@/generated/patch'
+
+export function describeSubtitlePatch(patch: Patch<string>): string {
+  switch (patch.kind) {
+    case 'keep':
+      return 'unchanged'
+    case 'clear':
+      return 'clear to NULL'
+    case 'set':
+      return `set to ${patch.value}`
+  }
+}
+
+export const examplePatches: Patch<string>[] = [
+  keep(),
+  clear(),
+  set('Updated subtitle'),
+]
+```
+
 ## Atomic optimistic concurrency (`409`)
 
 Every editable `posts` row carries an integer `version` column (`Starter_shared.Ids.Int32_count.t`). `Starter_app.Models.Publishing.update_post_tx` executes a single atomic statement:
@@ -151,3 +172,39 @@ let encode_subtitle_and_conflict_envelope
 ```
 
 Continue with [Chapter 3: Validation, smart types, and Patch](/tutorial/03-validation-and-patch) and [Errors and status codes](/reference/error-handling).
+
+```vue check
+<script setup lang="ts">
+import type { PostDto, UpdatePostInput } from '@/generated/types'
+import { usePatchForm, type VersionConflictFlash } from '@/generated/patch'
+
+const props = defineProps<{
+  post: PostDto
+  conflict: VersionConflictFlash | null
+}>()
+
+const form = usePatchForm<
+  Pick<UpdatePostInput, 'title' | 'subtitle'>,
+  { version: number }
+>(['title', 'subtitle'], { version: props.post.version })
+
+const rebaseToLatest = () => {
+  if (props.conflict) {
+    form.rebaseVersion(props.conflict.actualVersion)
+  }
+}
+
+const discardAndReload = () => {
+  if (props.conflict) {
+    form.reloadFromServer(props.conflict.actualVersion)
+  }
+}
+</script>
+
+<template>
+  <div v-if="conflict">
+    <button type="button" @click="rebaseToLatest">Rebase version</button>
+    <button type="button" @click="discardAndReload">Reload latest</button>
+  </div>
+</template>
+```

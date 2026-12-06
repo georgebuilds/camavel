@@ -1,3 +1,8 @@
+(** Structured JSON logging, W3C correlation IDs, secret redaction, Prometheus
+    metrics, and lifecycle hooks. *)
+
+(** {1 Modules and types} *)
+
 module Correlation_id : sig
   type t
 

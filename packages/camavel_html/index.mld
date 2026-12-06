@@ -1,0 +1,15 @@
+{0 camavel_html: Zero-PPX escaped HTML5 and HTMX view combinators}
+
+[camavel_html] renders type-safe, auto-escaped HTML5 documents, forms, layouts,
+and HTMX attributes in plain OCaml without PPX syntax extensions or template
+compilers.
+
+{1 Core entry points}
+
+{!modules: Camavel_html}
+
+{1 Key subsystems}
+
+- {!Camavel_html}: Core escaped HTML5 element and attribute combinators.
+- {!Camavel_html.Hx}: Typed HTMX attribute helpers.
+- {!Camavel_html.Forms} and {!Camavel_html.Layout}: Reusable form controls, CSRF tokens, and page shells built with {!Camavel_http}.

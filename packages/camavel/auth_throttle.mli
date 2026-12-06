@@ -1,3 +1,8 @@
+(** Persistent and in-memory login and password-reset rate throttling policies.
+*)
+
+(** {1 Types and operations} *)
+
 type rule = {
   scope : string;  (** E.g. ["login:ip"], ["login:acct"], ["reset_req:acct"]. *)
   max_attempts : int;  (** Maximum permitted hits inside [window_s]. *)

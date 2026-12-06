@@ -1,4 +1,7 @@
-(* MIT License. Traversal-proof storage keys, atomic local disk storage, and fault-injecting fakes. *)
+(** Traversal-proof storage keys, atomic local disk storage, and pluggable
+    object storage driver interfaces. *)
+
+(** {1 Modules and types} *)
 
 module Key : sig
   type t

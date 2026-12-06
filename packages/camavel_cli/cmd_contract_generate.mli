@@ -1,3 +1,8 @@
+(** Cmdliner subcommand implementing [camavel contract:generate] and [--check]
+    drift verification. *)
+
+(** {1 API} *)
+
 val run_in_process :
   output_dir:string ->
   fixtures_dir:string ->

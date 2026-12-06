@@ -1,3 +1,8 @@
+(** Cryptographically random 256-bit password reset tokens stored as SHA-256
+    digests with single-use expiry enforcement. *)
+
+(** {1 Types and operations} *)
+
 type raw_token
 (** 32 bytes (256 bits) from [Mirage_crypto_rng.generate 32], encoded as a
     43-character unpadded URL-safe Base64 string. *)

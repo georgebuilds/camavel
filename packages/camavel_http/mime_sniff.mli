@@ -1,4 +1,7 @@
-(* MIT License. Pure 512-byte magic-signature MIME classifier for streaming uploads. *)
+(** Pure 512-byte magic-signature MIME classifier for verifying streamed uploads
+    independently of client-supplied extensions. *)
+
+(** {1 Overview} *)
 
 (** Canonical verified MIME types admitted by Camavel's default starter policy.
 *)

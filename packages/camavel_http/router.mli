@@ -1,4 +1,7 @@
-(* MIT License. Access-indexed GADT HTTP router with Web and Api access guards. *)
+(** Access-indexed GADT HTTP router enforcing public, authenticated, and
+    verified guards across web and API routes. *)
+
+(** {1 Types and operations} *)
 
 type 'env entry
 

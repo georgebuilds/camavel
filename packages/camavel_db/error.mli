@@ -1,3 +1,8 @@
+(** Structured database exceptions and error helpers including
+    [Record_not_found] and closed-transaction diagnostics. *)
+
+(** {1 Types and operations} *)
+
 type not_found = { resource : string; id : string }
 
 exception

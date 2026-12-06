@@ -1,0 +1,21 @@
+{0 camavel: Full-stack OCaml 5 and Eio application facade}
+
+[camavel] re-exports the lower-level [camavel_*] libraries alongside startup
+configuration, explicit {!Camavel.Env} capability records, Argon2id
+authentication, applicative {!Camavel.Validation}, pure {!Camavel.Gate}
+authorization policies, local and driver-backed {!Camavel.Storage}, typed
+{!Camavel.Mail}, scheduled tasks, structured {!Camavel.Telemetry}, and graceful
+shutdown coordination.
+
+{1 Core entry points}
+
+{!modules: Camavel Camavel_argon2_preload Camavel_dot_shared}
+
+{1 Companion packages}
+
+- {!Camavel_shared}: Dual-mode [Stdlib]-only contracts, 3-state [Patch], and access-indexed GADT routes.
+- {!Camavel_db}: Cancellation-safe [Pool.t], single-connection [Tx.t], batch loaders, and [Db_check].
+- {!Camavel_migrations}: Plain SQL migrations, advisory locks, and schema drift checks.
+- {!Camavel_http}: Cohttp-eio server, GADT router, sessions, CSRF, multipart streaming, and TypeScript codegen.
+- {!Camavel_html}: Escaped zero-PPX HTML5 and HTMX view combinators.
+- {!Camavel_inertia}: Inertia v3 wire adapter and Vite manifest resolver.

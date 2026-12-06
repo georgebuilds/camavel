@@ -28,6 +28,52 @@ Camavel keeps every native server package (`packages/camavel*`, `app/`) complete
 - Zero-PPX `Camavel_html` adds **0** external opam packages (`Stdlib` + `Camavel_shared` + `Camavel_http` only), maintains fast warm compile times (`80.9 ms` median) with concise `ocamlc` diagnostics, and works with stock `ocaml-lsp-server` and `ocamlformat`.
 - `Camavel_inertia_melange` and `starter-melange/frontend` compile strictly under `(modes melange)`, isolating `mlx` and `reason-react-ppx` inside browser compilation units so neither preprocessor can ever link into native server binaries.
 
+```ocaml melange-check
+open Camavel_inertia_melange
+
+let decode_post_props (raw : Js.Json.t) :
+    (Starter_shared.Posts_contract.post_dto, string) result =
+  Contract_melange.decode Starter_shared.Posts_contract.post_dto raw
+```
+
+```mlx check
+open Camavel_shared
+open Camavel_inertia_melange
+
+let render_edit_link ~(post : Starter_shared.Posts_contract.post_dto) =
+  let edit_href = Route.url Starter_shared.Web_paths.posts_edit post.id in
+  <div className="post-row">
+    <Link href=edit_href testid="post-edit-link">
+      (React.string post.title)
+    </Link>
+  </div>
+```
+
+```mlx check
+open Camavel_shared
+open Camavel_inertia_melange
+
+let render_patch_submit ~(post : Starter_shared.Posts_contract.post_dto) () =
+  let form =
+    use_form ~contract:Starter_shared.Posts_contract.update_post_input
+      ~initial:
+        {
+          title = Patch.Keep;
+          slug = Patch.Keep;
+          subtitle = Patch.Keep;
+          body = Patch.Keep;
+          version = post.version;
+        }
+      ()
+  in
+  let on_click _ev =
+    form.patch (Route.url Starter_shared.Web_paths.posts_update post.id)
+  in
+  <button type_="button" disabled=form.processing onClick=on_click>
+    (React.string "Save patch")
+  </button>
+```
+
 ## Single JSON script-escaper across surfaces
 
 `Camavel_html.escape_json_for_script` is reused by `Camavel_inertia` to render `<script type="application/json" data-page="app">` for both Vue 3 and Melange + `reason-react` apps, by `Camavel_html` for `hx-headers`, and by transactional HTML mailers, ensuring one audited escaping routine protects every surface.

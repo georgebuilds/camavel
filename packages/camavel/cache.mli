@@ -1,3 +1,8 @@
+(** Process-local and SQL-shared key-value cache abstractions with TTL
+    expiration and cache-aside helpers. *)
+
+(** {1 Types and operations} *)
+
 type locality = Process_local | Shared_multi_instance
 
 type t = {

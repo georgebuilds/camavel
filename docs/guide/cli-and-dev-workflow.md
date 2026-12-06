@@ -108,4 +108,28 @@ Starter projects ship six concise coding-agent skill manuals under `.agents/skil
 camavel skills:check --json
 ```
 
-`skills:check` validates frontmatter, line budgets, editorial rules, and compiles every fenced `ocaml` (and `ocaml compile-fail`) snippet against `_build/default/` using `ocamlc.opt -stop-after typing`.
+`skills:check` validates frontmatter, line budgets, editorial rules, and compiles every fenced `ocaml` (and `ocaml compile-fail`) snippet against `_build/default/` using `ocamlc.opt -stop-after typing`. Pass `--include-docs` to check `docs/` alongside the bundled skills.
+
+## Documentation builds, `odoc` sync, version snapshots, and multi-surface snippet CI
+
+Camavel publishes both prose manuals (VitePress) and unified `odoc` HTML API documentation under `/api/`, alongside frozen minor-version snapshots under `docs/v0.1/`:
+
+```bash
+ODOC_WARN_ERROR=true dune build @install @doc
+OCAMLPATH="$PWD/_build/install/default/lib" ODOC_WARN_ERROR=true \
+  dune build --workspace "$PWD/dune-workspace.drivers" --root drivers @doc
+npm --prefix docs run sync:odoc -- --json
+npm --prefix docs run snapshot -- --version v0.1 --check --json
+DOCS_ORIGIN=https://georgebuilds.github.io npm --prefix docs run build
+npm --prefix docs run verify:dist
+npm --prefix docs run verify:snippets -- --json
+node docs/scripts/selftest-doc-tooling.mjs --json
+```
+
+Supported compiler-checked Markdown fence annotations in `docs/`:
+
+- `ocaml check` and `ocaml check compile-fail`: typechecked via `ocamlc.opt -c -stop-after typing` against `_build/default/**/.objs/byte`.
+- `ts check` (or `typescript check`) and `vue check`: typechecked in one isolated `$TMPDIR` batch via `starter/node_modules/.bin/vue-tsc --noEmit` against generated `starter/resources/js/generated/` contracts and `@inertiajs/vue3`.
+- `ocaml melange-check` and `mlx check`: typechecked via `melc --mel-stop-after-cmj` (with `mlx-pp`, `melange.ppx`, and `reason-react-ppx` for `.mlx` JSX) against `_build/default/**/.objs/melange`.
+
+When cutting or refreshing a minor-version manual snapshot, run `npm --prefix docs run snapshot -- --version v0.1` to freeze prose pages, `docs/v0.1/snapshot-data.json`, and `docs/.vitepress/versions.json` deterministically.

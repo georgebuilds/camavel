@@ -1,4 +1,7 @@
-(* MIT License. Direct Js.Json.t interpreter for Camavel_shared.Contract.t. *)
+(** Direct [Js.Json.t] encoder and decoder interpreting
+    [Camavel_shared.Contract.t] schemas without generated glue code. *)
+
+(** {1 Types and operations} *)
 
 type decode_error = { path : string list; message : string }
 

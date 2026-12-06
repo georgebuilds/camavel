@@ -1,3 +1,8 @@
+(** Applicative startup configuration decoding with fail-closed production
+    guards and typed environment sources. *)
+
+(** {1 Modules and types} *)
+
 module App_env : sig
   type t = Development | Test | Production
 

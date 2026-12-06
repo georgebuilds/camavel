@@ -1,3 +1,8 @@
+(** HTTP response constructors for text, JSON, HTML, redirects, downloads, and
+    streaming bodies. *)
+
+(** {1 Types and operations} *)
+
 type t = { status : Status.t; headers : Headers.t; body : Body.t }
 
 val make : ?headers:Headers.t -> Status.t -> Body.t -> t

@@ -1,3 +1,9 @@
+(** Top-level full-stack Camavel facade re-exporting all core libraries
+    alongside [Env], [Config], [Auth], [Validation], [Gate], [Storage], [Mail],
+    [Cache], [Schedule], and [Telemetry]. *)
+
+(** {1 Modules and types} *)
+
 module Shared = Camavel_shared
 module Db = Camavel_db
 module Migrations = Camavel_migrations

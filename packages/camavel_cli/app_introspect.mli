@@ -1,5 +1,7 @@
-(* MIT License. Application binary discovery and process-image replacement for
-   container-native CLI execution. *)
+(** Application binary discovery and subprocess execution helpers for
+    project-delegated CLI commands. *)
+
+(** {1 API} *)
 
 val resolve_app_binary : ?app_bin:string -> unit -> (string, string) result
 (** Checks explicit [~app_bin], then [CAMAVEL_APP_BIN], then project [_build]

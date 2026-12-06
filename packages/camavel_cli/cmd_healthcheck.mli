@@ -1,7 +1,7 @@
-(* MIT License. Container-native HTTP health probe subcommand
-   [camavel healthcheck [--probe liveness|readiness] [--url URL]
-    [--timeout-ms MS] [--json]] used by Docker and Compose healthchecks without
-   installing curl or wget. *)
+(** Container-native HTTP liveness and readiness probe subcommand implementing
+    [camavel healthcheck]. *)
+
+(** {1 Types and operations} *)
 
 type probe_kind = Liveness | Readiness
 

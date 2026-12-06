@@ -1,3 +1,8 @@
+(** Public umbrella module for Camavel's direct-style Cohttp-eio HTTP engine,
+    GADT router, sessions, CSRF, multipart uploads, and codegen. *)
+
+(** {1 Modules and types} *)
+
 module Method = Method
 module Status = Status
 module Headers = Headers

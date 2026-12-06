@@ -1,3 +1,8 @@
+(** Project scaffolding subcommand implementing [camavel new] for Vue 3 and
+    Melange React starter profiles. *)
+
+(** {1 Types and operations} *)
+
 type db_profile = Sqlite | Postgres
 
 type options = {

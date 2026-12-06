@@ -1,3 +1,8 @@
+(** Process-wide registry of application SQL queries inspected by
+    [camavel db:check]. *)
+
+(** {1 Types and operations} *)
+
 type dialect_scope = [ `Both | `Postgres_only | `Sqlite_only ]
 
 type entry =

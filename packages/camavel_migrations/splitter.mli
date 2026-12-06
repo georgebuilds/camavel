@@ -1,6 +1,8 @@
 (** Canonical newline normalization, SHA-256 hashing, [-- camavel:] header
     directive parsing, and lexical SQL statement splitting. *)
 
+(** {1 Types and operations} *)
+
 type tx_mode = Transactional | Non_transactional
 
 val tx_mode_to_string : tx_mode -> string

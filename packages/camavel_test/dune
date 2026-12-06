@@ -17,3 +17,7 @@
   qcheck-core
   yojson
   uri))
+
+(documentation
+ (package camavel_test)
+ (mld_files index))

@@ -16,6 +16,14 @@ const theme: Theme = {
     app.component('WorkbenchTabs', WorkbenchTabs)
 
     if (typeof window === 'undefined') return
+
+    router.onBeforeRouteChange = (to: string) => {
+      if (/(?:^|\/camavel)\/api(?:\/|$)/.test(to)) {
+        window.location.assign(to)
+        return false
+      }
+    }
+
     if (
       window.location.hostname === 'localhost' ||
       window.location.hostname === '127.0.0.1' ||

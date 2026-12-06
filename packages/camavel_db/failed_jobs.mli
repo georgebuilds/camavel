@@ -1,3 +1,8 @@
+(** Inspection, retry, and cleanup operations for permanently failed background
+    jobs recorded in the [failed_jobs] ledger. *)
+
+(** {1 Types and operations} *)
+
 type failed_record = {
   id : int64;
   original_job_id : int64;

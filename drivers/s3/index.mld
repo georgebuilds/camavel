@@ -1,0 +1,16 @@
+{0 camavel_driver_s3: Optional isolated S3 SigV4 storage driver overlay}
+
+[camavel_driver_s3] provides a pure-OCaml AWS Signature Version 4 storage
+backend compatible with Amazon S3, Cloudflare R2, and MinIO. It lives in an
+isolated Dune overlay workspace so the default MIT framework dependency closure
+does not pull cloud transport dependencies.
+
+{1 Core entry points}
+
+{!modules: Camavel_driver_s3}
+
+{1 Key subsystems}
+
+- {!Camavel_driver_s3.S3_driver}: [Camavel.Storage] implementation supporting streaming uploads, range reads, and object deletion.
+- {!Camavel_driver_s3.Sigv4}: Pure-OCaml AWS SigV4 canonical request signing and presigned URL generation.
+- {!Camavel_driver_s3.S3_xml}: Minimal XML parser for S3 error and list responses.

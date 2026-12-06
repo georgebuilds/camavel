@@ -1,3 +1,8 @@
+(** Fiber-local W3C [traceparent] and request correlation metadata propagated
+    into SQL comments and structured logs. *)
+
+(** {1 Types and operations} *)
+
 type w3c_traceparent = { trace_id : string; parent_id : string; sampled : bool }
 
 type request_id_error =

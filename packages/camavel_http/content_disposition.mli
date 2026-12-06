@@ -1,4 +1,7 @@
-(* MIT License. Filename sanitization, RFC 6266/5987 Content-Disposition, and download security headers. *)
+(** Filename sanitization, RFC 6266/5987 [Content-Disposition] formatting, and
+    hardened attachment download headers. *)
+
+(** {1 API} *)
 
 val sanitize_filename : string -> string
 (** Strips directory components (both ['/'] and ['\\']), NUL bytes, ASCII

@@ -1,3 +1,8 @@
+(** Extensible registry of CLI subcommands supporting application and extension
+    hook registration. *)
+
+(** {1 Types and operations} *)
+
 type entry = {
   name : string;
   synopsis : string;

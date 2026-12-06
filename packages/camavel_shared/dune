@@ -11,3 +11,7 @@
  (modules)
  (libraries camavel_shared)
  (module_systems esm))
+
+(documentation
+ (package camavel_shared)
+ (mld_files index))

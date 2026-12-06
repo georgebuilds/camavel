@@ -1,4 +1,7 @@
-(* MIT License. Browser security headers, conditional HSTS, and outbound secret-leak guard. *)
+(** Browser security response headers (CSP, conditional HSTS, framing guards)
+    and outbound secret-leak scrubbing middleware. *)
+
+(** {1 Modules and types} *)
 
 module Headers_policy : sig
   type frame_options = Deny | Sameorigin

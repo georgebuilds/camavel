@@ -400,6 +400,22 @@ let collect_objs_byte_dirs ~root acc =
 let collect_objs_melange_dirs ~root acc =
   collect_objs_mode_dirs ~mode_dir:"melange" ~root acc
 
+let is_version_snapshot_dir name =
+  let len = String.length name in
+  if len < 4 || name.[0] <> 'v' then false
+  else
+    match String.index_opt name '.' with
+    | None -> false
+    | Some dot when dot <= 1 || dot >= len - 1 -> false
+    | Some dot ->
+        let all_digits s =
+          String.length s > 0
+          && String.for_all (fun c -> c >= '0' && c <= '9') s
+        in
+        let major = String.sub name 1 (dot - 1) in
+        let minor = String.sub name (dot + 1) (len - dot - 1) in
+        all_digits major && all_digits minor
+
 let rec collect_markdown_files ~root acc =
   if not (Sys.file_exists root && Sys.is_directory root) then acc
   else
@@ -409,7 +425,10 @@ let rec collect_markdown_files ~root acc =
         Array.sort String.compare entries;
         Array.fold_left
           (fun a name ->
-            if name = "node_modules" || name = ".vitepress" || name = "scripts"
+            if
+              name = "node_modules" || name = ".vitepress" || name = "scripts"
+              || name = "public"
+              || is_version_snapshot_dir name
             then a
             else
               let full = Filename.concat root name in

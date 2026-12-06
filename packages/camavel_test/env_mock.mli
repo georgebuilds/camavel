@@ -1,3 +1,7 @@
+(** Deterministic Eio mock clock and isolated [Camavel.Env.t] test fixtures. *)
+
+(** {1 Types and operations} *)
+
 type harness = {
   env : Camavel.Env.t;
   mock_clock : Eio_mock.Clock.t;

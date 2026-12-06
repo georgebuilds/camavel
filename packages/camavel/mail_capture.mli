@@ -1,4 +1,7 @@
-(* MIT License. Atomic local development mail capture driver (.eml + .json) and link extractor. *)
+(** Atomic local development mail capture driver writing [.eml] and [.json]
+    artifacts with link extraction. *)
+
+(** {1 Types and operations} *)
 
 type link_source = Html_anchor of { label : string } | Plain_text
 type extracted_link = { url : string; source : link_source }

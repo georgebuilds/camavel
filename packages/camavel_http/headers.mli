@@ -1,3 +1,8 @@
+(** Case-insensitive HTTP header collection with multi-value lookup, mutation,
+    and cookie helpers. *)
+
+(** {1 Types and operations} *)
+
 type t
 
 val empty : t

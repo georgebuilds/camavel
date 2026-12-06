@@ -1,3 +1,7 @@
+(** Minimal [.env] file parser with line-numbered syntax diagnostics. *)
+
+(** {1 Types and operations} *)
+
 type parse_error = { line : int; key_hint : string option; reason : string }
 
 val parse_string : string -> ((string * string) list, parse_error list) result

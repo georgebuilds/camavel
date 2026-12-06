@@ -4,7 +4,9 @@
   "type": "module",
   "scripts": {
     "dev": "vitepress dev",
-    "build": "vitepress build",
+    "sync:odoc": "node scripts/sync-odoc.mjs",
+    "snapshot": "node scripts/snapshot-version.mjs",
+    "build": "node scripts/sync-odoc.mjs --require-existing-or-build && vitepress build",
     "preview": "vitepress preview",
     "verify:dist": "node scripts/verify-dist.mjs",
     "verify:snippets": "node scripts/check-doc-snippets.mjs"

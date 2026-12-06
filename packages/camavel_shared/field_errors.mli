@@ -1,3 +1,8 @@
+(** Structured per-field validation error bags exchanged between server
+    validation, Inertia error bags, and HTML form helpers. *)
+
+(** {1 Types and operations} *)
+
 type t = (string * string list) list
 
 val empty : t

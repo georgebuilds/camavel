@@ -1,5 +1,7 @@
 (** Deterministic scaffolding for [camavel make:migration]. *)
 
+(** {1 Types and operations} *)
+
 type numbering = Utc_timestamp | Sequential
 
 type options = {

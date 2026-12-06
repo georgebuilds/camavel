@@ -1,3 +1,8 @@
+(** Server-side [Yojson.Safe.t] encoder, decoder, and round-trip fixture
+    verifier for [Camavel_shared.Contract.t] schemas. *)
+
+(** {1 Types and operations} *)
+
 type decode_error = { path : string list; message : string }
 
 type fixture_error = {

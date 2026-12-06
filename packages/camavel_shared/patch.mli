@@ -1,3 +1,8 @@
+(** Three-state patch values ([Keep], [Clear], and [Set]) for partial updates
+    shared identically across OCaml, TypeScript, and Melange. *)
+
+(** {1 Types and operations} *)
+
 type 'a t = Keep | Clear | Set of 'a
 
 val map : ('a -> 'b) -> 'a t -> 'b t

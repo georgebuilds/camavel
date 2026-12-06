@@ -1,0 +1,16 @@
+{0 camavel_migrations: SQL-first migrations, advisory locking, and drift checks}
+
+[camavel_migrations] applies reviewed plain SQL migrations across PostgreSQL 16
+and SQLite 3 companions, verifies SHA-256 checksums in the migration ledger,
+serializes concurrent runs with advisory locks, and detects live catalog drift.
+
+{1 Core entry points}
+
+{!modules: Camavel_migrations}
+
+{1 Key subsystems}
+
+- {!Camavel_migrations.Runner} and {!Camavel_migrations.Ledger}: Transactional and non-transactional migration execution with checksum enforcement.
+- {!Camavel_migrations.Migration_source} and {!Camavel_migrations.Splitter}: Dialect-aware SQL loading and statement splitting.
+- {!Camavel_migrations.Drift}: Live schema catalog diffing for CI and deployment gates.
+- {!Camavel_db}: Underlying connection pool and transaction primitives.

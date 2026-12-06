@@ -1,3 +1,8 @@
+(** Coding-agent skill and documentation OCaml/MLX snippet verification
+    subcommand implementing [camavel skills:check]. *)
+
+(** {1 Types and operations} *)
+
 type finding = {
   skill : string;
   source : string;

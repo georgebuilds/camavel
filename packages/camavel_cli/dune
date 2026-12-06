@@ -103,3 +103,7 @@
   pp
   dune-rpc
   csexp))
+
+(documentation
+ (package camavel_cli)
+ (mld_files index))

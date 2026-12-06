@@ -7,7 +7,7 @@ Thank you for your interest in contributing to Camavel.
 This repository pins:
 
 - OCaml `5.5.2` and Dune `3.25.0` (locked in `camavel.opam.locked`, `drivers/s3/camavel_driver_s3.opam.locked`, and `drivers/smtp/camavel_driver_smtp.opam.locked`)
-- `ocamlformat` `0.30.0` (configured via `.ocamlformat`)
+- `ocamlformat` `0.30.0` (configured via `.ocamlformat`) and `odoc` `3.2.2` (scoped to `:with-doc`)
 - Melange `7.0.1-55`, `mlx` `0.12`, `reason-react` `0.17.0`, and `reason-react-ppx` `0.17.0`
 - Node `22+` and npm
 - Native `libpq`, `sqlite3` (`>= 3.35.0`), `libargon2`, and `libffi` headers and shared libraries
@@ -58,8 +58,21 @@ python3 scripts/audit-licenses.py --mode minimum --package camavel_cli --dune-di
 OCAMLPATH="$PWD/_build/install/default/lib" dune build --profile ci --workspace "$PWD/dune-workspace.s3" --root drivers/s3 @all @install @runtest @check @fmt
 OCAMLPATH="$PWD/_build/install/default/lib" dune build --profile ci --workspace "$PWD/dune-workspace.drivers" --root drivers @all @install @runtest @check @fmt
 python3 scripts/audit-licenses.py --mode drivers-overlay --package camavel_driver_s3,camavel_driver_smtp --dune-dir drivers --json
-DOCS_ORIGIN=https://georgebuilds.github.io npm --prefix docs ci && DOCS_ORIGIN=https://georgebuilds.github.io npm --prefix docs run build && npm --prefix docs run verify:dist && npm --prefix docs run verify:snippets
+ODOC_WARN_ERROR=true dune build @install @doc
+OCAMLPATH="$PWD/_build/install/default/lib" ODOC_WARN_ERROR=true dune build --workspace "$PWD/dune-workspace.drivers" --root drivers @doc
+npm --prefix docs ci
+npm --prefix docs run sync:odoc -- --json
+npm --prefix docs run snapshot -- --version v0.1 --check --json
+DOCS_ORIGIN=https://georgebuilds.github.io npm --prefix docs run build && npm --prefix docs run verify:dist
+node docs/scripts/selftest-doc-tooling.mjs --json
+npm --prefix docs run verify:snippets -- --json
 ```
+
+## Documentation snapshots and compiled snippet fences
+
+- Run `npm --prefix docs run sync:odoc` after `ODOC_WARN_ERROR=true dune build @doc` to stage themed `odoc` HTML pages and `manifest.json` into gitignored `docs/public/api/`.
+- Freeze or refresh minor-version prose snapshots under `docs/v0.1/` with `npm --prefix docs run snapshot -- --version v0.1`, and check for drift with `npm --prefix docs run snapshot -- --version v0.1 --check --json`.
+- Tag verifiable code blocks in `docs/` with `ocaml check`, `ocaml check compile-fail`, `ts check`, `vue check`, `ocaml melange-check`, or `mlx check`. `npm --prefix docs run verify:snippets` compiles all three surfaces in isolated `$TMPDIR` workspaces without mutating `starter/` and reports exact 1-based Markdown file and line diagnostics.
 
 ## Opam packaging, lockfile parity, and `.mli` baseline workflow
 

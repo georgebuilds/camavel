@@ -1,4 +1,7 @@
-(* MIT License. Typed Inertia v3 Router and multipart FormData bindings. *)
+(** Typed Inertia v3 [Router] visit helpers and multipart [FormData] upload
+    bindings. *)
+
+(** {1 Modules and types} *)
 
 module Form_data : sig
   type t

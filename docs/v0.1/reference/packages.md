@@ -1,0 +1,54 @@
+---
+title: Package map
+description: "Live workspace inventory of Camavel's ten default MIT packages (including camavel_inertia_melange) and isolated S3 and SMTP/HTTP mail overlays, generated directly from dune-project and .mli interfaces."
+---
+
+<script setup lang="ts">
+import { withBase } from 'vitepress'
+import snapshotData from '../snapshot-data.json'
+const workspace = snapshotData.workspace
+</script>
+
+# Package map
+
+This page is generated at build time from root `dune-project`, `drivers/s3/dune-project`, `drivers/smtp/dune-project`, `camavel.opam.locked`, and public `.mli` interfaces under `packages/`, `drivers/s3/`, and `drivers/smtp/`. Browse the full hyperlinked signatures in the <a :href="withBase('/api/index.html')" target="_self">Unified OCaml and Melange API Reference</a>.
+
+## Workspace packages
+
+<table>
+  <thead>
+    <tr>
+      <th>Package</th>
+      <th>Path</th>
+      <th>Version</th>
+      <th>License</th>
+      <th>Workspace</th>
+      <th>Components</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr v-for="pkg in workspace.packages" :key="pkg.name">
+      <td><a :href="withBase(pkg.apiHref)" target="_self"><code>{{ pkg.name }}</code></a></td>
+      <td><code>{{ pkg.path }}</code></td>
+      <td><code>{{ pkg.version }}</code></td>
+      <td>{{ pkg.license }}</td>
+      <td>{{ pkg.workspaceLabel }}</td>
+      <td>
+        <span v-if="pkg.modules.length > 0">library ({{ pkg.modules.length }} .mli)</span>
+        <span v-for="exe in pkg.executables" :key="exe">, <code>exe:{{ exe }}</code></span>
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+The default workspace targets Dune language `{{ workspace.duneLang }}` under the `{{ workspace.license }}` license (`v{{ workspace.version }}`), and `camavel.opam.locked` pins **{{ workspace.lockedPackageCount }}** exact opam packages.
+
+## Public `.mli` interfaces by package
+
+<div v-for="pkg in workspace.packages" :key="pkg.name">
+  <h3><a :href="withBase(pkg.apiHref)" target="_self"><code>{{ pkg.name }}</code></a></h3>
+  <p>{{ pkg.synopsis }}</p>
+  <ul class="fw-module-list">
+    <li v-for="mod in pkg.moduleLinks" :key="mod.name"><a :href="withBase(mod.apiHref)" target="_self"><code>{{ mod.name }}</code></a></li>
+  </ul>
+</div>

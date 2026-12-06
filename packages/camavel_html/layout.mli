@@ -1,4 +1,7 @@
-(* MIT License. Reusable HTML5 document shell layouts for Camavel_html. *)
+(** Reusable HTML5 document shell layouts with navigation, flash banners, and
+    Vite or static stylesheet links. *)
+
+(** {1 Types and operations} *)
 
 type nav_link = { label : string; href_attr : Html.attr; active : bool }
 

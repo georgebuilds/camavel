@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "current": "v0.1",
+  "latestLabel": "v0.1 (latest)",
+  "snapshots": [
+    {
+      "version": "v0.1",
+      "label": "v0.1",
+      "pathPrefix": "/v0.1/",
+      "status": "beta",
+      "ocaml": "5.5.2",
+      "dune": "3.25.0",
+      "melange": "7.0.1-55"
+    }
+  ]
+}

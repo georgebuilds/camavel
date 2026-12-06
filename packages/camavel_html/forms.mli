@@ -1,4 +1,7 @@
-(* MIT License. Accessible form inputs, validation error partials, and 3-state Patch fieldsets. *)
+(** Accessible HTML form controls, validation error summaries, and three-state
+    [Patch] field helpers. *)
+
+(** {1 Types and operations} *)
 
 type patch_text_state = Keep of string option | Clear | Set of string
 

@@ -10,6 +10,11 @@ const opamLocked = join(root, 'camavel.opam.locked')
 
 export type WorkspaceKind = 'default' | 's3-overlay' | 'drivers-overlay'
 
+export interface WorkspaceModuleLink {
+  name: string
+  apiHref: string
+}
+
 export interface WorkspacePackage {
   name: string
   path: string
@@ -19,7 +24,9 @@ export interface WorkspacePackage {
   defaultPlan: boolean
   workspaceKind: WorkspaceKind
   workspaceLabel: string
+  apiHref: string
   modules: string[]
+  moduleLinks: WorkspaceModuleLink[]
   executables: string[]
 }
 
@@ -41,6 +48,54 @@ function read(file: string): string {
 function toModuleName(filename: string): string {
   const base = filename.replace(/\.mli$/, '')
   return base.charAt(0).toUpperCase() + base.slice(1)
+}
+
+const MODULE_API_OVERRIDES: Record<string, Record<string, string>> = {
+  camavel_db: {
+    'Shim.Pg_bytecode_shim': '/api/camavel_db/Camavel_db_pg_bytecode_shim/Pg_bytecode_shim/index.html',
+  },
+  camavel_http: {
+    Rng_init: '/api/camavel_http/Camavel_http/index.html',
+  },
+  camavel_html: {
+    Html: '/api/camavel_html/Camavel_html/index.html',
+  },
+  camavel_inertia_melange: {
+    Inertia_app: '/api/camavel_inertia_melange/Camavel_inertia_melange/App/index.html',
+    Inertia_components: '/api/camavel_inertia_melange/Camavel_inertia_melange/Link/index.html',
+    Inertia_form: '/api/camavel_inertia_melange/Camavel_inertia_melange/Form/index.html',
+    Inertia_page: '/api/camavel_inertia_melange/Camavel_inertia_melange/Page/index.html',
+    Inertia_router: '/api/camavel_inertia_melange/Camavel_inertia_melange/Router/index.html',
+  },
+  camavel: {
+    'Argon2_preload.Argon2_preload': '/api/camavel/Camavel_argon2_preload/Argon2_preload/index.html',
+    'Argon2_preload.Gen_argon2_flags': '/api/camavel/Camavel_argon2_preload/index.html',
+    Auth_password: '/api/camavel/Camavel/Auth/Password/index.html',
+    Auth_reset_token: '/api/camavel/Camavel/Auth/Reset_token/index.html',
+    Auth_throttle: '/api/camavel/Camavel/Auth/Throttle/index.html',
+    Mail_address: '/api/camavel/Camavel/Mail/Address/index.html',
+    Mail_capture: '/api/camavel/Camavel/Mail/Capture_driver/index.html',
+    Mail_dev_inspector: '/api/camavel/Camavel/Mail/Dev_inspector/index.html',
+    Mail_header: '/api/camavel/Camavel/Mail/Header/index.html',
+    Mail_mailable: '/api/camavel/Camavel/Mail/Mailable/index.html',
+    Mail_outbox: '/api/camavel/Camavel/Mail/index.html',
+    Rng_init: '/api/camavel/Camavel/index.html',
+  },
+  camavel_cli: {
+    Cmd_config_check: '/api/camavel_cli/Camavel_cli/index.html',
+    Cmd_healthcheck: '/api/camavel_cli/Camavel_cli/index.html',
+    Starter_melange_bundle: '/api/camavel_cli/Camavel_cli/index.html',
+  },
+}
+
+export function resolveModuleApiHref(pkgName: string, modName: string): string {
+  const override = MODULE_API_OVERRIDES[pkgName]?.[modName]
+  if (override) return override
+  const entry = toModuleName(pkgName)
+  if (modName === entry) {
+    return `/api/${pkgName}/${entry}/index.html`
+  }
+  return `/api/${pkgName}/${entry}/${modName}/index.html`
 }
 
 function discoverMliModules(dir: string): string[] {
@@ -89,6 +144,7 @@ function parseDuneProjectPackages(
     const synopsis = match[2]
     const pkgPath = pathForPkg(name)
     const executables = name === 'camavel_cli' ? ['camavel'] : []
+    const modules = discoverMliModules(pkgPath)
     packages.push({
       name,
       path: pkgPath,
@@ -98,7 +154,12 @@ function parseDuneProjectPackages(
       defaultPlan,
       workspaceKind,
       workspaceLabel,
-      modules: discoverMliModules(pkgPath),
+      apiHref: `/api/${name}/index.html`,
+      modules,
+      moduleLinks: modules.map((mod) => ({
+        name: mod,
+        apiHref: resolveModuleApiHref(name, mod),
+      })),
       executables,
     })
   }

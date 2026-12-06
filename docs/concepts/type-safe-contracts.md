@@ -33,10 +33,42 @@ let apply_subtitle_patch (current : string option)
   Camavel_shared.Patch.apply ~current patch
 ```
 
-On the frontend, `camavel contract:generate` emits `resources/js/generated/patch.ts` containing `usePatchForm`, which tracks dirty fields per control and serializes only `Set` and `Clear` keys while omitting `Keep` keys completely.
+On the frontend, `camavel contract:generate` emits `resources/js/generated/patch.ts` containing `usePatchForm`, which tracks dirty fields per control and serializes only `Set` and `Clear` keys while omitting `Keep` keys completely:
+
+```ts check
+import type { PostDto, UpdatePostInput } from '@/generated/types'
+import { usePatchForm } from '@/generated/patch'
+
+export function buildTitlePayload(post: PostDto, nextTitle: string) {
+  const form = usePatchForm<
+    Pick<UpdatePostInput, 'title' | 'subtitle'>,
+    { version: number }
+  >(['title', 'subtitle'], { version: post.version })
+  form.setField('title', nextTitle)
+  form.clearField('subtitle')
+  return form.toPayload()
+}
+```
 
 ## Tagged variants and deterministic artifacts
 
-OCaml sum types like `Draft | Published of { published_at : string }` map to discriminated TypeScript unions (`{ kind: "draft" } | { kind: "published"; published_at: string }`) via `Contract.variant`.
+OCaml sum types like `Draft | Published of { published_at : string }` map to discriminated TypeScript unions (`{ kind: "draft" } | { kind: "published"; published_at: string }`) via `Contract.variant`:
+
+```ts check
+import type { PostDto, PostStatusDto } from '@/generated/types'
+
+export function formatPostStatus(status: PostStatusDto): string {
+  switch (status.kind) {
+    case 'draft':
+      return 'Draft'
+    case 'published':
+      return `Published at ${status.published_at}`
+  }
+}
+
+export function revisionLabel(post: PostDto): string {
+  return `rev-${post.revision_seq.toString()}`
+}
+```
 
 `Camavel_http.Contract_ts.generate` writes `scalars.ts`, `patch.ts`, `types.ts`, `routes.ts`, and `manifest.json` (with SHA-256 digests) deterministically with zero timestamps so `camavel contract:generate --check --json` runs cleanly in CI.

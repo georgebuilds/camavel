@@ -1,3 +1,8 @@
+(** Scheduler inspection and runner CLI subcommands ([schedule:list],
+    [schedule:run], and [schedule:work]). *)
+
+(** {1 API} *)
+
 val list_command_name : string
 val run_command_name : string
 val work_command_name : string

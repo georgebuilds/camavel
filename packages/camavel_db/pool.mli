@@ -1,3 +1,8 @@
+(** Bounded, cancellation-safe Eio database connection pool with SQLite 3 WAL
+    pragma initialization and PostgreSQL 16 support. *)
+
+(** {1 Types and operations} *)
+
 type config = {
   uri : Uri.t;
   max_size : int;

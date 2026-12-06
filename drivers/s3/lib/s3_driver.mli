@@ -1,4 +1,7 @@
-(* MIT License. Isolated S3-compatible object storage driver (AWS S3, Cloudflare R2, MinIO). *)
+(** Isolated S3-compatible object storage driver for Amazon S3, Cloudflare R2,
+    and MinIO. *)
+
+(** {1 Types and operations} *)
 
 type addressing_style =
   | Virtual_hosted

@@ -79,4 +79,29 @@ camavel contract:generate --check --json
 npm run typecheck
 ```
 
-Your Vue 3 and TypeScript code can now import `PostMetaDto` from `resources/js/generated/types.ts` and call `routes.apiPostsMeta(post.id)` from `resources/js/generated/routes.ts`.
+Your Vue 3 and TypeScript code can now import generated DTOs from `resources/js/generated/types.ts` and route builders from `resources/js/generated/routes.ts`:
+
+```ts check
+import type { PostId } from '@/generated/scalars'
+import type { PostDto } from '@/generated/types'
+import { routes } from '@/generated/routes'
+
+export async function fetchPost(postId: PostId): Promise<PostDto> {
+  const res = await fetch(routes.apiPostsShow(postId), {
+    headers: { Accept: 'application/json' },
+  })
+  return (await res.json()) as PostDto
+}
+```
+
+```ts check
+import type { AttachmentDto } from '@/generated/types'
+import { routes } from '@/generated/routes'
+
+export function attachmentLinks(att: AttachmentDto): { download: string; remove: string } {
+  return {
+    download: routes.apiPostAttachmentsDownload(att.post_id, att.id),
+    remove: routes.apiPostAttachmentsDelete(att.post_id, att.id),
+  }
+}
+```

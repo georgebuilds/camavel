@@ -1,4 +1,7 @@
-(* MIT License. Client-agnostic Inertia v3 server protocol engine for Camavel. *)
+(** Client-agnostic Inertia v3 server protocol engine supporting partial
+    reloads, 409 version checks, 303 redirects, and shared props. *)
+
+(** {1 Modules and types} *)
 
 module Vite = Vite
 module Root_view = Root_view

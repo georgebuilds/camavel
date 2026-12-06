@@ -1,4 +1,7 @@
-(* MIT License. Development-only /_dev/mail HTML and JSON inspector (404 in production). *)
+(** Development-only [/_dev/mail] HTML and JSON mailbox inspector (returns 404
+    in production). *)
+
+(** {1 API} *)
 
 val handler :
   config:Config.t ->

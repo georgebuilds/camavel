@@ -1,0 +1,17 @@
+{0 camavel_cli: Unified developer and production CLI}
+
+[camavel_cli] implements the [camavel] executable with deterministic
+[schemaVersion: 1] JSON envelopes and stable exit codes across project
+scaffolding, migrations, drift checks, [db:check], contract generation, code
+generators, skill verification, configuration validation, and the port-holding
+hot-reload development supervisor.
+
+{1 Core entry points}
+
+{!modules: Camavel_cli}
+
+{1 Key subsystems}
+
+- {!Camavel_cli.Cli_runner}, {!Camavel_cli.Cli_json}, and {!Camavel_cli.Exit_code}: Command dispatch, JSON envelopes, and exit status conventions.
+- {!Camavel_cli.Dev_supervisor} and {!Camavel_cli.Cmd_dev}: Zero-drop port-holding development server backed by Dune RPC.
+- {!Camavel_cli.Cmd_new}, {!Camavel_cli.Cmd_make}, {!Camavel_cli.Cmd_migrations}, and {!Camavel_cli.Cmd_skills}: Application scaffolding, generators, migration runners, and documentation snippet checks over {!Camavel}.

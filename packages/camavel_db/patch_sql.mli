@@ -3,6 +3,8 @@
     shape static allows [camavel db:check] ([PQprepare]) to verify every query
     against PostgreSQL 16 without dynamic SQL string concatenation. *)
 
+(** {1 Types and operations} *)
+
 type 'a nullable_param = int32 * 'a option
 (** Encodes [Keep -> (0l, None)], [Clear -> (1l, None)], [Set v -> (2l, Some v)]
     for SQL [CASE ? WHEN 0 THEN col WHEN 1 THEN NULL ELSE ? END]. *)

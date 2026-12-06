@@ -1,3 +1,8 @@
+(** Liveness ([/healthz]) and readiness ([/readyz]) probe evaluation checking
+    database connectivity and graceful shutdown state. *)
+
+(** {1 Types and operations} *)
+
 type readiness_status =
   | Ready of { db_latency_ms : float }
   | Draining

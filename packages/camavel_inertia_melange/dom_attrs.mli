@@ -1,4 +1,7 @@
-(* MIT License. HTML5 data-* attribute helpers for reason-react elements. *)
+(** HTML5 [data-*] and [data-testid] attribute helpers for [reason-react]
+    elements. *)
+
+(** {1 API} *)
 
 val with_data : (string * string) list -> React.element -> React.element
 (** Clones a React DOM or component element with additional HTML attributes

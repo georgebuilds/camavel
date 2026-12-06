@@ -56,7 +56,7 @@ jobs:
             ~/.opam
             ~/.local/bin/opam
             _opam
-          key: v2-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
+          key: v3-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-odoc-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
 
       - name: Activate cached opam switch
         if: steps.opam-cache.outputs.cache-hit == 'true'
@@ -81,8 +81,8 @@ jobs:
         run: |
           mkdir -p "${HOME}/.local/bin"
           cp "$(command -v opam)" "${HOME}/.local/bin/opam"
-          opam exec -- opam install ./camavel.opam.locked --deps-only --locked --with-test --assume-depexts --yes
-          opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 mlx.0.12 reason-react.0.17.0 reason-react-ppx.0.17.0 ocamlformat.0.30.0 --assume-depexts --yes
+          opam exec -- opam install ./camavel.opam.locked --deps-only --locked --with-test --with-doc --assume-depexts --yes
+          opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 mlx.0.12 reason-react.0.17.0 reason-react-ppx.0.17.0 ocamlformat.0.30.0 odoc.3.2.2 --assume-depexts --yes
           opam exec -- dune --version | grep -q '^3\.25\.'
           opam clean --download-cache --logs --untracked
 
@@ -130,7 +130,7 @@ jobs:
             ~/.opam
             ~/.local/bin/opam
             _opam
-          key: v2-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
+          key: v3-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-odoc-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
 
       - name: Activate cached opam switch
         if: steps.opam-cache.outputs.cache-hit == 'true'
@@ -155,8 +155,8 @@ jobs:
         run: |
           mkdir -p "${HOME}/.local/bin"
           cp "$(command -v opam)" "${HOME}/.local/bin/opam"
-          opam exec -- opam install ./camavel.opam.locked --deps-only --locked --with-test --assume-depexts --yes
-          opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 mlx.0.12 reason-react.0.17.0 reason-react-ppx.0.17.0 ocamlformat.0.30.0 --assume-depexts --yes
+          opam exec -- opam install ./camavel.opam.locked --deps-only --locked --with-test --with-doc --assume-depexts --yes
+          opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 mlx.0.12 reason-react.0.17.0 reason-react-ppx.0.17.0 ocamlformat.0.30.0 odoc.3.2.2 --assume-depexts --yes
           opam clean --download-cache --logs --untracked
 
       - name: Restore Dune build cache
@@ -221,7 +221,7 @@ jobs:
             ~/.opam
             ~/.local/bin/opam
             _opam
-          key: v2-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
+          key: v3-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-odoc-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
 
       - name: Activate cached opam switch
         if: steps.opam-cache.outputs.cache-hit == 'true'
@@ -246,8 +246,8 @@ jobs:
         run: |
           mkdir -p "${HOME}/.local/bin"
           cp "$(command -v opam)" "${HOME}/.local/bin/opam"
-          opam exec -- opam install ./camavel.opam.locked --deps-only --locked --with-test --assume-depexts --yes
-          opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 mlx.0.12 reason-react.0.17.0 reason-react-ppx.0.17.0 ocamlformat.0.30.0 --assume-depexts --yes
+          opam exec -- opam install ./camavel.opam.locked --deps-only --locked --with-test --with-doc --assume-depexts --yes
+          opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 mlx.0.12 reason-react.0.17.0 reason-react-ppx.0.17.0 ocamlformat.0.30.0 odoc.3.2.2 --assume-depexts --yes
           opam clean --download-cache --logs --untracked
 
       - name: Restore Dune build cache
@@ -301,7 +301,7 @@ jobs:
             ~/.opam
             ~/.local/bin/opam
             _opam
-          key: v2-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
+          key: v3-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-odoc-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
 
       - name: Activate cached opam switch
         if: steps.opam-cache.outputs.cache-hit == 'true'
@@ -326,8 +326,8 @@ jobs:
         run: |
           mkdir -p "${HOME}/.local/bin"
           cp "$(command -v opam)" "${HOME}/.local/bin/opam"
-          opam exec -- opam install ./camavel.opam.locked --deps-only --locked --with-test --assume-depexts --yes
-          opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 mlx.0.12 reason-react.0.17.0 reason-react-ppx.0.17.0 ocamlformat.0.30.0 --assume-depexts --yes
+          opam exec -- opam install ./camavel.opam.locked --deps-only --locked --with-test --with-doc --assume-depexts --yes
+          opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 mlx.0.12 reason-react.0.17.0 reason-react-ppx.0.17.0 ocamlformat.0.30.0 odoc.3.2.2 --assume-depexts --yes
           opam clean --download-cache --logs --untracked
 
       - name: Restore Dune build cache
@@ -342,22 +342,32 @@ jobs:
         with:
           node-version: "22"
           cache: "npm"
-          cache-dependency-path: starter/package-lock.json
+          cache-dependency-path: |
+            starter/package-lock.json
+            docs/package-lock.json
 
-      - name: Build workspace and verify contracts, starter frontend, CLI scaffold, skills, and doc snippets
+      - name: Build workspace and verify contracts, starter frontend, CLI scaffold, skills, odoc, and doc snippets
+        env:
+          DOCS_ORIGIN: https://georgebuilds.github.io
+          ODOC_WARN_ERROR: "true"
         run: |
           set -euo pipefail
           npm --prefix starter ci &
           PID_NPM=$!
-          opam exec -- dune build --profile ci @all @melange @check &
+          npm --prefix docs ci &
+          PID_DOCS_NPM=$!
+          opam exec -- dune build --profile ci @all @melange @install @check @doc &
           PID_DUNE=$!
           wait "$PID_NPM"
+          wait "$PID_DOCS_NPM"
           wait "$PID_DUNE"
+
+          OCAMLPATH="$PWD/_build/install/default/lib" opam exec -- dune build --workspace "$PWD/dune-workspace.drivers" --root drivers @doc
 
           CAMAVEL_BIN="$PWD/_build/default/packages/camavel_cli/bin/main.exe"
           opam exec -- "$CAMAVEL_BIN" route:list --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and len(d['data']['routes'])>0"
           opam exec -- "$CAMAVEL_BIN" contract:generate --check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['status']=='up_to_date'"
-          opam exec -- "$CAMAVEL_BIN" skills:check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['findingCount']==0 and d['data']['checkedSkills']==6"
+          opam exec -- "$CAMAVEL_BIN" skills:check --include-docs --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['findingCount']==0 and d['data']['checkedSkills']==6"
 
           (
             npm --prefix starter run typecheck
@@ -386,9 +396,16 @@ jobs:
           ) &
           PID_SCAFFOLD=$!
 
-          opam exec -- node docs/scripts/check-doc-snippets.mjs &
-          PID_SNIPPETS=$!
+          (
+            node docs/scripts/sync-odoc.mjs --json > /dev/null
+            node docs/scripts/snapshot-version.mjs --version v0.1 --check --json
+            npm --prefix docs run build
+            npm --prefix docs run verify:dist
+            opam exec -- node docs/scripts/selftest-doc-tooling.mjs --json
+            opam exec -- npm --prefix docs run verify:snippets -- --json
+          ) &
+          PID_DOCS=$!
 
           wait "$PID_FRONTEND"
           wait "$PID_SCAFFOLD"
-          wait "$PID_SNIPPETS"
+          wait "$PID_DOCS"

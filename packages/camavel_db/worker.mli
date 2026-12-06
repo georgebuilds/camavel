@@ -1,3 +1,8 @@
+(** Durable background job worker loop supporting queue priorities, concurrency
+    limits, lease heartbeats, and graceful shutdown. *)
+
+(** {1 Types and operations} *)
+
 type stop_reason =
   | Once_completed
   | Max_jobs_reached

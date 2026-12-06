@@ -1,3 +1,8 @@
+(** Two-phase graceful shutdown coordinator handling [SIGTERM]/[SIGINT],
+    readiness draining, and LIFO cleanup hooks. *)
+
+(** {1 Types and operations} *)
+
 type trigger_reason = Running | Signal of int | Manual
 type hook_outcome = [ `Completed of float | `Timed_out | `Failed of string ]
 type t

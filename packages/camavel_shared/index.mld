@@ -1,0 +1,17 @@
+{0 camavel_shared: Dual-mode Stdlib-only contracts, patches, and GADT routes}
+
+[camavel_shared] is the dependency-free contract spine compiled for both native
+OCaml 5 servers and Melange JavaScript frontends. It contains strictly
+[Stdlib]-only code without [unix], [eio], [yojson], or [uri] dependencies.
+
+{1 Core entry points}
+
+{!modules: Camavel_shared}
+
+{1 Public submodules}
+
+- {!Camavel_shared.Ids}: Opaque, strongly typed identifier wrappers.
+- {!Camavel_shared.Patch}: Three-state patch values ([Keep], [Set], [Clear]) for partial updates.
+- {!Camavel_shared.Field_errors}: Structured per-field validation error bags.
+- {!Camavel_shared.Contract}: Reified bidirectional data contracts for Yojson, TypeScript, and Melange codecs.
+- {!Camavel_shared.Route}: Bidirectional access-indexed GADT routes for compile-time authorization checks.

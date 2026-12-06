@@ -1,3 +1,8 @@
+(** Code generator subcommands ([make:controller], [make:request], [make:model],
+    [make:job], [make:policy], [make:mail]). *)
+
+(** {1 Types and operations} *)
+
 type kind =
   | Controller of { resource : bool; html : bool }
   | Request

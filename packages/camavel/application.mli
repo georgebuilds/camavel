@@ -1,6 +1,8 @@
 (** Typed extension hooks for registering routes, CLI subcommands, migrations,
     and Eio switch-managed resources. *)
 
+(** {1 Types and operations} *)
+
 type cli_invocation = { args : string list; json : bool }
 
 type cli_error = {

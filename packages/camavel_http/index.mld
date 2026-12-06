@@ -1,0 +1,17 @@
+{0 camavel_http: Cohttp-eio HTTP engine, GADT router, security, and TypeScript codegen}
+
+[camavel_http] implements the direct-style Eio HTTP/1.1 server, access-indexed
+GADT router, database-backed sessions, CSRF and CSP middleware, trusted proxy
+CIDR resolution, streaming multipart uploads, rate limiting, and deterministic
+Yojson and TypeScript contract emitters.
+
+{1 Core entry points}
+
+{!modules: Camavel_http}
+
+{1 Key subsystems}
+
+- {!Camavel_http.Router}, {!Camavel_http.Request}, {!Camavel_http.Response}, and {!Camavel_http.Server}: Direct-style request handling and routing.
+- {!Camavel_http.Session}, {!Camavel_http.Session_store}, {!Camavel_http.Csrf}, {!Camavel_http.Security}, and {!Camavel_http.Trusted_proxy}: Browser security and session lifecycle.
+- {!Camavel_http.Multipart}, {!Camavel_http.Mime_sniff}, and {!Camavel_http.Content_disposition}: Streaming uploads and safe downloads.
+- {!Camavel_http.Contract_yojson} and {!Camavel_http.Contract_ts}: JSON codecs and TypeScript contract code generation over {!Camavel_shared.Contract}.

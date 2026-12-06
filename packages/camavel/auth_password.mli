@@ -1,3 +1,8 @@
+(** OWASP Argon2id v1.3 password hashing and constant-time verification
+    offloaded onto [Eio.Executor_pool.t]. *)
+
+(** {1 Types and operations} *)
+
 type encoded_hash = private string
 (** PHC-formatted Argon2id v1.3 string:
     ["$argon2id$v=19$m=19456,t=2,p=1$<b64_unpadded_salt>$<b64_unpadded_tag>"].

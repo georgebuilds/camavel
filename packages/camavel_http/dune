@@ -30,3 +30,7 @@
   digestif.c
   base64
   eqaf))
+
+(documentation
+ (package camavel_http)
+ (mld_files index))

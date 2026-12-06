@@ -1,4 +1,7 @@
-(* MIT License. Typed mailables, header-injection guards, capture driver, outbox, and dev inspector. *)
+(** Typed transactional mail facade uniting mailables, CRLF header guards, local
+    capture, durable outbox delivery, and dev inspection. *)
+
+(** {1 Types and operations} *)
 
 type address = { name : string option; email : string }
 

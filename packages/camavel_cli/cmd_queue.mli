@@ -1,3 +1,7 @@
+(** Queue worker, failed-job inspection, and retry CLI subcommands. *)
+
+(** {1 API} *)
+
 val parse_queues_csv : string -> (string list, string) result
 (** Splits on [','], trims whitespace, deduplicates while preserving
     left-to-right order, rejects empty results, and validates each queue name

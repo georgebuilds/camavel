@@ -622,8 +622,12 @@ function cleanMarkdownForLlmsFull(rel, raw, ctx, siteUrl) {
     .replace(/<strong>([^<]+)<\/strong>/g, '**$1**')
     .replace(/<kbd>([^<]+)<\/kbd>/g, '`$1`')
 
-  // Rewrite fenced `ocaml check` / `ocaml check compile-fail` markers for clean LLM reading
-  content = content.replace(/^```ocaml check(?: compile-fail)?$/gm, '```ocaml')
+  // Rewrite checked fenced snippet headers for clean LLM reading
+  content = content
+    .replace(/^```ocaml (?:check|melange-check)(?: compile-fail)?$/gm, '```ocaml')
+    .replace(/^```(?:ts|typescript) check(?: compile-fail)?$/gm, '```ts')
+    .replace(/^```vue check(?: compile-fail)?$/gm, '```vue')
+    .replace(/^```mlx check(?: compile-fail)?$/gm, '```tsx')
 
   // Rewrite root-relative Markdown links (/guide/...) to canonical full URLs
   content = content.replace(/\]\(\/([^)#\s]+)(#[^)\s]*)?\)/g, (_m, pathPart, hashPart = '') => {
@@ -645,7 +649,7 @@ export function generateLlmsFiles({ outDir, siteUrl }) {
   const indexLines = [
     '# Camavel',
     '',
-    `> An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (pre-1.0 alpha; pinned OCaml ${ctx.pins.ocaml}, Dune ${ctx.pins.dune}, Eio ${ctx.pins.eio}, Caqti ${ctx.pins.caqti}, PostgreSQL ${ctx.pins.postgres}, Node ${ctx.pins.node}, Inertia ${ctx.pins.inertia}). Features zero-Docker SQLite 3 WAL dev with PostgreSQL ${ctx.pins.postgres} parity, direct-style Eio handlers over explicit Camavel.Env.t capabilities, access-indexed GADT routes, dual-mode camavel_shared contracts for Yojson, TypeScript, and Melange, cancellation-safe single-connection Camavel_db.Tx.t transactions, SQL-first migrations with drift checks, Inertia v3 + Vue 3 alongside zero-PPX Camavel_html + HTMX, and a port-holding camavel dev hot-reload supervisor. Camavel is an independent open-source project and is not affiliated with or endorsed by Laravel.`,
+    `> An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (pre-1.0 beta; pinned OCaml ${ctx.pins.ocaml}, Dune ${ctx.pins.dune}, Eio ${ctx.pins.eio}, Caqti ${ctx.pins.caqti}, Melange ${ctx.pins.melange}, PostgreSQL ${ctx.pins.postgres}, Node ${ctx.pins.node}, Inertia ${ctx.pins.inertia}). Features zero-Docker SQLite 3 WAL dev with PostgreSQL ${ctx.pins.postgres} parity, direct-style Eio handlers over explicit Camavel.Env.t capabilities, access-indexed GADT routes, dual-mode camavel_shared contracts for Yojson, TypeScript, and Melange, cancellation-safe single-connection Camavel_db.Tx.t transactions, SQL-first migrations with drift checks, Inertia v3 + Vue 3 alongside Melange + reason-react and zero-PPX Camavel_html + HTMX, and a port-holding camavel dev hot-reload supervisor. Camavel is an independent open-source project and is not affiliated with or endorsed by Laravel.`,
     '',
     `For the complete concatenated documentation in reading order, read [llms-full.txt](${llmsFullUrl}).`,
     '',
@@ -654,7 +658,7 @@ export function generateLlmsFiles({ outDir, siteUrl }) {
   const fullParts = [
     '# Camavel Documentation (Full)',
     '',
-    `> Complete pre-1.0 alpha documentation for Camavel (OCaml ${ctx.pins.ocaml}, Dune ${ctx.pins.dune}, Eio ${ctx.pins.eio}, PostgreSQL ${ctx.pins.postgres}, Node ${ctx.pins.node}, MIT License). An MIT-licensed, Laravel-inspired full-stack web framework for OCaml.`,
+    `> Complete pre-1.0 beta documentation for Camavel (OCaml ${ctx.pins.ocaml}, Dune ${ctx.pins.dune}, Eio ${ctx.pins.eio}, Melange ${ctx.pins.melange}, PostgreSQL ${ctx.pins.postgres}, Node ${ctx.pins.node}, MIT License). An MIT-licensed, Laravel-inspired full-stack web framework for OCaml.`,
     `> Canonical index: ${new URL('llms.txt', siteUrl).href}`,
     '',
   ]
@@ -677,6 +681,12 @@ export function generateLlmsFiles({ outDir, siteUrl }) {
         fullParts.push(cleaned)
         fullParts.push('')
       }
+    }
+    if (section.title === 'Reference') {
+      const apiUrl = new URL('api/', siteUrl).href
+      indexLines.push(
+        `- [Unified OCaml API Reference (odoc)](${apiUrl}): Complete hyperlinked .mli signatures and package overviews across all core MIT packages and isolated S3 and SMTP production drivers.`,
+      )
     }
     indexLines.push('')
   }

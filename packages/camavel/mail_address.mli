@@ -1,4 +1,6 @@
-(* MIT License. Validated RFC 5322 email address smart constructor. *)
+(** Validated RFC 5322 email address smart constructor. *)
+
+(** {1 Types and operations} *)
 
 type raw = { name : string option; email : string }
 type t

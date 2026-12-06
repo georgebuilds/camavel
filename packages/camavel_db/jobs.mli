@@ -1,3 +1,8 @@
+(** Typed transactional job specifications, retry backoff policies, payload
+    upcasters, and durable enqueue helpers. *)
+
+(** {1 Types and operations} *)
+
 type backoff =
   | Fixed of float
   | Exponential of { base_s : float; max_s : float; jitter : bool }

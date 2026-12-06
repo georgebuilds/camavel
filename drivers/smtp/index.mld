@@ -1,0 +1,16 @@
+{0 camavel_driver_smtp: Optional isolated SMTP and HTTP transactional mail driver overlay}
+
+[camavel_driver_smtp] provides RFC 5321/5322 SMTP STARTTLS and AUTH PLAIN
+delivery alongside Postmark and Resend HTTPS JSON mail transports for
+[Camavel.Mail]. It lives in an isolated Dune overlay workspace so the default
+MIT framework dependency closure stays minimal.
+
+{1 Core entry points}
+
+{!modules: Camavel_driver_smtp}
+
+{1 Key subsystems}
+
+- {!Camavel_driver_smtp.Smtp_driver} and {!Camavel_driver_smtp.Tls_transport}: SMTP protocol state machine and TLS transport adapter.
+- {!Camavel_driver_smtp.Http_mail_driver}: Postmark and Resend HTTPS JSON delivery drivers.
+- {!Camavel_driver_smtp.Mime_builder}: RFC 5322 multipart MIME message assembly with CRLF injection guards.

@@ -1,3 +1,8 @@
+(** Stable semantic exit codes (0 through 5) and default error code mapping for
+    [camavel] CLI commands. *)
+
+(** {1 Types and operations} *)
+
 type t =
   | Ok  (** 0: Command succeeded *)
   | Validation_failed  (** 1: Check, validation, or assertion failure *)

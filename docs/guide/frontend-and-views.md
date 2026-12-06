@@ -53,6 +53,101 @@ let render_post_card ~(title : string) ~(edit_href : string)
     </article>
 ```
 
+Encode and decode contracts directly with `Contract_melange`, and register typed page components with `App.page`:
+
+```ocaml melange-check
+open Camavel_shared
+open Camavel_inertia_melange
+
+let encode_subtitle_clear ~(version : Starter_shared.Ids.Int32_count.t) :
+    Js.Json.t =
+  let payload : Starter_shared.Posts_contract.update_post_input =
+    {
+      title = Patch.Keep;
+      slug = Patch.Keep;
+      subtitle = Patch.Clear;
+      body = Patch.Keep;
+      version;
+    }
+  in
+  Contract_melange.encode Starter_shared.Posts_contract.update_post_input
+    payload
+```
+
+```mlx check
+open Camavel_inertia_melange
+
+let make_index_entry () : App.page_entry =
+  App.page ~name:"Posts/Index"
+    ~contract:Starter_shared.Posts_contract.posts_index_props
+    (fun ~(props : Starter_shared.Posts_contract.posts_index_props) ~page:_ ->
+      <section className="posts-summary">
+        <Head title="Posts" />
+        <Link href=props.create_url testid="new-post">
+          (React.string "New post")
+        </Link>
+      </section>)
+```
+
+## Inertia v3 + Vue 3 SFCs (`@inertiajs/vue3`)
+
+Vue 3 single-file components consume the generated TypeScript contracts directly with `@inertiajs/vue3` `useForm`, `Link`, and `usePatchForm`:
+
+```vue check
+<script setup lang="ts">
+import { Link, useForm } from '@inertiajs/vue3'
+import type { CreatePostInput, PostsCreateProps } from '@/generated/types'
+import { routes } from '@/generated/routes'
+
+const props = defineProps<PostsCreateProps>()
+
+const form = useForm<CreatePostInput>({
+  title: '',
+  slug: '',
+  subtitle: null,
+  body: '',
+  publish_now: false,
+})
+
+const submit = () => form.post(props.store_url)
+</script>
+
+<template>
+  <form @submit.prevent="submit">
+    <Link :href="routes.postsIndex()">Back to posts</Link>
+    <button type="submit" :disabled="form.processing">Create</button>
+  </form>
+</template>
+```
+
+For partial updates on existing posts, `usePatchForm` tracks 3-state `Patch<T>` changes (`keep`, `set`, `clear`) alongside optimistic `version` metadata:
+
+```vue check
+<script setup lang="ts">
+import type { PostsEditProps, UpdatePostInput } from '@/generated/types'
+import { usePatchForm } from '@/generated/patch'
+import { routes } from '@/generated/routes'
+
+const props = defineProps<PostsEditProps>()
+
+const patchForm = usePatchForm<
+  Pick<UpdatePostInput, 'title' | 'subtitle' | 'body'>,
+  { version: number }
+>(['title', 'subtitle', 'body'], { version: props.post.version })
+
+const save = () =>
+  patchForm.submit('patch', routes.postsUpdate(props.post.id), {
+    errorBag: 'postEdit',
+  })
+</script>
+
+<template>
+  <button type="button" :disabled="patchForm.processing.value" @click="save">
+    Save changes
+  </button>
+</template>
+```
+
 ## Vite 6 dev and production assets
 
 `Camavel_inertia.Vite` resolves assets automatically:

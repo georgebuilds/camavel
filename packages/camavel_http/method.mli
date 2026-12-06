@@ -1,3 +1,8 @@
+(** HTTP request method enumeration re-exported from
+    [Camavel_shared.Route.Method] with state-changing predicates. *)
+
+(** {1 Types and operations} *)
+
 type t = Camavel_shared.Route.Method.t =
   | GET
   | POST

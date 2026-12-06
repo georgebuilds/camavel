@@ -1,4 +1,7 @@
-(* MIT License. Pluggable Eio two-way TLS transport types and loopback host check. *)
+(** Pluggable Eio two-way TLS transport interfaces and loopback host checks for
+    SMTP delivery. *)
+
+(** {1 Types and operations} *)
 
 type flow = [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t
 type upgrader = sw:Eio.Switch.t -> host:string -> flow -> (flow, string) result

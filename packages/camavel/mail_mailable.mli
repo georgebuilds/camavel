@@ -1,4 +1,7 @@
-(* MIT License. Typed mailables, envelope validation, and transaction-guarded send_now. *)
+(** Typed dual-body mailables, envelope validation, and transaction-guarded
+    synchronous delivery. *)
+
+(** {1 Types and operations} *)
 
 type address = Mail_address.raw = { name : string option; email : string }
 

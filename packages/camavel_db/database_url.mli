@@ -1,3 +1,8 @@
+(** Validated, redacted database connection URL parser supporting SQLite 3 and
+    PostgreSQL 16 schemes without leaking credentials in logs. *)
+
+(** {1 Types and operations} *)
+
 type t
 type malformed_uri_detail = { redacted_input : string; reason : string }
 type unsupported_scheme_detail = { scheme : string; redacted_input : string }

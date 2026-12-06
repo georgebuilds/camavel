@@ -38,5 +38,14 @@ If someone tries to register `Web_paths.posts_edit` (`Auth.authenticated`) with 
 Suppose you add a required `Team_slug.t` segment to `Web_paths.posts_edit` so its URL becomes `/teams/:team_slug/posts/:post_id/edit`:
 
 1. `dune build` immediately flags every OCaml controller, `Camavel_html` link, and route registration that still passes a single `Post_id.t`.
-2. `dune build @melange` flags every Melange caller in `shared/` clients.
+2. `dune build @melange` flags every Melange caller in `shared/` clients:
+
+```ocaml melange-check
+open Camavel_shared
+
+let melange_post_paths (post_id : Starter_shared.Ids.Post_id.t) =
+  ( Route.url Starter_shared.Web_paths.posts_edit post_id,
+    Route.url Starter_shared.Api_paths.api_posts_show post_id )
+```
+
 3. Running `camavel contract:generate` updates `resources/js/generated/routes.ts` so `routes.postsEdit(team_slug, post_id)` requires two typed arguments, and `npm run typecheck` (`vue-tsc --noEmit`) flags every Vue 3 template still passing one argument.

@@ -1,3 +1,8 @@
+(** Public umbrella module for the unified [camavel] developer and production
+    CLI library. *)
+
+(** {1 Modules and types} *)
+
 module Exit_code = Exit_code
 module Cli_json = Cli_json
 module Native_env = Native_env

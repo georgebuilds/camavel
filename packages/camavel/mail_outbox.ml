@@ -340,6 +340,7 @@ let enqueue_only_spec ?app_key (m : 'a Mail_mailable.Mailable.t) :
     name = "camavel.mail:" ^ m.name;
     queue = m.queue;
     payload_version = m.payload_version;
+    upcasters = [];
     contract = m.contract;
     encode_json = encode_envelope_json ?app_key m;
     decode_json =

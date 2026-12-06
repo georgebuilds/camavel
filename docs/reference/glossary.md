@@ -23,6 +23,7 @@ description: "Definitions and cross-links for Camavel's core modules, authentica
 - **`Env` (`Camavel.Env.t`):** Explicit runtime capability record carrying `config`, Eio `clock`/`fs`/`net`/`executor_pool`, `db`, `sessions`, `mail`, `storage`, and `cache`.
 - **`Error_boundary` (`Camavel.Error_boundary`):** Outer HTTP error translator and log scrubber mapping `Gate.Forbidden` (`403`), `Payload_too_large` (`413`), and `Record_not_found` (`404`), preserving `Eio.Cancel.Cancelled`, and scrubbing secrets and SQL from production `500` responses (`err_<32-hex>`).
 - **`Executor_pool` (`Eio.Executor_pool.t`):** Multicore OCaml 5 worker-domain pool carried on `Camavel.Env.t` for offloading CPU-bound Argon2id password hashing without blocking Eio request fibers.
+- **`Failed_jobs` (`Camavel_db.Failed_jobs`):** Dead-letter inspection and transactional retry API (`list`, `find_by_id`, `retry_one`, `retry_all`) over `failed_jobs` emitting PostgreSQL `pg_notify('camavel_jobs', queue)` on retry.
 - **`Form_request` (`Camavel.Form_request`):** Unified JSON and `application/x-www-form-urlencoded` decoder with content-negotiated `422` validation and `409` conflict responses across Inertia v3, HTMX 2, and JSON APIs.
 - **`Gate` (`Camavel.Gate`):** Pure synchronous authorization combinator module (`Allow | Deny of string`, `allow_if`, `all`, `any`, `authorize`, `authorize_exn`, `to_response`). See [Policies and security](/guide/policies-and-security).
 - **`Mail_assertions` (`Camavel_test.Mail_assertions`):** In-memory Alcotest assertion helpers over `Camavel.Mail.Fake.handle` (`assert_mailable_sent`, `assert_both_bodies_present`, `find_link_matching`). See [Typed mail and local capture](/guide/mail-and-capture).
@@ -33,6 +34,7 @@ description: "Definitions and cross-links for Camavel's core modules, authentica
 - **`Patch` (`Camavel_shared.Patch.t`):** Tri-state partial update type (`Keep | Clear | Set of 'a`) distinguishing omitted JSON keys from explicit `null` clears.
 - **`Patch_sql` (`Camavel_db.Patch_sql`):** Constant-shape SQL `CASE` parameter encoders for 3-state `Patch.t` updates verified by `camavel db:check`.
 - **`pg_bytecode_shim`:** Weak-symbol C shim in `camavel_db` fixing upstream `postgresql 5.4.0`'s 6-argument `PQsendQueryParams_stub_bc` bytecode ABI bug.
+- **`Pg_listener` (`Camavel_db.Pg_listener`):** Dedicated `Postgresql.connection` `LISTEN camavel_jobs` wakeup loop isolated from `Camavel_db.Pool.t` using `Eio_unix.await_readable` and automatic reconnect sweeps.
 - **`Query_counter` (`Camavel_test.Query_counter`):** Test assertion helper (`with_max_queries`) locking upper SQL query counts per operation.
 - **`Query_registry` (`Camavel_db.Query_registry`):** Registry of Caqti 3 SQL requests inspected by `camavel db:check`.
 - **`Reset_token` (`Camavel.Auth.Reset_token`):** Single-use 256-bit password-reset token issuer and atomic consumer storing only SHA-256 `token_hash` digests in `password_reset_tokens`.
@@ -44,3 +46,5 @@ description: "Definitions and cross-links for Camavel's core modules, authentica
 - **`Throttle` (`Camavel.Auth.Throttle`):** Persistent database-backed auth rate limiter (`auth_rate_buckets`) using HMAC-SHA256 bucket keys and emitting HTTP `429` with `Retry-After`.
 - **`Trusted_proxy` (`Camavel_http.Trusted_proxy`):** CIDR-validated reverse-proxy trust ruleset (`ipaddr`) performing right-to-left `X-Forwarded-For` and `X-Forwarded-Proto` resolution only for trusted peers.
 - **`Tx` (`Camavel_db.Tx.t`):** Opaque single-connection database transaction handle with `Eio.Cancel.protect` rollback, mid-query poisoning, savepoints, fiber-active detection (`is_active_in_fiber`), and nested-checkout detection.
+- **`Worker` (`Camavel_db.Worker`):** Concurrent Eio queue worker supervisor supporting PostgreSQL `FOR UPDATE SKIP LOCKED` + `Pg_listener` wakeup, SQLite `BEGIN IMMEDIATE` claims, child-switch lease heartbeats, payload upcasters, exponential backoff, poison archival, and bounded `SIGTERM` draining.
+- **`Worker_cli` (`Camavel.Worker_cli`):** Reusable `--camavel-queue-work` application entrypoint invoked by `camavel queue:work` with `Camavel.Shutdown.with_graceful_shutdown` and `schemaVersion: 1` JSON reporting.

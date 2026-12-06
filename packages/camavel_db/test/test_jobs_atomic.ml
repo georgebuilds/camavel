@@ -18,6 +18,7 @@ let test_job_spec : string Camavel_db.Jobs.spec =
     name = "test.post_created";
     queue = "default";
     payload_version = 1;
+    upcasters = [];
     contract = Camavel_shared.Contract.string;
     encode_json = (fun s -> `Assoc [ ("slug", `String s) ]);
     decode_json =
@@ -337,7 +338,9 @@ let test_jobs_retry_dead_letter_and_queue_validation dialect pool =
          ~lease_s:30.0)
   in
   Alcotest.(check int64) "claimed complete-me" jid_ok rec_ok.id;
-  Camavel_db.Jobs.complete pool ~job_id:rec_ok.id;
+  Alcotest.(check bool)
+    "complete deleted job" true
+    (Camavel_db.Jobs.complete pool ~job_id:rec_ok.id ~worker_id:"w1");
   Alcotest.(check int64)
     "complete deleted job" 0L
     (Camavel_db.Query.On_pool.find ~name:"cnt.j_done" pool count_jobs_req ());

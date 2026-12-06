@@ -94,6 +94,7 @@ let make_spec ?(lease_s = 30.0) () : payload Camavel_db.Jobs.spec =
     name = "posts.notify_published";
     queue = "default";
     payload_version = 1;
+    upcasters = [];
     contract;
     encode_json = Camavel_http.Contract_yojson.encode contract;
     decode_json =

@@ -2,10 +2,13 @@ type backoff =
   | Fixed of float
   | Exponential of { base_s : float; max_s : float; jitter : bool }
 
+type upcaster = Yojson.Safe.t -> (Yojson.Safe.t, string) result
+
 type 'a spec = {
   name : string;
   queue : string;
   payload_version : int;
+  upcasters : (int * upcaster) list;
   contract : 'a Camavel_shared.Contract.t;
   encode_json : 'a -> Yojson.Safe.t;
   decode_json : Yojson.Safe.t -> ('a, string) result;
@@ -29,21 +32,30 @@ type job_record = {
   created_at : Ptime.t;
 }
 
-module Registry = struct
-  type packed = Packed : 'a spec -> packed
-  type t = (string, packed) Hashtbl.t
+type decode_failure =
+  | Invalid_json of string
+  | Unsupported_future_version of { stored : int; current : int }
+  | Missing_upcaster of { from_version : int; target_version : int }
+  | Upcaster_failed of { from_version : int; reason : string }
+  | Decode_failed of string
 
-  let create () = Hashtbl.create 16
-  let register tbl spec = Hashtbl.replace tbl spec.name (Packed spec)
-  let has tbl name = Hashtbl.mem tbl name
-end
+let pp_decode_failure fmt = function
+  | Invalid_json msg -> Format.fprintf fmt "Invalid job payload JSON: %s" msg
+  | Unsupported_future_version { stored; current } ->
+      Format.fprintf fmt
+        "Unsupported future payload version %d (current spec version is %d)"
+        stored current
+  | Missing_upcaster { from_version; target_version } ->
+      Format.fprintf fmt
+        "Missing payload upcaster from version %d toward target version %d"
+        from_version target_version
+  | Upcaster_failed { from_version; reason } ->
+      Format.fprintf fmt "Payload upcaster from version %d failed: %s"
+        from_version reason
+  | Decode_failed msg ->
+      Format.fprintf fmt "Failed to decode job payload: %s" msg
 
-let current_job_id_key : int64 Eio.Fiber.key = Eio.Fiber.create_key ()
-
-let current_job_id () =
-  try Eio.Fiber.get current_job_id_key with Stdlib.Effect.Unhandled _ -> None
-
-let with_job_id job_id f = Eio.Fiber.with_binding current_job_id_key job_id f
+let decode_failure_to_string err = Format.asprintf "%a" pp_decode_failure err
 
 let validate_queue_name q =
   let len = String.length q in
@@ -73,18 +85,155 @@ let validate_queue_name q =
            q)
   done
 
-let backoff_seconds backoff ~attempts =
-  let eff_attempts = max 1 attempts in
-  match backoff with
-  | Fixed s -> max 0.0 s
-  | Exponential { base_s; max_s; jitter } ->
-      let exp = min 30 (eff_attempts - 1) in
-      let raw = min max_s (base_s *. Float.pow 2.0 (float_of_int exp)) in
-      if not jitter then max 0.0 raw
-      else
-        let factor = 0.5 +. Random.float 0.5 in
-        max 0.0 (raw *. factor)
+let validate_spec (spec : 'a spec) =
+  if String.length (String.trim spec.name) = 0 then
+    invalid_arg "Camavel_db.Jobs: job spec name must not be empty";
+  validate_queue_name spec.queue;
+  if spec.payload_version < 1 then
+    invalid_arg
+      (Printf.sprintf
+         "Camavel_db.Jobs: payload_version must be >= 1 for %S (got %d)"
+         spec.name spec.payload_version);
+  if spec.max_attempts < 1 then
+    invalid_arg
+      (Printf.sprintf
+         "Camavel_db.Jobs: max_attempts must be >= 1 for %S (got %d)" spec.name
+         spec.max_attempts);
+  if (not (Float.is_finite spec.lease_s)) || spec.lease_s <= 0.0 then
+    invalid_arg
+      (Printf.sprintf "Camavel_db.Jobs: lease_s must be > 0.0 for %S (got %f)"
+         spec.name spec.lease_s);
+  let seen = Hashtbl.create (List.length spec.upcasters) in
+  List.iter
+    (fun (v, _) ->
+      if v < 1 || v >= spec.payload_version then
+        invalid_arg
+          (Printf.sprintf
+             "Camavel_db.Jobs: upcaster version %d for %S must satisfy 1 <= v \
+              < %d"
+             v spec.name spec.payload_version);
+      if Hashtbl.mem seen v then
+        invalid_arg
+          (Printf.sprintf
+             "Camavel_db.Jobs: duplicate upcaster for version %d on job %S" v
+             spec.name);
+      Hashtbl.add seen v ())
+    spec.upcasters
 
+let make_spec ~name ?(queue = "default") ?(payload_version = 1)
+    ?(upcasters = []) ?(max_attempts = 5) ?(lease_s = 30.0)
+    ?(backoff = Exponential { base_s = 1.0; max_s = 60.0; jitter = true })
+    ~contract ~encode_json ~decode_json ~handler () =
+  let spec =
+    {
+      name;
+      queue;
+      payload_version;
+      upcasters;
+      contract;
+      encode_json;
+      decode_json;
+      max_attempts;
+      lease_s;
+      backoff;
+      handler;
+    }
+  in
+  validate_spec spec;
+  spec
+
+let decode_payload (spec : 'a spec) ~stored_version ~payload_json =
+  match Yojson.Safe.from_string payload_json with
+  | exception Yojson.Json_error msg -> Error (Invalid_json msg)
+  | initial_json -> (
+      if stored_version < 1 then
+        Error
+          (Missing_upcaster
+             {
+               from_version = stored_version;
+               target_version = spec.payload_version;
+             })
+      else if stored_version > spec.payload_version then
+        Error
+          (Unsupported_future_version
+             { stored = stored_version; current = spec.payload_version })
+      else
+        let rec upcast v json =
+          if v = spec.payload_version then Ok json
+          else
+            match List.assoc_opt v spec.upcasters with
+            | None ->
+                Error
+                  (Missing_upcaster
+                     { from_version = v; target_version = spec.payload_version })
+            | Some fn -> (
+                match fn json with
+                | Ok next_json -> upcast (v + 1) next_json
+                | Error reason ->
+                    Error (Upcaster_failed { from_version = v; reason })
+                | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+                | exception exn ->
+                    Error
+                      (Upcaster_failed
+                         { from_version = v; reason = Printexc.to_string exn }))
+        in
+        match upcast stored_version initial_json with
+        | Error _ as err -> err
+        | Ok upgraded_json -> (
+            match spec.decode_json upgraded_json with
+            | Ok decoded -> Ok decoded
+            | Error msg -> Error (Decode_failed msg)
+            | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+            | exception exn -> Error (Decode_failed (Printexc.to_string exn))))
+
+let compute_backoff_s ?(rng = Random.float) backoff ~attempt =
+  let eff_attempt = max 1 attempt in
+  match backoff with
+  | Fixed s -> if Float.is_finite s then Float.max 0.0 s else 0.0
+  | Exponential { base_s; max_s; jitter } ->
+      let base = if Float.is_finite base_s then Float.max 0.0 base_s else 0.0 in
+      let cap = if Float.is_finite max_s then Float.max 0.0 max_s else 0.0 in
+      let exp = min 30 (eff_attempt - 1) in
+      let raw = base *. Float.pow 2.0 (float_of_int exp) in
+      let exp_s = if Float.is_finite raw then Float.min cap raw else cap in
+      if not jitter then exp_s
+      else
+        let half = 0.5 *. exp_s in
+        let extra =
+          if half <= 0.0 then 0.0
+          else
+            let drawn = rng half in
+            if Float.is_finite drawn then Float.min half (Float.max 0.0 drawn)
+            else 0.0
+        in
+        half +. extra
+
+let backoff_seconds backoff ~attempts =
+  compute_backoff_s backoff ~attempt:attempts
+
+module Registry = struct
+  type packed = Packed : 'a spec -> packed
+  type t = (string, packed) Hashtbl.t
+
+  let create () = Hashtbl.create 16
+
+  let register tbl spec =
+    validate_spec spec;
+    Hashtbl.replace tbl spec.name (Packed spec)
+
+  let has tbl name = Hashtbl.mem tbl name
+  let lookup tbl name = Hashtbl.find_opt tbl name
+
+  let names tbl =
+    Hashtbl.to_seq_keys tbl |> List.of_seq |> List.sort String.compare
+end
+
+let current_job_id_key : int64 Eio.Fiber.key = Eio.Fiber.create_key ()
+
+let current_job_id () =
+  try Eio.Fiber.get current_job_id_key with Stdlib.Effect.Unhandled _ -> None
+
+let with_job_id job_id f = Eio.Fiber.with_binding current_job_id_key job_id f
 let rfc3339_ms t = Ptime.to_rfc3339 ~tz_offset_s:0 ~frac_s:3 t
 
 let parse_sqlite_ts s =
@@ -96,7 +245,8 @@ let parse_sqlite_ts s =
       | Error _ -> Ptime.epoch)
 
 let add_seconds t secs =
-  match Ptime.Span.of_float_s (max 0.0 secs) with
+  let safe_secs = if Float.is_finite secs then Float.max 0.0 secs else 0.0 in
+  match Ptime.Span.of_float_s safe_secs with
   | None -> t
   | Some span -> Option.value (Ptime.add_span t span) ~default:t
 
@@ -217,6 +367,120 @@ let delete_job_req =
     ~module_path:"packages/camavel_db/jobs.ml"
     Caqti_request.Infix.(
       (Caqti_type.int64 ->. Caqti_type.unit) @@ "DELETE FROM jobs WHERE id = ?")
+
+let renew_lease_pg_req =
+  Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel_db.Jobs.renew_lease_pg"
+    ~module_path:"packages/camavel_db/jobs.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t3 float int64 string) ->? Caqti_type.int64)
+      @@ "UPDATE jobs SET leased_until = now() + (? * interval '1 second') \
+          WHERE id = ? AND leased_by = ? RETURNING id")
+
+let renew_lease_sqlite_req =
+  Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Camavel_db.Jobs.renew_lease_sqlite"
+    ~module_path:"packages/camavel_db/jobs.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t3 string int64 string) ->? Caqti_type.int64)
+      @@ "UPDATE jobs SET leased_until = ? WHERE id = ? AND leased_by = ? \
+          RETURNING id")
+
+let complete_fenced_req =
+  Query_registry.register ~dialects:`Both
+    ~name:"Camavel_db.Jobs.complete_fenced"
+    ~module_path:"packages/camavel_db/jobs.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t2 int64 string) ->? Caqti_type.int64)
+      @@ "DELETE FROM jobs WHERE id = ? AND leased_by = ? RETURNING id")
+
+let reschedule_retry_pg_req =
+  Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel_db.Jobs.reschedule_retry_pg"
+    ~module_path:"packages/camavel_db/jobs.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t3 float int64 string) ->? Caqti_type.int64)
+      @@ "UPDATE jobs SET available_at = now() + (? * interval '1 second'), \
+          leased_until = NULL, leased_by = NULL WHERE id = ? AND leased_by = ? \
+          RETURNING id")
+
+let reschedule_retry_sqlite_req =
+  Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Camavel_db.Jobs.reschedule_retry_sqlite"
+    ~module_path:"packages/camavel_db/jobs.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t3 string int64 string) ->? Caqti_type.int64)
+      @@ "UPDATE jobs SET available_at = ?, leased_until = NULL, leased_by = \
+          NULL WHERE id = ? AND leased_by = ? RETURNING id")
+
+let release_lease_pg_req =
+  Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel_db.Jobs.release_lease_pg"
+    ~module_path:"packages/camavel_db/jobs.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t3 bool int64 string) ->? Caqti_type.int64)
+      @@ "UPDATE jobs SET leased_until = NULL, leased_by = NULL, attempts = \
+          CASE WHEN ? THEN GREATEST(0, attempts - 1) ELSE attempts END WHERE \
+          id = ? AND leased_by = ? RETURNING id")
+
+let release_lease_sqlite_req =
+  Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Camavel_db.Jobs.release_lease_sqlite"
+    ~module_path:"packages/camavel_db/jobs.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t3 int int64 string) ->? Caqti_type.int64)
+      @@ "UPDATE jobs SET leased_until = NULL, leased_by = NULL, attempts = \
+          CASE WHEN ? <> 0 THEN MAX(0, attempts - 1) ELSE attempts END WHERE \
+          id = ? AND leased_by = ? RETURNING id")
+
+let archive_delete_pg_req =
+  Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel_db.Jobs.archive_delete_pg"
+    ~module_path:"packages/camavel_db/jobs.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t2 int64 string)
+      ->? Caqti_type.(t5 int64 string string int32 string))
+      @@ "DELETE FROM jobs WHERE id = ? AND leased_by = ? RETURNING id, queue, \
+          job_name, payload_version, payload::text")
+
+let archive_delete_sqlite_req =
+  Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Camavel_db.Jobs.archive_delete_sqlite"
+    ~module_path:"packages/camavel_db/jobs.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t2 int64 string)
+      ->? Caqti_type.(t5 int64 string string int32 string))
+      @@ "DELETE FROM jobs WHERE id = ? AND leased_by = ? RETURNING id, queue, \
+          job_name, payload_version, payload")
+
+let archive_upsert_failed_pg_req =
+  Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel_db.Jobs.archive_upsert_failed_pg"
+    ~module_path:"packages/camavel_db/jobs.ml"
+    Caqti_request.Infix.(
+      Caqti_type.(t6 int64 string string int32 string string)
+      ->! Caqti_type.int64
+      @@ "INSERT INTO failed_jobs (original_job_id, queue, job_name, \
+          payload_version, payload, last_error, failed_at) VALUES (?, ?, ?, ?, \
+          ?::jsonb, ?, now()) ON CONFLICT (original_job_id) DO UPDATE SET \
+          queue = EXCLUDED.queue, job_name = EXCLUDED.job_name, \
+          payload_version = EXCLUDED.payload_version, payload = \
+          EXCLUDED.payload, last_error = EXCLUDED.last_error, failed_at = \
+          now() RETURNING id")
+
+let archive_upsert_failed_sqlite_req =
+  Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Camavel_db.Jobs.archive_upsert_failed_sqlite"
+    ~module_path:"packages/camavel_db/jobs.ml"
+    Caqti_request.Infix.(
+      Caqti_type.(t7 int64 string string int32 string string string)
+      ->! Caqti_type.int64
+      @@ "INSERT INTO failed_jobs (original_job_id, queue, job_name, \
+          payload_version, payload, last_error, failed_at) VALUES (?, ?, ?, ?, \
+          ?, ?, ?) ON CONFLICT (original_job_id) DO UPDATE SET queue = \
+          excluded.queue, job_name = excluded.job_name, payload_version = \
+          excluded.payload_version, payload = excluded.payload, last_error = \
+          excluded.last_error, failed_at = excluded.failed_at RETURNING id")
 
 let reschedule_pg_req =
   Query_registry.register ~dialects:`Postgres_only
@@ -370,9 +634,110 @@ let claim_next pool ~worker_id ~queues ~lease_s =
     in
     match res with Ok opt -> opt | Error () -> None)
 
-let complete pool ~job_id =
-  Query.On_pool.exec ~name:"Camavel_db.Jobs.delete_job" pool delete_job_req
-    job_id
+let renew_lease pool ~job_id ~worker_id ~lease_s =
+  let safe_lease =
+    if Float.is_finite lease_s then Float.max 0.01 lease_s else 30.0
+  in
+  let found =
+    match Pool.dialect pool with
+    | Dialect.Postgres ->
+        Query.On_pool.find_opt ~name:"Camavel_db.Jobs.renew_lease_pg" pool
+          renew_lease_pg_req
+          (safe_lease, job_id, worker_id)
+    | Dialect.Sqlite ->
+        let next_lease_iso =
+          rfc3339_ms (add_seconds (Ptime_clock.now ()) safe_lease)
+        in
+        Query.On_pool.find_opt ~name:"Camavel_db.Jobs.renew_lease_sqlite" pool
+          renew_lease_sqlite_req
+          (next_lease_iso, job_id, worker_id)
+  in
+  Option.is_some found
+
+let complete pool ~job_id ~worker_id =
+  let found =
+    Query.On_pool.find_opt ~name:"Camavel_db.Jobs.complete_fenced" pool
+      complete_fenced_req (job_id, worker_id)
+  in
+  Option.is_some found
+
+let reschedule_retry pool ~job_id ~worker_id ~delay_s =
+  let safe_delay =
+    if Float.is_finite delay_s then Float.max 0.0 delay_s else 0.0
+  in
+  let found =
+    match Pool.dialect pool with
+    | Dialect.Postgres ->
+        Query.On_pool.find_opt ~name:"Camavel_db.Jobs.reschedule_retry_pg" pool
+          reschedule_retry_pg_req
+          (safe_delay, job_id, worker_id)
+    | Dialect.Sqlite ->
+        let next_avail_iso =
+          rfc3339_ms (add_seconds (Ptime_clock.now ()) safe_delay)
+        in
+        Query.On_pool.find_opt ~name:"Camavel_db.Jobs.reschedule_retry_sqlite"
+          pool reschedule_retry_sqlite_req
+          (next_avail_iso, job_id, worker_id)
+  in
+  Option.is_some found
+
+let release_lease pool ~job_id ~worker_id ~decrement_attempt =
+  let found =
+    match Pool.dialect pool with
+    | Dialect.Postgres ->
+        Query.On_pool.find_opt ~name:"Camavel_db.Jobs.release_lease_pg" pool
+          release_lease_pg_req
+          (decrement_attempt, job_id, worker_id)
+    | Dialect.Sqlite ->
+        let dec_int = if decrement_attempt then 1 else 0 in
+        Query.On_pool.find_opt ~name:"Camavel_db.Jobs.release_lease_sqlite" pool
+          release_lease_sqlite_req
+          (dec_int, job_id, worker_id)
+  in
+  Option.is_some found
+
+let archive_failed pool ~job_id ~worker_id ~last_error =
+  let res =
+    Tx.transaction ~sqlite_mode:`Immediate pool (fun tx ->
+        let deleted =
+          match Tx.dialect tx with
+          | Dialect.Postgres ->
+              Query.find_opt ~name:"Camavel_db.Jobs.archive_delete_pg" tx
+                archive_delete_pg_req (job_id, worker_id)
+          | Dialect.Sqlite ->
+              Query.find_opt ~name:"Camavel_db.Jobs.archive_delete_sqlite" tx
+                archive_delete_sqlite_req (job_id, worker_id)
+        in
+        match deleted with
+        | None -> Ok None
+        | Some (orig_id, queue, job_name, payload_version, payload_json) ->
+            let failed_id =
+              match Tx.dialect tx with
+              | Dialect.Postgres ->
+                  Query.find ~name:"Camavel_db.Jobs.archive_upsert_failed_pg" tx
+                    archive_upsert_failed_pg_req
+                    ( orig_id,
+                      queue,
+                      job_name,
+                      payload_version,
+                      payload_json,
+                      last_error )
+              | Dialect.Sqlite ->
+                  let failed_at = rfc3339_ms (Ptime_clock.now ()) in
+                  Query.find
+                    ~name:"Camavel_db.Jobs.archive_upsert_failed_sqlite" tx
+                    archive_upsert_failed_sqlite_req
+                    ( orig_id,
+                      queue,
+                      job_name,
+                      payload_version,
+                      payload_json,
+                      last_error,
+                      failed_at )
+            in
+            Ok (Some failed_id))
+  in
+  match res with Ok opt -> opt | Error () -> None
 
 let fail_or_retry pool ~(record : job_record) ~backoff ~error_msg =
   if record.attempts >= record.max_attempts then (
@@ -402,7 +767,7 @@ let fail_or_retry pool ~(record : job_record) ~backoff ~error_msg =
            Ok ()));
     `Dead_lettered)
   else
-    let delay_s = backoff_seconds backoff ~attempts:record.attempts in
+    let delay_s = compute_backoff_s backoff ~attempt:record.attempts in
     let next_at = add_seconds (Ptime_clock.now ()) delay_s in
     (match Pool.dialect pool with
     | Dialect.Postgres ->
@@ -415,16 +780,15 @@ let fail_or_retry pool ~(record : job_record) ~backoff ~error_msg =
     `Retried next_at
 
 let run_job pool (spec : 'a spec) (record : job_record) =
-  match Yojson.Safe.from_string record.payload_json with
-  | exception Yojson.Json_error msg -> Error ("Invalid job payload JSON: " ^ msg)
-  | json -> (
-      match spec.decode_json json with
-      | Error msg -> Error ("Failed to decode job payload: " ^ msg)
-      | Ok payload ->
-          with_job_id record.id (fun () -> spec.handler pool payload))
+  match
+    decode_payload spec ~stored_version:record.payload_version
+      ~payload_json:record.payload_json
+  with
+  | Error err -> Error (decode_failure_to_string err)
+  | Ok payload -> with_job_id record.id (fun () -> spec.handler pool payload)
 
 let run_record pool (registry : Registry.t) (record : job_record) =
-  match Hashtbl.find_opt registry record.job_name with
+  match Registry.lookup registry record.job_name with
   | None ->
       let err = "Unregistered job handler: " ^ record.job_name in
       ignore (fail_or_retry pool ~record ~backoff:(Fixed 0.0) ~error_msg:err);
@@ -432,9 +796,35 @@ let run_record pool (registry : Registry.t) (record : job_record) =
   | Some (Registry.Packed spec) -> (
       match run_job pool spec record with
       | Ok () ->
-          complete pool ~job_id:record.id;
+          let wid = Option.value record.leased_by ~default:"" in
+          ignore (complete pool ~job_id:record.id ~worker_id:wid);
           Ok ()
       | Error err ->
           ignore
             (fail_or_retry pool ~record ~backoff:spec.backoff ~error_msg:err);
           Error err)
+
+let ensure_registered () =
+  ignore
+    ( insert_job_pg_req,
+      insert_job_sqlite_req,
+      claim_next_pg_req,
+      claim_next_sqlite_req,
+      sweep_exhausted_pg_req,
+      find_exhausted_sqlite_req,
+      insert_failed_pg_req,
+      insert_failed_sqlite_req,
+      delete_job_req,
+      renew_lease_pg_req,
+      renew_lease_sqlite_req,
+      complete_fenced_req,
+      reschedule_retry_pg_req,
+      reschedule_retry_sqlite_req,
+      release_lease_pg_req,
+      release_lease_sqlite_req,
+      archive_delete_pg_req,
+      archive_delete_sqlite_req,
+      archive_upsert_failed_pg_req,
+      archive_upsert_failed_sqlite_req,
+      reschedule_pg_req,
+      reschedule_sqlite_req )

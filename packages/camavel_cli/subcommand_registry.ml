@@ -31,6 +31,12 @@ let canonical_specs : (string * string) list =
       "Verify local toolchain, native library paths, and runtime prerequisites."
     );
     ("skills:check", "Compile-check bundled Camavel skill snippets.");
+    ( "queue:work",
+      "Run durable background queue workers against PostgreSQL 16 or SQLite 3."
+    );
+    ("queue:failed", "Inspect archived dead-letter rows in failed_jobs.");
+    ( "queue:retry",
+      "Replay one failed job by ID or all matching rows from failed_jobs." );
     ("make:migration", "Generate a new timestamped SQL migration file.");
     ("make:controller", "Generate a new HTTP controller module.");
     ("make:request", "Generate a new request validation module.");

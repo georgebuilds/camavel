@@ -57,9 +57,39 @@ let list_published_with_authors (pool : Camavel_db.Pool.t)
   (page, authors)
 ```
 
-## Transactional background jobs (`Camavel_db.Jobs.enqueue`)
+## Transactional background jobs and durable workers (`Camavel_db.Jobs`, `Worker`, `Pg_listener`, `Failed_jobs`)
 
 Keep external network calls and disk writes outside `Camavel_db.Tx.t`. When a database mutation should trigger asynchronous work, call `Camavel_db.Jobs.enqueue tx job_spec payload` inside the same transaction. If the transaction rolls back, the queued job row rolls back atomically with it.
+
+`Camavel_db.Worker.run` executes claimed jobs concurrently across PostgreSQL 16 (`FOR UPDATE SKIP LOCKED`) and SQLite 3 WAL (`BEGIN IMMEDIATE` + atomic `UPDATE ... RETURNING`) without external brokers:
+
+- **Dedicated PostgreSQL `LISTEN` socket (`Camavel_db.Pg_listener`):** On PostgreSQL 16, each worker opens one dedicated `Postgresql.connection` isolated from `Camavel_db.Pool.t`, runs `LISTEN camavel_jobs`, awaits socket readability through `Eio_unix.await_readable`, drains notifications immediately, sweeps ready rows after connect and reconnect, and auto-reconnects on disconnect alongside a jittered fallback poll timer. Pass `--no-listen` when running behind transaction-mode connection poolers such as PgBouncer.
+- **Scoped lease heartbeats and fencing:** While each handler runs inside a child `Eio.Switch.t`, a daemon heartbeat fiber renews `leased_until` every `lease_s /. 3.0` seconds using `WHERE id = ? AND leased_by = ?` fencing. If lease ownership is lost, the heartbeat cancels the stalled handler switch so a slow worker cannot overwrite reclaimed work.
+- **Versioned payload upcasters and dead-letter archival (`Camavel_db.Failed_jobs`):** Declare `upcasters : (int * Camavel_db.Jobs.upcaster) list` on `'a Camavel_db.Jobs.spec` (or via `Jobs.make_spec`) so older stored JSON payloads step deterministically from `v1 -> v2 -> ... -> spec.payload_version` before `decode_json`. Transient handler errors reschedule with `Fixed` or equal-jittered `Exponential` backoff (`Jobs.compute_backoff_s`) while `attempts < max_attempts`; exhausted jobs and unrecoverable poison payloads archive atomically into `failed_jobs` for inspection via `camavel queue:failed` and replay via `camavel queue:retry`.
+
+```ocaml check
+let v1_to_v2 (json : Yojson.Safe.t) =
+  match json with
+  | `Assoc fields -> Ok (`Assoc (("priority", `Int 1) :: fields))
+  | _ -> Error "Expected JSON object payload"
+
+let digest_job_spec : string Camavel_db.Jobs.spec =
+  Camavel_db.Jobs.make_spec ~name:"reports.send_digest" ~queue:"default"
+    ~payload_version:2 ~upcasters:[ (1, v1_to_v2) ] ~max_attempts:5
+    ~lease_s:30.0
+    ~backoff:
+      (Camavel_db.Jobs.Exponential { base_s = 1.0; max_s = 60.0; jitter = true })
+    ~contract:Camavel_shared.Contract.string
+    ~encode_json:(fun s -> `Assoc [ ("slug", `String s); ("priority", `Int 1) ])
+    ~decode_json:(function
+      | `Assoc fields -> (
+          match List.assoc_opt "slug" fields with
+          | Some (`String s) -> Ok s
+          | _ -> Error "Missing slug field")
+      | _ -> Error "Expected JSON object")
+    ~handler:(fun _pool _slug -> Ok ())
+    ()
+```
 
 ## PPX-free SQL verification (`Query_registry` and `camavel db:check`)
 

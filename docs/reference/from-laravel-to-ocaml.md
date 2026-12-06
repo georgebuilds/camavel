@@ -9,7 +9,7 @@ Camavel mirrors Laravel's full-stack developer workflow while translating runtim
 
 | # | Laravel primitive | Camavel equivalent | Key difference |
 | --- | --- | --- | --- |
-| 1 | `artisan` CLI | `camavel` CLI (`camavel_cli`) | 20 commands with deterministic `schemaVersion: 1` `--json` envelopes, `skills:check --include-docs`, and exit codes `0..5` |
+| 1 | `artisan` CLI | `camavel` CLI (`camavel_cli`) | 23 commands with deterministic `schemaVersion: 1` `--json` envelopes, queue worker/retry controls, `skills:check --include-docs`, and exit codes `0..5` |
 | 2 | Service Container & Facades (`App`, `DB`, `Cache`) | `Camavel.Env.t` + `Camavel.Application` | Explicit capability record passed to handlers with LIFO `with_resource` cleanup; does not use global static facades |
 | 3 | `.env` & `config/*.php` | `Camavel.Config` + `Camavel.Secret.t` | Applicative startup decoding accumulating all missing/bad keys, `Config.fingerprint`, and opaque `<REDACTED>` secrets |
 | 4 | `routes/web.php` & `routes/api.php` | `Camavel_shared.Route` + `Camavel_http.Router` | Access-indexed GADT routes shared across native OCaml, Melange, and generated `routes.ts` |
@@ -20,7 +20,7 @@ Camavel mirrors Laravel's full-stack developer workflow while translating runtim
 | 9 | Sessions & Auth Guards | `Camavel_http.Session_store` + `Camavel.Auth.{Password,Reset_token,Throttle}` | SHA-256 hashed session and reset digests, `Eio.Executor_pool.t` Argon2id offload, fixation rotation, and persistent `429` throttling |
 | 10 | Gates & Policies | `Camavel.Gate` + pure `Post_policy` / `Attachment_policy` + service-layer rechecks | Pure zero-I/O OCaml functions testable offline in milliseconds and re-verified inside `Publishing_service` transactions |
 | 11 | Blade & Inertia PHP | `Camavel_html` (+ `Hx.*` HTMX) & `Camavel_inertia` (v3 + Vue 3 + `usePatchForm`) | Zero-PPX escaped HTML5 combinators alongside Inertia v3 with generated `Contract_ts` TypeScript types |
-| 12 | Queues (`dispatch`) & Mailables | `Camavel_db.Jobs.enqueue tx` & `Camavel.Mail.{Mailable,queue,Capture_driver,Dev_inspector}` | Dual-body HTML + text mailables with CRLF guards, `/_dev/mail` inbox (`404` in production), and transactional `Mail.queue tx` + `mail_outbox_audit` |
+| 12 | Queues (`dispatch`, `queue:work`) & Mailables | `Camavel_db.{Jobs,Worker,Pg_listener,Failed_jobs}` & `Camavel.Mail.{Mailable,queue,Capture_driver,Dev_inspector}` | Broker-free PostgreSQL `FOR UPDATE SKIP LOCKED` + dedicated `LISTEN` and SQLite WAL workers, child-switch lease heartbeats, payload upcasters, `queue:{work,failed,retry}`, dual-body mailables, and `/_dev/mail` (`404` in production) |
 | 13 | Filesystems (`Storage::disk`), Uploads & `artisan tinker` | `Camavel_http.{Multipart,Mime_sniff,Content_disposition}`, `Camavel.Storage.{Key,Local,Fake}` (+ `camavel_driver_s3`), & `camavel tinker` | Streaming bounded-memory uploads, 512-byte magic-byte sniffing, opaque `Storage.Key.t`, atomic local storage, and `dune utop` REPL with `Dev.with_env` / `Dev.with_tx` |
 
 For a conceptual narrative of these transitions, read the [Laravel to Camavel field guide](/concepts/from-laravel-to-ocaml).

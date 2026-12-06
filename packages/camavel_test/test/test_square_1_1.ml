@@ -382,7 +382,7 @@ let test_exit_codes_and_json_separation () =
 
 let test_subcommand_registry () =
   let reg = Camavel_cli.Subcommand_registry.create_default () in
-  let expected_20 =
+  let expected_23 =
     [
       "version";
       "new";
@@ -397,6 +397,9 @@ let test_subcommand_registry () =
       "contract:generate";
       "doctor";
       "skills:check";
+      "queue:work";
+      "queue:failed";
+      "queue:retry";
       "make:migration";
       "make:controller";
       "make:request";
@@ -407,7 +410,7 @@ let test_subcommand_registry () =
     ]
   in
   Alcotest.(check (list string))
-    "canonical 20 grammar" expected_20
+    "canonical 23 grammar" expected_23
     Camavel_cli.Subcommand_registry.canonical_grammar;
   List.iter
     (fun name ->
@@ -418,7 +421,7 @@ let test_subcommand_registry () =
           Alcotest.(check bool)
             ("implemented flag for " ^ name)
             expected_impl entry.implemented)
-    expected_20;
+    expected_23;
   let dummy_cmd name =
     let json_flag =
       Cmdliner.Arg.(value & flag & info [ "json" ] ~doc:"JSON mode.")

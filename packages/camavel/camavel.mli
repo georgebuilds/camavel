@@ -21,5 +21,6 @@ module Env = Env
 module Dev = Dev
 module Auth = Auth
 module Uuid_v7 = Uuid_v7
+module Worker_cli = Worker_cli
 
 val ensure_runtime_shims : unit -> unit

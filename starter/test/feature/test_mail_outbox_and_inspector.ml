@@ -1096,7 +1096,8 @@ let run_outbox_hardening dialect pool =
       Starter_app.Mail.Password_reset_mail.mailable
   in
   Result.get_ok (Camavel_db.Jobs.run_job pool reset_spec claimed_reset);
-  Camavel_db.Jobs.complete pool ~job_id:claimed_reset.id;
+  ignore
+    (Camavel_db.Jobs.complete pool ~job_id:claimed_reset.id ~worker_id:"w-reset");
   let reset_sent =
     Mail_assert.assert_mailable_sent
       Starter_app.Mail.Password_reset_mail.mailable
@@ -1157,8 +1158,8 @@ let run_outbox_hardening dialect pool =
   Alcotest.(check bool)
     "jid_a transitioned to Sent when run" true
     (audit_a_end.status = Mail.Outbox.Sent);
-  Camavel_db.Jobs.complete pool ~job_id:rec_a.id;
-  Camavel_db.Jobs.complete pool ~job_id:rec_b.id;
+  ignore (Camavel_db.Jobs.complete pool ~job_id:rec_a.id ~worker_id:"w-a");
+  ignore (Camavel_db.Jobs.complete pool ~job_id:rec_b.id ~worker_id:"w-b");
 
   (* D. Repeatable_read concurrent duplicate idempotency_key returns existing Job_id cleanly *)
   if dialect = Camavel_db.Dialect.Postgres then (

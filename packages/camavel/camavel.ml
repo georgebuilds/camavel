@@ -21,6 +21,7 @@ module Env = Env
 module Dev = Dev
 module Auth = Auth
 module Uuid_v7 = Uuid_v7
+module Worker_cli = Worker_cli
 
 let ensure_runtime_shims () =
   Camavel_db.ensure_bytecode_shim ();

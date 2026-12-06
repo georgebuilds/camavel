@@ -4,17 +4,20 @@ version: "0.1.0"
 synopsis: "Zero-PPX server HTML5 and HTMX combinators for Camavel"
 description:
   "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (escaped HTML5 and HTMX view combinators)."
-maintainer: ["maintainers@camavel.local"]
+maintainer: ["opensource@georgebuilds.com"]
 authors: ["George Fernandez and contributors"]
 license: "MIT"
 homepage: "https://georgebuilds.github.io/camavel/"
+doc: "https://georgebuilds.github.io/camavel/"
 bug-reports: "https://github.com/georgebuilds/camavel/issues"
 depends: [
   "ocaml" {>= "5.5.0" & < "5.6.0"}
-  "dune" {>= "3.25"}
+  "dune" {>= "3.25" & < "4.0"}
   "camavel_shared" {= version}
   "camavel_http" {= version}
-  "odoc" {with-doc}
+  "alcotest" {with-test & >= "1.7.0" & < "2.0.0"}
+  "qcheck-core" {with-test & >= "0.21" & < "1.0"}
+  "odoc" {with-doc & >= "2.4.0" & < "4.0.0"}
 ]
 build: [
   ["dune" "subst"] {dev}

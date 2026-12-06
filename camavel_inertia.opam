@@ -5,22 +5,25 @@ synopsis:
   "Inertia v3 server wire protocol and Vite manifest resolver for Camavel"
 description:
   "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (Inertia v3 wire adapter)."
-maintainer: ["maintainers@camavel.local"]
+maintainer: ["opensource@georgebuilds.com"]
 authors: ["George Fernandez and contributors"]
 license: "MIT"
 homepage: "https://georgebuilds.github.io/camavel/"
+doc: "https://georgebuilds.github.io/camavel/"
 bug-reports: "https://github.com/georgebuilds/camavel/issues"
 depends: [
   "ocaml" {>= "5.5.0" & < "5.6.0"}
-  "dune" {>= "3.25"}
+  "dune" {>= "3.25" & < "4.0"}
   "camavel_shared" {= version}
   "camavel_http" {= version}
   "camavel_html" {= version}
   "eio" {>= "1.6" & < "1.7"}
-  "uri" {>= "4.4"}
-  "yojson" {>= "2.1"}
-  "digestif" {>= "1.2"}
-  "odoc" {with-doc}
+  "uri" {>= "4.4.0" & < "5.0.0"}
+  "yojson" {>= "2.1.0" & < "4.0.0"}
+  "digestif" {>= "1.2.0" & < "2.0.0"}
+  "alcotest" {with-test & >= "1.7.0" & < "2.0.0"}
+  "qcheck-core" {with-test & >= "0.21" & < "1.0"}
+  "odoc" {with-doc & >= "2.4.0" & < "4.0.0"}
 ]
 build: [
   ["dune" "subst"] {dev}

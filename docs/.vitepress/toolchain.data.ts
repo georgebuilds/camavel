@@ -2,6 +2,12 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 const opamLocked = fileURLToPath(new URL('../../camavel.opam.locked', import.meta.url))
+const s3OpamLocked = fileURLToPath(
+  new URL('../../drivers/s3/camavel_driver_s3.opam.locked', import.meta.url),
+)
+const smtpOpamLocked = fileURLToPath(
+  new URL('../../drivers/smtp/camavel_driver_smtp.opam.locked', import.meta.url),
+)
 const duneProject = fileURLToPath(new URL('../../dune-project', import.meta.url))
 const ocamlformatFile = fileURLToPath(new URL('../../.ocamlformat', import.meta.url))
 const starterPkgJson = fileURLToPath(new URL('../../starter/package.json', import.meta.url))
@@ -20,10 +26,22 @@ export interface ToolchainPins {
   node: string
   inertia: string
   inertiaVue: string
+  releaseVersion: string
+  releaseTag: string
+  sqliteLocked: string
+  sqliteEngineMin: string
+  reasonReact: string
+  ocamlLsp: string
+  utop: string
+  defaultLockedCount: number
+  s3LockedCount: number
+  smtpLockedCount: number
 }
 
 export interface ToolchainSources {
   opamLockedPath?: string
+  s3OpamLockedPath?: string
+  smtpOpamLockedPath?: string
   duneProjectPath?: string
   ocamlformatPath?: string
   starterPkgJsonPath?: string
@@ -50,8 +68,24 @@ function extractOpamPin(lockedText: string, pkg: string): string {
   )
 }
 
+function countLockedPackages(lockedText: string): number {
+  const count = (lockedText.match(/^\s*"[^"]+"\s*\{\s*=\s*"/gm) ?? []).length
+  if (count === 0) {
+    throw new Error('Expected locked package entries in .opam.locked')
+  }
+  return count
+}
+
 export function loadToolchainPins(sources: ToolchainSources = {}): ToolchainPins {
   const lockedText = readFileSync(sources.opamLockedPath ?? opamLocked, 'utf8').replace(/\r\n/g, '\n')
+  const s3LockedText = readFileSync(sources.s3OpamLockedPath ?? s3OpamLocked, 'utf8').replace(
+    /\r\n/g,
+    '\n',
+  )
+  const smtpLockedText = readFileSync(sources.smtpOpamLockedPath ?? smtpOpamLocked, 'utf8').replace(
+    /\r\n/g,
+    '\n',
+  )
   const duneText = readFileSync(sources.duneProjectPath ?? duneProject, 'utf8').replace(/\r\n/g, '\n')
   const fmtText = readFileSync(sources.ocamlformatPath ?? ocamlformatFile, 'utf8').replace(/\r\n/g, '\n')
   const starterPkg = JSON.parse(readFileSync(sources.starterPkgJsonPath ?? starterPkgJson, 'utf8'))
@@ -60,15 +94,26 @@ export function loadToolchainPins(sources: ToolchainSources = {}): ToolchainPins
   const ocaml = extractOpamPin(lockedText, 'ocaml-base-compiler')
   const dune = extractOpamPin(lockedText, 'dune')
   const duneLang = extractOrThrow(duneText, /\(lang\s+dune\s+([0-9.]+)\)/, 'lang dune')
+  const releaseVersion = extractOrThrow(duneText, /\(version\s+([^\s)]+)\)/, 'release version')
+  const releaseTag = `v${releaseVersion}`
   const eioFull = extractOpamPin(lockedText, 'eio')
   const eioParts = eioFull.split('.')
   const eio = eioParts.length >= 2 ? `${eioParts[0]}.${eioParts[1]}` : eioFull
   const caqti = extractOpamPin(lockedText, 'caqti')
   const cohttpEio = extractOpamPin(lockedText, 'cohttp-eio')
   const melange = extractOpamPin(lockedText, 'melange')
+  const sqliteLocked = extractOpamPin(lockedText, 'sqlite3')
+  const sqliteEngineMin = '3.35.0'
+  const reasonReact = extractOpamPin(lockedText, 'reason-react')
+  const ocamlLsp = extractOpamPin(lockedText, 'ocaml-lsp-server')
+  const utop = extractOpamPin(lockedText, 'utop')
   const ocamlformat = extractOrThrow(fmtText, /^version\s*=\s*([^\s]+)/m, 'ocamlformat version')
   const postgres = extractOrThrow(ciText, /image:[ \t]*postgres:([^\s]+)/m, 'postgres image')
   const node = extractOrThrow(ciText, /node-version:[ \t]*["']?([^"'\s]+)["']?/m, 'node-version')
+
+  const defaultLockedCount = countLockedPackages(lockedText)
+  const s3LockedCount = countLockedPackages(s3LockedText)
+  const smtpLockedCount = countLockedPackages(smtpLockedText)
 
   const inertiaRaw: unknown = starterPkg?.dependencies?.['@inertiajs/vue3']
   if (typeof inertiaRaw !== 'string' || !inertiaRaw.trim()) {
@@ -94,11 +139,21 @@ export function loadToolchainPins(sources: ToolchainSources = {}): ToolchainPins
     node,
     inertia,
     inertiaVue,
+    releaseVersion,
+    releaseTag,
+    sqliteLocked,
+    sqliteEngineMin,
+    reasonReact,
+    ocamlLsp,
+    utop,
+    defaultLockedCount,
+    s3LockedCount,
+    smtpLockedCount,
   }
 }
 
 export default {
-  watch: [opamLocked, duneProject, ocamlformatFile, starterPkgJson, ciWorkflow],
+  watch: [opamLocked, s3OpamLocked, smtpOpamLocked, duneProject, ocamlformatFile, starterPkgJson, ciWorkflow],
   load(): ToolchainPins {
     return loadToolchainPins()
   },

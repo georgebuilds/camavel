@@ -230,6 +230,12 @@ const SECTIONS = [
         description:
           'Three-phase native ocamlopt 5.5.2 Dockerfile on non-root debian:bookworm-slim (UID 10001), camavel config:check and healthcheck, two-phase SIGTERM drain behind Caddy, and scripts/chaos-drill.py.',
       },
+      {
+        rel: 'guide/upgrading.md',
+        title: 'Upgrading and dependency pins',
+        description:
+          'Application upgrade checklists, three-way .opam.locked parity refresh, lockstep OCaml and Melange compiler upgrades, migration/contract verification, and annotated release tag cutting.',
+      },
     ],
   },
   {
@@ -286,7 +292,13 @@ const SECTIONS = [
         rel: 'reference/packages.md',
         title: 'Package map',
         description:
-          'Live inventory of Camavel default MIT packages, isolated S3 overlay, locked opam count, and public .mli interfaces.',
+          'Live inventory of Camavel default MIT packages, isolated S3 and SMTP overlays, locked opam count, and public .mli interfaces.',
+      },
+      {
+        rel: 'reference/compatibility.md',
+        title: 'Compatibility and upgrade policy',
+        description:
+          'Tested OCaml, Dune, Melange, Eio, Caqti, PostgreSQL, SQLite, Node, and OS matrix, native C library requirements, lockstep compiler policy, and pre-1.0 SemVer .mli guarantees.',
       },
       {
         rel: 'reference/configuration.md',
@@ -409,6 +421,14 @@ function parseDuneProjectPackages(projectText, defaultPlan, workspaceLabel, path
 
 function readRepoContext() {
   const lockedText = readFileSync(join(REPO_ROOT, 'camavel.opam.locked'), 'utf8').replace(/\r\n/g, '\n')
+  const s3LockedText = readFileSync(
+    join(REPO_ROOT, 'drivers/s3/camavel_driver_s3.opam.locked'),
+    'utf8',
+  ).replace(/\r\n/g, '\n')
+  const smtpLockedText = readFileSync(
+    join(REPO_ROOT, 'drivers/smtp/camavel_driver_smtp.opam.locked'),
+    'utf8',
+  ).replace(/\r\n/g, '\n')
   const rootDuneText = readFileSync(join(REPO_ROOT, 'dune-project'), 'utf8').replace(/\r\n/g, '\n')
   const s3DunePath = join(REPO_ROOT, 'drivers/s3/dune-project')
   const smtpDunePath = join(REPO_ROOT, 'drivers/smtp/dune-project')
@@ -424,6 +444,11 @@ function readRepoContext() {
   const caqti = extractOpamPin(lockedText, 'caqti')
   const cohttpEio = extractOpamPin(lockedText, 'cohttp-eio')
   const melange = extractOpamPin(lockedText, 'melange')
+  const sqliteLocked = extractOpamPin(lockedText, 'sqlite3')
+  const sqliteEngineMin = '3.35.0'
+  const reasonReact = extractOpamPin(lockedText, 'reason-react')
+  const ocamlLsp = extractOpamPin(lockedText, 'ocaml-lsp-server')
+  const utop = extractOpamPin(lockedText, 'utop')
   const ocamlformat = extractOrThrow(fmtText, /^version\s*=\s*([^\s]+)/m, 'ocamlformat version')
   const postgres = extractOrThrow(ciText, /image:[ \t]*postgres:([^\s]+)/m, 'postgres image')
   const node = extractOrThrow(ciText, /node-version:[ \t]*["']?([^"'\s]+)["']?/m, 'node-version')
@@ -431,6 +456,8 @@ function readRepoContext() {
   const inertia = `v${inertiaVue.split('.')[0]}`
 
   const lockedPackageCount = (lockedText.match(/^\s*"[^"]+"\s*\{=/gm) ?? []).length
+  const s3LockedCount = (s3LockedText.match(/^\s*"[^"]+"\s*\{=/gm) ?? []).length
+  const smtpLockedCount = (smtpLockedText.match(/^\s*"[^"]+"\s*\{=/gm) ?? []).length
   const rootParsed = parseDuneProjectPackages(
     rootDuneText,
     true,
@@ -471,6 +498,16 @@ function readRepoContext() {
       node,
       inertia,
       inertiaVue,
+      releaseVersion: rootParsed.version,
+      releaseTag: `v${rootParsed.version}`,
+      sqliteLocked,
+      sqliteEngineMin,
+      reasonReact,
+      ocamlLsp,
+      utop,
+      defaultLockedCount: lockedPackageCount,
+      s3LockedCount,
+      smtpLockedCount,
     },
     workspace: {
       version: rootParsed.version,
@@ -559,10 +596,21 @@ function cleanMarkdownForLlmsFull(rel, raw, ctx, siteUrl) {
     ['{{ pins.node }}', ctx.pins.node],
     ['{{ pins.inertia }}', ctx.pins.inertia],
     ['{{ pins.inertiaVue }}', ctx.pins.inertiaVue],
+    ['{{ pins.releaseVersion }}', ctx.pins.releaseVersion],
+    ['{{ pins.releaseTag }}', ctx.pins.releaseTag],
+    ['{{ pins.sqliteLocked }}', ctx.pins.sqliteLocked],
+    ['{{ pins.sqliteEngineMin }}', ctx.pins.sqliteEngineMin],
+    ['{{ pins.reasonReact }}', ctx.pins.reasonReact],
+    ['{{ pins.ocamlLsp }}', ctx.pins.ocamlLsp],
+    ['{{ pins.utop }}', ctx.pins.utop],
+    ['{{ pins.defaultLockedCount }}', String(ctx.pins.defaultLockedCount)],
+    ['{{ pins.s3LockedCount }}', String(ctx.pins.s3LockedCount)],
+    ['{{ pins.smtpLockedCount }}', String(ctx.pins.smtpLockedCount)],
     ['{{ workspace.version }}', ctx.workspace.version],
     ['{{ workspace.license }}', ctx.workspace.license],
     ['{{ workspace.duneLang }}', ctx.workspace.duneLang],
     ['{{ workspace.lockedPackageCount }}', String(ctx.workspace.lockedPackageCount)],
+    ['{{ workspace.packages.length }}', String(ctx.workspace.packages.length)],
   ])
   for (const [token, value] of replacements) {
     content = content.replaceAll(token, value)

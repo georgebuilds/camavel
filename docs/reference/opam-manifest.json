@@ -1,0 +1,2864 @@
+{
+  "schemaVersion": 1,
+  "releaseVersion": "0.1.0",
+  "ocamlBound": ">= 5.5.0 & < 5.6.0",
+  "duneBound": ">= 3.25 & < 4.0",
+  "packages": [
+    {
+      "name": "camavel_shared",
+      "version": "0.1.0",
+      "license": "MIT",
+      "workspace": "default",
+      "opamPath": "camavel_shared.opam",
+      "modules": [
+        {
+          "module": "Camavel_shared",
+          "mliPath": "packages/camavel_shared/camavel_shared.mli",
+          "normalizedSha256": "74bd05bb1812041a701c23fb13d34eb1b8aeef6f389699505be6e5166afa3a82",
+          "declarations": [
+            "module Id = Ids",
+            "module Ids = Ids",
+            "module Patch = Patch",
+            "module Field_errors = Field_errors",
+            "module Contract = Contract",
+            "module Route = Route"
+          ]
+        },
+        {
+          "module": "Camavel_shared.Contract",
+          "mliPath": "packages/camavel_shared/contract.mli",
+          "normalizedSha256": "e8c129b0fd4434d875d6854afc18ebd161d7aa3ac6b819209a64667b83750af3",
+          "declarations": [
+            "module Wire : sig ... end",
+            "type 'a t = | String : string t | Bool : bool t | Int32_count : Ids.Int32_count.t t | Int64_bigint : int64 t | Iso_date : string t | Rfc3339_utc : string t | Id : { brand : string; of_string : string -> ('a, string) result; to_string : 'a -> string; } -> 'a t | Option : 'a t -> 'a option t | Patch : 'a t -> 'a Patch.t t | List : 'a t -> 'a list t | Object : { name : string; fields : ('a, 'a) obj } -> 'a t | Variant : { name : string; discriminator : string; cases : 'a variant_case list; } -> 'a t | Custom : { name : string; ts_declaration : string; fixture : string; to_wire : 'a -> Wire.t; of_wire : Wire.t -> ('a, string) result; equal : 'a -> 'a -> bool; } -> 'a t | Named : { name : string; inner : 'a t } -> 'a t and ('obj, 'ctor) obj = | Done : 'ctor -> ('obj, 'ctor) obj | Field : { name : string; codec : 'a t; get : 'obj -> 'a; rest : ('obj, 'a -> 'ctor) obj; } -> ('obj, 'ctor) obj | Patch_field : { name : string; codec : 'a t; get : 'obj -> 'a Patch.t; rest : ('obj, 'a Patch.t -> 'ctor) obj; } -> ('obj, 'ctor) obj and 'a variant_case = | Case : { tag : string; fields : ('p, 'p) obj; inject : 'p -> 'a; project : 'a -> 'p option; } -> 'a variant_case",
+            "type any = Any : _ t -> any",
+            "val string : string t",
+            "val bool : bool t",
+            "val int32_count : Ids.Int32_count.t t",
+            "val int64_bigint : int64 t",
+            "val iso_date : string t",
+            "val rfc3339_utc : string t",
+            "val id : (module Ids.BRANDED_ID with type t = 'a) -> 'a t",
+            "val option : 'a t -> 'a option t",
+            "val patch : 'a t -> 'a Patch.t t",
+            "val list : 'a t -> 'a list t",
+            "val object_ : name:string -> ('a, 'a) obj -> 'a t",
+            "val variant : name:string -> discriminator:string -> 'a variant_case list -> 'a t",
+            "val custom : name:string -> ts_declaration:string -> fixture:string -> to_wire:('a -> Wire.t) -> of_wire:(Wire.t -> ('a, string) result) -> equal:('a -> 'a -> bool) -> 'a t",
+            "val named : string -> 'a t -> 'a t",
+            "val schema_name : 'a t -> string option",
+            "module Obj : sig ... end",
+            "val case : tag:string -> fields:('p, 'p) obj -> inject:('p -> 'a) -> project:('a -> 'p option) -> 'a variant_case",
+            "val uses_bigint : _ t -> bool"
+          ]
+        },
+        {
+          "module": "Camavel_shared.Field_errors",
+          "mliPath": "packages/camavel_shared/field_errors.mli",
+          "normalizedSha256": "28a0af754279ab8bc214e81b8314a677f02a575208ad0714390ded88e1bf80cb",
+          "declarations": [
+            "type t = (string * string list) list",
+            "val empty : t",
+            "val is_empty : t -> bool",
+            "val singleton : field:string -> string -> t",
+            "val merge : t -> t -> t",
+            "val for_field : t -> field:string -> string list"
+          ]
+        },
+        {
+          "module": "Camavel_shared.Ids",
+          "mliPath": "packages/camavel_shared/ids.mli",
+          "normalizedSha256": "77055fa002e983202ebe4c26622b0b895e22c05b308ec0ca5de4aa8e88455026",
+          "declarations": [
+            "module type BRANDED_ID = sig ... end",
+            "module Make (_ : sig ... end",
+            "module Make_string_id (_ : sig ... end",
+            "module Make_int64_id (_ : sig ... end",
+            "module User_id : BRANDED_ID",
+            "module Post_id : BRANDED_ID",
+            "module Team_slug : BRANDED_ID",
+            "module Job_id : BRANDED_ID",
+            "module Int32_count : sig ... end"
+          ]
+        },
+        {
+          "module": "Camavel_shared.Patch",
+          "mliPath": "packages/camavel_shared/patch.mli",
+          "normalizedSha256": "e4b527bb80f54c7091bdb71ad68d8b562c6ae128f0f5086cf2eb0304a19511ee",
+          "declarations": [
+            "type 'a t = Keep | Clear | Set of 'a",
+            "val map : ('a -> 'b) -> 'a t -> 'b t",
+            "val equal : ('a -> 'a -> bool) -> 'a t -> 'a t -> bool",
+            "val is_keep : _ t -> bool",
+            "val fold : keep:'r -> clear:'r -> set:('a -> 'r) -> 'a t -> 'r",
+            "val validate : ('a -> ('b, 'e) result) -> 'a t -> ('b t, 'e) result",
+            "val validate_required : on_clear:'e -> ('a -> ('b, 'e) result) -> 'a t -> ('b t, 'e) result",
+            "val apply : current:'a option -> 'a t -> 'a option",
+            "val apply_required : current:'a -> 'a t -> ('a, [ `Cannot_clear_required ]) result",
+            "val pp : (Format.formatter -> 'a -> unit) -> Format.formatter -> 'a t -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_shared.Route",
+          "mliPath": "packages/camavel_shared/route.mli",
+          "normalizedSha256": "f4536908b8c089c11a6e56ff5b4754b42dd6aa36061e4cbb79757c23e15cf36f",
+          "declarations": [
+            "module Auth : sig ... end",
+            "module Method : sig ... end",
+            "module Group : sig ... end",
+            "module Param : sig ... end",
+            "module Path : sig ... end",
+            "type ('params, 'access) t",
+            "val make : name:string -> group:Group.t -> meth:Method.t -> access:'access Auth.level -> 'params Path.t -> ('params, 'access) t",
+            "val with_prefix : string -> ('params, 'access) t -> ('params, 'access) t",
+            "val name : (_, _) t -> string",
+            "val group : (_, _) t -> Group.t",
+            "val meth : (_, _) t -> Method.t",
+            "val access : (_, 'access) t -> 'access Auth.level",
+            "val url : ('params, _) t -> 'params -> string",
+            "val match_path : ('params, _) t -> string -> 'params option",
+            "module Meta : sig ... end",
+            "val meta : (_, _) t -> Meta.t"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "camavel_db",
+      "version": "0.1.0",
+      "license": "MIT",
+      "workspace": "default",
+      "opamPath": "camavel_db.opam",
+      "modules": [
+        {
+          "module": "Camavel_db",
+          "mliPath": "packages/camavel_db/camavel_db.mli",
+          "normalizedSha256": "7efaf2da0078ae10a43126b245c97740ba1c72b7b49c80aed7c74aafdf26cfe3",
+          "declarations": [
+            "module Dialect = Dialect",
+            "module Database_url = Database_url",
+            "module Error = Error",
+            "module Trace_context = Trace_context",
+            "module Observer = Observer",
+            "module Query_registry = Query_registry",
+            "module Pool = Pool",
+            "module Tx = Tx",
+            "module Query = Query",
+            "module Patch_sql = Patch_sql",
+            "module Jobs = Jobs",
+            "module Failed_jobs = Failed_jobs",
+            "module Pg_listener = Pg_listener",
+            "module Worker = Worker",
+            "module Db_check = Db_check",
+            "val ensure_bytecode_shim : unit -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_db.Database_url",
+          "mliPath": "packages/camavel_db/database_url.mli",
+          "normalizedSha256": "0affc56310cf2a2643b69f9d065fa9a09ccac237f9f7e123ab427ca71b3d600b",
+          "declarations": [
+            "type t",
+            "type malformed_uri_detail = { redacted_input : string; reason : string }",
+            "type unsupported_scheme_detail = { scheme : string; redacted_input : string }",
+            "type redacted_input_detail = { redacted_input : string }",
+            "type error = [ `Empty | `Malformed_uri of malformed_uri_detail | `Unsupported_scheme of unsupported_scheme_detail | `Missing_postgres_host of redacted_input_detail | `Missing_sqlite_target of redacted_input_detail ]",
+            "val parse : string -> (t, error) result",
+            "val dialect : t -> Dialect.t",
+            "val expose_uri_for_driver : t -> Uri.t",
+            "val redact_raw : string -> string",
+            "val to_redacted_string : t -> string",
+            "val non_secret_fingerprint_input : t -> string",
+            "val equal : t -> t -> bool",
+            "val pp : Format.formatter -> t -> unit",
+            "val pp_error : Format.formatter -> error -> unit",
+            "val error_to_string : error -> string"
+          ]
+        },
+        {
+          "module": "Camavel_db.Db_check",
+          "mliPath": "packages/camavel_db/db_check.mli",
+          "normalizedSha256": "f8a2d8b4d74034c50f420c5342a64be7c9a1182d25593c78a0b07674e170481f",
+          "declarations": [
+            "type issue_kind = | Prepare_failed | Param_count_mismatch | Column_count_mismatch | Param_type_mismatch | Column_type_mismatch | Sqlite_prepare_failed",
+            "type check_issue = { kind : issue_kind; position : int option; expected : string; actual : string; message : string; }",
+            "type query_check_result = { name : string; module_path : string; dialects : Query_registry.dialect_scope; passed : bool; param_count : int; column_count : int; issues : check_issue list; }",
+            "type report = { passed : bool; checked_count : int; skipped_count : int; failed_count : int; sqlite_checked_count : int; results : query_check_result list; }",
+            "val run : database_url:Uri.t -> ?sqlite_url:Uri.t -> entries:Query_registry.entry list -> unit -> (report, string) result",
+            "val issue_kind_to_string : issue_kind -> string",
+            "val report_data_to_yojson : report -> Yojson.Safe.t",
+            "val report_to_yojson : report -> Yojson.Safe.t"
+          ]
+        },
+        {
+          "module": "Camavel_db.Dialect",
+          "mliPath": "packages/camavel_db/dialect.mli",
+          "normalizedSha256": "849e90fe0f2f881bf26132e209d586c66ce25d6b8c92745e47d600940c412e1e",
+          "declarations": [
+            "type t = Postgres | Sqlite",
+            "val to_string : t -> string",
+            "val of_string : string -> (t, string) result",
+            "val of_uri : Uri.t -> (t, string) result",
+            "val of_uri_exn : Uri.t -> t",
+            "val equal : t -> t -> bool",
+            "val pp : Format.formatter -> t -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_db.Error",
+          "mliPath": "packages/camavel_db/error.mli",
+          "normalizedSha256": "4ce425b7004e3e7adfe79f2c9848ab4b4cd200c8d84fe19703e2add156140c10",
+          "declarations": [
+            "type not_found = { resource : string; id : string }",
+            "exception Db_error of { caqti_error : Caqti_error.t; cause : Caqti_error.cause option; query_name : string option; }",
+            "exception Record_not_found of not_found",
+            "exception Tx_closed of { tx_id : int64; op : string }",
+            "exception Tx_concurrent_use of { tx_id : int64; op : string; active_op : string }",
+            "exception Nested_pool_checkout of { active_tx_id : int64; attempted_op : string }",
+            "exception Pool_acquire_timeout of { max_size : int; timeout_s : float }",
+            "exception Pool_draining",
+            "exception Uncertain_commit of { tx_id : int64; cause : exn }",
+            "val pp_not_found : Format.formatter -> not_found -> unit",
+            "val extract_cause : [< Caqti_error.t ] -> Caqti_error.cause option",
+            "val raise_caqti : ?query_name:string -> [< Caqti_error.t ] -> 'a"
+          ]
+        },
+        {
+          "module": "Camavel_db.Failed_jobs",
+          "mliPath": "packages/camavel_db/failed_jobs.mli",
+          "normalizedSha256": "e67d8c47728eda1a2c695792e941994e883822c5fe9bbcc7fae4574f26fad772",
+          "declarations": [
+            "type failed_record = { id : int64; original_job_id : int64; queue : string; job_name : string; payload_version : int; payload_json : string; last_error : string; failed_at : Ptime.t; }",
+            "type retried_item = { failed_job_id : int64; original_job_id : int64; new_job_id : int64; queue : string; job_name : string; payload_version : int; }",
+            "val list : Pool.t -> ?queue:string -> ?limit:int -> unit -> failed_record list",
+            "val find_by_id : Pool.t -> int64 -> failed_record option",
+            "val retry_one : Pool.t -> ?max_attempts:int -> failed_job_id:int64 -> unit -> (retried_item, [ `Not_found of int64 ]) result",
+            "val retry_all : Pool.t -> ?queue:string -> ?max_attempts:int -> unit -> retried_item list",
+            "val ensure_registered : unit -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_db.Jobs",
+          "mliPath": "packages/camavel_db/jobs.mli",
+          "normalizedSha256": "f4ddc6423f24b2cc19c697061ea90eba06eeedf32dc83b465f950853aa8896cb",
+          "declarations": [
+            "type backoff = | Fixed of float | Exponential of { base_s : float; max_s : float; jitter : bool }",
+            "type upcaster = Yojson.Safe.t -> (Yojson.Safe.t, string) result",
+            "type 'a spec = { name : string; queue : string; payload_version : int; upcasters : (int * upcaster) list; contract : 'a Camavel_shared.Contract.t; encode_json : 'a -> Yojson.Safe.t; decode_json : Yojson.Safe.t -> ('a, string) result; max_attempts : int; lease_s : float; backoff : backoff; handler : Pool.t -> 'a -> (unit, string) result; }",
+            "val make_spec : name:string -> ?queue:string -> ?payload_version:int -> ?upcasters:(int * upcaster) list -> ?max_attempts:int -> ?lease_s:float -> ?backoff:backoff -> contract:'a Camavel_shared.Contract.t -> encode_json:('a -> Yojson.Safe.t) -> decode_json:(Yojson.Safe.t -> ('a, string) result) -> handler:(Pool.t -> 'a -> (unit, string) result) -> unit -> 'a spec",
+            "val validate_spec : 'a spec -> unit",
+            "type job_record = { id : int64; queue : string; job_name : string; payload_version : int; payload_json : string; attempts : int; max_attempts : int; available_at : Ptime.t; leased_until : Ptime.t option; leased_by : string option; created_at : Ptime.t; }",
+            "type decode_failure = | Invalid_json of string | Unsupported_future_version of { stored : int; current : int } | Missing_upcaster of { from_version : int; target_version : int } | Upcaster_failed of { from_version : int; reason : string } | Decode_failed of string",
+            "val pp_decode_failure : Format.formatter -> decode_failure -> unit",
+            "val decode_failure_to_string : decode_failure -> string",
+            "val decode_payload : 'a spec -> stored_version:int -> payload_json:string -> ('a, decode_failure) result",
+            "val compute_backoff_s : ?rng:(float -> float) -> backoff -> attempt:int -> float",
+            "val backoff_seconds : backoff -> attempts:int -> float",
+            "module Registry : sig ... end",
+            "val validate_queue_name : string -> unit",
+            "val current_job_id : unit -> int64 option",
+            "val with_job_id : int64 -> (unit -> 'a) -> 'a",
+            "val enqueue : ?available_at:Ptime.t -> Tx.t -> 'a spec -> 'a -> int64",
+            "val sweep_expired_exhausted : Pool.t -> queues:string list -> int",
+            "val claim_next : Pool.t -> worker_id:string -> queues:string list -> lease_s:float -> job_record option",
+            "val renew_lease : Pool.t -> job_id:int64 -> worker_id:string -> lease_s:float -> bool",
+            "val complete : Pool.t -> job_id:int64 -> worker_id:string -> bool",
+            "val reschedule_retry : Pool.t -> job_id:int64 -> worker_id:string -> delay_s:float -> bool",
+            "val release_lease : Pool.t -> job_id:int64 -> worker_id:string -> decrement_attempt:bool -> bool",
+            "val archive_failed : Pool.t -> job_id:int64 -> worker_id:string -> last_error:string -> int64 option",
+            "val fail_or_retry : Pool.t -> record:job_record -> backoff:backoff -> error_msg:string -> [ `Retried of Ptime.t | `Dead_lettered ]",
+            "val run_job : Pool.t -> 'a spec -> job_record -> (unit, string) result",
+            "val run_record : Pool.t -> Registry.t -> job_record -> (unit, string) result",
+            "type enqueue_event = { job_id : int64; queue : string; job_name : string; payload_version : int; trace_context : Trace_context.t option; }",
+            "type queue_lag = { ready_depth : int; oldest_lag_s : float }",
+            "val set_enqueue_hook : (enqueue_event -> unit) option -> unit",
+            "val queue_lag_stats : ?timeout_s:float -> ?queue:string -> Pool.t -> (queue_lag, string) result",
+            "val ensure_registered : unit -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_db.Observer",
+          "mliPath": "packages/camavel_db/observer.mli",
+          "normalizedSha256": "c2db30e6334335b68fde667a75f92565a18e29e64d29c51329bed55541601139",
+          "declarations": [
+            "type query_event = { query_name : string; dialect : Dialect.t; duration_ms : float; in_transaction : bool; }",
+            "val with_observer : (query_event -> unit) -> (unit -> 'a) -> 'a",
+            "val emit : query_event -> unit",
+            "type query_outcome = Succeeded | Failed of string | Cancelled",
+            "type telemetry_query_event = { query_name : string; op : string; dialect : Dialect.t; duration_ms : float; in_transaction : bool; tx_id : int64 option; outcome : query_outcome; trace_context : Trace_context.t option; }",
+            "val set_telemetry_hook : (telemetry_query_event -> unit) option -> unit",
+            "val emit_telemetry : telemetry_query_event -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_db.Patch_sql",
+          "mliPath": "packages/camavel_db/patch_sql.mli",
+          "normalizedSha256": "bb0f89dd2ac8e1c7d7afeabf5c81740178f3f372cfab769f341fa64500f48c16",
+          "declarations": [
+            "type 'a nullable_param = int32 * 'a option",
+            "type 'a required_param = bool * 'a",
+            "val encode_nullable : ('d -> 'sql) -> 'd Camavel_shared.Patch.t -> 'sql nullable_param",
+            "val encode_required : fallback:'sql -> ('d -> 'sql) -> 'd Camavel_shared.Patch.t -> ('sql required_param, [ `Cannot_clear_required ]) result",
+            "val encode_required_sqlite : fallback:'sql -> ('d -> 'sql) -> 'd Camavel_shared.Patch.t -> (int32 * 'sql, [ `Cannot_clear_required ]) result",
+            "val nullable_caqti_type : 'a Caqti_type.t -> 'a nullable_param Caqti_type.t",
+            "val required_pg_caqti_type : 'a Caqti_type.t -> 'a required_param Caqti_type.t",
+            "val required_sqlite_caqti_type : 'a Caqti_type.t -> (int32 * 'a) Caqti_type.t"
+          ]
+        },
+        {
+          "module": "Camavel_db.Pg_listener",
+          "mliPath": "packages/camavel_db/pg_listener.mli",
+          "normalizedSha256": "95b3cfed5cac823b0064dc7eb591b917e81eab37abd8b6e86006e454a313e646",
+          "declarations": [
+            "type stats = { connected : bool; listen_wakeups : int; reconnects : int; last_error : string option; }",
+            "type config = { uri : Uri.t; channel : string; queues : string list; application_name : string; reconnect_base_s : float; reconnect_max_s : float; health_poll_s : float; }",
+            "val default_config : ?channel:string -> ?queues:string list -> ?application_name:string -> Uri.t -> config",
+            "val run : clock:float Eio.Time.clock_ty Eio.Resource.t -> stop:unit Eio.Promise.t -> on_wakeup:(unit -> unit) -> on_ready:(unit -> unit) -> config:config -> (unit -> stats) * (unit -> unit)"
+          ]
+        },
+        {
+          "module": "Camavel_db.Pool",
+          "mliPath": "packages/camavel_db/pool.mli",
+          "normalizedSha256": "1b0ff0b6c1e0c0111a873a269c00876fac0f7236f88b4fb908ff3814c945dc43",
+          "declarations": [
+            "type config = { uri : Uri.t; max_size : int; acquire_timeout_s : float; rollback_timeout_s : float; disconnect_timeout_s : float; statement_timeout_ms : int option; sqlite_busy_timeout_ms : int; application_name : string; dev_nested_check : bool; }",
+            "val default_config : ?max_size:int -> ?acquire_timeout_s:float -> ?rollback_timeout_s:float -> ?disconnect_timeout_s:float -> ?statement_timeout_ms:int -> ?sqlite_busy_timeout_ms:int -> ?dev_nested_check:bool -> ?application_name:string -> Uri.t -> config",
+            "type stats = { dialect : Dialect.t; max_size : int; in_use : int; idle : int; poisoned_total : int; active_txs : int; }",
+            "type t",
+            "val with_pool : sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> stdenv:Eio_unix.Stdenv.base -> config:config -> (t -> 'a) -> 'a",
+            "val make_mock : dialect:Dialect.t -> ?max_size:int -> unit -> t",
+            "val dialect : t -> Dialect.t",
+            "val max_size : t -> int",
+            "val is_draining : t -> bool",
+            "val stats : t -> stats",
+            "val ping : ?timeout_s:float -> t -> (float, string) result",
+            "val ensure_registered : unit -> unit",
+            "val drain : t -> timeout_s:float -> unit",
+            "val close : t -> unit",
+            "val with_connection : t -> (Caqti_eio.connection -> 'a) -> 'a",
+            "module Internal : sig ... end",
+            "module Admin : sig ... end"
+          ]
+        },
+        {
+          "module": "Camavel_db.Query",
+          "mliPath": "packages/camavel_db/query.mli",
+          "normalizedSha256": "6ce9763fea29151db04b38e105ce100ac96754ec1dd6f5a8b0b62458c6133237",
+          "declarations": [
+            "val exec : ?name:string -> Tx.t -> ('a, unit, [< `Zero ]) Caqti_request.t -> 'a -> unit",
+            "val find : ?name:string -> Tx.t -> ('a, 'b, [< `One ]) Caqti_request.t -> 'a -> 'b",
+            "val find_opt : ?name:string -> Tx.t -> ('a, 'b, [< `Zero | `One ]) Caqti_request.t -> 'a -> 'b option",
+            "val find_or_fail : ?name:string -> resource:string -> id:string -> Tx.t -> ('a, 'b, [< `Zero | `One ]) Caqti_request.t -> 'a -> ('b, [> `Not_found of Error.not_found ]) result",
+            "val find_or_fail_exn : ?name:string -> resource:string -> id:string -> Tx.t -> ('a, 'b, [< `Zero | `One ]) Caqti_request.t -> 'a -> 'b",
+            "val collect_list : ?name:string -> Tx.t -> ('a, 'b, [< `Zero | `One | `Many ]) Caqti_request.t -> 'a -> 'b list",
+            "val notify : Tx.t -> channel:string -> payload:string -> unit",
+            "module On_pool : sig ... end",
+            "module Scope : sig ... end",
+            "module Page : sig ... end",
+            "module Batch_loader : sig ... end"
+          ]
+        },
+        {
+          "module": "Camavel_db.Query_registry",
+          "mliPath": "packages/camavel_db/query_registry.mli",
+          "normalizedSha256": "02aca0dc07c077a23525300eccddb069939f7e60ddfc6cbc3795043e69488df9",
+          "declarations": [
+            "type dialect_scope = [ `Both | `Postgres_only | `Sqlite_only ]",
+            "type entry = | Entry : { name : string; module_path : string; dialects : dialect_scope; request : ('a, 'b, 'm) Caqti_request.t; } -> entry",
+            "val register : ?dialects:dialect_scope -> name:string -> module_path:string -> ('a, 'b, 'm) Caqti_request.t -> ('a, 'b, 'm) Caqti_request.t",
+            "val all : unit -> entry list",
+            "val clear_for_test : unit -> unit",
+            "val restore_for_test : entry list -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_db.Shim.Pg_bytecode_shim",
+          "mliPath": "packages/camavel_db/shim/pg_bytecode_shim.mli",
+          "normalizedSha256": "cb2a1211145adf81c7f700070b101936ad3c28a1d47d13800f134e03f46080e6",
+          "declarations": [
+            "val ensure_linked : unit -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_db.Trace_context",
+          "mliPath": "packages/camavel_db/trace_context.mli",
+          "normalizedSha256": "a973cc37835a7d2695c5134e2f13c3e25912c996f8cc579b62be90980ed96289",
+          "declarations": [
+            "type w3c_traceparent = { trace_id : string; parent_id : string; sampled : bool }",
+            "type request_id_error = [ `Empty | `Too_long of int | `Invalid_char of char | `All_zero ]",
+            "type t = { correlation_id : string; trace_id : string; span_id : string; parent_span_id : string option; sampled : bool; }",
+            "val key : t Eio.Fiber.key",
+            "val current : unit -> t option",
+            "val current_correlation_id : unit -> string option",
+            "val with_context : t -> (unit -> 'a) -> 'a",
+            "val validate_request_id : string -> (string, request_id_error) result",
+            "val trace_id_of_request_id_opt : string -> string option",
+            "val parse_traceparent : string -> w3c_traceparent option",
+            "val format_traceparent : t -> string",
+            "val meta_field_name : string",
+            "val embed_in_job_payload : t option -> Yojson.Safe.t -> Yojson.Safe.t",
+            "val unwrap_job_payload : Yojson.Safe.t -> t option * Yojson.Safe.t",
+            "val extract_from_payload_string : string -> t option"
+          ]
+        },
+        {
+          "module": "Camavel_db.Tx",
+          "mliPath": "packages/camavel_db/tx.mli",
+          "normalizedSha256": "95b6bb2010002c0b2e85fa1562ec594dfd2c042598f28e8c5e4500a91931f871",
+          "declarations": [
+            "type t",
+            "val dialect : t -> Dialect.t",
+            "val id : t -> int64",
+            "val is_active_in_fiber : unit -> bool",
+            "type isolation = [ `Read_committed | `Repeatable_read | `Serializable ]",
+            "type sqlite_mode = [ `Deferred | `Immediate ]",
+            "val transaction : ?isolation:isolation -> ?sqlite_mode:sqlite_mode -> Pool.t -> (t -> ('a, 'e) result) -> ('a, 'e) result",
+            "val savepoint : t -> (t -> ('a, 'e) result) -> ('a, 'e) result",
+            "val on_unique : ?sqlite_columns:string list -> constraint_:string -> (unit -> 'e) -> (unit -> ('a, 'e) result) -> ('a, 'e) result",
+            "val savepoint_on_unique : t -> ?sqlite_columns:string list -> constraint_:string -> (unit -> 'e) -> (t -> ('a, 'e) result) -> ('a, 'e) result",
+            "val matches_unique : ?sqlite_columns:string list -> constraint_:string -> cause:Caqti_error.cause option -> Caqti_error.t -> bool",
+            "module Internal : sig ... end"
+          ]
+        },
+        {
+          "module": "Camavel_db.Worker",
+          "mliPath": "packages/camavel_db/worker.mli",
+          "normalizedSha256": "ee9ca7ca805a9b51d7150598c37ca3345c8d1339dd2419cdf7ba9a37b084775c",
+          "declarations": [
+            "type stop_reason = | Once_completed | Max_jobs_reached | Shutdown_signal | Stop_requested",
+            "type job_outcome = | Succeeded | Retried of { delay_s : float; error : string } | Archived_exhausted of { failed_job_id : int64 option; error : string } | Archived_poison of { failed_job_id : int64 option; error : string } | Lease_lost | Released_on_shutdown",
+            "type job_event = { worker_id : string; job_id : int64; queue : string; job_name : string; attempt : int; max_attempts : int; payload_version : int; duration_ms : float; outcome : job_outcome; }",
+            "type summary = { worker_id : string; dialect : Dialect.t; queues : string list; concurrency : int; once : bool; listen_enabled : bool; stop_reason : stop_reason; drained_cleanly : bool; claimed : int; succeeded : int; retried : int; failed_archived : int; poison_archived : int; lease_renewals : int; released_on_shutdown : int; listen_wakeups : int; listen_reconnects : int; poll_wakeups : int; elapsed_ms : float; }",
+            "type unknown_job_policy = Archive_immediately | Retry_until_max_attempts",
+            "type config = { worker_id : string; queues : string list; concurrency : int; once : bool; max_jobs : int option; poll_interval_s : float; default_lease_s : float; drain_timeout_s : float; enable_pg_listen : bool; listen_uri : Uri.t option; unknown_job_policy : unknown_job_policy; around_handler : (Jobs.job_record -> (unit -> (unit, string) result) -> (unit, string) result) option; on_job_event : (job_event -> unit) option; on_ready : (unit -> unit) option; }",
+            "val default_config : ?worker_id:string -> ?queues:string list -> ?concurrency:int -> ?once:bool -> ?max_jobs:int -> ?poll_interval_s:float -> ?default_lease_s:float -> ?drain_timeout_s:float -> ?enable_pg_listen:bool -> ?listen_uri:Uri.t -> ?unknown_job_policy:unknown_job_policy -> ?around_handler: (Jobs.job_record -> (unit -> (unit, string) result) -> (unit, string) result) -> ?on_job_event:(job_event -> unit) -> ?on_ready:(unit -> unit) -> Dialect.t -> config",
+            "val run : sw:Eio.Switch.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> ?stop:unit Eio.Promise.t -> pool:Pool.t -> registry:Jobs.Registry.t -> config:config -> unit -> summary",
+            "val stop_reason_to_string : stop_reason -> string",
+            "val summary_to_yojson : summary -> Yojson.Safe.t"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "camavel_html",
+      "version": "0.1.0",
+      "license": "MIT",
+      "workspace": "default",
+      "opamPath": "camavel_html.opam",
+      "modules": [
+        {
+          "module": "Camavel_html",
+          "mliPath": "packages/camavel_html/camavel_html.mli",
+          "normalizedSha256": "18b25e378a6bff4e5cf38023108d5f56ef5d32ef91afa03f2ce350b99ca31be8",
+          "declarations": [
+            "type node",
+            "type attr",
+            "val write : Buffer.t -> node -> unit",
+            "val to_string : ?buf_size:int -> node -> string",
+            "val document : ?buf_size:int -> node -> string",
+            "val escape_html_buf : Buffer.t -> string -> unit",
+            "val escape_html : string -> string",
+            "val escape_attr_buf : Buffer.t -> string -> unit",
+            "val escape_attr : string -> string",
+            "val escape_json_for_script : string -> string",
+            "val is_safe_script_json : string -> bool",
+            "val json_script : ?id:string -> ?attrs:attr list -> raw_json:string -> unit -> node",
+            "val preescaped_json_script : ?id:string -> ?attrs:attr list -> escaped_json:string -> unit -> node",
+            "val empty : node",
+            "val txt : string -> node",
+            "val text : string -> node",
+            "val int : int -> node",
+            "val int32 : int32 -> node",
+            "val int64 : int64 -> node",
+            "val fragment : node list -> node",
+            "val when_ : bool -> (unit -> node) -> node",
+            "val of_option : ('a -> node) -> 'a option -> node",
+            "val map_list : ('a -> node) -> 'a list -> node",
+            "val el : string -> attr list -> node list -> node",
+            "val void_el : string -> attr list -> node",
+            "val raw_trusted : string -> node",
+            "val attr : string -> string -> attr",
+            "val bool_attr : string -> bool -> attr",
+            "val opt_attr : string -> string option -> attr",
+            "val attr_if : bool -> attr -> attr",
+            "val no_attr : attr",
+            "val classes : string list -> attr",
+            "val class_if : bool -> string -> attr",
+            "val id : string -> attr",
+            "val class_ : string -> attr",
+            "val style : string -> attr",
+            "val title_attr : string -> attr",
+            "val role : string -> attr",
+            "val lang : string -> attr",
+            "val charset : string -> attr",
+            "val content : string -> attr",
+            "val name : string -> attr",
+            "val value : string -> attr",
+            "val type_ : string -> attr",
+            "val for_ : string -> attr",
+            "val placeholder : string -> attr",
+            "val rows : int -> attr",
+            "val cols : int -> attr",
+            "val maxlength : int -> attr",
+            "val minlength : int -> attr",
+            "val method_ : [ `Get | `Post ] -> attr",
+            "val rel : string -> attr",
+            "val src : string -> attr",
+            "val alt : string -> attr",
+            "val aria : string -> string -> attr",
+            "val data : string -> string -> attr",
+            "val disabled : bool -> attr",
+            "val required : bool -> attr",
+            "val checked : bool -> attr",
+            "val readonly : bool -> attr",
+            "val novalidate : bool -> attr",
+            "val autofocus : bool -> attr",
+            "val defer : bool -> attr",
+            "val href_route : ('params, _) Camavel_shared.Route.t -> 'params -> attr",
+            "val action_route : ('params, _) Camavel_shared.Route.t -> 'params -> attr",
+            "val absolute_href_route : base_url:string -> ('params, _) Camavel_shared.Route.t -> 'params -> attr",
+            "val unsafe_external_href : string -> attr",
+            "val a_route : ?attrs:attr list -> ('params, _) Camavel_shared.Route.t -> 'params -> node list -> node",
+            "val csrf_input : Camavel_http.Csrf.token -> node",
+            "val form_route : ?csrf:Camavel_http.Csrf.token -> ?attrs:attr list -> ('params, _) Camavel_shared.Route.t -> 'params -> node list -> node",
+            "module Hx : sig ... end",
+            "val hx_get : ('params, _) Camavel_shared.Route.t -> 'params -> attr",
+            "val hx_post : ('params, _) Camavel_shared.Route.t -> 'params -> attr",
+            "val hx_put : ('params, _) Camavel_shared.Route.t -> 'params -> attr",
+            "val hx_patch : ('params, _) Camavel_shared.Route.t -> 'params -> attr",
+            "val hx_delete : ('params, _) Camavel_shared.Route.t -> 'params -> attr",
+            "val hx_target : string -> attr",
+            "val hx_swap : Hx.swap -> attr",
+            "val hx_select : string -> attr",
+            "val hx_push_url : [ `Bool of bool | `Path of string ] -> attr",
+            "val is_htmx : Camavel_http.Request.t -> bool",
+            "val is_htmx_boosted : Camavel_http.Request.t -> bool",
+            "val is_htmx_fragment : Camavel_http.Request.t -> bool",
+            "module Layout : sig ... end",
+            "module Forms : sig ... end",
+            "val html : attr list -> node list -> node",
+            "val head : attr list -> node list -> node",
+            "val title : attr list -> node list -> node",
+            "val meta : attr list -> node",
+            "val link : attr list -> node",
+            "val script : attr list -> node list -> node",
+            "val body : attr list -> node list -> node",
+            "val main : attr list -> node list -> node",
+            "val header : attr list -> node list -> node",
+            "val footer : attr list -> node list -> node",
+            "val nav : attr list -> node list -> node",
+            "val section : attr list -> node list -> node",
+            "val article : attr list -> node list -> node",
+            "val aside : attr list -> node list -> node",
+            "val div : attr list -> node list -> node",
+            "val span : attr list -> node list -> node",
+            "val p : attr list -> node list -> node",
+            "val h1 : attr list -> node list -> node",
+            "val h2 : attr list -> node list -> node",
+            "val h3 : attr list -> node list -> node",
+            "val h4 : attr list -> node list -> node",
+            "val a : attr list -> node list -> node",
+            "val ul : attr list -> node list -> node",
+            "val ol : attr list -> node list -> node",
+            "val li : attr list -> node list -> node",
+            "val dl : attr list -> node list -> node",
+            "val dt : attr list -> node list -> node",
+            "val dd : attr list -> node list -> node",
+            "val form : attr list -> node list -> node",
+            "val fieldset : attr list -> node list -> node",
+            "val legend : attr list -> node list -> node",
+            "val label : attr list -> node list -> node",
+            "val input : attr list -> node",
+            "val textarea : attr list -> node list -> node",
+            "val select : attr list -> node list -> node",
+            "val option_ : attr list -> node list -> node",
+            "val button : attr list -> node list -> node",
+            "val table : attr list -> node list -> node",
+            "val thead : attr list -> node list -> node",
+            "val tbody : attr list -> node list -> node",
+            "val tr : attr list -> node list -> node",
+            "val th : attr list -> node list -> node",
+            "val td : attr list -> node list -> node",
+            "val strong : attr list -> node list -> node",
+            "val em : attr list -> node list -> node",
+            "val code : attr list -> node list -> node",
+            "val pre : attr list -> node list -> node",
+            "val small : attr list -> node list -> node",
+            "val br : attr list -> node",
+            "val hr : attr list -> node",
+            "val img : attr list -> node"
+          ]
+        },
+        {
+          "module": "Camavel_html.Forms",
+          "mliPath": "packages/camavel_html/forms.mli",
+          "normalizedSha256": "3069cdefdf0ad9df83623cdfb604502f5ed93b9fe4c3b9a9df1e618f6717ac59",
+          "declarations": [
+            "type patch_text_state = Keep of string option | Clear | Set of string",
+            "val parse_patch_mode : mode_raw:string option -> value_raw:string option -> string Camavel_shared.Patch.t",
+            "val field_error : field_id:string -> string list -> Html.node",
+            "val error_summary : ?heading:string -> (string * string list) list -> Html.node",
+            "val text_input : id:string -> name:string -> label:string -> value:string -> ?placeholder:string -> ?required:bool -> messages:string list -> unit -> Html.node",
+            "val textarea_input : id:string -> name:string -> label:string -> value:string -> ?rows:int -> ?required:bool -> messages:string list -> unit -> Html.node",
+            "val patch_text_fieldset : field_id:string -> name:string -> legend:string -> state:patch_text_state -> ?placeholder:string -> messages:string list -> unit -> Html.node"
+          ]
+        },
+        {
+          "module": "Camavel_html.Html",
+          "mliPath": "packages/camavel_html/html.mli",
+          "normalizedSha256": "95df3e62f7ae3a1dafe49ecd7dac71118a1fbfec7346f22a3db7ae0343bbe1c2",
+          "declarations": [
+            "type node",
+            "type attr",
+            "val write : Buffer.t -> node -> unit",
+            "val to_string : ?buf_size:int -> node -> string",
+            "val document : ?buf_size:int -> node -> string",
+            "val escape_html_buf : Buffer.t -> string -> unit",
+            "val escape_html : string -> string",
+            "val escape_attr_buf : Buffer.t -> string -> unit",
+            "val escape_attr : string -> string",
+            "val escape_json_for_script : string -> string",
+            "val is_safe_script_json : string -> bool",
+            "val json_script : ?id:string -> ?attrs:attr list -> raw_json:string -> unit -> node",
+            "val preescaped_json_script : ?id:string -> ?attrs:attr list -> escaped_json:string -> unit -> node",
+            "val empty : node",
+            "val txt : string -> node",
+            "val text : string -> node",
+            "val int : int -> node",
+            "val int32 : int32 -> node",
+            "val int64 : int64 -> node",
+            "val fragment : node list -> node",
+            "val when_ : bool -> (unit -> node) -> node",
+            "val of_option : ('a -> node) -> 'a option -> node",
+            "val map_list : ('a -> node) -> 'a list -> node",
+            "val el : string -> attr list -> node list -> node",
+            "val void_el : string -> attr list -> node",
+            "val raw_trusted : string -> node",
+            "val attr : string -> string -> attr",
+            "val bool_attr : string -> bool -> attr",
+            "val opt_attr : string -> string option -> attr",
+            "val attr_if : bool -> attr -> attr",
+            "val no_attr : attr",
+            "val classes : string list -> attr",
+            "val class_if : bool -> string -> attr",
+            "val id : string -> attr",
+            "val class_ : string -> attr",
+            "val style : string -> attr",
+            "val title_attr : string -> attr",
+            "val role : string -> attr",
+            "val lang : string -> attr",
+            "val charset : string -> attr",
+            "val content : string -> attr",
+            "val name : string -> attr",
+            "val value : string -> attr",
+            "val type_ : string -> attr",
+            "val for_ : string -> attr",
+            "val placeholder : string -> attr",
+            "val rows : int -> attr",
+            "val cols : int -> attr",
+            "val maxlength : int -> attr",
+            "val minlength : int -> attr",
+            "val method_ : [ `Get | `Post ] -> attr",
+            "val rel : string -> attr",
+            "val src : string -> attr",
+            "val alt : string -> attr",
+            "val aria : string -> string -> attr",
+            "val data : string -> string -> attr",
+            "val disabled : bool -> attr",
+            "val required : bool -> attr",
+            "val checked : bool -> attr",
+            "val readonly : bool -> attr",
+            "val novalidate : bool -> attr",
+            "val autofocus : bool -> attr",
+            "val defer : bool -> attr",
+            "val href_route : ('params, _) Camavel_shared.Route.t -> 'params -> attr",
+            "val action_route : ('params, _) Camavel_shared.Route.t -> 'params -> attr",
+            "val absolute_href_route : base_url:string -> ('params, _) Camavel_shared.Route.t -> 'params -> attr",
+            "val unsafe_external_href : string -> attr",
+            "val a_route : ?attrs:attr list -> ('params, _) Camavel_shared.Route.t -> 'params -> node list -> node",
+            "val csrf_input : Camavel_http.Csrf.token -> node",
+            "val form_route : ?csrf:Camavel_http.Csrf.token -> ?attrs:attr list -> ('params, _) Camavel_shared.Route.t -> 'params -> node list -> node",
+            "val encode_json_string : Buffer.t -> string -> unit",
+            "val html : attr list -> node list -> node",
+            "val head : attr list -> node list -> node",
+            "val title : attr list -> node list -> node",
+            "val meta : attr list -> node",
+            "val link : attr list -> node",
+            "val script : attr list -> node list -> node",
+            "val body : attr list -> node list -> node",
+            "val main : attr list -> node list -> node",
+            "val header : attr list -> node list -> node",
+            "val footer : attr list -> node list -> node",
+            "val nav : attr list -> node list -> node",
+            "val section : attr list -> node list -> node",
+            "val article : attr list -> node list -> node",
+            "val aside : attr list -> node list -> node",
+            "val div : attr list -> node list -> node",
+            "val span : attr list -> node list -> node",
+            "val p : attr list -> node list -> node",
+            "val h1 : attr list -> node list -> node",
+            "val h2 : attr list -> node list -> node",
+            "val h3 : attr list -> node list -> node",
+            "val h4 : attr list -> node list -> node",
+            "val a : attr list -> node list -> node",
+            "val ul : attr list -> node list -> node",
+            "val ol : attr list -> node list -> node",
+            "val li : attr list -> node list -> node",
+            "val dl : attr list -> node list -> node",
+            "val dt : attr list -> node list -> node",
+            "val dd : attr list -> node list -> node",
+            "val form : attr list -> node list -> node",
+            "val fieldset : attr list -> node list -> node",
+            "val legend : attr list -> node list -> node",
+            "val label : attr list -> node list -> node",
+            "val input : attr list -> node",
+            "val textarea : attr list -> node list -> node",
+            "val select : attr list -> node list -> node",
+            "val option_ : attr list -> node list -> node",
+            "val button : attr list -> node list -> node",
+            "val table : attr list -> node list -> node",
+            "val thead : attr list -> node list -> node",
+            "val tbody : attr list -> node list -> node",
+            "val tr : attr list -> node list -> node",
+            "val th : attr list -> node list -> node",
+            "val td : attr list -> node list -> node",
+            "val strong : attr list -> node list -> node",
+            "val em : attr list -> node list -> node",
+            "val code : attr list -> node list -> node",
+            "val pre : attr list -> node list -> node",
+            "val small : attr list -> node list -> node",
+            "val br : attr list -> node",
+            "val hr : attr list -> node",
+            "val img : attr list -> node"
+          ]
+        },
+        {
+          "module": "Camavel_html.Hx",
+          "mliPath": "packages/camavel_html/hx.mli",
+          "normalizedSha256": "f1ef8b9f98c5af4de018fd5db076714353fdd75a789169fba7331748adc1a8ac",
+          "declarations": [
+            "type swap = [ `Inner_html | `Outer_html | `Text_content | `Before_begin | `After_begin | `Before_end | `After_end | `Delete | `None | `Custom of string ]",
+            "val swap_to_string : swap -> string",
+            "val get : ('p, _) Camavel_shared.Route.t -> 'p -> Html.attr",
+            "val post : ('p, _) Camavel_shared.Route.t -> 'p -> Html.attr",
+            "val put : ('p, _) Camavel_shared.Route.t -> 'p -> Html.attr",
+            "val patch : ('p, _) Camavel_shared.Route.t -> 'p -> Html.attr",
+            "val delete : ('p, _) Camavel_shared.Route.t -> 'p -> Html.attr",
+            "val target : string -> Html.attr",
+            "val swap : swap -> Html.attr",
+            "val select : string -> Html.attr",
+            "val push_url : [ `Bool of bool | `Path of string ] -> Html.attr",
+            "val trigger : string -> Html.attr",
+            "val vals_json : string -> Html.attr",
+            "val indicator : string -> Html.attr",
+            "val disabled_elt : string -> Html.attr",
+            "val confirm : string -> Html.attr",
+            "val boost : bool -> Html.attr",
+            "val headers : (string * string) list -> Html.attr",
+            "val csrf_header : Camavel_http.Csrf.token -> Html.attr",
+            "val is_htmx : Camavel_http.Request.t -> bool",
+            "val is_boosted : Camavel_http.Request.t -> bool",
+            "val is_fragment_request : Camavel_http.Request.t -> bool",
+            "val target_id : Camavel_http.Request.t -> string option",
+            "val trigger_name : Camavel_http.Request.t -> string option",
+            "val with_redirect : string -> Camavel_http.Response.t -> Camavel_http.Response.t",
+            "val with_retarget : string -> Camavel_http.Response.t -> Camavel_http.Response.t",
+            "val with_reswap : swap -> Camavel_http.Response.t -> Camavel_http.Response.t"
+          ]
+        },
+        {
+          "module": "Camavel_html.Layout",
+          "mliPath": "packages/camavel_html/layout.mli",
+          "normalizedSha256": "6cfa6cdfd8555c76846f710736ba0c8446190b1a3eb7b76d886a8a78299753c1",
+          "declarations": [
+            "type nav_link = { label : string; href_attr : Html.attr; active : bool }",
+            "type shell_props = { lang : string; title : string; stylesheets : string list; scripts_defer : string list; brand_title : string; brand_href : Html.attr; badge : string option; principal_email : string option; nav_links : nav_link list; flash_success : string option; flash_error : string option; }",
+            "val document_shell : shell_props -> Html.node list -> string"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "camavel_migrations",
+      "version": "0.1.0",
+      "license": "MIT",
+      "workspace": "default",
+      "opamPath": "camavel_migrations.opam",
+      "modules": [
+        {
+          "module": "Camavel_migrations",
+          "mliPath": "packages/camavel_migrations/camavel_migrations.mli",
+          "normalizedSha256": "1c43a8416cc2e48f17390c2b2a7595458590a90836d891b324a34dbeeb1853e1",
+          "declarations": [
+            "module Migration_source = Migration_source",
+            "module Splitter = Splitter",
+            "module Ledger = Ledger",
+            "module Runner = Runner",
+            "module Drift = Drift",
+            "module Generator = Generator"
+          ]
+        },
+        {
+          "module": "Camavel_migrations.Drift",
+          "mliPath": "packages/camavel_migrations/drift.mli",
+          "normalizedSha256": "e1c124ccbbe28abd8dee5fd2e352da08fe486040957941899b5354697ddafaaf",
+          "declarations": [
+            "type sort_dir = Asc | Desc",
+            "type fk_action = No_action | Restrict | Cascade | Set_null | Set_default",
+            "type column_snapshot = { name : string; physical_type : string; nullable : bool; pk_ordinal : int option; default_expr : string option; }",
+            "type index_snapshot = { name : string; columns : (string * sort_dir) list; is_unique : bool; is_primary : bool; is_partial : bool; definition : string; }",
+            "type fk_snapshot = { name : string; from_columns : string list; ref_table : string; to_columns : string list; on_delete : fk_action; on_update : fk_action; }",
+            "type check_snapshot = { name : string; expression : string }",
+            "type table_snapshot = { name : string; columns : column_snapshot list; indexes : index_snapshot list; foreign_keys : fk_snapshot list; checks : check_snapshot list; }",
+            "type catalog_snapshot = { dialect : Camavel_db.Dialect.t; tables : table_snapshot list; }",
+            "type object_kind = | Table | Column | Primary_key | Unique_constraint | Index | Foreign_key | Check_constraint",
+            "type diff_item = { object_kind : object_kind; table_name : string; object_name : string; detail : string; }",
+            "type parity_report = { checked : bool; matches : bool; postgres_logical_fingerprint : string option; sqlite_logical_fingerprint : string option; diffs : diff_item list; }",
+            "type report = { dialect : Camavel_db.Dialect.t; matches : bool; live_matches : bool; live_fingerprint : string; expected_fingerprint : string; diffs : diff_item list; dialect_parity : parity_report; }",
+            "val inspect_catalog : sw:Eio.Switch.t -> env:Caqti_eio.stdenv -> database_url:Uri.t -> ?target_schema:string -> unit -> (catalog_snapshot, Runner.error) result",
+            "val catalog_fingerprint : catalog_snapshot -> string",
+            "val diff_catalogs : live:catalog_snapshot -> expected:catalog_snapshot -> diff_item list",
+            "val compare_dialect_parity : postgres:catalog_snapshot -> sqlite:catalog_snapshot -> parity_report",
+            "val check : sw:Eio.Switch.t -> env:Caqti_eio.stdenv -> database_url:Uri.t -> ?postgres_parity_url:Uri.t -> ?check_parity:bool -> config:Runner.config -> unit -> (report, Runner.error) result",
+            "val report_data_to_yojson : report -> Yojson.Safe.t"
+          ]
+        },
+        {
+          "module": "Camavel_migrations.Generator",
+          "mliPath": "packages/camavel_migrations/generator.mli",
+          "normalizedSha256": "31ea6173c173974c293fb2332f0a4deadb776b6242f71dc0378f3a85a867a8a4",
+          "declarations": [
+            "type numbering = Utc_timestamp | Sequential",
+            "type options = { migrations_dir : string; name : string; tx_mode : Splitter.tx_mode; numbering : numbering; sqlite_override : bool; postgres_override : bool; now : Ptime.t option; }",
+            "type generated = { version : string; slug : string; tx_mode : Splitter.tx_mode; created_files : string list; }",
+            "val normalize_slug : string -> (string, string) result",
+            "val create : options -> (generated, string) result",
+            "val generated_data_to_yojson : generated -> Yojson.Safe.t"
+          ]
+        },
+        {
+          "module": "Camavel_migrations.Ledger",
+          "mliPath": "packages/camavel_migrations/ledger.mli",
+          "normalizedSha256": "cc94df4c2a8b6d1bd73b97ccebe4ae4092b33fc43ac554d25a13346028fc4089",
+          "declarations": [
+            "type state = Applied | Failed_nontx",
+            "type row = { version : string; name : string; checksum_sha256 : string; state : state; execution_ms : int; applied_at : string; }",
+            "val state_to_string : state -> string",
+            "val bootstrap_sql : Camavel_db.Dialect.t -> string",
+            "val exists : dialect:Camavel_db.Dialect.t -> Caqti_eio.connection -> (bool, string) result",
+            "val ensure_table : dialect:Camavel_db.Dialect.t -> Caqti_eio.connection -> (unit, string) result",
+            "val list_rows : dialect:Camavel_db.Dialect.t -> Caqti_eio.connection -> (row list, string) result",
+            "val insert_row : Caqti_eio.connection -> version:string -> name:string -> checksum_sha256:string -> state:state -> execution_ms:int -> (unit, string) result",
+            "val mark_applied : dialect:Camavel_db.Dialect.t -> Caqti_eio.connection -> version:string -> execution_ms:int -> (unit, string) result",
+            "val delete_failed_nontx : Caqti_eio.connection -> version:string -> (unit, string) result"
+          ]
+        },
+        {
+          "module": "Camavel_migrations.Migration_source",
+          "mliPath": "packages/camavel_migrations/migration_source.mli",
+          "normalizedSha256": "e9130a2242939e1c51f1f322864fb4451da302276d14871bad4b8ed31f3658a9",
+          "declarations": [
+            "type t = { namespace : string; directory : string }",
+            "val make : ?namespace:string -> directory:string -> unit -> t"
+          ]
+        },
+        {
+          "module": "Camavel_migrations.Runner",
+          "mliPath": "packages/camavel_migrations/runner.mli",
+          "normalizedSha256": "ad1060355b063fdeaba113d35c9c6d9d2a43420c9b02ec328588271c95a5e0c6",
+          "declarations": [
+            "val pg_advisory_lock_class_id : int32",
+            "type migration_file = { version : string; name : string; path : string; dialect_override : Camavel_db.Dialect.t option; tx_mode : Splitter.tx_mode; sql : string; checksum_sha256 : string; }",
+            "type applied_item = { version : string; name : string; tx_mode : Splitter.tx_mode; execution_ms : int; checksum_sha256 : string; }",
+            "type apply_summary = { dialect : Camavel_db.Dialect.t; applied : applied_item list; already_applied_count : int; elapsed_ms : int; }",
+            "type entry_status = | Applied | Pending | Failed_nontx | Checksum_mismatch of { recorded : string; current : string } | Missing_file",
+            "type status_entry = { version : string; name : string; path : string option; dialect_override : Camavel_db.Dialect.t option; status : entry_status; tx_mode : Splitter.tx_mode option; execution_ms : int option; applied_at : string option; checksum_sha256 : string; }",
+            "type resolution_action = Mark_applied | Delete_record",
+            "type error = | Invalid_database_url of string | Invalid_migration_dir of string | Connection_failed of string | Lock_timeout of { dialect : Camavel_db.Dialect.t; class_id : int32 option; obj_id : int32 option; schema : string option; timeout_ms : int; } | Checksum_mismatch of { version : string; name : string; expected : string; actual : string; } | Missing_applied_file of { version : string; name : string; recorded_checksum : string; } | Blocked_by_failed_nontx of { version : string; name : string; applied_at : string; recovery_commands : string list; } | Sql_execution_failed of { version : string; name : string; statement_index : int; tx_mode : Splitter.tx_mode; state_recorded : Ledger.state option; recovery_commands : string list; message : string; } | Resolution_failed of { version : string; message : string }",
+            "type config = { migrations_dir : string; lock_timeout_ms : int; target_schema : string option; advisory_lock_obj_id : int32 option; }",
+            "val default_config : config",
+            "val dialect_of_uri : Uri.t -> (Camavel_db.Dialect.t, error) result",
+            "val redact_uri : Uri.t -> string",
+            "val recovery_commands_for : version:string -> string list",
+            "val discover : dialect:Camavel_db.Dialect.t -> migrations_dir:string -> (migration_file list, error) result",
+            "val pretend : dialect:Camavel_db.Dialect.t -> migrations_dir:string -> ((migration_file * string list) list, error) result",
+            "val status : sw:Eio.Switch.t -> env:Caqti_eio.stdenv -> database_url:Uri.t -> config:config -> (Camavel_db.Dialect.t * status_entry list, error) result",
+            "val up : sw:Eio.Switch.t -> env:Caqti_eio.stdenv -> database_url:Uri.t -> config:config -> (apply_summary, error) result",
+            "val up_migrations : sw:Eio.Switch.t -> env:Caqti_eio.stdenv -> database_url:Uri.t -> config:config -> migrations:migration_file list -> (apply_summary, error) result",
+            "val resolve_failed_nontx : sw:Eio.Switch.t -> env:Caqti_eio.stdenv -> database_url:Uri.t -> config:config -> version:string -> action:resolution_action -> (Camavel_db.Dialect.t, error) result",
+            "val error_code : error -> string",
+            "val error_to_string : error -> string",
+            "val error_details_to_yojson : error -> Yojson.Safe.t option",
+            "val apply_summary_data_to_yojson : apply_summary -> Yojson.Safe.t",
+            "val status_data_to_yojson : dialect:Camavel_db.Dialect.t -> status_entry list -> Yojson.Safe.t",
+            "val pretend_data_to_yojson : dialect:Camavel_db.Dialect.t -> (migration_file * string list) list -> Yojson.Safe.t"
+          ]
+        },
+        {
+          "module": "Camavel_migrations.Splitter",
+          "mliPath": "packages/camavel_migrations/splitter.mli",
+          "normalizedSha256": "bb6c69b4218645b3f851b18ac05621e4cd0b3a0f2b9270009d965c3d55aa55be",
+          "declarations": [
+            "type tx_mode = Transactional | Non_transactional",
+            "val tx_mode_to_string : tx_mode -> string",
+            "val normalize_newlines : string -> string",
+            "val checksum_sha256 : string -> string",
+            "val parse_directives : path:string -> string -> (tx_mode, string) result",
+            "val split_statements : string -> string list"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "camavel_http",
+      "version": "0.1.0",
+      "license": "MIT",
+      "workspace": "default",
+      "opamPath": "camavel_http.opam",
+      "modules": [
+        {
+          "module": "Camavel_http.Body",
+          "mliPath": "packages/camavel_http/body.mli",
+          "normalizedSha256": "f737a277072c905b071a958df537acc07363633b0bbe53c036da4f1d0cc9fbb2",
+          "declarations": [
+            "type t = | Empty | String of string | Stream of { length : int64 option; write : Eio.Flow.sink_ty Eio.Resource.t -> unit; }",
+            "val to_string : t -> string"
+          ]
+        },
+        {
+          "module": "Camavel_http",
+          "mliPath": "packages/camavel_http/camavel_http.mli",
+          "normalizedSha256": "7da71b3d0f5c56f3a57f1eef883139f7941dec0c57be8a900003f0e7d8f1eb9e",
+          "declarations": [
+            "module Method = Method",
+            "module Status = Status",
+            "module Headers = Headers",
+            "module Body = Body",
+            "exception Payload_too_large of { max_bytes : int; observed_bytes : int }",
+            "module Request = Request",
+            "module Response = Response",
+            "type handler = Middleware.handler",
+            "module Middleware = Middleware",
+            "module Fd_import = Fd_import",
+            "module Server = Server",
+            "module Field_errors = Field_errors",
+            "module Session = Session",
+            "module Session_store = Session_store",
+            "module Csrf = Csrf",
+            "module Trusted_proxy = Trusted_proxy",
+            "module Security = Security",
+            "module Deadline = Deadline",
+            "module Router = Router",
+            "module Contract_yojson = Contract_yojson",
+            "module Contract_ts = Contract_ts",
+            "module Mime_sniff = Mime_sniff",
+            "module Content_disposition = Content_disposition",
+            "module Multipart = Multipart",
+            "module Rate_limit = Rate_limit"
+          ]
+        },
+        {
+          "module": "Camavel_http.Content_disposition",
+          "mliPath": "packages/camavel_http/content_disposition.mli",
+          "normalizedSha256": "840e2cd944e6d741cdaf71d62703f10b00ef0dd66f2c96884c4c907c97f9d0c2",
+          "declarations": [
+            "val sanitize_filename : string -> string",
+            "val attachment_header_value : filename:string -> string",
+            "val download_headers : filename:string -> mime_type:string -> byte_size:int64 -> sha256_hex:string -> Headers.t"
+          ]
+        },
+        {
+          "module": "Camavel_http.Contract_ts",
+          "mliPath": "packages/camavel_http/contract_ts.mli",
+          "normalizedSha256": "ba789ceb0c52b9acf6bcfcca38f380983eddec90cf28430d292b3709a9f34844",
+          "declarations": [
+            "type manifest = { schema_version : int; files : (string * string) list; custom_fixtures_verified : int; }",
+            "type error = | Drift of string list | Fixture_errors of Contract_yojson.fixture_error list | Route_errors of string list | Io_error of string",
+            "val generate : output_dir:string -> fixtures_dir:string -> check:bool -> contracts:Camavel_shared.Contract.any list -> routes:Camavel_shared.Route.Meta.t list -> (manifest, error) result"
+          ]
+        },
+        {
+          "module": "Camavel_http.Contract_yojson",
+          "mliPath": "packages/camavel_http/contract_yojson.mli",
+          "normalizedSha256": "26c68798f8ba529cac5436353cf1075bc4a36553eb390a0c549bfb6c7254836e",
+          "declarations": [
+            "type decode_error = { path : string list; message : string }",
+            "type fixture_error = { contract_name : string; fixture : string; reason : string; }",
+            "val wire_to_yojson : Camavel_shared.Contract.Wire.t -> Yojson.Safe.t",
+            "val wire_of_yojson : Yojson.Safe.t -> (Camavel_shared.Contract.Wire.t, string) result",
+            "val encode : 'a Camavel_shared.Contract.t -> 'a -> Yojson.Safe.t",
+            "val decode : 'a Camavel_shared.Contract.t -> Yojson.Safe.t -> ('a, decode_error list) result",
+            "val verify_custom_fixtures : fixtures_dir:string -> Camavel_shared.Contract.any list -> (int, fixture_error list) result"
+          ]
+        },
+        {
+          "module": "Camavel_http.Csrf",
+          "mliPath": "packages/camavel_http/csrf.mli",
+          "normalizedSha256": "a97596bce0e0bb10dc253a91962d19b57c8ffdfc5533b84b4dee4eb6775e2e54",
+          "declarations": [
+            "type token",
+            "type policy = | Enforce | Exempt_stateless",
+            "type error = [ `Missing_token | `Invalid_token | `Origin_mismatch of string | `Cross_site_fetch ]",
+            "val form_field_name : string",
+            "val header_name : string",
+            "val xsrf_header_name : string",
+            "val xsrf_cookie_name : string",
+            "val token : Session.t -> token",
+            "val token_to_string : token -> string",
+            "val xsrf_cookie_header : secure:bool -> Session.t -> string",
+            "val normalize_origin : string -> string option",
+            "val verify : allowed_origins:string list -> session:Session.t -> ?policy:policy -> ?form_token:string -> Request.t -> (unit, error) result",
+            "val error_response : Request.t -> error -> Response.t",
+            "val pp_error : Format.formatter -> error -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_http.Deadline",
+          "mliPath": "packages/camavel_http/deadline.mli",
+          "normalizedSha256": "3ade2832cec9a476e81a739b2f5beef2b5bc4bc1d61cbca761200d46c23edeac",
+          "declarations": [
+            "val default_timeout_response : timeout_s:float -> Request.t -> Response.t",
+            "val with_deadline : clock:float Eio.Time.clock_ty Eio.Resource.t -> timeout_s:float -> ?on_timeout:(timeout_s:float -> Request.t -> Response.t) -> (Request.t -> Response.t) -> Request.t -> Response.t"
+          ]
+        },
+        {
+          "module": "Camavel_http.Fd_import",
+          "mliPath": "packages/camavel_http/fd_import.mli",
+          "normalizedSha256": "7641fe93ab626cda0233cd36300520c7fce01bf6764179e4cea40330d7097d46",
+          "declarations": [
+            "type error = | Unsupported_platform | Invalid_env_value of { var : string; raw : string } | Not_a_valid_fd of { fd_num : int; unix_error : Unix.error } | Not_a_socket of { fd_num : int; unix_error : Unix.error }",
+            "val default_listen_fd_var : string",
+            "val default_ready_fd_var : string",
+            "val pp_error : Format.formatter -> error -> unit",
+            "val listening_socket_from_env : ?var:string -> unit -> (Unix.file_descr option, error) result",
+            "val ready_pipe_from_env : ?var:string -> unit -> (Unix.file_descr option, error) result",
+            "val signal_ready_and_close : Unix.file_descr -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_http.Field_errors",
+          "mliPath": "packages/camavel_http/field_errors.mli",
+          "normalizedSha256": "05ce188a1ddb846be453d419b0fb37b1c6cd020110e7d8fbf5238f948be5fe3d",
+          "declarations": [
+            "module String_map : Map.S with type key = string",
+            "type t = string list String_map.t",
+            "val empty : t",
+            "val singleton : string -> string -> t",
+            "val is_empty : t -> bool",
+            "val field_count : t -> int",
+            "val error_count : t -> int",
+            "val get : string -> t -> string list",
+            "val for_field : string -> t -> string list",
+            "val first : string -> t -> string option",
+            "val add : string -> string -> t -> t",
+            "val add_all : string -> string list -> t -> t",
+            "val merge : t -> t -> t",
+            "val prefix : string -> t -> t",
+            "val to_assoc : t -> (string * string list) list",
+            "val of_assoc : (string * string list) list -> t",
+            "val to_yojson : t -> Yojson.Safe.t",
+            "val of_yojson : Yojson.Safe.t -> (t, string) result",
+            "val equal : t -> t -> bool",
+            "val pp : Format.formatter -> t -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_http.Headers",
+          "mliPath": "packages/camavel_http/headers.mli",
+          "normalizedSha256": "6976cf1dc4c0066bdd3c1664647f5a69d1a6fc557f43b415d5f5d9c685492648",
+          "declarations": [
+            "type t",
+            "val empty : t",
+            "val of_list : (string * string) list -> t",
+            "val to_list : t -> (string * string) list",
+            "val get : t -> string -> string option",
+            "val get_all : t -> string -> string list",
+            "val set : t -> string -> string -> t",
+            "val add : t -> string -> string -> t",
+            "val remove : t -> string -> t",
+            "val add_vary : t -> string -> t"
+          ]
+        },
+        {
+          "module": "Camavel_http.Method",
+          "mliPath": "packages/camavel_http/method.mli",
+          "normalizedSha256": "83056a00f92529ecc7fd3afe44c4ca56cd0bcd8c3342f64e8363c9131e31e0a6",
+          "declarations": [
+            "type t = Camavel_shared.Route.Method.t = | GET | POST | PUT | PATCH | DELETE | HEAD | OPTIONS | QUERY",
+            "val to_string : t -> string",
+            "val of_string : string -> t option",
+            "val is_state_changing : t -> bool"
+          ]
+        },
+        {
+          "module": "Camavel_http.Middleware",
+          "mliPath": "packages/camavel_http/middleware.mli",
+          "normalizedSha256": "b071290b9bd4cfe6fb92599861adb56e472bfa5f7cea119d01f97f0904cb9bff",
+          "declarations": [
+            "type handler = Request.t -> Response.t",
+            "type t = handler -> handler",
+            "val identity : t",
+            "val compose : t -> t -> t",
+            "val pipeline : t list -> handler -> handler",
+            "val with_body_cap : max_bytes:int -> t",
+            "val with_default_headers : (string * string) list -> t"
+          ]
+        },
+        {
+          "module": "Camavel_http.Mime_sniff",
+          "mliPath": "packages/camavel_http/mime_sniff.mli",
+          "normalizedSha256": "9555e3dd00cc00a79030981d63cee9b785a5dd45beb975a23f725b831ee7b744",
+          "declarations": [
+            "type verified_mime = | Pdf | Png | Jpeg | Webp | Text_plain",
+            "type rejection = | Empty_payload | Blocked_active_content of { detected : string } | Blocked_executable of { detected : string } | Binary_or_invalid_utf8 | Disallowed_mime of { detected : string; allowed : string list }",
+            "val max_sniff_bytes : int",
+            "val default_allowlist : verified_mime list",
+            "val to_mime_string : verified_mime -> string",
+            "val of_mime_string : string -> verified_mime option",
+            "val equal : verified_mime -> verified_mime -> bool",
+            "val pp : Format.formatter -> verified_mime -> unit",
+            "val pp_rejection : Format.formatter -> rejection -> unit",
+            "val rejection_to_user_message : rejection -> string",
+            "val sniff : ?allowlist:verified_mime list -> is_complete:bool -> string -> (verified_mime, rejection) result"
+          ]
+        },
+        {
+          "module": "Camavel_http.Multipart",
+          "mliPath": "packages/camavel_http/multipart.mli",
+          "normalizedSha256": "e6082c671326f503facf0c267afb77b42566f2b76dab0719779d391fab66fc76",
+          "declarations": [
+            "type limits = { max_files : int; max_fields : int; max_field_bytes : int; max_file_bytes : int64; max_total_bytes : int; allowed_mimes : Mime_sniff.verified_mime list; }",
+            "val default_limits : limits",
+            "type staged_file = { field_name : string; original_filename : string; client_content_type : string option; detected_mime : Mime_sniff.verified_mime; mime_type : string; byte_size : int64; sha256_hex : string; temp_path : Eio.Fs.dir_ty Eio.Path.t; mark_promoted : unit -> unit; cleanup : unit -> unit; }",
+            "type parsed = { fields : (string * string) list; files : staged_file list }",
+            "type error = | Missing_or_invalid_content_type of string | Malformed_multipart of string | Too_many_files of { max_files : int } | Too_many_fields of { max_fields : int } | Field_too_large of { field_name : string; max_field_bytes : int } | File_too_large of { field_name : string; max_file_bytes : int64 } | Total_bytes_exceeded of { max_total_bytes : int } | Mime_rejected of { field_name : string; original_filename : string; rejection : Mime_sniff.rejection; } | Storage_io_error of string",
+            "val is_payload_too_large : error -> bool",
+            "val pp_error : Format.formatter -> error -> unit",
+            "val error_to_code : error -> string",
+            "val error_to_message : error -> string",
+            "val parse_request : ?limits:limits -> temp_dir:Eio.Fs.dir_ty Eio.Path.t -> Request.t -> (parsed, error) result",
+            "val cleanup_all : parsed -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_http.Rate_limit",
+          "mliPath": "packages/camavel_http/rate_limit.mli",
+          "normalizedSha256": "754a3720a73e726368123f8da6e974e7850953d970516a803b10b5a7dfe707ea",
+          "declarations": [
+            "type key_decision = [ `Key of string | `Bypass ]",
+            "type key_extractor = Request.t -> key_decision",
+            "module Key_by : sig ... end",
+            "module Rule : sig ... end",
+            "type decision = { limiter : string; allowed : bool; limit : int; remaining : int; reset_epoch_s : int64; retry_after_s : int; }",
+            "module Store : sig ... end",
+            "val prune_expired : ?now:Ptime.t -> Camavel_db.Pool.t -> int",
+            "val attach_quota_headers : decision -> Response.t -> Response.t",
+            "val default_429_response : Request.t -> decision -> Response.t",
+            "val middleware : store:Store.t -> ?on_throttled:(Request.t -> decision -> Response.t) -> Rule.t -> Middleware.t",
+            "val middleware_many : store:Store.t -> ?on_throttled:(Request.t -> decision -> Response.t) -> Rule.t list -> Middleware.t"
+          ]
+        },
+        {
+          "module": "Camavel_http.Request",
+          "mliPath": "packages/camavel_http/request.mli",
+          "normalizedSha256": "2130a8a5d4acf244f14cd15c0b7158d2ee2fbefea401198f631ad5ad7b053229",
+          "declarations": [
+            "exception Payload_too_large of { max_bytes : int; observed_bytes : int }",
+            "module Attr : sig ... end",
+            "type t",
+            "val make : ?headers:(string * string) list -> ?body:string -> ?client_addr:string -> meth:Method.t -> target:string -> unit -> t",
+            "val make_stream : meth:Method.t -> raw_target:string -> headers:Headers.t -> content_length:int64 option -> client_addr:string -> sw:Eio.Switch.t -> body_source:(unit -> Eio.Flow.source_ty Eio.Resource.t) -> t",
+            "val make_test : ?sw:Eio.Switch.t -> ?client_addr:string -> ?headers:(string * string) list -> ?body:string -> Method.t -> string -> t",
+            "val meth : t -> Method.t",
+            "val with_method : Method.t -> t -> t",
+            "val target : t -> string",
+            "val raw_target : t -> string",
+            "val path : t -> string",
+            "val mount_prefix : t -> string",
+            "val with_mounted_path : prefix:string -> path:string -> t -> t",
+            "val query : t -> (string * string list) list",
+            "val query_param : t -> string -> string option",
+            "val headers : t -> Headers.t",
+            "val header : t -> string -> string option",
+            "val prefers_json : t -> bool",
+            "val cookie : t -> string -> string option",
+            "val content_length : t -> int64 option",
+            "val client_addr : t -> string",
+            "val with_client_addr : string -> t -> t",
+            "val sw : t -> Eio.Switch.t",
+            "val attr : 'a Attr.key -> t -> 'a option",
+            "val with_attr : 'a Attr.key -> 'a -> t -> t",
+            "val max_body_bytes : t -> int option",
+            "val with_max_body_bytes : int -> t -> t",
+            "val override_max_body_bytes : int -> t -> t",
+            "val body_stream : max_bytes:int -> t -> Eio.Flow.source_ty Eio.Resource.t",
+            "val read_body : max_bytes:int -> t -> (string, [ `Payload_too_large of int ]) result",
+            "val body : t -> string"
+          ]
+        },
+        {
+          "module": "Camavel_http.Response",
+          "mliPath": "packages/camavel_http/response.mli",
+          "normalizedSha256": "c6532de602d22eddecfee826035a2dce5573e42051685c9510b655a71d062100",
+          "declarations": [
+            "type t = { status : Status.t; headers : Headers.t; body : Body.t }",
+            "val make : ?headers:Headers.t -> Status.t -> Body.t -> t",
+            "val empty : ?headers:Headers.t -> Status.t -> t",
+            "val text : ?headers:Headers.t -> Status.t -> string -> t",
+            "val html : ?headers:Headers.t -> Status.t -> string -> t",
+            "val json : ?headers:Headers.t -> Status.t -> Yojson.Safe.t -> t",
+            "val stream : ?headers:Headers.t -> ?length:int64 -> Status.t -> (Eio.Flow.sink_ty Eio.Resource.t -> unit) -> t",
+            "val redirect : ?status:Status.t -> string -> t",
+            "val content_too_large : ?max_bytes:int -> unit -> t",
+            "val content_too_large_for_request : ?max_bytes:int -> Request.t -> t",
+            "val status : t -> Status.t",
+            "val headers : t -> Headers.t",
+            "val header : t -> string -> string option",
+            "val body : t -> Body.t",
+            "val body_string : t -> string",
+            "val with_header : string -> string -> t -> t",
+            "val add_header : string -> string -> t -> t",
+            "val add_vary : string -> t -> t",
+            "val add_set_cookie : string -> t -> t"
+          ]
+        },
+        {
+          "module": "Camavel_http.Rng_init",
+          "mliPath": "packages/camavel_http/rng_init.mli",
+          "normalizedSha256": "ecc67283aa1ce7c129ed02bc653cd4ae6354c397fb060eb4728677be39738e33",
+          "declarations": [
+            "val ensure : unit -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_http.Router",
+          "mliPath": "packages/camavel_http/router.mli",
+          "normalizedSha256": "ffd252a77575b04d7cc43db812f95afad1aabd07ce1c5028cfdf27ea6487f9cf",
+          "declarations": [
+            "type 'env entry",
+            "val public : ?max_body_bytes:int -> ?csrf_policy:Csrf.policy -> ?middleware:Middleware.t list -> ('params, Camavel_shared.Route.Auth.public) Camavel_shared.Route.t -> ('env -> 'params -> Request.t -> Response.t) -> 'env entry",
+            "val authenticated : ?max_body_bytes:int -> ?csrf_policy:Csrf.policy -> ?middleware:Middleware.t list -> ('params, Camavel_shared.Route.Auth.authenticated) Camavel_shared.Route.t -> ('env -> Session.Principal.t -> 'params -> Request.t -> Response.t) -> 'env entry",
+            "val verified : ?max_body_bytes:int -> ?csrf_policy:Csrf.policy -> ?middleware:Middleware.t list -> ('params, Camavel_shared.Route.Auth.verified) Camavel_shared.Route.t -> ('env -> Session.Verified_principal.t -> 'params -> Request.t -> Response.t) -> 'env entry",
+            "val scope : ?prefix:string -> ?middleware:Middleware.t list -> 'env entry list -> 'env entry",
+            "val mount : prefix:string -> ?middleware:Middleware.t list -> Middleware.handler -> 'env entry",
+            "val meta : 'env entry list -> Camavel_shared.Route.Meta.t list",
+            "val csrf_policy_for_request : 'env entry list -> Request.t -> Csrf.policy",
+            "val dispatch : env:'env -> ?default_max_body_bytes:int -> load_principal:(Request.t -> Session.Principal.t option) -> on_unauthenticated:(Camavel_shared.Route.Group.t -> Request.t -> Response.t) -> on_unverified:(Camavel_shared.Route.Group.t -> Request.t -> Response.t) -> 'env entry list -> Middleware.handler",
+            "module Web : sig ... end",
+            "module Api : sig ... end"
+          ]
+        },
+        {
+          "module": "Camavel_http.Security",
+          "mliPath": "packages/camavel_http/security.mli",
+          "normalizedSha256": "fd44f9abd9bbc082d529c657f185a5b638edc22416d41ad86d4fdcbf990d510e",
+          "declarations": [
+            "module Headers_policy : sig ... end",
+            "module Response_leak_guard : sig ... end",
+            "type config = { trusted_proxies : Trusted_proxy.t; headers : Headers_policy.t; default_max_body_bytes : int; leak_guard : Response_leak_guard.t; }",
+            "val middleware : config -> Middleware.t"
+          ]
+        },
+        {
+          "module": "Camavel_http.Server",
+          "mliPath": "packages/camavel_http/server.mli",
+          "normalizedSha256": "70717219805a144f52c2e89dd8286dc8d80f9489daa3dab21acdd29c0fdf0a4a",
+          "declarations": [
+            "module Config : sig ... end",
+            "type bind = [ `Tcp of string * int | `Unix_domain of string | `Inherited_fd of Unix.file_descr ]",
+            "val default_unix_socket_var : string",
+            "val bind_from_env : ?fd_env:string -> ?unix_env:string -> default_host:string -> default_port:int -> unit -> (bind, Fd_import.error) result",
+            "val install_signal_stop : sw:Eio.Switch.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> unit -> unit Eio.Promise.t",
+            "val serve_socket : sw:Eio.Switch.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> config:Config.t -> socket:[ `Generic | `Unix ] Eio.Net.listening_socket_ty Eio.Resource.t -> stop:unit Eio.Promise.t -> ?is_draining:(unit -> bool) -> ?readiness_grace_s:float -> ?on_ready:(unit -> unit) -> Middleware.handler -> unit",
+            "val serve : sw:Eio.Switch.t -> env: < net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ; clock : float Eio.Time.clock_ty Eio.Resource.t ; .. > -> config:Config.t -> bind:bind -> stop:unit Eio.Promise.t -> ?is_draining:(unit -> bool) -> ?readiness_grace_s:float -> ?on_ready:(unit -> unit) -> Middleware.handler -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_http.Session",
+          "mliPath": "packages/camavel_http/session.mli",
+          "normalizedSha256": "dcd06c02e3e4cdb7d5c2c17ad7fab200f92ba21c77be39474dbb6d2395413be6",
+          "declarations": [
+            "module Principal : sig ... end",
+            "module Verified_principal : sig ... end",
+            "module Flash : sig ... end",
+            "type t",
+            "val max_cookie_bytes : int",
+            "val sha256_token : string -> string",
+            "val id : t -> string",
+            "val csrf_secret : t -> string",
+            "val principal : t -> Principal.t option",
+            "val set_principal : t -> Principal.t option -> unit",
+            "val regenerate : ?rotate_csrf:bool -> t -> unit",
+            "val rotate_id : t -> unit",
+            "val invalidate : t -> unit",
+            "val is_invalidated : t -> bool",
+            "val loaded_from_store : t -> bool",
+            "val needs_persist : t -> bool",
+            "val touch : t -> unit",
+            "val drain_retired_token_hashes : t -> string list",
+            "val created_at_s : t -> float",
+            "val remember_me : t -> bool",
+            "val set_remember_me : t -> bool -> unit",
+            "val get : t -> key:string -> string option",
+            "val put : t -> key:string -> string -> unit",
+            "val remove : t -> key:string -> unit",
+            "val clear : t -> unit",
+            "val put_flash : t -> key:string -> Yojson.Safe.t -> unit",
+            "val put_flash_message : t -> level:Flash.level -> string -> unit",
+            "val peek_flash : t -> Flash.t",
+            "val pop_flash : t -> Flash.t",
+            "val put_errors : t -> ?bag:string -> Field_errors.t -> unit",
+            "val peek_errors : t -> (string * Field_errors.t) list",
+            "val pop_errors : t -> (string * Field_errors.t) list",
+            "val cookie_header : cookie_name:string -> max_age_s:int -> secure:bool -> string -> string",
+            "val clear_cookie_header : cookie_name:string -> secure:bool -> string",
+            "module Codec : sig ... end",
+            "module Store : sig ... end",
+            "module Internal : sig ... end"
+          ]
+        },
+        {
+          "module": "Camavel_http.Session_store",
+          "mliPath": "packages/camavel_http/session_store.mli",
+          "normalizedSha256": "ce6f72808841faddfe577ec9954a6957f8ebdffb9cc0151bc9e233a152ccc05d",
+          "declarations": [
+            "type driver_kind = Cookie_aead | Database | In_memory",
+            "val driver_kind_to_string : driver_kind -> string",
+            "val driver_kind_of_string : string -> (driver_kind, string) result",
+            "type ttl_policy = { idle_ttl_s : int; absolute_ttl_s : int; remember_idle_ttl_s : int; remember_absolute_ttl_s : int; }",
+            "val default_ttl_policy : ttl_policy",
+            "val cookie_aead : codec:Session.Codec.codec -> ?policy:ttl_policy -> cookie_name:string -> unit -> Session.Store.t",
+            "val in_memory : ?policy:ttl_policy -> ?cookie_name:string -> unit -> Session.Store.t",
+            "val database : pool:Camavel_db.Pool.t -> ?policy:ttl_policy -> ?cookie_name:string -> unit -> Session.Store.t",
+            "val revoke_user_sessions : ?except_token_hash:string -> Camavel_db.Pool.t -> user_id:Camavel_shared.Id.User_id.t -> int",
+            "val revoke_user_sessions_tx : ?except_token_hash:string -> Camavel_db.Tx.t -> user_id:Camavel_shared.Id.User_id.t -> int",
+            "val prune_expired : Camavel_db.Pool.t -> now:Ptime.t -> int",
+            "val ensure_registered : unit -> unit",
+            "module Middleware : sig ... end"
+          ]
+        },
+        {
+          "module": "Camavel_http.Status",
+          "mliPath": "packages/camavel_http/status.mli",
+          "normalizedSha256": "46802b8f18673f817c45eeaacba26f75b29b536c990548d2964aab409c00f5a8",
+          "declarations": [
+            "type t = int",
+            "val ok : t",
+            "val created : t",
+            "val no_content : t",
+            "val found : t",
+            "val see_other : t",
+            "val not_modified : t",
+            "val bad_request : t",
+            "val unauthorized : t",
+            "val forbidden : t",
+            "val not_found : t",
+            "val method_not_allowed : t",
+            "val request_timeout : t",
+            "val conflict : t",
+            "val content_too_large : t",
+            "val payload_too_large : t",
+            "val unsupported_media_type : t",
+            "val csrf_mismatch : t",
+            "val unprocessable : t",
+            "val too_many_requests : t",
+            "val internal_server_error : t",
+            "val service_unavailable : t"
+          ]
+        },
+        {
+          "module": "Camavel_http.Trusted_proxy",
+          "mliPath": "packages/camavel_http/trusted_proxy.mli",
+          "normalizedSha256": "d784851d406d23e008b12bd2be79d8030cab1627febbd4c28f9697ae88b9a678",
+          "declarations": [
+            "type scheme = Http | Https",
+            "val scheme_to_string : scheme -> string",
+            "type parse_error = { token : string; reason : string }",
+            "type t",
+            "type resolved = { peer_ip : Ipaddr.t option; peer_trusted : bool; client_ip : string; client_ip_parsed : Ipaddr.t option; scheme : scheme; forwarded_host : string option; }",
+            "val none : t",
+            "val loopback_only : t",
+            "val is_empty : t -> bool",
+            "val parse_csv : string -> (t, parse_error list) result",
+            "val to_canonical_strings : t -> string list",
+            "val normalize_ip : Ipaddr.t -> Ipaddr.t",
+            "val parse_peer_addr : string -> [ `Ip of Ipaddr.t | `Unix | `Unknown ]",
+            "val is_trusted_ip : t -> Ipaddr.t -> bool",
+            "val is_trusted_peer : t -> string -> bool",
+            "val resolve : t -> Request.t -> resolved",
+            "val attr_key : resolved Request.Attr.key",
+            "val middleware : t -> Middleware.t",
+            "val client_ip : Request.t -> string",
+            "val effective_scheme : Request.t -> scheme",
+            "val is_https : Request.t -> bool",
+            "val pp_parse_error : Format.formatter -> parse_error -> unit"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "camavel_inertia",
+      "version": "0.1.0",
+      "license": "MIT",
+      "workspace": "default",
+      "opamPath": "camavel_inertia.opam",
+      "modules": [
+        {
+          "module": "Camavel_inertia",
+          "mliPath": "packages/camavel_inertia/camavel_inertia.mli",
+          "normalizedSha256": "6037dbafc8cd51527544b2cba8cfd792f3fc97df8e486c74409ba85953c39f3e",
+          "declarations": [
+            "module Vite = Vite",
+            "module Root_view = Root_view",
+            "module Page : sig ... end",
+            "module Config : sig ... end",
+            "val escape_json_for_script : Yojson.Safe.t -> string",
+            "val is_inertia_request : Camavel_http.Request.t -> bool",
+            "val error_bag_of_request : Camavel_http.Request.t -> string",
+            "val check_version : Config.t -> Camavel_http.Request.t -> Camavel_http.Response.t option",
+            "val location : req:Camavel_http.Request.t -> string -> Camavel_http.Response.t",
+            "val render : config:Config.t -> session:Camavel_http.Session.t -> req:Camavel_http.Request.t -> title:string -> ?shared:(string * Yojson.Safe.t) list -> ?lazy_props:(string * (unit -> Yojson.Safe.t)) list -> 'props Page.spec -> 'props -> Camavel_http.Response.t",
+            "val redirect : req:Camavel_http.Request.t -> location:string -> Camavel_http.Response.t",
+            "val redirect_to : req:Camavel_http.Request.t -> ('params, _) Camavel_shared.Route.t -> 'params -> Camavel_http.Response.t",
+            "val redirect_with_errors : session:Camavel_http.Session.t -> req:Camavel_http.Request.t -> fallback:string -> (string * string list) list -> Camavel_http.Response.t"
+          ]
+        },
+        {
+          "module": "Camavel_inertia.Root_view",
+          "mliPath": "packages/camavel_inertia/root_view.mli",
+          "normalizedSha256": "3f1275d4b7717878259b3cafcf4b33f6e305650ca7392dedb091d14de0c2b5e9",
+          "declarations": [
+            "type props = { app_id : string; escaped_page_json : string; title : string; entry_js : string; entry_css : string list; dev_vite_origin : string option; react_refresh : bool; lang : string; body_class : string; }",
+            "val render : props -> string"
+          ]
+        },
+        {
+          "module": "Camavel_inertia.Vite",
+          "mliPath": "packages/camavel_inertia/vite.mli",
+          "normalizedSha256": "c21d295df93bdef54d465dd17dede5feb549caf4e90853d09397f8a88460e667",
+          "declarations": [
+            "type resolved_assets = { asset_version : string; entry_js : string; entry_css : string list; dev_vite_origin : string option; }",
+            "type error = | Invalid_dev_origin of string | Manifest_missing of { searched_paths : string list } | Manifest_malformed of { path : string; detail : string } | Entry_not_found of { path : string; entry_key : string }",
+            "val pp_error : Format.formatter -> error -> unit",
+            "val error_to_string : error -> string",
+            "val resolve : ?entry_key:string -> public_dir:string -> dev_vite_origin:string option -> unit -> (resolved_assets, error) result",
+            "val test_stub : ?asset_version:string -> ?entry_js:string -> ?entry_css:string list -> unit -> resolved_assets"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "camavel_inertia_melange",
+      "version": "0.1.0",
+      "license": "MIT",
+      "workspace": "default",
+      "opamPath": "camavel_inertia_melange.opam",
+      "modules": [
+        {
+          "module": "Camavel_inertia_melange",
+          "mliPath": "packages/camavel_inertia_melange/camavel_inertia_melange.mli",
+          "normalizedSha256": "aa2242a342e011451c664374b1f34a5ab9c61c284274ed771c1ebfa13b9293cd",
+          "declarations": [
+            "module Contract_melange = Contract_melange",
+            "module Dom_attrs : sig ... end",
+            "module Page : sig ... end",
+            "val use_page_raw : unit -> Page.raw",
+            "val use_page : 'props Camavel_shared.Contract.t -> ('props Page.t, string) result",
+            "val use_page_exn : 'props Camavel_shared.Contract.t -> 'props Page.t",
+            "module Form_data : sig ... end",
+            "module Router : sig ... end",
+            "module Form : sig ... end",
+            "val use_form : ?error_bag:string -> contract:'input Camavel_shared.Contract.t -> initial:'input -> unit -> 'input Form.t",
+            "module Head : sig ... end",
+            "module Link : sig ... end",
+            "module App : sig ... end"
+          ]
+        },
+        {
+          "module": "Camavel_inertia_melange.Contract_melange",
+          "mliPath": "packages/camavel_inertia_melange/contract_melange.mli",
+          "normalizedSha256": "f6c8d7077282f0ebcaf1a74dd72ec0195e8ee38302c6fc2d3f564c2d3e8e29fb",
+          "declarations": [
+            "type decode_error = { path : string list; message : string }",
+            "val format_errors : decode_error list -> string",
+            "val wire_to_json : Camavel_shared.Contract.Wire.t -> Js.Json.t",
+            "val wire_of_json : Js.Json.t -> (Camavel_shared.Contract.Wire.t, string) result",
+            "val encode : 'a Camavel_shared.Contract.t -> 'a -> Js.Json.t",
+            "val decode_detailed : 'a Camavel_shared.Contract.t -> Js.Json.t -> ('a, decode_error list) result",
+            "val decode : 'a Camavel_shared.Contract.t -> Js.Json.t -> ('a, string) result"
+          ]
+        },
+        {
+          "module": "Camavel_inertia_melange.Dom_attrs",
+          "mliPath": "packages/camavel_inertia_melange/dom_attrs.mli",
+          "normalizedSha256": "46b1df04e498810b22c199add0e39c3987750878a054a5cf1363d664ef001c11",
+          "declarations": [
+            "val with_data : (string * string) list -> React.element -> React.element",
+            "val with_testid : string -> React.element -> React.element"
+          ]
+        },
+        {
+          "module": "Camavel_inertia_melange.Inertia_app",
+          "mliPath": "packages/camavel_inertia_melange/inertia_app.mli",
+          "normalizedSha256": "9e0c28365e409bef242f81d7b6994c17fc719419124bd57b599b0a1a613d40ad",
+          "declarations": [
+            "type page_entry",
+            "val page : name:string -> contract:'props Camavel_shared.Contract.t -> (props:'props -> page:'props Inertia_page.t -> React.element) -> page_entry",
+            "val component_of_entry : page_entry -> Js.Json.t React.component",
+            "val mount : ?id:string -> page_entry list -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_inertia_melange.Inertia_components",
+          "mliPath": "packages/camavel_inertia_melange/inertia_components.mli",
+          "normalizedSha256": "0dcc622c749eab5b3e2366e0b7f72cdaba25190f2426fb6d493309ce8a88ce1e",
+          "declarations": [
+            "module Head : sig ... end",
+            "module Link : sig ... end"
+          ]
+        },
+        {
+          "module": "Camavel_inertia_melange.Inertia_form",
+          "mliPath": "packages/camavel_inertia_melange/inertia_form.mli",
+          "normalizedSha256": "4c5870a21e6015c3cd430f1dda30e103e65a71f619fcdb70cf43f643c05a7b4e",
+          "declarations": [
+            "module Form : sig ... end",
+            "val use_form : ?error_bag:string -> contract:'input Camavel_shared.Contract.t -> initial:'input -> unit -> 'input Form.t"
+          ]
+        },
+        {
+          "module": "Camavel_inertia_melange.Inertia_page",
+          "mliPath": "packages/camavel_inertia_melange/inertia_page.mli",
+          "normalizedSha256": "a132f923ddfa20f73a868f3a4fbcc3974edcf42d1b729fc4cb7b0fcc8b1e39e8",
+          "declarations": [
+            "type raw",
+            "type 'props t = { props : 'props; component : string; url : string; version : string option; raw : raw; }",
+            "val component_raw : raw -> string",
+            "val url_raw : raw -> string",
+            "val version_raw : raw -> string option",
+            "val props_raw : raw -> Js.Json.t",
+            "val flash_raw : raw -> Js.Json.t option",
+            "val flash_string : _ t -> string -> string option",
+            "val errors_of_js_object : Js.Json.t -> Camavel_shared.Field_errors.t",
+            "val errors_from_raw : ?bag:string -> raw -> Camavel_shared.Field_errors.t",
+            "val errors : ?bag:string -> _ t -> Camavel_shared.Field_errors.t",
+            "val field_error : ?bag:string -> _ t -> string -> string option",
+            "val decode_shared : _ t -> key:string -> 'a Camavel_shared.Contract.t -> ('a option, string) result",
+            "val use_page_raw : unit -> raw",
+            "val use_page : 'props Camavel_shared.Contract.t -> ('props t, string) result",
+            "val use_page_exn : 'props Camavel_shared.Contract.t -> 'props t"
+          ]
+        },
+        {
+          "module": "Camavel_inertia_melange.Inertia_router",
+          "mliPath": "packages/camavel_inertia_melange/inertia_router.mli",
+          "normalizedSha256": "5b7a13cd0c0add0fa6ff70646730c918b38fedfa295e3cc97b3c5aba24b285bc",
+          "declarations": [
+            "module Form_data : sig ... end",
+            "module Router : sig ... end"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "camavel",
+      "version": "0.1.0",
+      "license": "MIT",
+      "workspace": "default",
+      "opamPath": "camavel.opam",
+      "modules": [
+        {
+          "module": "Camavel.Application",
+          "mliPath": "packages/camavel/application.mli",
+          "normalizedSha256": "c04db864991487378ce98d30f9f5799dbed666c94c86f7793087d086af7a84ac",
+          "declarations": [
+            "type cli_invocation = { args : string list; json : bool }",
+            "type cli_error = { code : string; message : string; details : Yojson.Safe.t option; }",
+            "type cli_outcome = { exit_code : int; data : Yojson.Safe.t; human_lines : string list; errors : cli_error list; }",
+            "type cli_subcommand = { name : string; synopsis : string; owner_hint : string option; run : cli_invocation -> cli_outcome; }",
+            "type managed_resource = { label : string; acquire_and_register : sw:Eio.Switch.t -> unit; }",
+            "type t",
+            "val empty : app_name:string -> t",
+            "val app_name : t -> string",
+            "val with_routes : Camavel_shared.Route.Meta.t list -> t -> t",
+            "val routes : t -> Camavel_shared.Route.Meta.t list",
+            "val with_cli_commands : cli_subcommand list -> t -> t",
+            "val cli_commands : t -> cli_subcommand list",
+            "val with_migrations : Camavel_migrations.Migration_source.t -> t -> t",
+            "val migration_sources : t -> Camavel_migrations.Migration_source.t list",
+            "val with_resource : label:string -> acquire:(sw:Eio.Switch.t -> 'res) -> release:('res -> unit) -> t -> t",
+            "val resources : t -> managed_resource list",
+            "val with_managed_resources : sw:Eio.Switch.t -> t -> (unit -> 'a) -> 'a"
+          ]
+        },
+        {
+          "module": "Camavel.Argon2_preload.Argon2_preload",
+          "mliPath": "packages/camavel/argon2_preload/argon2_preload.mli",
+          "normalizedSha256": "78a0a22d4fdf285eb7b438959cdaacc800f6b7687820d61dbe49a1c39d8460aa",
+          "declarations": [
+            "val ensure_preloaded : unit -> unit"
+          ]
+        },
+        {
+          "module": "Camavel.Argon2_preload.Gen_argon2_flags",
+          "mliPath": "packages/camavel/argon2_preload/gen_argon2_flags.mli",
+          "normalizedSha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+          "declarations": []
+        },
+        {
+          "module": "Camavel.Auth",
+          "mliPath": "packages/camavel/auth.mli",
+          "normalizedSha256": "1527da172c236d7eee105c7d0f082bdecb29203d85de8043450a0494e30fc3bf",
+          "declarations": [
+            "module Password = Auth_password",
+            "module Reset_token = Auth_reset_token",
+            "module Throttle = Auth_throttle",
+            "module Email_norm : sig ... end",
+            "type account_record = { user_id : Camavel_shared.Id.User_id.t; email : string; password_hash : string; email_verified_at : string option; }",
+            "type repository = { find_by_email : Camavel_db.Pool.t -> string -> account_record option; find_by_id : Camavel_db.Pool.t -> Camavel_shared.Id.User_id.t -> account_record option; insert_user : Camavel_db.Tx.t -> user_id:Camavel_shared.Id.User_id.t -> email:string -> password_hash:Password.encoded_hash -> (account_record, [ `Email_taken ]) result; update_password_hash : Camavel_db.Tx.t -> user_id:Camavel_shared.Id.User_id.t -> password_hash:Password.encoded_hash -> unit; }",
+            "type t",
+            "val create : env:Env.t -> repo:repository -> ?password_cost:Password.cost -> ?throttle_policy:Throttle.policy -> ?reset_ttl_s:int -> ?resolve_client_ip:(Camavel_http.Request.t -> string) -> unit -> t",
+            "val client_ip : t -> Camavel_http.Request.t -> string",
+            "val sanitize_intended_path : ?default:string -> string option -> string",
+            "val register : t -> session:Camavel_http.Session.t -> client_ip:string -> new_user_id:(unit -> Camavel_shared.Id.User_id.t) -> email:string -> password:string -> password_confirmation:string -> ( Camavel_http.Session.Principal.t, [ `Validation of Validation.Field_errors.t | `Rate_limited of Throttle.rate_limited ] ) result",
+            "val login : t -> session:Camavel_http.Session.t -> client_ip:string -> email:string -> password:string -> remember_me:bool -> ( Camavel_http.Session.Principal.t, [ `Invalid_credentials | `Validation of Validation.Field_errors.t | `Rate_limited of Throttle.rate_limited ] ) result",
+            "val logout : t -> session:Camavel_http.Session.t -> unit",
+            "val request_password_reset : t -> client_ip:string -> email:string -> ( Reset_token.issued option, [ `Validation of Validation.Field_errors.t | `Rate_limited of Throttle.rate_limited ] ) result",
+            "val reset_password : t -> session:Camavel_http.Session.t -> client_ip:string -> raw_token:string -> password:string -> password_confirmation:string -> ( unit, [ `Invalid_or_expired_token | `Validation of Validation.Field_errors.t | `Rate_limited of Throttle.rate_limited ] ) result",
+            "val ensure_registered : unit -> unit"
+          ]
+        },
+        {
+          "module": "Camavel.Auth_password",
+          "mliPath": "packages/camavel/auth_password.mli",
+          "normalizedSha256": "b62b0c01cbc2deb02e82ddc67a42965e0b1e11f93266d842b7806c1ed6d917cc",
+          "declarations": [
+            "type encoded_hash = private string",
+            "type cost = { m_cost_kib : int; t_cost : int; parallelism : int; hash_len : int; salt_len : int; }",
+            "val owasp_production : cost",
+            "val validate_cost : cost -> (cost, string) result",
+            "type too_short_detail = { min_bytes : int; actual_bytes : int }",
+            "type too_long_detail = { max_bytes : int; actual_bytes : int }",
+            "type plain_error = [ `Too_short of too_short_detail | `Too_long of too_long_detail | `Contains_null_byte ]",
+            "val min_password_bytes : int",
+            "val max_password_bytes : int",
+            "val validate_plain : ?min_bytes:int -> ?max_bytes:int -> string -> (string, plain_error) result",
+            "type error = [ `Invalid_cost of string | `Malformed_phc | `Unsupported_algorithm of string | `Unsupported_version of int | `Crypto_failure of string ]",
+            "val of_phc_string : string -> (encoded_hash, error) result",
+            "val to_phc_string : encoded_hash -> string",
+            "val pp_encoded_hash : Format.formatter -> encoded_hash -> unit",
+            "val hash : pool:Eio.Executor_pool.t -> ?cost:cost -> string -> (encoded_hash, [ `Plain of plain_error | error ]) result",
+            "val verify : pool:Eio.Executor_pool.t -> encoded:string -> string -> (bool, error) result",
+            "val make_dummy_hash : pool:Eio.Executor_pool.t -> ?cost:cost -> unit -> encoded_hash",
+            "val verify_user_or_dummy : pool:Eio.Executor_pool.t -> dummy_hash:encoded_hash -> stored_hash:string option -> string -> bool",
+            "val needs_rehash : ?target_cost:cost -> string -> bool",
+            "val last_worker_domain_id_for_test : unit -> int option",
+            "val pp_plain_error : Format.formatter -> plain_error -> unit",
+            "val pp_error : Format.formatter -> error -> unit"
+          ]
+        },
+        {
+          "module": "Camavel.Auth_reset_token",
+          "mliPath": "packages/camavel/auth_reset_token.mli",
+          "normalizedSha256": "0ab1d83b40cf8b7d1f8cdeada99b81d8bdce6d4702f8164ac37c0b4d9106f9dd",
+          "declarations": [
+            "type raw_token",
+            "val expose_for_url : raw_token -> string",
+            "val parse_raw_token : string -> (raw_token, [ `Malformed_token ]) result",
+            "val token_hash_sha256 : raw_token -> string",
+            "val pp_raw_token : Format.formatter -> raw_token -> unit",
+            "type issued = { token_id : string; user_id : Camavel_shared.Id.User_id.t; raw_token : raw_token; expires_at : Ptime.t; }",
+            "val default_ttl_s : int",
+            "val issue_tx : Camavel_db.Tx.t -> now:Ptime.t -> ?ttl_s:int -> user_id:Camavel_shared.Id.User_id.t -> unit -> issued",
+            "val verify_and_consume_tx : Camavel_db.Tx.t -> now:Ptime.t -> string -> (Camavel_shared.Id.User_id.t, [ `Invalid_or_expired_token ]) result",
+            "val prune_expired_or_consumed : Camavel_db.Pool.t -> now:Ptime.t -> int",
+            "val ensure_registered : unit -> unit"
+          ]
+        },
+        {
+          "module": "Camavel.Auth_throttle",
+          "mliPath": "packages/camavel/auth_throttle.mli",
+          "normalizedSha256": "09be542f1a6591f44d78c29d752ade9010e24c1082db5fc364728745548de172",
+          "declarations": [
+            "type rule = { scope : string; max_attempts : int; window_s : int; }",
+            "type rate_limited = { scope : string; retry_after_s : int; }",
+            "type policy = { login_per_ip : rule; login_per_account : rule; register_per_ip : rule; reset_request_per_ip : rule; reset_request_per_account : rule; reset_consume_per_ip : rule; }",
+            "val default_policy : policy",
+            "val derive_bucket_key : app_key:Secret.t -> scope:string -> subject:string -> string",
+            "val hit : Camavel_db.Pool.t -> app_key:Secret.t -> now:Ptime.t -> rule:rule -> subject:string -> (int, [ `Rate_limited of rate_limited ]) result",
+            "val check_many : Camavel_db.Pool.t -> app_key:Secret.t -> now:Ptime.t -> (rule * string) list -> (unit, [ `Rate_limited of rate_limited ]) result",
+            "val peek_many : Camavel_db.Pool.t -> app_key:Secret.t -> now:Ptime.t -> (rule * string) list -> (unit, [ `Rate_limited of rate_limited ]) result",
+            "val clear_bucket : Camavel_db.Pool.t -> app_key:Secret.t -> scope:string -> subject:string -> unit",
+            "val prune_expired : Camavel_db.Pool.t -> now:Ptime.t -> int",
+            "val with_retry_after_headers : rate_limited -> Camavel_http.Response.t -> Camavel_http.Response.t",
+            "val json_429_response : rate_limited -> Camavel_http.Response.t",
+            "val ensure_registered : unit -> unit"
+          ]
+        },
+        {
+          "module": "Camavel.Cache",
+          "mliPath": "packages/camavel/cache.mli",
+          "normalizedSha256": "e44880170057dda35089cf95b50c7d04968420a91fe4cc6c41344f998f26901a",
+          "declarations": [
+            "type locality = Process_local | Shared_multi_instance",
+            "type t = { driver_name : string; get : key:string -> string option; put : key:string -> ttl_s:float -> string -> unit; remember : key:string -> ttl_s:float -> (unit -> string) -> string; forget : key:string -> unit; flush : unit -> unit; increment : key:string -> ?by:int64 -> ttl_s:float -> int64; }",
+            "val locality : t -> locality",
+            "val validate_key : ?prefix:string -> string -> string",
+            "module Single_flight : sig ... end",
+            "module Memory : sig ... end",
+            "val in_memory : clock:float Eio.Time.clock_ty Eio.Resource.t -> ?max_entries:int -> unit -> t",
+            "module Sql : sig ... end",
+            "module Tiered : sig ... end",
+            "module Typed : sig ... end"
+          ]
+        },
+        {
+          "module": "Camavel",
+          "mliPath": "packages/camavel/camavel.mli",
+          "normalizedSha256": "90cf7325848f4942364c282849d2dd8b34807021d4d4d23e10ec76a17caf5a84",
+          "declarations": [
+            "module Shared = Camavel_shared",
+            "module Db = Camavel_db",
+            "module Migrations = Camavel_migrations",
+            "module Http = Camavel_http",
+            "module Html = Camavel_html",
+            "module Inertia = Camavel_inertia",
+            "module Version = Version",
+            "module Application = Application",
+            "module Secret = Secret",
+            "module Validation = Validation",
+            "module Form_request = Form_request",
+            "module Gate = Gate",
+            "module Telemetry = Telemetry",
+            "module Error_boundary = Error_boundary",
+            "module Health = Health",
+            "module Dotenv = Dotenv",
+            "module Config = Config",
+            "module Config_check = Config_check",
+            "module Mail = Mail",
+            "module Storage = Storage",
+            "module Cache = Cache",
+            "module Schedule_cron = Schedule_cron",
+            "module Schedule = Schedule",
+            "module Schedule_cli = Schedule_cli",
+            "module Shutdown = Shutdown",
+            "module Env = Env",
+            "module Dev = Dev",
+            "module Auth = Auth",
+            "module Uuid_v7 = Uuid_v7",
+            "module Worker_cli = Worker_cli",
+            "val ensure_runtime_shims : unit -> unit"
+          ]
+        },
+        {
+          "module": "Camavel.Config",
+          "mliPath": "packages/camavel/config.mli",
+          "normalizedSha256": "bca172adc73c096089209155398a1c5865657a44d5fea38039fb5b75e1da500f",
+          "declarations": [
+            "module App_env : sig ... end",
+            "module Boot_error : sig ... end",
+            "module Source : sig ... end",
+            "type cache_driver = In_memory | Sql_shared",
+            "val cache_driver_to_string : cache_driver -> string",
+            "val cache_driver_of_string : string -> (cache_driver, string) result",
+            "type rate_limit_driver = Rate_limit_memory | Rate_limit_sql",
+            "val rate_limit_driver_to_string : rate_limit_driver -> string",
+            "val rate_limit_driver_of_string : string -> (rate_limit_driver, string) result",
+            "type log_format = Json | Pretty",
+            "val log_format_to_string : log_format -> string",
+            "val log_format_of_string : string -> (log_format, string) result",
+            "val log_level_to_string : Logs.level -> string",
+            "val log_level_of_string : string -> (Logs.level, string) result",
+            "type t = { app_env : App_env.t; app_name : string; app_url : string; app_key : Secret.t; host : string; port : int; database_url : Camavel_db.Database_url.t; allow_sqlite_in_production : bool; db_pool_max_size : int; secure_cookies : bool; session_driver : Camavel_http.Session_store.driver_kind; session_cookie_name : string; session_ttl_s : int; session_idle_ttl_s : int; session_absolute_ttl_s : int; session_remember_ttl_s : int; allowed_origins : string list; asset_version : string; dev_vite_origin : string option; public_dir : string; storage_local_root : string; mail_capture_dir : string; mail_from_address : string; mail_from_name : string; request_deadline_s : float; header_read_timeout_s : float; idle_keepalive_timeout_s : float; max_body_bytes : int; shutdown_drain_s : float; executor_pool_domains : int; trusted_proxies : Camavel_http.Trusted_proxy.t; hsts_max_age_s : int; csp_override : string option; cache_driver : cache_driver; cache_key_prefix : string; cache_l1_max_entries : int; rate_limit_driver : rate_limit_driver; allow_memory_rate_limit_in_production : bool; schedule_timezone : Schedule_cron.Timezone.t; log_level : Logs.level; log_format : log_format; readyz_timeout_s : float; shutdown_readiness_grace_s : float; metrics_bearer_token : Secret.t option; }",
+            "val decode : Source.t -> (t, Boot_error.t) result",
+            "val load : ?fs:Eio.Fs.dir_ty Eio.Path.t -> ?dotenv_path:string -> ?env:(string -> string option) -> unit -> (t, Boot_error.t) result",
+            "val fingerprint : t -> string",
+            "val session_ttl_policy : t -> Camavel_http.Session_store.ttl_policy",
+            "val make_test : ?app_env:App_env.t -> ?app_url:string -> ?database_url:string -> ?app_key_raw:string -> ?asset_version:string -> ?storage_local_root:string -> ?mail_capture_dir:string -> ?mail_from_address:string -> ?mail_from_name:string -> ?request_deadline_s:float -> ?shutdown_drain_s:float -> ?session_driver:Camavel_http.Session_store.driver_kind -> ?trusted_proxies:Camavel_http.Trusted_proxy.t -> ?hsts_max_age_s:int -> ?csp_override:string -> ?cache_driver:cache_driver -> ?cache_key_prefix:string -> ?cache_l1_max_entries:int -> ?rate_limit_driver:rate_limit_driver -> ?allow_memory_rate_limit_in_production:bool -> ?schedule_timezone:Schedule_cron.Timezone.t -> ?log_level:Logs.level -> ?log_format:log_format -> ?readyz_timeout_s:float -> ?shutdown_readiness_grace_s:float -> ?metrics_bearer_token:Secret.t -> unit -> t",
+            "val pp : Format.formatter -> t -> unit"
+          ]
+        },
+        {
+          "module": "Camavel.Config_check",
+          "mliPath": "packages/camavel/config_check.mli",
+          "normalizedSha256": "3e888d5f36652424a5930ab37938e3302dc163f0c9d1ffabe2fd083eb152ad3a",
+          "declarations": [
+            "type severity = Pass | Warn | Fail",
+            "type check_item = { id : string; key : string; status : severity; code : string; message : string; remediation : string option; }",
+            "type report = { target_env : Config.App_env.t; ok : bool; fingerprint : string option; checks : check_item list; boot_issues : Config.Boot_error.issue list; }",
+            "val shannon_entropy_bits_per_byte : string -> float",
+            "val check_app_key_entropy : raw_app_key:string option -> check_item",
+            "val evaluate : ?target_env:Config.App_env.t -> ?public_dir_override:string -> ?allow_local_https:bool -> ?allow_direct_http_edge:bool -> ?allow_chaos_probes:bool -> source:Config.Source.t -> file_exists:(string -> bool) -> file_size:(string -> int64 option) -> unit -> report",
+            "val report_to_yojson : report -> Yojson.Safe.t"
+          ]
+        },
+        {
+          "module": "Camavel.Dev",
+          "mliPath": "packages/camavel/dev.mli",
+          "normalizedSha256": "df1478be2c42299d91db6995305c11dce35bad2f6a01a4f326b061d1141c4027",
+          "declarations": [
+            "val with_env : ?dotenv_path:string -> ?database_url:string -> (Env.t -> 'a) -> 'a",
+            "val with_tx : ?dotenv_path:string -> ?database_url:string -> (Camavel_db.Tx.t -> 'a) -> 'a"
+          ]
+        },
+        {
+          "module": "Camavel.Dotenv",
+          "mliPath": "packages/camavel/dotenv.mli",
+          "normalizedSha256": "ce4587cc0c989652464d88a8e2c08a943637cba5bb226b8ad9393573d0c7848e",
+          "declarations": [
+            "type parse_error = { line : int; key_hint : string option; reason : string }",
+            "val parse_string : string -> ((string * string) list, parse_error list) result",
+            "val load_optional_file : fs:Eio.Fs.dir_ty Eio.Path.t -> path:string -> ((string * string) list, parse_error list) result",
+            "val pp_parse_error : Format.formatter -> parse_error -> unit"
+          ]
+        },
+        {
+          "module": "Camavel.Env",
+          "mliPath": "packages/camavel/env.mli",
+          "normalizedSha256": "dcfd0e8b406dac9b9c432d62b332b1e0392a5b4856e51e4b7ec98920378d3af0",
+          "declarations": [
+            "type t = { config : Config.t; clock : float Eio.Time.clock_ty Eio.Resource.t; fs : Eio.Fs.dir_ty Eio.Path.t; net : [ `Generic ] Eio.Net.ty Eio.Resource.t; executor_pool : Eio.Executor_pool.t; db : Camavel_db.Pool.t; sessions : Camavel_http.Session.Store.t; mail : Mail.t; storage : Storage.t; local_cache : Cache.t; cache : Cache.t; rate_limiter : Camavel_http.Rate_limit.Store.t; asset_version : string Atomic.t; telemetry : Telemetry.t; shutdown : Shutdown.t option; }",
+            "val make : config:Config.t -> clock:_ Eio.Time.clock -> fs:_ Eio.Path.t -> net:[> `Generic ] Eio.Net.ty Eio.Resource.t -> executor_pool:Eio.Executor_pool.t -> db:Camavel_db.Pool.t -> ?sessions:Camavel_http.Session.Store.t -> ?mail:Mail.t -> ?storage:Storage.t -> ?local_cache:Cache.t -> ?cache:Cache.t -> ?rate_limiter:Camavel_http.Rate_limit.Store.t -> ?telemetry:Telemetry.t -> ?shutdown:Shutdown.t -> unit -> t",
+            "val with_live : sw:Eio.Switch.t -> stdenv:Eio_unix.Stdenv.base -> config:Config.t -> ?sessions:Camavel_http.Session.Store.t -> ?mail:Mail.t -> ?storage:Storage.t -> ?local_cache:Cache.t -> ?cache:Cache.t -> ?rate_limiter:Camavel_http.Rate_limit.Store.t -> ?telemetry:Telemetry.t -> ?shutdown:Shutdown.t -> (t -> 'a) -> 'a",
+            "val current_asset_version : t -> string",
+            "val set_asset_version : t -> string -> unit"
+          ]
+        },
+        {
+          "module": "Camavel.Error_boundary",
+          "mliPath": "packages/camavel/error_boundary.mli",
+          "normalizedSha256": "b32091b9982ea1b0d1d3b840a43b548e3fd941e87283b8967751bd800359df8d",
+          "declarations": [
+            "type scrubbed_log_entry = { error_ref : string; correlation_id : string; trace_id : string option; span_id : string option; timestamp_rfc3339 : string; meth : string; path : string; status : int; exception_name : string; scrubbed_detail : string; scrubbed_backtrace : string option; }",
+            "type scrubber = Telemetry.Redactor.t",
+            "val error_ref_header_name : string",
+            "val generate_error_ref : unit -> string",
+            "val make_scrubber : Config.t -> scrubber",
+            "val with_extra_secrets : scrubber -> (string * Secret.t) list -> scrubber",
+            "val scrub_string : scrubber -> string -> string",
+            "val leak_guard_of_config : ?extra_secrets:(string * Secret.t) list -> Config.t -> Camavel_http.Security.Response_leak_guard.t",
+            "val to_log_json : scrubbed_log_entry -> Yojson.Safe.t",
+            "val wrap : app_env:Config.App_env.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> scrubber:scrubber -> ?telemetry:Telemetry.t -> ?on_log:(scrubbed_log_entry -> unit) -> Camavel_http.Middleware.handler -> Camavel_http.Middleware.handler"
+          ]
+        },
+        {
+          "module": "Camavel.Form_request",
+          "mliPath": "packages/camavel/form_request.mli",
+          "normalizedSha256": "02d3f0d0f89e5258a7a229a40a0ed3bbe4cad394e45be429fa506664eab0526c",
+          "declarations": [
+            "module Raw_input : sig ... end",
+            "type parse_failure = | Payload_too_large of int | Unsupported_media_type of string option | Malformed_body of Validation.Field_errors.t",
+            "val decode_raw : ?max_bytes:int -> Camavel_http.Request.t -> (Raw_input.t, parse_failure) result",
+            "val validate_raw : ?max_bytes:int -> Camavel_http.Request.t -> (Raw_input.t -> 'a Validation.t) -> ( 'a, [ `Payload_too_large of int | `Unsupported_media_type of string option | `Invalid of Validation.Field_errors.t ] ) result",
+            "val validate_contract : ?max_bytes:int -> 'raw Camavel_shared.Contract.t -> ('raw -> 'domain Validation.t) -> Camavel_http.Request.t -> ( 'domain, [ `Payload_too_large of int | `Unsupported_media_type of string option | `Invalid of Validation.Field_errors.t ] ) result",
+            "val field_errors_of_contract_errors : Camavel_http.Contract_yojson.decode_error list -> Validation.Field_errors.t",
+            "val expects_json_api : Camavel_http.Request.t -> bool",
+            "val validation_json_envelope : Validation.Field_errors.t -> Yojson.Safe.t",
+            "val invalid_response : ?session:Camavel_http.Session.t -> ?fallback_url:string -> ?htmx_render:(Validation.Field_errors.t -> Camavel_html.node) -> Camavel_http.Request.t -> Validation.Field_errors.t -> Camavel_http.Response.t",
+            "type version_conflict = { resource : string; id : string; expected_version : Camavel_shared.Id.Int32_count.t; actual_version : Camavel_shared.Id.Int32_count.t; latest_json : Yojson.Safe.t; message : string; }",
+            "val conflict_json_envelope : version_conflict -> Yojson.Safe.t",
+            "val conflict_response : ?session:Camavel_http.Session.t -> ?fallback_url:string -> ?htmx_render:(version_conflict -> Camavel_html.node) -> Camavel_http.Request.t -> version_conflict -> Camavel_http.Response.t"
+          ]
+        },
+        {
+          "module": "Camavel.Gate",
+          "mliPath": "packages/camavel/gate.mli",
+          "normalizedSha256": "a0c6ad7b6224de17e29f22b2ef95fcf470f0195ef798c0a4cf2cbf8c38985372",
+          "declarations": [
+            "type decision = Allow | Deny of string",
+            "module Error : sig ... end",
+            "exception Forbidden of Error.t",
+            "val allow : decision",
+            "val deny : string -> decision",
+            "val allow_if : bool -> reason:string -> decision",
+            "val deny_if : bool -> reason:string -> decision",
+            "val is_allowed : decision -> bool",
+            "val is_denied : decision -> bool",
+            "val all : decision list -> decision",
+            "val any : reason:string -> decision list -> decision",
+            "val authorize : decision -> (unit, Error.t) result",
+            "val authorize_exn : decision -> unit",
+            "val to_response : ?code:string -> Camavel_http.Request.t -> Error.t -> Camavel_http.Response.t",
+            "val equal_decision : decision -> decision -> bool",
+            "val pp_decision : Format.formatter -> decision -> unit"
+          ]
+        },
+        {
+          "module": "Camavel.Health",
+          "mliPath": "packages/camavel/health.mli",
+          "normalizedSha256": "40839c500fa6822226765e389135441c42293c0b337d3be6e1eed03f2a1996c4",
+          "declarations": [
+            "type readiness_status = | Ready of { db_latency_ms : float } | Draining | Db_unhealthy of { scrubbed_reason : string }",
+            "type config = { service_name : string; version : string; readyz_timeout_s : float; metrics_bearer_token : Secret.t option; }",
+            "val default_config : ?service_name:string -> ?version:string -> ?readyz_timeout_s:float -> ?metrics_bearer_token:Secret.t -> unit -> config",
+            "val check_readiness : pool:Camavel_db.Pool.t -> ?shutdown:Shutdown.t -> redactor:Telemetry.Redactor.t -> timeout_s:float -> unit -> readiness_status",
+            "val healthz_response : telemetry:Telemetry.t -> config:config -> Camavel_http.Request.t -> Camavel_http.Response.t",
+            "val readyz_response : pool:Camavel_db.Pool.t -> ?shutdown:Shutdown.t -> telemetry:Telemetry.t -> config:config -> Camavel_http.Request.t -> Camavel_http.Response.t",
+            "val metrics_response : pool:Camavel_db.Pool.t -> telemetry:Telemetry.t -> config:config -> Camavel_http.Request.t -> Camavel_http.Response.t",
+            "val middleware : pool:Camavel_db.Pool.t -> ?shutdown:Shutdown.t -> telemetry:Telemetry.t -> config:config -> Camavel_http.Middleware.t"
+          ]
+        },
+        {
+          "module": "Camavel.Mail",
+          "mliPath": "packages/camavel/mail.mli",
+          "normalizedSha256": "761d435c680394cc6397e606e51bcbb0780a45d47be1ffd5fe1b510233d46b91",
+          "declarations": [
+            "type address = { name : string option; email : string }",
+            "type message = { from_ : address; to_ : address list; cc : address list; bcc : address list; reply_to : address option; subject : string; html_body : string option; text_body : string; headers : (string * string) list; idempotency_key : string option; }",
+            "type receipt = { message_id : string; driver : string; sent_at_s : float }",
+            "type error = [ `Invalid_recipient of string | `Invalid_header of string * string | `Empty_recipients | `Empty_text_body | `Empty_html_body | `Mail_io_inside_transaction | `Transport_failed of string ]",
+            "exception Invalid_mailable of error",
+            "type t = { driver_name : string; send : message -> (receipt, error) result }",
+            "val pp_error : Format.formatter -> error -> unit",
+            "val error_to_string : error -> string",
+            "val validate_message : message -> (unit, error) result",
+            "module Address : sig ... end",
+            "module Header : sig ... end",
+            "module Envelope : sig ... end",
+            "module Render_context : sig ... end",
+            "module Mailable : sig ... end",
+            "module Job_id : sig ... end",
+            "val send_now : config:Config.t -> t -> 'a Mailable.t -> 'a -> (receipt, error) result",
+            "val queue : ?app_key:Secret.t -> Camavel_db.Tx.t -> 'a Mailable.t -> 'a -> Job_id.t",
+            "val queue_later : ?app_key:Secret.t -> available_at:Ptime.t -> Camavel_db.Tx.t -> 'a Mailable.t -> 'a -> Job_id.t",
+            "val queue_checked : ?app_key:Secret.t -> ?available_at:Ptime.t -> Camavel_db.Tx.t -> 'a Mailable.t -> 'a -> (Job_id.t, error) result",
+            "module Outbox : sig ... end",
+            "module Capture_driver : sig ... end",
+            "val capture_local : fs:Eio.Fs.dir_ty Eio.Path.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> dir:string -> t",
+            "module Dev_inspector : sig ... end",
+            "module Fake : sig ... end",
+            "val ensure_registered : unit -> unit",
+            "module Driver : sig ... end"
+          ]
+        },
+        {
+          "module": "Camavel.Mail_address",
+          "mliPath": "packages/camavel/mail_address.mli",
+          "normalizedSha256": "57e28f4d15338ffede1a850ccc08dce39c82dc1c6bb6af3d7abb551c20044657",
+          "declarations": [
+            "type raw = { name : string option; email : string }",
+            "type t",
+            "val make : ?name:string -> string -> (t, [ `Invalid_recipient of string ]) result",
+            "val of_raw : raw -> (t, [ `Invalid_recipient of string ]) result",
+            "val to_raw : t -> raw",
+            "val email : t -> string",
+            "val name : t -> string option",
+            "val format_rfc5322 : t -> string",
+            "val contract : t Camavel_shared.Contract.t",
+            "val equal : t -> t -> bool",
+            "val pp : Format.formatter -> t -> unit"
+          ]
+        },
+        {
+          "module": "Camavel.Mail_capture",
+          "mliPath": "packages/camavel/mail_capture.mli",
+          "normalizedSha256": "1c9fc34111f13508f156d4d96081407402637562baa1f86f0c4895d7b7c44a09",
+          "declarations": [
+            "type link_source = Html_anchor of { label : string } | Plain_text",
+            "type extracted_link = { url : string; source : link_source }",
+            "type captured_entry = { id : string; message_id : string; captured_at : string; captured_at_s : float; mailable_name : string option; message : Mail_mailable.message; extracted_links : extracted_link list; eml_filename : string; eml_bytes : int; }",
+            "val is_valid_entry_id : string -> bool",
+            "val extract_links : html_body:string option -> text_body:string -> extracted_link list",
+            "val format_eml : entry_id:string -> message_id:string -> now:Ptime.t -> Mail_mailable.message -> string",
+            "val make : fs:Eio.Fs.dir_ty Eio.Path.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> ?max_entries:int -> dir:string -> unit -> Mail_mailable.t",
+            "val list : fs:Eio.Fs.dir_ty Eio.Path.t -> dir:string -> (captured_entry list, string) result",
+            "val get : fs:Eio.Fs.dir_ty Eio.Path.t -> dir:string -> id:string -> (captured_entry option, string) result",
+            "val read_eml : fs:Eio.Fs.dir_ty Eio.Path.t -> dir:string -> id:string -> (string option, string) result",
+            "val clear : fs:Eio.Fs.dir_ty Eio.Path.t -> dir:string -> (int, string) result"
+          ]
+        },
+        {
+          "module": "Camavel.Mail_dev_inspector",
+          "mliPath": "packages/camavel/mail_dev_inspector.mli",
+          "normalizedSha256": "b9fbc777c57b4e5c44a93ffa12735ede8cfc83f648667d0a972636c1319f3c81",
+          "declarations": [
+            "val handler : config:Config.t -> fs:Eio.Fs.dir_ty Eio.Path.t -> ?load_session:(Camavel_http.Request.t -> Camavel_http.Session.t) -> ?allow_remote_dev:bool -> unit -> Camavel_http.handler",
+            "val router_entries : config:Config.t -> fs:Eio.Fs.dir_ty Eio.Path.t -> ?load_session:(Camavel_http.Request.t -> Camavel_http.Session.t) -> ?allow_remote_dev:bool -> unit -> 'env Camavel_http.Router.entry list"
+          ]
+        },
+        {
+          "module": "Camavel.Mail_header",
+          "mliPath": "packages/camavel/mail_header.mli",
+          "normalizedSha256": "7cf533ee1a57e9d059cf7e7fdba9b7b4ea90fa09da4b8a87ff79276e7a53b599",
+          "declarations": [
+            "val contains_forbidden_ctl : ?allow_htab:bool -> string -> bool",
+            "val validate_subject : string -> (string, [ `Invalid_header of string * string ]) result",
+            "val validate_custom : name:string -> value:string -> (string * string, [ `Invalid_header of string * string ]) result"
+          ]
+        },
+        {
+          "module": "Camavel.Mail_mailable",
+          "mliPath": "packages/camavel/mail_mailable.mli",
+          "normalizedSha256": "75cd32aa924c90c4ca8c406b301acf3bcae37b0f48df6cacc07a207f2b61f6f3",
+          "declarations": [
+            "type address = Mail_address.raw = { name : string option; email : string }",
+            "type message = { from_ : address; to_ : address list; cc : address list; bcc : address list; reply_to : address option; subject : string; html_body : string option; text_body : string; headers : (string * string) list; idempotency_key : string option; }",
+            "type receipt = { message_id : string; driver : string; sent_at_s : float }",
+            "type error = [ `Invalid_recipient of string | `Invalid_header of string * string | `Empty_recipients | `Empty_text_body | `Empty_html_body | `Mail_io_inside_transaction | `Transport_failed of string ]",
+            "exception Invalid_mailable of error",
+            "type t = { driver_name : string; send : message -> (receipt, error) result }",
+            "val pp_error : Format.formatter -> error -> unit",
+            "val error_to_string : error -> string",
+            "val validate_message : message -> (unit, error) result",
+            "module Envelope : sig ... end",
+            "module Render_context : sig ... end",
+            "module Mailable : sig ... end",
+            "module Job_id : sig ... end",
+            "val send_now : config:Config.t -> t -> 'a Mailable.t -> 'a -> (receipt, error) result"
+          ]
+        },
+        {
+          "module": "Camavel.Mail_outbox",
+          "mliPath": "packages/camavel/mail_outbox.mli",
+          "normalizedSha256": "82ed43e09082d9695ab02f7601537d336bff1a0550a6c1b6a75749fb73b48230",
+          "declarations": [
+            "type status = Queued | Sent | Failed",
+            "type audit_row = { id : int64; job_id : Mail_mailable.Job_id.t; mailable_name : string; queue : string; payload_version : int; idempotency_key : string option; recipient_to : string; subject : string; status : status; driver : string option; provider_message_id : string option; last_error : string option; queued_at : string; sent_at : string option; }",
+            "val queue_checked : ?app_key:Secret.t -> ?available_at:Ptime.t -> Camavel_db.Tx.t -> 'a Mail_mailable.Mailable.t -> 'a -> (Mail_mailable.Job_id.t, Mail_mailable.error) result",
+            "val queue : ?app_key:Secret.t -> Camavel_db.Tx.t -> 'a Mail_mailable.Mailable.t -> 'a -> Mail_mailable.Job_id.t",
+            "val queue_later : ?app_key:Secret.t -> available_at:Ptime.t -> Camavel_db.Tx.t -> 'a Mail_mailable.Mailable.t -> 'a -> Mail_mailable.Job_id.t",
+            "val job_spec : config:Config.t -> mail:Mail_mailable.t -> 'a Mail_mailable.Mailable.t -> 'a Camavel_db.Jobs.spec",
+            "val register : Camavel_db.Jobs.Registry.t -> config:Config.t -> mail:Mail_mailable.t -> 'a Mail_mailable.Mailable.t -> unit",
+            "val find_by_job_id : Camavel_db.Pool.t -> Mail_mailable.Job_id.t -> audit_row option",
+            "val list_recent : Camavel_db.Pool.t -> ?limit:int -> unit -> audit_row list",
+            "val ensure_registered : unit -> unit"
+          ]
+        },
+        {
+          "module": "Camavel.Rng_init",
+          "mliPath": "packages/camavel/rng_init.mli",
+          "normalizedSha256": "ecc67283aa1ce7c129ed02bc653cd4ae6354c397fb060eb4728677be39738e33",
+          "declarations": [
+            "val ensure : unit -> unit"
+          ]
+        },
+        {
+          "module": "Camavel.Schedule",
+          "mliPath": "packages/camavel/schedule.mli",
+          "normalizedSha256": "8ba9824736abd7d92d36dcb9ae23dbc36fba02080dc0809e7cb0fbee687cdcb4",
+          "declarations": [
+            "module Timezone = Schedule_cron.Timezone",
+            "module Cron = Schedule_cron.Cron",
+            "type overlap_policy = | Allow_overlap | Without_overlapping of { lease_s : int }",
+            "type action = | Inline of (Env.t -> (unit, string) result) | Enqueue_job : { spec : 'a Camavel_db.Jobs.spec; make_payload : now:Ptime.t -> 'a; } -> action",
+            "module Task : sig ... end",
+            "module Registry : sig ... end",
+            "type status = | Executed | Enqueued of int64 | Skipped_not_due | Skipped_overlapping | Failed of string | Timed_out of float",
+            "type task_outcome = { task_name : string; slot_utc : Ptime.t; status : status; duration_ms : float; }",
+            "type tick_report = { evaluated_at : Ptime.t; slot_utc : Ptime.t; owner_id : string; due_count : int; executed_count : int; enqueued_count : int; skipped_overlapping_count : int; skipped_not_due_count : int; failed_count : int; outcomes : task_outcome list; }",
+            "val register_queries : unit -> unit",
+            "val generate_owner_id : unit -> string",
+            "val describe_tasks : Registry.t -> default_tz:Timezone.t -> now:Ptime.t -> Yojson.Safe.t list",
+            "val run_due : Env.t -> Registry.t -> ?owner_id:string -> ?now:Ptime.t -> ?max_concurrency:int -> ?on_task_outcome:(task_outcome -> unit) -> unit -> tick_report",
+            "val tick_report_to_yojson : tick_report -> Yojson.Safe.t",
+            "val work : sw:Eio.Switch.t -> shutdown:Shutdown.t -> ?owner_id:string -> ?poll_interval_s:float -> ?max_concurrency:int -> ?on_tick:(tick_report -> unit) -> ?on_task_outcome:(task_outcome -> unit) -> Env.t -> Registry.t -> unit"
+          ]
+        },
+        {
+          "module": "Camavel.Schedule_cli",
+          "mliPath": "packages/camavel/schedule_cli.mli",
+          "normalizedSha256": "e3beaf033a2679aa355976d7b3ec3f8ed1e70ef424e8380960094bbe58fa0604",
+          "declarations": [
+            "val run_list_from_argv : argv:string array -> build_registry:(unit -> Schedule.Registry.t) -> unit -> int",
+            "val run_tick_from_argv : argv:string array -> build_registry:(unit -> Schedule.Registry.t) -> unit -> int",
+            "val run_work_from_argv : argv:string array -> build_registry:(unit -> Schedule.Registry.t) -> unit -> int"
+          ]
+        },
+        {
+          "module": "Camavel.Schedule_cron",
+          "mliPath": "packages/camavel/schedule_cron.mli",
+          "normalizedSha256": "aeaefca8b91a0181974dce6e9329fe45f3b2cc4223b418fe55eafbf37c559073",
+          "declarations": [
+            "module Timezone : sig ... end",
+            "module Cron : sig ... end"
+          ]
+        },
+        {
+          "module": "Camavel.Secret",
+          "mliPath": "packages/camavel/secret.mli",
+          "normalizedSha256": "36f0a69cfc9451ccd0a0ab4a6649d762e433ca6bfdf24102233f4e4f240b4528",
+          "declarations": [
+            "type t",
+            "type too_short_detail = { decoded_bytes : int; min_bytes : int }",
+            "type decode_error = [ `Empty | `Invalid_base64 | `Invalid_hex | `Too_short of too_short_detail ]",
+            "val min_app_key_bytes : int",
+            "val redacted : string",
+            "val decode_app_key : string -> (t, decode_error) result",
+            "val of_raw_bytes : ?min_bytes:int -> string -> (t, decode_error) result",
+            "val of_nonempty_token : string -> (t, [ `Empty ]) result",
+            "val derive_subkey : t -> context:string -> bytes_len:int -> string",
+            "val expose_for_crypto : t -> string",
+            "val byte_length : t -> int",
+            "val equal : t -> t -> bool",
+            "val pp : Format.formatter -> t -> unit",
+            "val pp_decode_error : Format.formatter -> decode_error -> unit",
+            "val decode_error_to_string : decode_error -> string"
+          ]
+        },
+        {
+          "module": "Camavel.Shutdown",
+          "mliPath": "packages/camavel/shutdown.mli",
+          "normalizedSha256": "2e8775241c591f2d354e33d947e16813678e2bda5ab4cd72534d3d89eb4f3d51",
+          "declarations": [
+            "type trigger_reason = Running | Signal of int | Manual",
+            "type hook_outcome = [ `Completed of float | `Timed_out | `Failed of string ]",
+            "type t",
+            "val with_graceful_shutdown : sw:Eio.Switch.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> ?handle_signals:bool -> drain_timeout_s:float -> (t -> 'a) -> 'a",
+            "val stop_promise : t -> unit Eio.Promise.t",
+            "val is_draining : t -> bool",
+            "val reason : t -> trigger_reason",
+            "val drain_timeout_s : t -> float",
+            "val trigger : t -> unit",
+            "val run_drain_hooks : t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> (string * (timeout_s:float -> unit)) list -> (string * hook_outcome) list"
+          ]
+        },
+        {
+          "module": "Camavel.Storage",
+          "mliPath": "packages/camavel/storage.mli",
+          "normalizedSha256": "55d0ebdff0c7c5ae3ee771301aa49d9c73864eb48b281499779e50a58303fb15",
+          "declarations": [
+            "module Key : sig ... end",
+            "type object_meta = { key : string; size_bytes : int64; content_type : string; sha256_hex : string; updated_at_s : float; }",
+            "type error = [ `Not_found of string | `Invalid_key of string | `Quota_exceeded of int64 | `Io_error of string ]",
+            "type t = { driver_name : string; put : key:string -> content_type:string -> string -> (object_meta, error) result; put_stream : key:string -> content_type:string -> ?max_bytes:int64 -> Eio.Flow.source_ty Eio.Resource.t -> (object_meta, error) result; get : key:string -> (string * object_meta, error) result; with_stream : 'a. key:string -> (Eio.Flow.source_ty Eio.Resource.t -> object_meta -> 'a) -> ('a, error) result; exists : key:string -> (bool, error) result; delete : key:string -> (unit, error) result; }",
+            "val validate_key : string -> (string, [ `Invalid_key of string ]) result",
+            "val store_staged : t -> ?namespace:string -> Camavel_http.Multipart.staged_file -> (Key.t * object_meta, error) result",
+            "val staging_dir : t -> fallback_fs:Eio.Fs.dir_ty Eio.Path.t -> (Eio.Fs.dir_ty Eio.Path.t, error) result",
+            "module Local : sig ... end",
+            "val local_disk : fs:Eio.Fs.dir_ty Eio.Path.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> root:string -> t",
+            "module Fake : sig ... end",
+            "val pp_error : Format.formatter -> error -> unit",
+            "type presign_method = [ `GET | `PUT ]",
+            "type presigned_url = { url : string; http_method : presign_method; expires_at_s : float; required_headers : (string * string) list; }",
+            "type presign_error = [ error | `Invalid_presign_ttl of int | `Unsupported_by_driver of string ]",
+            "val pp_presign_error : Format.formatter -> presign_error -> unit",
+            "module Driver : sig ... end"
+          ]
+        },
+        {
+          "module": "Camavel.Telemetry",
+          "mliPath": "packages/camavel/telemetry.mli",
+          "normalizedSha256": "25e9c37608a39348ff3356db082b564303b08b804eb2ecc3e3bb025fa2766c0e",
+          "declarations": [
+            "module Correlation_id : sig ... end",
+            "module Redactor : sig ... end",
+            "module Log : sig ... end",
+            "module Hooks : sig ... end",
+            "module Metrics : sig ... end",
+            "type t",
+            "val create : clock:float Eio.Time.clock_ty Eio.Resource.t -> config:Config.t -> ?hooks:Hooks.t -> unit -> t",
+            "val redactor : t -> Redactor.t",
+            "val set_hooks : t -> Hooks.t -> unit",
+            "val add_hooks : t -> Hooks.t -> unit",
+            "val uptime_seconds : t -> float",
+            "val record_unhandled_exception : t -> error_ref:string -> unit",
+            "val install_process_hooks : t -> unit",
+            "val metrics_snapshot : ?pool:Camavel_db.Pool.t -> ?include_queue_lag:bool -> ?queue_lag_timeout_s:float -> t -> Metrics.snapshot",
+            "val http_middleware : ?log_probes:bool -> t -> Camavel_http.Middleware.t",
+            "val worker_around_handler : t -> Camavel_db.Jobs.job_record -> (unit -> (unit, string) result) -> (unit, string) result",
+            "val worker_on_job_event : t -> Camavel_db.Worker.job_event -> unit"
+          ]
+        },
+        {
+          "module": "Camavel.Uuid_v7",
+          "mliPath": "packages/camavel/uuid_v7.mli",
+          "normalizedSha256": "376f19bea21fa681b96ef7761b44e30cbe542a84cf06bc883a49ce4747356c42",
+          "declarations": [
+            "val generate_string : clock:float Eio.Time.clock_ty Eio.Resource.t -> unit -> string",
+            "val generate_user_id : clock:float Eio.Time.clock_ty Eio.Resource.t -> unit -> Camavel_shared.Ids.User_id.t",
+            "val generate_post_id : clock:float Eio.Time.clock_ty Eio.Resource.t -> unit -> Camavel_shared.Ids.Post_id.t"
+          ]
+        },
+        {
+          "module": "Camavel.Validation",
+          "mliPath": "packages/camavel/validation.mli",
+          "normalizedSha256": "0f82dce81b283949be3c1f984f9f056a42f32b23dafe7f8cd2e3dd336deed79d",
+          "declarations": [
+            "module Field_errors = Camavel_http.Field_errors",
+            "type 'a t = ('a, Field_errors.t) result",
+            "val ok : 'a -> 'a t",
+            "val error : string -> string -> _ t",
+            "val of_field_errors : Field_errors.t -> _ t",
+            "val of_result : field:string -> ('a, string) result -> 'a t",
+            "val map : ('a -> 'b) -> 'a t -> 'b t",
+            "val both : 'a t -> 'b t -> ('a * 'b) t",
+            "val and_then : 'a t -> ('a -> 'b t) -> 'b t",
+            "val utf8_char_count : string -> (int, [ `Invalid_utf8 ]) result",
+            "val required : field:string -> ?message:string -> 'a option -> 'a t",
+            "val trimmed_non_empty : field:string -> ?message:string -> string option -> string t",
+            "val required_string : field:string -> ?trim:bool -> string option -> string t",
+            "val optional_string : ?trim:bool -> string option -> string option t",
+            "val min_chars : field:string -> min:int -> ?message:string -> string -> string t",
+            "val max_chars : field:string -> max:int -> ?message:string -> string -> string t",
+            "val byte_bounds : field:string -> min_bytes:int -> max_bytes:int -> ?message:string -> string -> string t",
+            "val email : field:string -> ?message:string -> string -> string t",
+            "val slug : field:string -> ?max_len:int -> ?message:string -> string -> string t",
+            "val one_of : field:string -> ?message:string -> (string * 'a) list -> string -> 'a t",
+            "val int_range : field:string -> min:int -> max:int -> string -> int t",
+            "val int32_positive : field:string -> string -> Camavel_shared.Id.Int32_count.t t",
+            "val float_positive : field:string -> string -> float t",
+            "val bool_string : field:string -> string -> bool t",
+            "val confirmed : field:string -> confirmation_field:string -> ?message:string -> string -> string option -> string t",
+            "val optional : ('raw -> 'a t) -> 'raw option -> 'a option t",
+            "val optional_trimmed : field:string -> (field:string -> string -> 'a t) -> string option -> 'a option t",
+            "val patch_field : field:string -> parse:(string -> ('a, string) result) -> string Camavel_shared.Patch.t -> 'a Camavel_shared.Patch.t t",
+            "val patch_required_field : field:string -> ?clear_message:string -> parse:(string -> ('a, string) result) -> string Camavel_shared.Patch.t -> 'a Camavel_shared.Patch.t t",
+            "val nested : prefix:string -> 'a t -> 'a t",
+            "val all : 'a t list -> 'a list t",
+            "val all_indexed : prefix:string -> ('raw -> 'a t) -> 'raw list -> 'a list t",
+            "type unique_rule = { constraint_ : string; sqlite_columns : string list; field : string; message : string; }",
+            "val on_unique_field : ?sqlite_columns:string list -> constraint_:string -> field:string -> message:string -> (unit -> ('a, Field_errors.t) result) -> ('a, Field_errors.t) result",
+            "val savepoint_on_unique_field : Camavel_db.Tx.t -> ?sqlite_columns:string list -> constraint_:string -> field:string -> message:string -> (Camavel_db.Tx.t -> ('a, Field_errors.t) result) -> ('a, Field_errors.t) result",
+            "val savepoint_on_unique_rules : Camavel_db.Tx.t -> unique_rule list -> (Camavel_db.Tx.t -> ('a, Field_errors.t) result) -> ('a, Field_errors.t) result",
+            "module Syntax : sig ... end"
+          ]
+        },
+        {
+          "module": "Camavel.Version",
+          "mliPath": "packages/camavel/version.mli",
+          "normalizedSha256": "20682f6f851c3d18cd58f036751975a451be74549822dc7e40d21e58d5bc0339",
+          "declarations": [
+            "val current : string",
+            "val release_tag : string",
+            "val vcs_commit_id : string option",
+            "val tagline : string",
+            "val ocaml_target : string",
+            "val resolve_watermark : raw_version_num:string -> raw_commit_id:string -> fallback_version:string -> string * string option"
+          ]
+        },
+        {
+          "module": "Camavel.Worker_cli",
+          "mliPath": "packages/camavel/worker_cli.mli",
+          "normalizedSha256": "b249325a65702ead5af486f5f09f69330c940a1beb709ff2743bcc0e3afbc482",
+          "declarations": [
+            "val run_from_argv : argv:string array -> build_registry:(Env.t -> Camavel_db.Jobs.Registry.t) -> ?around_handler: (Camavel_db.Jobs.job_record -> (unit -> (unit, string) result) -> (unit, string) result) -> ?on_job_event:(Camavel_db.Worker.job_event -> unit) -> unit -> int"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "camavel_test",
+      "version": "0.1.0",
+      "license": "MIT",
+      "workspace": "default",
+      "opamPath": "camavel_test.opam",
+      "modules": [
+        {
+          "module": "Camavel_test.Auth_harness",
+          "mliPath": "packages/camavel_test/auth_harness.mli",
+          "normalizedSha256": "3700749260baaa11a6923d51d97425b70811dfe52d3bafa66e5535997dbac04f",
+          "declarations": [
+            "val fast_password_cost : Camavel.Auth.Password.cost",
+            "val acting_as : store:Camavel_http.Session.Store.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> ?remember_me:bool -> Camavel_http.Session.Principal.t -> Test_client.t -> Test_client.t",
+            "val extract_reset_token_from_mail : Camavel.Mail.message -> (string, string) result"
+          ]
+        },
+        {
+          "module": "Camavel_test",
+          "mliPath": "packages/camavel_test/camavel_test.mli",
+          "normalizedSha256": "0e9bca1e023c252cf973db020befa766818df6edebf4065d4279544b4a6ac655",
+          "declarations": [
+            "module Harness = Harness",
+            "module Env_mock = Env_mock",
+            "module Query_counter = Query_counter",
+            "module Db_harness = Db_harness",
+            "module Test_client = Test_client",
+            "module Auth_harness = Auth_harness",
+            "module Mail_assertions = Mail_assertions"
+          ]
+        },
+        {
+          "module": "Camavel_test.Db_harness",
+          "mliPath": "packages/camavel_test/db_harness.mli",
+          "normalizedSha256": "ef89ed93ae6535a3749d3b436ccf11c7c482c1ea6eb0b0c7a2e294b47a48c940",
+          "declarations": [
+            "type pg_isolation = Disposable_schema | Disposable_database",
+            "val apply_migrations_dir : sw:Eio.Switch.t -> stdenv:Eio_unix.Stdenv.base -> migrations_dir:string -> uri:Uri.t -> unit",
+            "val with_sqlite_pool : ?max_size:int -> ?migrations_dir:string -> (Camavel_db.Pool.t -> Uri.t -> 'a) -> 'a",
+            "val postgres_available : ?admin_url:string -> unit -> bool",
+            "val skip_unless_postgres : ?admin_url:string -> unit -> unit",
+            "val with_postgres_pool : ?admin_url:string -> ?isolation:pg_isolation -> ?max_size:int -> ?migrations_dir:string -> (Camavel_db.Pool.t -> Uri.t -> 'a) -> 'a",
+            "val dual_dialect_cases : ?migrations_dir:string -> string -> (Camavel_db.Dialect.t -> Camavel_db.Pool.t -> unit) -> unit Alcotest.test_case list"
+          ]
+        },
+        {
+          "module": "Camavel_test.Env_mock",
+          "mliPath": "packages/camavel_test/env_mock.mli",
+          "normalizedSha256": "6e593f1aac9dcf912960114fd989bb7037038ffe06216bade9ff62e0012832ba",
+          "declarations": [
+            "type harness = { env : Camavel.Env.t; mock_clock : Eio_mock.Clock.t; mock_net : Eio_mock.Net.t; mail_fake : Camavel.Mail.Fake.handle; storage_fake : Camavel.Storage.Fake.handle; temp_dir : Eio.Fs.dir_ty Eio.Path.t; }",
+            "val with_mock_env : ?initial_time:float -> ?config:Camavel.Config.t -> ?sessions:Camavel_http.Session.Store.t -> ?db:Camavel_db.Pool.t -> (harness -> 'a) -> 'a",
+            "val now : harness -> float",
+            "val set_clock : harness -> float -> unit",
+            "val advance_clock : harness -> float -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_test.Harness",
+          "mliPath": "packages/camavel_test/harness.mli",
+          "normalizedSha256": "276b74615d5c697c1f9328742b34f54e6289346d24093f99a7a19c31ad51d5d4",
+          "declarations": [
+            "val run_eio : (Eio_unix.Stdenv.base -> 'a) -> 'a",
+            "val current_stdenv : unit -> Eio_unix.Stdenv.base option"
+          ]
+        },
+        {
+          "module": "Camavel_test.Mail_assertions",
+          "mliPath": "packages/camavel_test/mail_assertions.mli",
+          "normalizedSha256": "86e35b402a131340d6d4c68913c513f5549fac32d8e49aea9ee2c90a4867dbcb",
+          "declarations": [
+            "val assert_nothing_sent : Camavel.Mail.Fake.handle -> unit",
+            "val assert_sent_count : int -> Camavel.Mail.Fake.handle -> unit",
+            "val assert_sent_to : ?include_cc_bcc:bool -> ?subject_contains:string -> email:string -> Camavel.Mail.Fake.handle -> Camavel.Mail.message",
+            "val assert_not_sent_to : email:string -> Camavel.Mail.Fake.handle -> unit",
+            "val assert_mailable_sent : ?include_cc_bcc:bool -> 'a Camavel.Mail.Mailable.t -> ?to_email:string -> Camavel.Mail.Fake.handle -> Camavel.Mail.message list",
+            "val assert_both_bodies_present : Camavel.Mail.message -> unit",
+            "val extract_action_links : Camavel.Mail.message -> Camavel.Mail.Capture_driver.extracted_link list",
+            "val find_link_matching : substring:string -> Camavel.Mail.message -> string"
+          ]
+        },
+        {
+          "module": "Camavel_test.Query_counter",
+          "mliPath": "packages/camavel_test/query_counter.mli",
+          "normalizedSha256": "44bfc27d92df6808b2662cbc70a580a1d2711d4baefdb8cb69e4f8b79c86bb34",
+          "declarations": [
+            "type recorded_query = { index : int; query_name : string; dialect : Camavel_db.Dialect.t; duration_ms : float; in_transaction : bool; }",
+            "type summary = { total_count : int; tx_query_count : int; pool_query_count : int; queries : recorded_query list; }",
+            "exception Query_budget_exceeded of { label : string; max_queries : int; actual_queries : int; queries : recorded_query list; }",
+            "val with_counter : (unit -> 'a) -> 'a * summary",
+            "val with_max_queries : ?label:string -> max:int -> (unit -> 'a) -> 'a"
+          ]
+        },
+        {
+          "module": "Camavel_test.Test_client",
+          "mliPath": "packages/camavel_test/test_client.mli",
+          "normalizedSha256": "3af0fbfe9f6cb3bca19f2739458f1d2cce08f18f4f16160221f5808df3992fff",
+          "declarations": [
+            "type t",
+            "type inertia_page = { component : string; props : Yojson.Safe.t; shared_props : string list; url : string; version : string; flash : Yojson.Safe.t option; big_integers : bool; preserve_big_integers : bool; }",
+            "type test_response = { status : int; headers : (string * string) list; body : string; }",
+            "val make : sw:Eio.Switch.t -> ?base_origin:string -> (Camavel_http.Request.t -> Camavel_http.Response.t) -> t",
+            "val set_cookie : t -> name:string -> value:string -> unit",
+            "val cookie : t -> string -> string option",
+            "val xsrf_token : t -> string option",
+            "val clear_cookies : t -> unit",
+            "val request : t -> ?headers:(string * string) list -> ?body:string -> ?with_csrf:bool -> Camavel_shared.Route.Method.t -> string -> test_response",
+            "val get : t -> ?headers:(string * string) list -> string -> test_response",
+            "val post_json : t -> ?headers:(string * string) list -> ?with_csrf:bool -> string -> Yojson.Safe.t -> test_response",
+            "val patch_json : t -> ?headers:(string * string) list -> ?with_csrf:bool -> string -> Yojson.Safe.t -> test_response",
+            "val post_form : t -> ?headers:(string * string) list -> ?with_csrf:bool -> string -> (string * string) list -> test_response",
+            "val patch_form : t -> ?headers:(string * string) list -> ?with_csrf:bool -> string -> (string * string) list -> test_response",
+            "val get_inertia : t -> ?version:string -> ?partial_component:string -> ?partial_data:string list -> ?partial_except:string list -> ?reset:string list -> string -> test_response",
+            "val patch_inertia : t -> ?version:string -> ?error_bag:string -> ?with_csrf:bool -> string -> Yojson.Safe.t -> test_response",
+            "val post_inertia : t -> ?version:string -> ?error_bag:string -> ?with_csrf:bool -> string -> Yojson.Safe.t -> test_response",
+            "val get_htmx : t -> ?target:string -> string -> test_response",
+            "val post_htmx_form : t -> ?target:string -> ?with_csrf:bool -> string -> (string * string) list -> test_response",
+            "val patch_htmx_form : t -> ?target:string -> ?with_csrf:bool -> string -> (string * string) list -> test_response",
+            "type multipart_part = | Field_part of { name : string; value : string } | File_part of { name : string; filename : string; content_type : string option; content : string; }",
+            "val encode_multipart : ?boundary:string -> multipart_part list -> string * string",
+            "val post_multipart : t -> ?headers:(string * string) list -> ?boundary:string -> ?with_csrf:bool -> string -> multipart_part list -> test_response",
+            "val post_inertia_multipart : t -> ?version:string -> ?error_bag:string -> ?boundary:string -> ?with_csrf:bool -> string -> multipart_part list -> test_response",
+            "val post_htmx_multipart : t -> ?target:string -> ?boundary:string -> ?with_csrf:bool -> string -> multipart_part list -> test_response",
+            "val delete : t -> ?headers:(string * string) list -> ?with_csrf:bool -> string -> test_response",
+            "val delete_inertia : t -> ?version:string -> ?with_csrf:bool -> string -> test_response",
+            "val delete_htmx : t -> ?target:string -> ?with_csrf:bool -> string -> test_response",
+            "val get_route : t -> ?headers:(string * string) list -> ('params, _) Camavel_shared.Route.t -> 'params -> test_response",
+            "val post_route_json : t -> ?headers:(string * string) list -> ?with_csrf:bool -> ('params, _) Camavel_shared.Route.t -> 'params -> Yojson.Safe.t -> test_response",
+            "val patch_route_json : t -> ?headers:(string * string) list -> ?with_csrf:bool -> ('params, _) Camavel_shared.Route.t -> 'params -> Yojson.Safe.t -> test_response",
+            "val post_route_form : t -> ?headers:(string * string) list -> ?with_csrf:bool -> ('params, _) Camavel_shared.Route.t -> 'params -> (string * string) list -> test_response",
+            "val patch_route_form : t -> ?headers:(string * string) list -> ?with_csrf:bool -> ('params, _) Camavel_shared.Route.t -> 'params -> (string * string) list -> test_response",
+            "val delete_route : t -> ?headers:(string * string) list -> ?with_csrf:bool -> ('params, _) Camavel_shared.Route.t -> 'params -> test_response",
+            "val get_route_inertia : t -> ?version:string -> ?partial_component:string -> ?partial_data:string list -> ?partial_except:string list -> ?reset:string list -> ('params, _) Camavel_shared.Route.t -> 'params -> test_response",
+            "val post_route_inertia : t -> ?version:string -> ?error_bag:string -> ?with_csrf:bool -> ('params, _) Camavel_shared.Route.t -> 'params -> Yojson.Safe.t -> test_response",
+            "val patch_route_inertia : t -> ?version:string -> ?error_bag:string -> ?with_csrf:bool -> ('params, _) Camavel_shared.Route.t -> 'params -> Yojson.Safe.t -> test_response",
+            "val delete_route_inertia : t -> ?version:string -> ?with_csrf:bool -> ('params, _) Camavel_shared.Route.t -> 'params -> test_response",
+            "val follow_redirect : t -> ?as_inertia:bool -> ?version:string -> ?max_hops:int -> test_response -> test_response",
+            "val parse_inertia_page : test_response -> (inertia_page, string) result",
+            "val assert_status : int -> test_response -> unit",
+            "val assert_header : string -> string -> test_response -> unit",
+            "val assert_inertia_component : string -> test_response -> inertia_page",
+            "val assert_inertia_error : ?bag:string -> field:string -> substring:string -> test_response -> unit",
+            "val assert_inertia_flash : key:string -> expected:string -> test_response -> unit",
+            "val assert_html_contains : string -> test_response -> unit",
+            "val assert_html_not_contains : string -> test_response -> unit"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "camavel_cli",
+      "version": "0.1.0",
+      "license": "MIT",
+      "workspace": "default",
+      "opamPath": "camavel_cli.opam",
+      "modules": [
+        {
+          "module": "Camavel_cli.App_introspect",
+          "mliPath": "packages/camavel_cli/app_introspect.mli",
+          "normalizedSha256": "23b0769e4637355b2910e75740aa086f217c5588fec2159dfd28fe48edd5e4fe",
+          "declarations": [
+            "val resolve_app_binary : ?app_bin:string -> unit -> (string, string) result",
+            "val run_app_json : app_bin:string -> args:string list -> (int * Yojson.Safe.t, string) result",
+            "val exec_app_subcommand : app_bin:string -> flag:string -> args:string list -> 'a"
+          ]
+        },
+        {
+          "module": "Camavel_cli",
+          "mliPath": "packages/camavel_cli/camavel_cli.mli",
+          "normalizedSha256": "eaa98a9dd2656b2aa43eb8ef10a1f2c7f706ba7a68c902f353c157991d9be234",
+          "declarations": [
+            "module Exit_code = Exit_code",
+            "module Cli_json = Cli_json",
+            "module Native_env = Native_env",
+            "module Project_context = Project_context",
+            "module Starter_bundle = Starter_bundle",
+            "module Dev_supervisor = Dev_supervisor",
+            "module Subcommand_registry = Subcommand_registry",
+            "module App_introspect = App_introspect",
+            "module Cmd_db_check = Cmd_db_check",
+            "module Cmd_migrations = Cmd_migrations",
+            "module Cmd_route_list = Cmd_route_list",
+            "module Cmd_contract_generate = Cmd_contract_generate",
+            "module Cmd_dev = Cmd_dev",
+            "module Cmd_tinker = Cmd_tinker",
+            "module Cmd_doctor = Cmd_doctor",
+            "module Cmd_new = Cmd_new",
+            "module Cmd_make = Cmd_make",
+            "module Cmd_skills = Cmd_skills",
+            "module Cmd_queue = Cmd_queue",
+            "module Cmd_schedule = Cmd_schedule",
+            "module Cli_runner = Cli_runner"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Cli_json",
+          "mliPath": "packages/camavel_cli/cli_json.mli",
+          "normalizedSha256": "9b3025e9c9ba046f105520080ce0ef80bcdb627917e8acc876e12ff0bda238ed",
+          "declarations": [
+            "val schema_version : int",
+            "type error_item = { code : string; message : string; details : Yojson.Safe.t option; }",
+            "type envelope = { schema_version : int; ok : bool; command : string; data : Yojson.Safe.t; errors : error_item list; }",
+            "val ok_envelope : command:string -> data:Yojson.Safe.t -> envelope",
+            "val error_envelope : command:string -> ?data:Yojson.Safe.t -> errors:error_item list -> unit -> envelope",
+            "val to_yojson : envelope -> Yojson.Safe.t",
+            "val to_string_deterministic : envelope -> string",
+            "val emit_stdout : envelope -> unit",
+            "val emit_stderr_lines : string list -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Cli_runner",
+          "mliPath": "packages/camavel_cli/cli_runner.mli",
+          "normalizedSha256": "bf333ac303fe5cb435aeabf6d7a5ac9d896ec5a472c027797ba9c76b76289007",
+          "declarations": [
+            "val default_registry : unit -> Subcommand_registry.t",
+            "val run : ?registry:Subcommand_registry.t -> argv:string array -> unit -> int"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Cmd_config_check",
+          "mliPath": "packages/camavel_cli/cmd_config_check.mli",
+          "normalizedSha256": "8f5a1a69f01810d154905ef087afbe7ba0f854e02ee735e36ed2f71c6cf1b75e",
+          "declarations": [
+            "val evaluate_from_env : ?env_override:string -> ?dotenv_path:string -> ?public_dir:string -> ?allow_chaos_probes:bool -> ?process_env:(string -> string option) -> unit -> Exit_code.t * Cli_json.envelope * string list",
+            "val subcommand : Subcommand_registry.entry"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Cmd_contract_generate",
+          "mliPath": "packages/camavel_cli/cmd_contract_generate.mli",
+          "normalizedSha256": "145c8caca2d6c57db96982aa6bbff414a1bd52cbd5c8dc041b149ad1addf08ab",
+          "declarations": [
+            "val run_in_process : output_dir:string -> fixtures_dir:string -> check:bool -> contracts:Camavel_shared.Contract.any list -> routes:Camavel_shared.Route.Meta.t list -> Exit_code.t * Cli_json.envelope * string list",
+            "val run_in_process_melange_direct : fixtures_dir:string -> contracts:Camavel_shared.Contract.any list -> Exit_code.t * Cli_json.envelope * string list",
+            "val entry : ?contracts:Camavel_shared.Contract.any list -> ?routes:Camavel_shared.Route.Meta.t list -> unit -> Subcommand_registry.entry"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Cmd_db_check",
+          "mliPath": "packages/camavel_cli/cmd_db_check.mli",
+          "normalizedSha256": "a8b41c7910c2f94c7aa5fabd4cf15c481510ffbe7591219edda3be3fde5b2e3b",
+          "declarations": [
+            "val run_in_process : database_url:string -> ?sqlite_url:string -> entries:Camavel_db.Query_registry.entry list -> unit -> Exit_code.t * Cli_json.envelope * string list",
+            "val entry : ?entries:Camavel_db.Query_registry.entry list -> unit -> Subcommand_registry.entry"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Cmd_dev",
+          "mliPath": "packages/camavel_cli/cmd_dev.mli",
+          "normalizedSha256": "dccf63a376d9b35a2fba0a31df7decb74f0a8d0e56c72e87ce62115beb8ce083",
+          "declarations": [
+            "val subcommand : Subcommand_registry.entry"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Cmd_doctor",
+          "mliPath": "packages/camavel_cli/cmd_doctor.mli",
+          "normalizedSha256": "50a9017e3726a7b7c0c86c24f9eca8611895b3dab89ab267aa06a05556386808",
+          "declarations": [
+            "type check_status = Pass | Warn | Fail",
+            "type check_result = { id : string; label : string; required : bool; status : check_status; detected : string option; expected : string; remediation : string option; }",
+            "type probe_runner = { which : string -> string option; capture_line : string -> string list -> string option; is_macos : bool; native_resolution : Native_env.resolution; stublibs_dir : string option; file_exists : string -> bool; }",
+            "val default_probe_runner : unit -> probe_runner",
+            "val evaluate : runner:probe_runner -> require_postgres:bool -> Exit_code.t * Cli_json.envelope * string list",
+            "val evaluate_for_project : require_melange:bool -> runner:probe_runner -> require_postgres:bool -> Exit_code.t * Cli_json.envelope * string list",
+            "val subcommand : Subcommand_registry.entry"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Cmd_healthcheck",
+          "mliPath": "packages/camavel_cli/cmd_healthcheck.mli",
+          "normalizedSha256": "20c7a5bb9a875cea76f43d112e6ddd880f0a0ee1a9792bd07491b797db439d1f",
+          "declarations": [
+            "type probe_kind = Liveness | Readiness",
+            "val run_probe : net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> url:string -> timeout_s:float -> Exit_code.t * Cli_json.envelope * string list",
+            "val subcommand : Subcommand_registry.entry"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Cmd_make",
+          "mliPath": "packages/camavel_cli/cmd_make.mli",
+          "normalizedSha256": "b4eef3e0b170fcb3b87348906958b88b4933291e73b04964df3f26dc8a823296",
+          "declarations": [
+            "type kind = | Controller of { resource : bool; html : bool } | Request | Model of { with_migration : bool } | Job of { queue : string } | Policy | Mail",
+            "type registration_snippet = { file : string; snippet : string }",
+            "val validate_module_name : string -> ( string * string, [ `Path_traversal of string | `Invalid_name of string ] ) result",
+            "val to_ts_pascal : string -> string",
+            "val pluralize : string -> string",
+            "val run_make : ?root_override:string -> kind:kind -> raw_name:string -> force:bool -> json:bool -> unit -> Exit_code.t * Cli_json.envelope * string list",
+            "val subcommands : Subcommand_registry.entry list"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Cmd_migrations",
+          "mliPath": "packages/camavel_cli/cmd_migrations.mli",
+          "normalizedSha256": "82c4e44c6c7d4b653255d73443382caacda08c4d815205242936a653621422c8",
+          "declarations": [
+            "val exit_code_of_runner_error : Camavel_migrations.Runner.error -> Exit_code.t",
+            "val migrate_entry : Subcommand_registry.entry",
+            "val migrate_status_entry : Subcommand_registry.entry",
+            "val migrate_pretend_entry : Subcommand_registry.entry",
+            "val migrate_check_drift_entry : Subcommand_registry.entry",
+            "val make_migration_entry : Subcommand_registry.entry",
+            "val register_all : Subcommand_registry.t -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Cmd_new",
+          "mliPath": "packages/camavel_cli/cmd_new.mli",
+          "normalizedSha256": "4f4baa4770f705214751d755953128208a0fae0db352f3b4b2ef06994f023fad",
+          "declarations": [
+            "type db_profile = Sqlite | Postgres",
+            "type options = { target_dir : string; package_name : string option; db : db_profile; melange : bool; framework_path : string option; force : bool; json : bool; }",
+            "val validate_package_slug : string -> (string, string) result",
+            "val derive_package_slug : string -> (string, string) result",
+            "val run_new : options -> Exit_code.t * Cli_json.envelope * string list",
+            "val subcommand : Subcommand_registry.entry"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Cmd_queue",
+          "mliPath": "packages/camavel_cli/cmd_queue.mli",
+          "normalizedSha256": "46aeae1723b1d5def9a96bd0ba67ee09607df9eadce18b474afafbe45b1aabad",
+          "declarations": [
+            "val parse_queues_csv : string -> (string list, string) result",
+            "val work_entry : ?in_process_runner:(string list -> int * Yojson.Safe.t * string list) -> unit -> Subcommand_registry.entry",
+            "val failed_entry : unit -> Subcommand_registry.entry",
+            "val retry_entry : unit -> Subcommand_registry.entry",
+            "val register_all : Subcommand_registry.t -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Cmd_route_list",
+          "mliPath": "packages/camavel_cli/cmd_route_list.mli",
+          "normalizedSha256": "08fd29c1682a790189319b8628aee4777b2135e806ae0c9c9562ff3afb744640",
+          "declarations": [
+            "val route_meta_to_yojson : Camavel_shared.Route.Meta.t -> Yojson.Safe.t",
+            "val route_meta_of_yojson : Yojson.Safe.t -> (Camavel_shared.Route.Meta.t, string) result",
+            "val run_with_routes : ?group:Camavel_shared.Route.Group.t -> Camavel_shared.Route.Meta.t list -> Exit_code.t * Cli_json.envelope * string list",
+            "val entry : ?routes:Camavel_shared.Route.Meta.t list -> unit -> Subcommand_registry.entry"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Cmd_schedule",
+          "mliPath": "packages/camavel_cli/cmd_schedule.mli",
+          "normalizedSha256": "3c832dd2018f08ee0d8eaafe4826245a7dd0bfd5ced9c2bb9af0f7e70bd2664c",
+          "declarations": [
+            "val list_command_name : string",
+            "val run_command_name : string",
+            "val work_command_name : string",
+            "val run_list_in_process : registry:Camavel.Schedule.Registry.t -> default_tz:Camavel.Schedule.Timezone.t -> ?now_raw:string -> unit -> Exit_code.t * Cli_json.envelope * string list",
+            "val run_tick_in_process : env:Camavel.Env.t -> registry:Camavel.Schedule.Registry.t -> ?now_raw:string -> ?max_concurrency:int -> unit -> Exit_code.t * Cli_json.envelope * string list",
+            "val make_list_entry : unit -> Subcommand_registry.entry",
+            "val make_run_entry : unit -> Subcommand_registry.entry",
+            "val make_work_entry : unit -> Subcommand_registry.entry",
+            "val register_all : Subcommand_registry.t -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Cmd_skills",
+          "mliPath": "packages/camavel_cli/cmd_skills.mli",
+          "normalizedSha256": "4c7501f6715516b220d1982fd502641c264e25d90f9707c49ac51824ca3ac9e7",
+          "declarations": [
+            "type finding = { skill : string; source : string; line : int; rule : string; detail : string; }",
+            "type snippet_lang = Ocaml | Mlx",
+            "type snippet = { lang : snippet_lang; skill : string; source : string; start_line : int; expect_compile_fail : bool; expect_error : string option; code : string; }",
+            "val required_skills : string list",
+            "val extract_ocaml_snippets : ?source:string -> ?require_check_tag:bool -> skill:string -> string -> (snippet list, finding list) result",
+            "val run_skills_check : ?root_override:string -> ?include_docs:bool -> ?docs_dir:string -> ?min_doc_snippets:int -> ?min_doc_compile_fail:int -> json:bool -> unit -> Exit_code.t * Cli_json.envelope * string list",
+            "val subcommand : Subcommand_registry.entry"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Cmd_tinker",
+          "mliPath": "packages/camavel_cli/cmd_tinker.mli",
+          "normalizedSha256": "c6ce427e03c125feeded433d5ca55f3628c762c833a2104b7e17ff8d39ba67df",
+          "declarations": [
+            "type options = { root_override : string option; eval_expr : string option; json : bool; }",
+            "val run_tinker : options -> Exit_code.t * Cli_json.envelope * string list",
+            "val subcommand : Subcommand_registry.entry"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Dev_supervisor",
+          "mliPath": "packages/camavel_cli/dev_supervisor.mli",
+          "normalizedSha256": "de874960e5671f487b83cd01880ec6aab610a021c376e93df1f9a51c3bfaecc8",
+          "declarations": [
+            "module Diagnostic : sig ... end",
+            "type transport_mode = Proxy_unix_fd | Direct_fd",
+            "type rpc_backend = Dune_rpc_v1 | Direct_csexp_fallback",
+            "type config = { dune_root : string; app_root : string; frontend : Project_context.frontend; host : string; port : int; mode : transport_mode; worker_target : string; extra_watch_targets : string list; socket_dir : string; drain_timeout_s : float; ready_timeout_s : float; swap_park_timeout_s : float; vite_enabled : bool; vite_port : int; json_events : bool; }",
+            "type state = | Starting | Healthy of { generation : int; pid : int; socket_path : string option } | Swapping of { previous_generation : int option; next_generation : int } | Build_failed of { diagnostics : Diagnostic.t list; failed_at_s : float } | Worker_crashed of { generation : int; exit_status : string; stderr_tail : string; }",
+            "val watch_exclusions : string list",
+            "val normalize_source_path : dune_root:string -> string -> string",
+            "module Overlay : sig ... end",
+            "val resolve_bind_addr : string -> (Unix.inet_addr, string) result",
+            "val run : sw:Eio.Switch.t -> env:Eio_unix.Stdenv.base -> config:config -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Exit_code",
+          "mliPath": "packages/camavel_cli/exit_code.mli",
+          "normalizedSha256": "0fd854fce9e464e911a76682f44f4d987251a0d689dbc074b960b4d94a3b9179",
+          "declarations": [
+            "type t = | Ok | Validation_failed | Usage_error | Config_error | Runtime_io_error | Drift_or_query_mismatch",
+            "val to_int : t -> int",
+            "val of_int : int -> t",
+            "val default_error_code : t -> string"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Native_env",
+          "mliPath": "packages/camavel_cli/native_env.mli",
+          "normalizedSha256": "e6a7fa4853da6e6c048eff8739b1c3a104de754ef647a73676343882f3384047",
+          "declarations": [
+            "type resolution = { library_dirs : string list; pkgconfig_dirs : string list; include_dirs : string list; bin_dirs : string list; }",
+            "val detect : ?is_macos:bool -> ?probe_roots:string list -> ?dir_exists:(string -> bool) -> unit -> resolution",
+            "val apply_to_env : resolution -> (string * string) list -> (string * string) list",
+            "val subprocess_env : unit -> string array"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Project_context",
+          "mliPath": "packages/camavel_cli/project_context.mli",
+          "normalizedSha256": "3046b45a2390dd7ced81dfe469f36810fa0aad065b01af0335f2340c1f8b9b1c",
+          "declarations": [
+            "type layout = Monorepo_starter | Standalone_app",
+            "type frontend = Vue_ts | Melange_react",
+            "val frontend_to_string : frontend -> string",
+            "type t = { layout : layout; frontend : frontend; dune_root : string; app_root : string; package_slug : string; shared_lib : string; shared_module : string; app_lib : string; app_module : string; worker_target : string; melange_watch_target : string option; utop_target : string; migrations_dir : string; skills_dir : string; }",
+            "val detect : ?start_dir:string -> unit -> (t, string) result",
+            "val read_dotenv_var : ?start_dir:string -> key:string -> unit -> string option"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Starter_bundle",
+          "mliPath": "packages/camavel_cli/starter_bundle.mli",
+          "normalizedSha256": "9c7d6d26b351ad51ba6ffddf0fc328c49469fe6fdd412fcbc706bf0eaa07f3c6",
+          "declarations": [
+            "type file_entry = { rel_path : string; contents : string; }",
+            "val files : file_entry list"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Starter_melange_bundle",
+          "mliPath": "packages/camavel_cli/starter_melange_bundle.mli",
+          "normalizedSha256": "f9fda6c6b45dbfe3e1996208b987856a6ee759695e591c888cfbcd4228b00a2f",
+          "declarations": [
+            "type file_entry = { rel_path : string; contents : string }",
+            "val files : file_entry list"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Subcommand_registry",
+          "mliPath": "packages/camavel_cli/subcommand_registry.mli",
+          "normalizedSha256": "c7591c4b9cdf62bac2801f205d674357dd4a65b2cb0401ce214d671a3f2ab3a9",
+          "declarations": [
+            "type entry = { name : string; synopsis : string; implemented : bool; cmd : (Exit_code.t * Cli_json.envelope * string list) Cmdliner.Cmd.t; }",
+            "type t",
+            "val create_default : unit -> t",
+            "val register : t -> entry -> (unit, [ `Duplicate_subcommand of string ]) result",
+            "val register_or_replace : t -> entry -> unit",
+            "val list_entries : t -> entry list",
+            "val find : t -> string -> entry option",
+            "val canonical_grammar : string list"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "camavel_driver_s3",
+      "version": "0.1.0",
+      "license": "MIT",
+      "workspace": "s3-overlay",
+      "opamPath": "drivers/s3/camavel_driver_s3.opam",
+      "modules": [
+        {
+          "module": "Camavel_driver_s3",
+          "mliPath": "drivers/s3/lib/camavel_driver_s3.mli",
+          "normalizedSha256": "e44014dba32322885b7405a27656d8dd770e7cbd01ef1769a0852eb0784c6a70",
+          "declarations": [
+            "module Sigv4 = Sigv4",
+            "module S3_xml = S3_xml",
+            "module S3_driver = S3_driver"
+          ]
+        },
+        {
+          "module": "Camavel_driver_s3.S3_driver",
+          "mliPath": "drivers/s3/lib/s3_driver.mli",
+          "normalizedSha256": "fca4031362889ce95ef65e298766384fa202abb4b7ac7b1afacf5cbbc09ba024",
+          "declarations": [
+            "type addressing_style = | Virtual_hosted | Path_style",
+            "type https_wrapper = Uri.t -> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t -> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t",
+            "module Config : sig ... end",
+            "type resolved_target = { uri : Uri.t; scheme : string; host_header : string; raw_path : string; }",
+            "val resolve_target : Config.t -> key:string -> (resolved_target, Camavel.Storage.error) result",
+            "type t",
+            "val make : config:Config.t -> net:[> `Generic ] Eio.Net.ty Eio.Resource.t -> fs:Eio.Fs.dir_ty Eio.Path.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> ?https:https_wrapper -> ?scratch_dir:Eio.Fs.dir_ty Eio.Path.t -> unit -> t",
+            "val put : t -> key:string -> content_type:string -> string -> (Camavel.Storage.object_meta, Camavel.Storage.error) result",
+            "val put_stream : t -> key:string -> content_type:string -> ?max_bytes:int64 -> Eio.Flow.source_ty Eio.Resource.t -> (Camavel.Storage.object_meta, Camavel.Storage.error) result",
+            "val get : t -> key:string -> (string * Camavel.Storage.object_meta, Camavel.Storage.error) result",
+            "val get_stream : t -> key:string -> (Eio.Flow.source_ty Eio.Resource.t -> Camavel.Storage.object_meta -> 'a) -> ('a, Camavel.Storage.error) result",
+            "val head_object : t -> key:string -> (Camavel.Storage.object_meta option, Camavel.Storage.error) result",
+            "val delete_object : t -> key:string -> (unit, Camavel.Storage.error) result",
+            "val presign_get : t -> key:string -> expires_in_s:int -> ?response_content_disposition:string -> unit -> (Camavel.Storage.presigned_url, Camavel.Storage.presign_error) result",
+            "val presign_put : t -> key:string -> expires_in_s:int -> ?content_type:string -> unit -> (Camavel.Storage.presigned_url, Camavel.Storage.presign_error) result",
+            "include Camavel.Storage.Driver.S with type driver := t",
+            "type credentials = { access_key_id : string; secret_access_key : string; region : string; }",
+            "val sha256_hex : string -> string",
+            "val sign_sigv4_authorization : credentials:credentials -> amz_date:string -> date_stamp:string -> http_method:string -> canonical_uri:string -> payload_sha256_hex:string -> host:string -> string"
+          ]
+        },
+        {
+          "module": "Camavel_driver_s3.S3_xml",
+          "mliPath": "drivers/s3/lib/s3_xml.mli",
+          "normalizedSha256": "cd638a63f1c2d901a2f00544cc6e20ceb42d792c318e93ea4ce0e4837849131f",
+          "declarations": [
+            "type error_envelope = { code : string; message : string; resource : string option; request_id : string option; }",
+            "val parse_error_xml : max_bytes:int -> string -> error_envelope option"
+          ]
+        },
+        {
+          "module": "Camavel_driver_s3.Sigv4",
+          "mliPath": "drivers/s3/lib/sigv4.mli",
+          "normalizedSha256": "f10855f16dbc092525eb809785dca164375f8d6603bb79313a83145baac963ca",
+          "declarations": [
+            "type credentials = { access_key_id : string; secret_access_key : Camavel.Secret.t; session_token : Camavel.Secret.t option; region : string; }",
+            "val pp_credentials : Format.formatter -> credentials -> unit",
+            "type timestamp = { amz_date : string; date_stamp : string; }",
+            "val timestamp_of_ptime : Ptime.t -> timestamp",
+            "val timestamp_of_epoch_s : float -> (timestamp, string) result",
+            "type payload_hash = | Signed_sha256 of string | Unsigned_payload | Streaming_aws4_hmac_sha256",
+            "val payload_hash_to_header_value : payload_hash -> string",
+            "val empty_sha256_hex : string",
+            "val sha256_hex : string -> string",
+            "val hmac_sha256_raw : key:string -> string -> string",
+            "val hmac_sha256_hex : key:string -> string -> string",
+            "val uri_encode : encode_slash:bool -> string -> string",
+            "val canonical_uri_of_path : string -> string",
+            "val canonical_query_string : (string * string) list -> string",
+            "val canonicalize_headers : (string * string) list -> string * string",
+            "val credential_scope : date_stamp:string -> region:string -> service:string -> string",
+            "val derive_signing_key : secret_access_key:Camavel.Secret.t -> date_stamp:string -> region:string -> service:string -> string",
+            "type signed_request = { canonical_request : string; string_to_sign : string; signature_hex : string; authorization_header : string; headers_to_send : (string * string) list; }",
+            "val sign_request : credentials:credentials -> ?service:string -> timestamp:timestamp -> http_method:string -> raw_path:string -> query_params:(string * string) list -> headers:(string * string) list -> payload:payload_hash -> unit -> signed_request",
+            "type presigned_output = { url : string; canonical_request : string; string_to_sign : string; signature_hex : string; required_headers : (string * string) list; }",
+            "val presign_request : credentials:credentials -> ?service:string -> timestamp:timestamp -> expires_in_s:int -> scheme:string -> host_header:string -> http_method:string -> raw_path:string -> ?extra_query:(string * string) list -> ?signed_headers:(string * string) list -> unit -> (presigned_output, [ `Invalid_presign_ttl of int ]) result",
+            "val sign_chunk : signing_key:string -> timestamp:timestamp -> scope:string -> previous_signature_hex:string -> chunk_sha256_hex:string -> string"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "camavel_driver_smtp",
+      "version": "0.1.0",
+      "license": "MIT",
+      "workspace": "drivers-overlay",
+      "opamPath": "drivers/smtp/camavel_driver_smtp.opam",
+      "modules": [
+        {
+          "module": "Camavel_driver_smtp",
+          "mliPath": "drivers/smtp/lib/camavel_driver_smtp.mli",
+          "normalizedSha256": "e7bbb363db2c19222250021bc09a01ca48bf96e985d64e0b982105dfa44f59f8",
+          "declarations": [
+            "module Tls_transport = Tls_transport",
+            "module Mime_builder = Mime_builder",
+            "module Smtp_driver = Smtp_driver",
+            "module Http_mail_driver = Http_mail_driver"
+          ]
+        },
+        {
+          "module": "Camavel_driver_smtp.Http_mail_driver",
+          "mliPath": "drivers/smtp/lib/http_mail_driver.mli",
+          "normalizedSha256": "e193d4e897deb4a9cb5daebde642d8d6952bbcb2a340ea27cd8e86e5b0e5e546",
+          "declarations": [
+            "type provider = | Resend | Postmark",
+            "module Config : sig ... end",
+            "type t",
+            "val encode_request_json : provider:provider -> message_stream:string -> Camavel.Mail.message -> (Yojson.Safe.t, Camavel.Mail.error) result",
+            "val make : config:Config.t -> net:[> `Generic ] Eio.Net.ty Eio.Resource.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> ?https: (Uri.t -> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t -> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t) -> unit -> t",
+            "include Camavel.Mail.Driver.S with type driver := t"
+          ]
+        },
+        {
+          "module": "Camavel_driver_smtp.Mime_builder",
+          "mliPath": "drivers/smtp/lib/mime_builder.mli",
+          "normalizedSha256": "b0964b411206c377a36765f35fd65d3a03adf8f1df74a1a03c198d6d189b286e",
+          "declarations": [
+            "type rendered_mime = { message_id : string; envelope_from : string; envelope_recipients : string list; crlf_message : string; dot_stuffed_data_payload : string; }",
+            "val canonicalize_crlf : string -> string",
+            "val encode_quoted_printable : string -> string",
+            "val encode_rfc2047_phrase_or_subject : string -> string",
+            "val dot_stuff : string -> string",
+            "val dot_unstuff : string -> string",
+            "val build : now:Ptime.t -> ?boundary:string -> ?message_id:string -> Camavel.Mail.message -> (rendered_mime, Camavel.Mail.error) result"
+          ]
+        },
+        {
+          "module": "Camavel_driver_smtp.Smtp_driver",
+          "mliPath": "drivers/smtp/lib/smtp_driver.mli",
+          "normalizedSha256": "77978cdf6ef406381ff05cb6eaa4b41d2c9967bfa2eb7535328cb103e9f6b2d5",
+          "declarations": [
+            "type tls_mode = | Starttls_required | Implicit_tls | Cleartext_local_only",
+            "type auth = Plain of { username : string; password : Camavel.Secret.t }",
+            "module Config : sig ... end",
+            "type t",
+            "val make : config:Config.t -> net:[> `Generic ] Eio.Net.ty Eio.Resource.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> ?tls_upgrader:Tls_transport.upgrader -> unit -> t",
+            "val encode_auth_plain : username:string -> password:Camavel.Secret.t -> (string, string) result",
+            "include Camavel.Mail.Driver.S with type driver := t"
+          ]
+        },
+        {
+          "module": "Camavel_driver_smtp.Tls_transport",
+          "mliPath": "drivers/smtp/lib/tls_transport.mli",
+          "normalizedSha256": "ddc038aa5921355208c8ada02268abdde4d48edffc37f384a0133423737089ad",
+          "declarations": [
+            "type flow = [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t",
+            "type upgrader = sw:Eio.Switch.t -> host:string -> flow -> (flow, string) result",
+            "val is_loopback_host : string -> bool"
+          ]
+        }
+      ]
+    }
+  ]
+}

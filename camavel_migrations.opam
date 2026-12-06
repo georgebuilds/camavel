@@ -5,24 +5,29 @@ synopsis:
   "SQL migration runner, advisory locking, and live schema-drift verifier for Camavel"
 description:
   "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (SQL migrations and catalog drift verification)."
-maintainer: ["maintainers@camavel.local"]
+maintainer: ["opensource@georgebuilds.com"]
 authors: ["George Fernandez and contributors"]
 license: "MIT"
 homepage: "https://georgebuilds.github.io/camavel/"
+doc: "https://georgebuilds.github.io/camavel/"
 bug-reports: "https://github.com/georgebuilds/camavel/issues"
 depends: [
   "ocaml" {>= "5.5.0" & < "5.6.0"}
-  "dune" {>= "3.25"}
+  "dune" {>= "3.25" & < "4.0"}
   "camavel_shared" {= version}
   "camavel_db" {= version}
   "eio" {>= "1.6" & < "1.7"}
-  "caqti" {>= "3.1"}
-  "caqti-eio" {>= "3.1"}
-  "digestif" {>= "1.2"}
-  "uri" {>= "4.4"}
-  "ptime" {>= "1.1"}
-  "yojson" {>= "2.1"}
-  "odoc" {with-doc}
+  "caqti" {>= "3.1.0" & < "4.0.0"}
+  "caqti-eio" {>= "3.1.0" & < "4.0.0"}
+  "caqti-driver-postgresql" {>= "3.1.0" & < "4.0.0"}
+  "caqti-driver-sqlite3" {>= "3.1.0" & < "4.0.0"}
+  "digestif" {>= "1.2.0" & < "2.0.0"}
+  "uri" {>= "4.4.0" & < "5.0.0"}
+  "ptime" {>= "1.1.0" & < "2.0.0"}
+  "yojson" {>= "2.1.0" & < "4.0.0"}
+  "alcotest" {with-test & >= "1.7.0" & < "2.0.0"}
+  "qcheck-core" {with-test & >= "0.21" & < "1.0"}
+  "odoc" {with-doc & >= "2.4.0" & < "4.0.0"}
 ]
 build: [
   ["dune" "subst"] {dev}

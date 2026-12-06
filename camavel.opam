@@ -5,46 +5,49 @@ synopsis:
   "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml"
 description:
   "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml."
-maintainer: ["maintainers@camavel.local"]
+maintainer: ["opensource@georgebuilds.com"]
 authors: ["George Fernandez and contributors"]
 license: "MIT"
 homepage: "https://georgebuilds.github.io/camavel/"
+doc: "https://georgebuilds.github.io/camavel/"
 bug-reports: "https://github.com/georgebuilds/camavel/issues"
 depends: [
   "ocaml" {>= "5.5.0" & < "5.6.0"}
-  "dune" {>= "3.25"}
+  "dune" {>= "3.25" & < "4.0"}
   "camavel_shared" {= version}
   "camavel_db" {= version}
   "camavel_migrations" {= version}
   "camavel_http" {= version}
   "camavel_html" {= version}
   "camavel_inertia" {= version}
-  "caqti" {>= "3.1"}
+  "caqti" {>= "3.1.0" & < "4.0.0"}
   "eio" {>= "1.6" & < "1.7"}
   "eio_main" {>= "1.6" & < "1.7"}
-  "cstruct" {>= "6.0"}
-  "ctypes-foreign" {>= "0.22"}
-  "argon2" {>= "1.0.2"}
-  "mirage-crypto" {>= "2.0"}
-  "mirage-crypto-rng" {>= "1.0"}
-  "kdf" {>= "1.0"}
-  "digestif" {>= "1.2"}
-  "base64" {>= "3.5"}
-  "eqaf" {>= "0.9"}
-  "uri" {>= "4.4"}
-  "ptime" {>= "1.1"}
-  "yojson" {>= "2.1"}
-  "logs" {>= "0.7"}
-  "alcotest" {with-test & >= "1.7"}
-  "qcheck-core" {with-test & >= "0.21"}
-  "melange" {with-dev-setup & = "7.0.1-55"}
-  "reason-react" {with-dev-setup & >= "0.17"}
-  "reason-react-ppx" {with-dev-setup & >= "0.17"}
-  "mlx" {with-dev-setup & >= "0.12"}
-  "ocaml-lsp-server" {with-dev-setup}
+  "cstruct" {>= "6.0.0" & < "7.0.0"}
+  "ctypes" {>= "0.22.0" & < "0.25.0"}
+  "ctypes-foreign" {>= "0.22.0" & < "0.25.0"}
+  "argon2" {>= "1.0.2" & < "2.0.0"}
+  "mirage-crypto" {>= "2.0.0" & < "3.0.0"}
+  "mirage-crypto-rng" {>= "1.0.0" & < "3.0.0"}
+  "kdf" {>= "1.0.0" & < "2.0.0"}
+  "digestif" {>= "1.2.0" & < "2.0.0"}
+  "base64" {>= "3.5.0" & < "4.0.0"}
+  "eqaf" {>= "0.9" & < "1.0"}
+  "logs" {>= "0.7.0" & < "1.0.0"}
+  "fmt" {>= "0.9.0" & < "1.0.0"}
+  "uri" {>= "4.4.0" & < "5.0.0"}
+  "ptime" {>= "1.1.0" & < "2.0.0"}
+  "yojson" {>= "2.1.0" & < "4.0.0"}
+  "alcotest" {with-test & >= "1.7.0" & < "2.0.0"}
+  "qcheck-core" {with-test & >= "0.21" & < "1.0"}
+  "melange" {with-dev-setup & >= "7.0.1-55" & < "7.1.0"}
+  "reason-react" {with-dev-setup & >= "0.17.0" & < "0.18.0"}
+  "reason-react-ppx" {with-dev-setup & >= "0.17.0" & < "0.18.0"}
+  "mlx" {with-dev-setup & >= "0.12" & < "1.0"}
+  "ocaml-lsp-server" {with-dev-setup & >= "1.25.0" & < "2.0.0"}
   "ocamlformat" {with-dev-setup & = "0.30.0"}
-  "utop" {with-dev-setup}
-  "odoc" {with-doc}
+  "utop" {with-dev-setup & >= "2.14.0" & < "3.0.0"}
+  "odoc" {with-doc & >= "2.4.0" & < "4.0.0"}
 ]
 build: [
   ["dune" "subst"] {dev}

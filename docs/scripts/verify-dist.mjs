@@ -30,6 +30,7 @@ const REQUIRED_FILES = [
   'guide/uploads-and-storage.html',
   'guide/mail-and-capture.html',
   'guide/deployment-and-operations.html',
+  'guide/upgrading.html',
   'concepts/index.html',
   'concepts/eio-env-and-tx.html',
   'concepts/architecture.html',
@@ -54,6 +55,7 @@ const REQUIRED_FILES = [
   'cookbook/reusable-extension.html',
   'cookbook/production-caddy-docker.html',
   'reference/cli.html',
+  'reference/compatibility.html',
   'reference/configuration.html',
   'reference/error-handling.html',
   'reference/glossary.html',
@@ -94,6 +96,11 @@ const REQUIRED_SEARCH_TERMS = [
   'Mail_assertions',
   'mail_outbox_audit',
   'Config_check',
+  'watermark',
+  'lockstep',
+  'compatibility',
+  'upgrading',
+  'camavel_driver_smtp',
 ]
 
 const TRADEMARK_DISCLAIMER =
@@ -518,6 +525,8 @@ if (existsSync(llmsFullPath)) {
     'guide/policies-and-security.html',
     'guide/uploads-and-storage.html',
     'guide/mail-and-capture.html',
+    'guide/upgrading.html',
+    'reference/compatibility.html',
   ]) {
     if (!llmsFullText.includes(requiredGuide)) {
       errors.push(`llms-full.txt: missing required guide section ${requiredGuide}`)

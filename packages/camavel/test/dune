@@ -201,6 +201,14 @@
   alcotest
   qcheck-core))
 
+(test
+ (name test_version_watermark)
+ (modules test_version_watermark)
+ (modes byte exe)
+ (deps
+  (package camavel_db))
+ (libraries camavel alcotest))
+
 (cram
  (deps
   (package camavel)

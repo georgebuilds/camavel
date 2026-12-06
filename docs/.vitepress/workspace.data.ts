@@ -8,6 +8,8 @@ const s3DuneProject = join(root, 'drivers/s3/dune-project')
 const smtpDuneProject = join(root, 'drivers/smtp/dune-project')
 const opamLocked = join(root, 'camavel.opam.locked')
 
+export type WorkspaceKind = 'default' | 's3-overlay' | 'drivers-overlay'
+
 export interface WorkspacePackage {
   name: string
   path: string
@@ -15,6 +17,7 @@ export interface WorkspacePackage {
   license: string
   synopsis: string
   defaultPlan: boolean
+  workspaceKind: WorkspaceKind
   workspaceLabel: string
   modules: string[]
   executables: string[]
@@ -68,6 +71,7 @@ function discoverMliModules(dir: string): string[] {
 function parseDuneProjectPackages(
   projectText: string,
   defaultPlan: boolean,
+  workspaceKind: WorkspaceKind,
   workspaceLabel: string,
   pathForPkg: (name: string) => string,
 ): { version: string; license: string; duneLang: string; packages: WorkspacePackage[] } {
@@ -92,6 +96,7 @@ function parseDuneProjectPackages(
       license,
       synopsis,
       defaultPlan,
+      workspaceKind,
       workspaceLabel,
       modules: discoverMliModules(pkgPath),
       executables,
@@ -111,6 +116,7 @@ export function loadWorkspaceData(): WorkspaceData {
   const rootParsed = parseDuneProjectPackages(
     rootText,
     true,
+    'default',
     'Default MIT',
     (name) => `packages/${name}`,
   )
@@ -120,6 +126,7 @@ export function loadWorkspaceData(): WorkspaceData {
     const s3Parsed = parseDuneProjectPackages(
       read(s3DuneProject),
       false,
+      's3-overlay',
       'S3 overlay (dune-workspace.s3 / dune-workspace.drivers)',
       () => 'drivers/s3',
     )
@@ -130,6 +137,7 @@ export function loadWorkspaceData(): WorkspaceData {
     const smtpParsed = parseDuneProjectPackages(
       read(smtpDuneProject),
       false,
+      'drivers-overlay',
       'SMTP/HTTP mail overlay (dune-workspace.drivers)',
       () => 'drivers/smtp',
     )

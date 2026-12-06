@@ -100,6 +100,11 @@ jobs:
       - name: Audit default runtime closure for MIT compatibility and cloud SDK isolation
         run: opam exec -- python3 scripts/audit-licenses.py --mode minimum --package camavel_cli --dune-dir . --json
 
+      - name: Verify opam packaging matrix, SemVer bounds, lockfile parity, API surface, and installability
+        run: |
+          opam exec -- python3 scripts/check-opam-matrix.py --selftest
+          opam exec -- python3 scripts/check-opam-matrix.py --json
+
       - name: Trim Dune cache
         if: always()
         run: opam exec -- dune cache trim --size=500MB || true

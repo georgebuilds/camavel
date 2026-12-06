@@ -3,7 +3,7 @@
   "customFixturesVerified": 1,
   "files": {
     "patch.ts": "sha256:f5579d4b5d04b3c99f70459458ed153eede545c41a2d4d1fa84e77d24c1c97af",
-    "routes.ts": "sha256:e0df174d3e6a8b74d5e96401967e6b47f1668fcec5399d65ecd6b00eabd17dc6",
+    "routes.ts": "sha256:f1a2ee60ef99757cedced8d483824bd8055034172710f5b25cb276cc23c21050",
     "scalars.ts": "sha256:1d4a485215a4d3b14cbe04865a9363f4ae64ad7e05aee9b135fe638102c6eb62",
     "types.ts": "sha256:0cebde8dd93c77d02d990b57a443fbdee56d0f0189f3928e2809b6b251a756c7"
   }

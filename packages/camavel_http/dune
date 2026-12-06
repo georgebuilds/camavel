@@ -17,6 +17,7 @@
   cohttp-eio
   routes
   uri
+  ipaddr
   yojson
   ptime
   ptime.clock.os

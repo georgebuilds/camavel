@@ -87,7 +87,7 @@ type t = {
 let create ~env ~repo ?(password_cost = Password.owasp_production)
     ?(throttle_policy = Throttle.default_policy)
     ?(reset_ttl_s = Reset_token.default_ttl_s)
-    ?(resolve_client_ip = Camavel_http.Request.client_addr) () =
+    ?(resolve_client_ip = Camavel_http.Trusted_proxy.client_ip) () =
   let dummy_hash =
     Password.make_dummy_hash ~pool:env.Env.executor_pool ~cost:password_cost ()
   in

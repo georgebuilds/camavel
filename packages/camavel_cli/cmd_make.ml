@@ -588,32 +588,54 @@ let render_policy ~pascal ~snake =
   let file_stem = base_snake ^ "_policy" in
   let mod_name = String.capitalize_ascii file_stem in
   let mli =
-    "val authorize_view :\n\
-    \  Camavel_http.Session.Principal.t ->\n\
+    "open Camavel_http.Session\n\n\
+     val view :\n\
+    \  principal:Principal.t option ->\n\
     \  owner_id:Camavel_shared.Ids.User_id.t ->\n\
-    \  (unit, [> `Forbidden of string ]) result\n\n\
-     val authorize_update :\n\
-    \  Camavel_http.Session.Principal.t ->\n\
+    \  Camavel.Gate.decision\n\n\
+     val create : principal:Principal.t -> Camavel.Gate.decision\n\n\
+     val update :\n\
+    \  principal:Principal.t ->\n\
     \  owner_id:Camavel_shared.Ids.User_id.t ->\n\
-    \  (unit, [> `Forbidden of string ]) result\n"
+    \  Camavel.Gate.decision\n\n\
+     val delete :\n\
+    \  principal:Principal.t ->\n\
+    \  owner_id:Camavel_shared.Ids.User_id.t ->\n\
+    \  Camavel.Gate.decision\n"
   in
   let ml =
     Printf.sprintf
-      "let authorize_view (_principal : Camavel_http.Session.Principal.t)\n\
-      \    ~owner_id:_ = Ok ()\n\n\
-       let authorize_update (principal : Camavel_http.Session.Principal.t)\n\
-      \    ~owner_id =\n\
-      \  if Camavel_shared.Ids.User_id.equal principal.user_id owner_id then \
-       Ok ()\n\
-      \  else Error (`Forbidden %S)\n"
-      (Printf.sprintf "Not authorized to update %s." pascal)
+      "open Camavel_http.Session\n\n\
+       let view ~(principal : Principal.t option) ~owner_id =\n\
+      \  match principal with\n\
+      \  | Some p ->\n\
+      \      Camavel.Gate.allow_if\n\
+      \        (Camavel_shared.Ids.User_id.equal p.user_id owner_id)\n\
+      \        ~reason:%S\n\
+      \  | None -> Camavel.Gate.deny %S\n\n\
+       let create ~(principal : Principal.t) =\n\
+      \  ignore principal;\n\
+      \  Camavel.Gate.allow\n\n\
+       let update ~(principal : Principal.t) ~owner_id =\n\
+      \  Camavel.Gate.allow_if\n\
+      \    (Camavel_shared.Ids.User_id.equal principal.user_id owner_id)\n\
+      \    ~reason:%S\n\n\
+       let delete ~(principal : Principal.t) ~owner_id =\n\
+      \  Camavel.Gate.allow_if\n\
+      \    (Camavel_shared.Ids.User_id.equal principal.user_id owner_id)\n\
+      \    ~reason:%S\n"
+      (Printf.sprintf "You are not allowed to view this %s." pascal)
+      (Printf.sprintf "Authentication is required to view this %s." pascal)
+      (Printf.sprintf "You are not allowed to update this %s." pascal)
+      (Printf.sprintf "You are not allowed to delete this %s." pascal)
   in
   let snippets =
     [
       {
         file = "app/http/controllers/";
         snippet =
-          Printf.sprintf "Policies.%s.authorize_update principal ~owner_id"
+          Printf.sprintf
+            "Camavel.Gate.authorize (Policies.%s.update ~principal ~owner_id)"
             mod_name;
       };
     ]
@@ -875,25 +897,33 @@ let run_make ?root_override ~kind ~raw_name ~force ~json:_ () =
                       write_file_atomic abs_mli fmt_mli;
                       write_file_atomic abs_ml fmt_ml;
                       let created_files = [ rel_mli; rel_ml ] @ mig_files in
+                      let extra_fields =
+                        match kind with
+                        | Policy ->
+                            [ ("usesGate", `String "Camavel.Gate.decision") ]
+                        | _ -> []
+                      in
                       let data =
                         `Assoc
-                          [
-                            ("moduleName", `String pascal);
-                            ( "createdFiles",
-                              `List
-                                (List.map (fun s -> `String s) created_files) );
-                            ("formattedWith", `String "ocamlformat 0.30.0");
-                            ( "registrationSnippets",
-                              `List
-                                (List.map
-                                   (fun (s : registration_snippet) ->
-                                     `Assoc
-                                       [
-                                         ("file", `String s.file);
-                                         ("snippet", `String s.snippet);
-                                       ])
-                                   snippets) );
-                          ]
+                          ([
+                             ("moduleName", `String pascal);
+                             ( "createdFiles",
+                               `List
+                                 (List.map (fun s -> `String s) created_files)
+                             );
+                             ("formattedWith", `String "ocamlformat 0.30.0");
+                             ( "registrationSnippets",
+                               `List
+                                 (List.map
+                                    (fun (s : registration_snippet) ->
+                                      `Assoc
+                                        [
+                                          ("file", `String s.file);
+                                          ("snippet", `String s.snippet);
+                                        ])
+                                    snippets) );
+                           ]
+                          @ extra_fields)
                       in
                       let envelope = Cli_json.ok_envelope ~command ~data in
                       let human =

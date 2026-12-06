@@ -14,14 +14,14 @@ Camavel maps domain, validation, security, and transport errors into predictable
 | `200 OK` | Successful read or partial HTMX update | Initial HTML `<script data-page="app">` or XHR JSON with `X-Inertia: true` | JSON DTO (`Contract_yojson`) or HTML partial fragment |
 | `302 Found` | Redirect after `GET` or `POST` | Standard redirect with flash stored in session | `Location` header |
 | `303 See Other` | Redirect after `PUT`, `PATCH`, `DELETE`, or `QUERY` | Coerced automatically by `Inertia.redirect` / `Inertia.redirect_with_errors` | `Location` header for full-page form fallback |
-| `401 Unauthorized` | Unauthenticated request on `Auth.Authenticated` route | Redirect to login route or `401` response | JSON `401` |
-| `403 Forbidden` | Unverified account on `Auth.Verified` route or failed policy check | `403 Forbidden` response | JSON `{"error":"forbidden"}` |
-| `404 Not Found` | Unmatched route or missing database entity | `404 Not Found` response | JSON `{"error":"not_found"}` |
+| `401 Unauthorized` | Unauthenticated request on `Auth.Authenticated` or `Auth.Verified` route | Redirect to `/login` (`302` / `303`, `Vary: X-Inertia`) with sanitized `auth.intended_url` on `GET` | JSON `401` `{"error":"unauthenticated","message":"Authentication required."}` |
+| `403 Forbidden` | Unverified account on `Auth.Verified` route or `Camavel.Gate.Deny` | Escaped `403` verification prompt (`X-Camavel-Auth-Reason: email_unverified`) or forbidden page with `Vary: X-Inertia` | JSON `{"error":"email_unverified",...}` or `{"error":"forbidden","message":...}` |
+| `404 Not Found` | Unmatched route or `Camavel_db.Error.Record_not_found` | Escaped `404 Not Found` HTML response | JSON `{"error":"not_found",...}` |
 | `409 Conflict` | Inertia asset version mismatch (`X-Inertia-Version`) or optimistic `version` conflict | `409` + `X-Inertia-Location` for asset reload; `303` with `version` error bag for stale post edits | HTMX `409` partial swap with conflict banner |
-| `413 Content Too Large` | Request body exceeds `MAX_BODY_BYTES` or handler `~max_bytes` | Streaming reader aborts early with `413` | `413 Content Too Large` |
-| `419` | Missing or invalid CSRF token, or `Origin` mismatch (`Camavel_http.Csrf`) | `419` JSON `{"error":"invalid_csrf_token"}` | `419` response |
+| `413 Content Too Large` | Request body exceeds `MAX_BODY_BYTES` or route `~max_body_bytes` | Streaming reader aborts early with `413` and `Connection: close` | JSON `{"error":"payload_too_large","maxBytes":...}` with `Connection: close` |
+| `419` | `Sec-Fetch-Site: cross-site`, `Origin` mismatch (including `"null"`), or missing/invalid CSRF token (`Camavel_http.Csrf`) | Escaped `419` HTML or Inertia JSON `{"error":"csrf_mismatch","reason":...}` | `419` JSON on session-authenticated mutating `/api/*` routes |
 | `422 Unprocessable Entity` | Validation failure (`Field_errors.t`) or unique-constraint conflict | `Inertia.redirect_with_errors` scoped under `X-Inertia-Error-Bag` | `422` HTML fragment (HTMX) or JSON field errors (API) |
-| `500 Internal Server Error` | Unhandled server exception or `camavel dev` compile error | In `camavel dev`, live HTML/JSON diagnostic overlay subscribed to `/_dev/events` | Generic `500` in production without secret leakage |
+| `500 Internal Server Error` | Unhandled server exception (`Camavel.Error_boundary`) | Generic production `500` HTML/JSON carrying `X-Error-Id: err_<32-hex>` without stack traces, SQL, or secrets | Generic production `500` JSON `{"error":"internal_server_error","errorId":"err_..."}` with scrubbed server logs |
 
 ## Database transaction and constraint errors (`Camavel_db`)
 

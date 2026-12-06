@@ -120,6 +120,7 @@ let cookie t name =
 
 let content_length t = t.content_length
 let client_addr t = t.client_addr
+let with_client_addr addr t = { t with client_addr = addr }
 
 let sw t =
   match t.sw with
@@ -154,6 +155,8 @@ let with_max_body_bytes cap t =
     match t.max_body_bytes with Some prev -> min prev cap | None -> cap
   in
   { t with max_body_bytes = Some effective }
+
+let override_max_body_bytes cap t = { t with max_body_bytes = Some cap }
 
 module Bounded_src = struct
   type t = {

@@ -75,6 +75,9 @@ type t = {
   max_body_bytes : int;
   shutdown_drain_s : float;
   executor_pool_domains : int;
+  trusted_proxies : Camavel_http.Trusted_proxy.t;
+  hsts_max_age_s : int;
+  csp_override : string option;
 }
 
 val decode : Source.t -> (t, Boot_error.t) result
@@ -105,6 +108,9 @@ val make_test :
   ?request_deadline_s:float ->
   ?shutdown_drain_s:float ->
   ?session_driver:Camavel_http.Session_store.driver_kind ->
+  ?trusted_proxies:Camavel_http.Trusted_proxy.t ->
+  ?hsts_max_age_s:int ->
+  ?csp_override:string ->
   unit ->
   t
 

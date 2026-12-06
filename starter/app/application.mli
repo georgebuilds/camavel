@@ -6,5 +6,6 @@ val make_handler :
   ?password_cost:Camavel.Auth.Password.cost ->
   ?throttle_policy:Camavel.Auth.Throttle.policy ->
   ?notify_password_reset:(email:string -> reset_url:string -> unit) ->
+  ?on_error_log:(Camavel.Error_boundary.scrubbed_log_entry -> unit) ->
   Camavel.Env.t ->
   Camavel_http.Middleware.handler

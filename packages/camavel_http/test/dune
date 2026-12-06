@@ -37,3 +37,21 @@
   unix
   yojson
   alcotest))
+
+(test
+ (name test_trusted_proxy_and_security)
+ (modules test_trusted_proxy_and_security)
+ (modes byte exe)
+ (deps
+  (package camavel_db))
+ (libraries
+  camavel_http
+  camavel_shared
+  eio
+  eio_main
+  cstruct
+  ipaddr
+  uri
+  yojson
+  alcotest
+  qcheck-core))

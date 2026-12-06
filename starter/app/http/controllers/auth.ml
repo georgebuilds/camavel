@@ -10,7 +10,8 @@ module Auth_contract = Starter_shared.Auth_contract
 module Ids = Starter_shared.Ids
 
 let max_auth_body_bytes = 16_384
-let intended_session_key = "intended_url"
+let intended_session_key = Http.Router.Web.intended_url_session_key
+let legacy_intended_session_key = "intended_url"
 
 let forgot_password_flash_message =
   "If an account exists for that email address, we have sent a password reset \
@@ -90,6 +91,11 @@ let pop_merged_errors session =
   Http.Session.pop_errors session
   |> List.fold_left (fun acc (_bag, fe) -> Fe.merge acc fe) Fe.empty
 
+let session_intended_opt session =
+  match Http.Session.get session ~key:intended_session_key with
+  | Some _ as x -> x
+  | None -> Http.Session.get session ~key:legacy_intended_session_key
+
 let resolve_intended_opt ~session ~req ?body_intended () =
   let candidate =
     match body_intended with
@@ -97,15 +103,9 @@ let resolve_intended_opt ~session ~req ?body_intended () =
     | None -> (
         match Http.Request.query_param req "intended" with
         | Some _ as x -> x
-        | None -> Http.Session.get session ~key:intended_session_key)
+        | None -> session_intended_opt session)
   in
-  match candidate with
-  | None -> None
-  | Some raw ->
-      let sanitized =
-        Camavel.Auth.sanitize_intended_path ~default:"" (Some raw)
-      in
-      if String.length sanitized = 0 then None else Some sanitized
+  Option.bind candidate Http.Router.Web.sanitize_intended_target
 
 let resolve_post_auth_destination ~default ~session ~req ?body_intended () =
   let candidate =
@@ -114,10 +114,13 @@ let resolve_post_auth_destination ~default ~session ~req ?body_intended () =
     | None -> (
         match Http.Request.query_param req "intended" with
         | Some _ as x -> x
-        | None -> Http.Session.get session ~key:intended_session_key)
+        | None -> session_intended_opt session)
   in
   Http.Session.remove session ~key:intended_session_key;
-  Camavel.Auth.sanitize_intended_path ~default candidate
+  Http.Session.remove session ~key:legacy_intended_session_key;
+  match Option.bind candidate Http.Router.Web.sanitize_intended_target with
+  | Some safe -> safe
+  | None -> default
 
 let build_reset_url ~(ctx : Context.t) ~email ~raw_token =
   let base = ctx.env.config.app_url in

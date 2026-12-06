@@ -40,6 +40,9 @@ description: "Complete reference of Camavel core and starter environment variabl
 | `MAX_BODY_BYTES` | No | `1048576` (1 MiB) | Positive integer (streaming body cap returning `413`). |
 | `SHUTDOWN_DRAIN_SECONDS` | No | `5.0` | Positive finite float (`SIGTERM` graceful drain window). |
 | `EXECUTOR_POOL_DOMAINS` | No | `max 1 (min 4 (cores - 1))` | Integer between `1` and `64` worker domains for CPU-bound work. |
+| `TRUSTED_PROXIES` | No | `""` (`Trusted_proxy.none`) | Comma-separated IPv4/IPv6 CIDRs, bare IPs, or `"unix"`. Invalid tokens accumulate in `Boot_error.t`; normalized sorted CIDRs are included in `Config.fingerprint`. |
+| `HSTS_MAX_AGE_SECONDS` | No | `31536000` in `production`, `0` otherwise | Non-negative integer. Emits `Strict-Transport-Security` when `> 0` and the effective request scheme is HTTPS. |
+| `CONTENT_SECURITY_POLICY` | No | Strict `'self'` production policy | Optional non-empty single-line CSP override (CR/LF characters rejected at boot). |
 
 ## Starter application variables (`starter/app/config.ml`)
 

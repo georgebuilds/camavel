@@ -1,7 +1,10 @@
+(* MIT License. Access-indexed GADT HTTP router with Web and Api access guards. *)
+
 type 'env entry
 
 val public :
   ?max_body_bytes:int ->
+  ?csrf_policy:Csrf.policy ->
   ?middleware:Middleware.t list ->
   ('params, Camavel_shared.Route.Auth.public) Camavel_shared.Route.t ->
   ('env -> 'params -> Request.t -> Response.t) ->
@@ -9,6 +12,7 @@ val public :
 
 val authenticated :
   ?max_body_bytes:int ->
+  ?csrf_policy:Csrf.policy ->
   ?middleware:Middleware.t list ->
   ('params, Camavel_shared.Route.Auth.authenticated) Camavel_shared.Route.t ->
   ('env -> Session.Principal.t -> 'params -> Request.t -> Response.t) ->
@@ -16,6 +20,7 @@ val authenticated :
 
 val verified :
   ?max_body_bytes:int ->
+  ?csrf_policy:Csrf.policy ->
   ?middleware:Middleware.t list ->
   ('params, Camavel_shared.Route.Auth.verified) Camavel_shared.Route.t ->
   ('env -> Session.Verified_principal.t -> 'params -> Request.t -> Response.t) ->
@@ -41,6 +46,10 @@ val meta : 'env entry list -> Camavel_shared.Route.Meta.t list
 (** Extracts deterministic [Route.Meta.t] items for all bound routes in order.
 *)
 
+val csrf_policy_for_request : 'env entry list -> Request.t -> Csrf.policy
+(** Returns the configured [Csrf.policy] for the first route matching the
+    request's path and method, defaulting to [Csrf.Enforce]. *)
+
 val dispatch :
   env:'env ->
   ?default_max_body_bytes:int ->
@@ -51,17 +60,46 @@ val dispatch :
   Middleware.handler
 
 module Web : sig
+  val intended_url_session_key : string
+  (** Equal to ["auth.intended_url"]. Consumed by post-login redirects. *)
+
+  val sanitize_intended_target : string -> string option
+  (** Accepts strictly same-origin relative paths starting with a single ['/']
+      (rejecting ["//..."], ['\\'], control bytes, ["/login"], ["/logout"],
+      ["/register"], ["/forgot-password"], ["/reset-password"], and ["/_dev/"]).
+  *)
+
+  val pop_intended_url : Session.t -> fallback:string -> string
+  (** Atomically reads and removes [intended_url_session_key], re-validating
+      through [sanitize_intended_target] and returning [fallback] when absent.
+  *)
+
+  val default_unverified_response :
+    ?verification_url:string -> Request.t -> Response.t
+  (** Returns HTTP [403 Forbidden] with
+      [X-Camavel-Auth-Reason: email_unverified], [Vary: X-Inertia], and
+      [Cache-Control: no-store, private], rendering an escaped
+      verification-prompt HTML or JSON body linking to [verification_url]
+      (default ["/email/verify"]). *)
+
   val dispatch :
     env:'env ->
     ?default_max_body_bytes:int ->
     ?middleware:Middleware.t list ->
+    ?session_of_request:(Request.t -> Session.t option) ->
+    ?on_unverified:(Request.t -> Response.t) ->
     login_url:string ->
     load_principal:(Request.t -> Session.Principal.t option) ->
     'env entry list ->
     Middleware.handler
-  (** Dispatches browser routes: redirects unauthenticated requests to
-      [login_url] ([302] on safe methods, [303] on state-changing methods) and
-      returns [403] on unverified principals. *)
+  (** Enforces static [Auth.level] witnesses for browser and Inertia routes:
+      - Unauthenticated [Auth.authenticated] or [Auth.verified] visit: records
+        [sanitize_intended_target (Request.raw_target req)] in [Session.t] on
+        [GET] requests (when [X-Inertia-Partial-Data] is absent), then redirects
+        to [login_url] with [302 Found] / [303 See Other] and [Vary: X-Inertia].
+      - Authenticated [Auth.verified] visit whose [Principal.email_verified_at]
+        is [None]: invokes [on_unverified] (defaulting to
+        [default_unverified_response], HTTP [403]). *)
 end
 
 module Api : sig
@@ -72,7 +110,10 @@ module Api : sig
     load_principal:(Request.t -> Session.Principal.t option) ->
     'env entry list ->
     Middleware.handler
-  (** Dispatches JSON API routes: returns [401 {"error":"unauthenticated"}] when
-      no principal is present and [403 {"error":"email_unverified"}] when the
-      principal's email is unverified. *)
+  (** Enforces static [Auth.level] witnesses for JSON API routes:
+      - Unauthenticated visit: HTTP [401 Unauthorized] JSON
+        [{"error": "unauthenticated", "message": "Authentication required."}].
+      - Unverified [Auth.verified] visit: HTTP [403 Forbidden] JSON
+        [{"error": "email_unverified", "message": "Email address verification is
+         required."}]. *)
 end

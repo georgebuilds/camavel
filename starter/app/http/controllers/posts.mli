@@ -37,6 +37,20 @@ val update :
   Camavel_http.Request.t ->
   Camavel_http.Response.t
 
+val publish :
+  Context.t ->
+  Camavel_http.Session.Verified_principal.t ->
+  Starter_shared.Ids.Post_id.t ->
+  Camavel_http.Request.t ->
+  Camavel_http.Response.t
+
+val delete :
+  Context.t ->
+  Camavel_http.Session.Principal.t ->
+  Starter_shared.Ids.Post_id.t ->
+  Camavel_http.Request.t ->
+  Camavel_http.Response.t
+
 val html_index :
   Context.t ->
   Camavel_http.Session.Principal.t ->
@@ -75,6 +89,13 @@ val show_api :
 val update_api :
   Context.t ->
   Camavel_http.Session.Principal.t ->
+  Starter_shared.Ids.Post_id.t ->
+  Camavel_http.Request.t ->
+  Camavel_http.Response.t
+
+val publish_api :
+  Context.t ->
+  Camavel_http.Session.Verified_principal.t ->
   Starter_shared.Ids.Post_id.t ->
   Camavel_http.Request.t ->
   Camavel_http.Response.t

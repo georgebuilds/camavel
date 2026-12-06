@@ -89,4 +89,16 @@ val update_post_tx :
     [Error (`Version_conflict { expected_version; actual_version; latest })]
     carrying the fresh database row so conflict responses include [latest]. *)
 
+val publish_post_tx :
+  Camavel_db.Tx.t ->
+  now_iso:string ->
+  post_id:Starter_shared.Ids.Post_id.t ->
+  Domain.Posts.post option
+(** Transitions a post to [status = 'published'] with [published_at] populated
+    and increments [version]. *)
+
+val delete_post_tx :
+  Camavel_db.Tx.t -> post_id:Starter_shared.Ids.Post_id.t -> unit
+(** Deletes the post row with [id = post_id] inside the caller's transaction. *)
+
 val ensure_registered : unit -> unit

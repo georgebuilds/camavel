@@ -102,4 +102,7 @@ export const routes = {
   apiPostsUpdate(post_id: PostId): string {
     return `/api/posts/${encodeURIComponent(post_id)}`;
   },
+  apiPostsPublish(post_id: PostId): string {
+    return `/api/posts/${encodeURIComponent(post_id)}/publish`;
+  },
 } as const;

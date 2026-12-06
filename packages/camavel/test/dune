@@ -65,6 +65,25 @@
   ptime
   alcotest))
 
+(test
+ (name test_gate_and_redaction)
+ (modules test_gate_and_redaction)
+ (modes byte exe)
+ (deps
+  (package camavel_db))
+ (libraries
+  camavel
+  camavel_db
+  camavel_http
+  camavel_shared
+  eio
+  eio_main
+  eio.mock
+  base64
+  yojson
+  alcotest
+  qcheck-core))
+
 (cram
  (deps
   (package camavel)

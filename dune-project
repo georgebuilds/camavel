@@ -83,6 +83,7 @@
   (http (>= 6.0))
   (routes (>= 2.0))
   (uri (>= 4.4))
+  (ipaddr (>= 5.6))
   (yojson (>= 2.1))
   (ptime (>= 1.1))
   (multipart_form (>= 0.7))

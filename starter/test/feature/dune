@@ -207,3 +207,29 @@
   digestif.c
   yojson
   alcotest))
+
+(test
+ (name test_mail_outbox_and_inspector)
+ (modules test_mail_outbox_and_inspector)
+ (deps
+  (package camavel_db)
+  (source_tree ../../database/migrations))
+ (libraries
+  starter_app
+  starter_shared
+  starter_test_support
+  camavel
+  camavel_shared
+  camavel_db
+  camavel_http
+  camavel_html
+  camavel_inertia
+  camavel_test
+  caqti
+  eio
+  eio_main
+  eio.mock
+  uri
+  unix
+  yojson
+  alcotest))

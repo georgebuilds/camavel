@@ -34,6 +34,8 @@ description: "Complete reference of Camavel core and starter environment variabl
 | `PUBLIC_DIR` | No | `public` | Non-empty static assets directory. |
 | `STORAGE_LOCAL_ROOT` | No | `storage/app` | Non-empty local storage root. |
 | `MAIL_CAPTURE_DIR` | No | `storage/mail-capture` | Non-empty local development mail capture directory. |
+| `MAIL_FROM_ADDRESS` | No | `noreply@camavel.local` | Validated RFC 5322 sender address (rejects control bytes and newlines). Included in `Config.fingerprint`. |
+| `MAIL_FROM_NAME` | No | `APP_NAME` | Trimmed sender display name (`<= 255` bytes, rejects control bytes and newlines). Included in `Config.fingerprint`. |
 | `REQUEST_DEADLINE_SECONDS` | No | `30.0` | Positive finite float (per-request timeout). |
 | `HEADER_READ_TIMEOUT_SECONDS` | No | `5.0` | Positive finite float (slowloris protection). |
 | `IDLE_KEEPALIVE_TIMEOUT_SECONDS` | No | `30.0` | Positive finite float (keep-alive idle timeout). |

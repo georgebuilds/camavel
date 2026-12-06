@@ -28,6 +28,9 @@ let rec alloc_tx_id () =
 let dialect tx = Pool.dialect tx.pool
 let id tx = tx.id
 
+let is_active_in_fiber () =
+  Option.is_some (Eio.Fiber.get Pool.Internal.active_tx_key)
+
 let contains_substring haystack needle =
   let hlen = String.length haystack in
   let nlen = String.length needle in

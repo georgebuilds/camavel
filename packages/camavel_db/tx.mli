@@ -3,6 +3,12 @@ type t
 val dialect : t -> Dialect.t
 val id : t -> int64
 
+val is_active_in_fiber : unit -> bool
+(** Returns [true] when the current Eio fiber is executing inside an open
+    [Tx.transaction] callback, and [false] otherwise. Used by
+    [Camavel.Mail.send_now] so synchronous mail transport I/O cannot run inside
+    an open transaction. *)
+
 type isolation = [ `Read_committed | `Repeatable_read | `Serializable ]
 type sqlite_mode = [ `Deferred | `Immediate ]
 

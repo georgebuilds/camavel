@@ -144,6 +144,8 @@ type t = {
   public_dir : string;
   storage_local_root : string;
   mail_capture_dir : string;
+  mail_from_address : string;
+  mail_from_name : string;
   request_deadline_s : float;
   header_read_timeout_s : float;
   idle_keepalive_timeout_s : float;
@@ -650,6 +652,53 @@ let decode src =
     parse_nonempty_default ~key:"MAIL_CAPTURE_DIR"
       ~default:"storage/mail-capture" src
   in
+  let eff_app_name =
+    match app_name_res with Ok n -> n | Error _ -> "Camavel"
+  in
+  let mail_from_address_res =
+    match Source.get src "MAIL_FROM_ADDRESS" with
+    | None -> Ok "noreply@camavel.local"
+    | Some raw -> (
+        if Mail_header.contains_forbidden_ctl ~allow_htab:false raw then
+          issue ~key:"MAIL_FROM_ADDRESS" ~code:"invalid_mail_from_address"
+            "MAIL_FROM_ADDRESS cannot contain control characters or newlines"
+        else
+          let trimmed = String.trim raw in
+          if trimmed = "" then
+            issue ~key:"MAIL_FROM_ADDRESS" ~code:"empty"
+              "MAIL_FROM_ADDRESS cannot be empty"
+          else
+            match Mail_address.make trimmed with
+            | Ok addr -> Ok (Mail_address.email addr)
+            | Error (`Invalid_recipient _) ->
+                issue ~key:"MAIL_FROM_ADDRESS" ~code:"invalid_mail_from_address"
+                  (Printf.sprintf
+                     "MAIL_FROM_ADDRESS must be a valid email address (got %S)"
+                     trimmed))
+  in
+  let mail_from_name_res =
+    match Source.get src "MAIL_FROM_NAME" with
+    | None ->
+        if Mail_header.contains_forbidden_ctl ~allow_htab:false eff_app_name
+        then
+          issue ~key:"MAIL_FROM_NAME" ~code:"invalid_mail_from_name"
+            "MAIL_FROM_NAME (defaulting from APP_NAME) cannot contain control \
+             characters or newlines"
+        else Ok eff_app_name
+    | Some raw ->
+        if Mail_header.contains_forbidden_ctl ~allow_htab:false raw then
+          issue ~key:"MAIL_FROM_NAME" ~code:"invalid_mail_from_name"
+            "MAIL_FROM_NAME cannot contain control characters or newlines"
+        else
+          let trimmed = String.trim raw in
+          if trimmed = "" then
+            issue ~key:"MAIL_FROM_NAME" ~code:"empty"
+              "MAIL_FROM_NAME cannot be empty"
+          else if String.length trimmed > 255 then
+            issue ~key:"MAIL_FROM_NAME" ~code:"invalid_mail_from_name"
+              "MAIL_FROM_NAME must be at most 255 bytes"
+          else Ok trimmed
+  in
   let request_deadline_res =
     parse_float_positive ~key:"REQUEST_DEADLINE_SECONDS" ~default:30.0 src
   in
@@ -726,6 +775,8 @@ let decode src =
   and+ public_dir = public_dir_res
   and+ storage_local_root = storage_local_root_res
   and+ mail_capture_dir = mail_capture_dir_res
+  and+ mail_from_address = mail_from_address_res
+  and+ mail_from_name = mail_from_name_res
   and+ request_deadline_s = request_deadline_res
   and+ header_read_timeout_s = header_read_timeout_res
   and+ idle_keepalive_timeout_s = idle_keepalive_timeout_res
@@ -758,6 +809,8 @@ let decode src =
     public_dir;
     storage_local_root;
     mail_capture_dir;
+    mail_from_address;
+    mail_from_name;
     request_deadline_s;
     header_read_timeout_s;
     idle_keepalive_timeout_s;
@@ -856,6 +909,8 @@ let fingerprint cfg =
         ("publicDir", `String cfg.public_dir);
         ("storageLocalRoot", `String cfg.storage_local_root);
         ("mailCaptureDir", `String cfg.mail_capture_dir);
+        ("mailFromAddress", `String cfg.mail_from_address);
+        ("mailFromName", `String cfg.mail_from_name);
         ("requestDeadlineMs", `Int (seconds_to_ms cfg.request_deadline_s));
         ("headerReadTimeoutMs", `Int (seconds_to_ms cfg.header_read_timeout_s));
         ( "idleKeepaliveTimeoutMs",
@@ -936,6 +991,8 @@ let make_test ?(app_env = App_env.Test) ?(database_url = "sqlite3::memory:")
     public_dir = "public";
     storage_local_root = "storage/app";
     mail_capture_dir = "storage/mail-capture";
+    mail_from_address = "noreply@camavel.local";
+    mail_from_name = "Camavel";
     request_deadline_s;
     header_read_timeout_s = 5.0;
     idle_keepalive_timeout_s = 30.0;

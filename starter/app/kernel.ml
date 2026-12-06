@@ -20,6 +20,7 @@ let canary_summary = Starter_shared.Canary.summary
 let register_queries () =
   ignore Camavel_db.Jobs.enqueue;
   Camavel.Auth.ensure_registered ();
+  Camavel.Mail.ensure_registered ();
   Models.Accounts.ensure_registered ();
   Models.Publishing.ensure_registered ();
   Models.Attachments.ensure_registered ();

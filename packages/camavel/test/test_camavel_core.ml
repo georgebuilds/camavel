@@ -521,12 +521,23 @@ let test_services_and_live_env () =
             }
           in
           let receipt = Result.get_ok (local_mail.send msg) in
-          let mail_file =
-            Eio.Path.(tmp_dir / "mail" / (receipt.message_id ^ ".json"))
+          let captured =
+            Result.get_ok
+              (Camavel.Mail.Capture_driver.list ~fs:tmp_dir ~dir:"mail")
           in
+          Alcotest.(check int) "1 captured mail entry" 1 (List.length captured);
+          let entry = List.hd captured in
+          Alcotest.(check string)
+            "receipt message_id matches entry" receipt.message_id
+            entry.message_id;
+          let mail_file = Eio.Path.(tmp_dir / "mail" / (entry.id ^ ".json")) in
+          let eml_file = Eio.Path.(tmp_dir / "mail" / (entry.id ^ ".eml")) in
           Alcotest.(check bool)
             "captured mail json file exists" true
             (Eio.Path.is_file mail_file);
+          Alcotest.(check bool)
+            "captured mail eml file exists" true
+            (Eio.Path.is_file eml_file);
           let parsed = Yojson.Safe.from_string (Eio.Path.load mail_file) in
           Alcotest.(check string)
             "captured subject" "Welcome"

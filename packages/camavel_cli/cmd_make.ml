@@ -647,52 +647,91 @@ let render_mail ~pascal ~snake =
   let file_stem = base_snake ^ "_mail" in
   let mod_name = String.capitalize_ascii file_stem in
   let mli =
-    "val build :\n\
-    \  from_:Camavel.Mail.address ->\n\
-    \  recipient:Camavel.Mail.address ->\n\
-    \  subject:string ->\n\
-    \  heading:string ->\n\
-    \  body:string ->\n\
-    \  Camavel.Mail.message\n"
+    "type payload = {\n\
+    \  recipient_email : string;\n\
+    \  recipient_name : string option;\n\
+    \  reference_id : string;\n\
+     }\n\n\
+     val contract : payload Camavel_shared.Contract.t\n\
+     val mailable : payload Camavel.Mail.Mailable.t\n"
   in
   let ml =
     Printf.sprintf
-      "module Html = Camavel_html\n\n\
-       let build ~from_ ~recipient ~subject ~heading ~body :\n\
-      \    Camavel.Mail.message =\n\
-      \  let html_body =\n\
-      \    Html.document\n\
-      \      (Html.html\n\
-      \         [ Html.lang \"en\" ]\n\
-      \         [\n\
-      \           Html.body []\n\
-      \             [\n\
-      \               Html.h1 [] [ Html.text heading ];\n\
-      \               Html.p [] [ Html.text body ];\n\
-      \             ];\n\
-      \         ])\n\
-      \  in\n\
-      \  {\n\
-      \    Camavel.Mail.from_;\n\
-      \    to_ = [ recipient ];\n\
-      \    cc = [];\n\
-      \    bcc = [];\n\
-      \    reply_to = None;\n\
-      \    subject;\n\
-      \    html_body = Some html_body;\n\
-      \    text_body = Printf.sprintf \"%%s\\n\\n%%s\\n\" heading body;\n\
-      \    headers = [ (\"X-Camavel-Mailable\", %S) ];\n\
-      \    idempotency_key = None;\n\
-      \  }\n"
-      pascal
+      "module Html = Camavel_html\n\
+       module Contract = Camavel_shared.Contract\n\n\
+       type payload = {\n\
+      \  recipient_email : string;\n\
+      \  recipient_name : string option;\n\
+      \  reference_id : string;\n\
+       }\n\n\
+       let contract : payload Contract.t =\n\
+      \  Contract.object_ ~name:%S\n\
+      \    (Contract.Obj.make (fun recipient_email recipient_name reference_id \
+       ->\n\
+      \         { recipient_email; recipient_name; reference_id })\n\
+      \    |> Contract.Obj.field \"recipient_email\" Contract.string (fun p ->\n\
+      \           p.recipient_email)\n\
+      \    |> Contract.Obj.field \"recipient_name\"\n\
+      \         (Contract.option Contract.string) (fun p -> p.recipient_name)\n\
+      \    |> Contract.Obj.field \"reference_id\" Contract.string (fun p ->\n\
+      \           p.reference_id))\n\n\
+       let mailable : payload Camavel.Mail.Mailable.t =\n\
+      \  Camavel.Mail.Mailable.make ~name:%S ~contract\n\
+      \    ~idempotency_key:(fun p -> %S ^ \":\" ^ p.reference_id)\n\
+      \    ~envelope:(fun p ->\n\
+      \      match\n\
+      \        Camavel.Mail.Address.make ?name:p.recipient_name \
+       p.recipient_email\n\
+      \      with\n\
+      \      | Error (`Invalid_recipient r) -> Error (`Invalid_recipient r)\n\
+      \      | Ok recipient ->\n\
+      \          Camavel.Mail.Envelope.make ~to_:[ recipient ]\n\
+      \            ~subject:(Printf.sprintf \"[%s] Reference %%s\" \
+       p.reference_id)\n\
+      \            ())\n\
+      \    ~render_html:(fun ctx p ->\n\
+      \      Html.html\n\
+      \        [ Html.lang \"en\" ]\n\
+      \        [\n\
+      \          Html.head []\n\
+      \            [\n\
+      \              Html.meta [ Html.charset \"utf-8\" ];\n\
+      \              Html.title [] [ Html.text (%S ^ \" - \" ^ ctx.app_name) ];\n\
+      \            ];\n\
+      \          Html.body []\n\
+      \            [\n\
+      \              Html.h1 [] [ Html.text %S ];\n\
+      \              Html.p []\n\
+      \                [\n\
+      \                  Html.text\n\
+      \                    (Printf.sprintf \"Reference %%s is ready in %%s.\"\n\
+      \                       p.reference_id ctx.app_name);\n\
+      \                ];\n\
+      \            ];\n\
+      \        ])\n\
+      \    ~render_text:(fun ctx p ->\n\
+      \      Printf.sprintf \"%s\\n\\nReference %%s is ready in %%s.\\n\"\n\
+      \        p.reference_id ctx.app_name)\n\
+      \    ()\n"
+      (pascal ^ "MailPayload") ("mail." ^ base_snake) base_snake pascal pascal
+      pascal pascal
   in
   let snippets =
     [
       {
-        file = "app/http/controllers/";
+        file = "app/mail/mail_registry.ml";
         snippet =
           Printf.sprintf
-            "Mail.%s.build ~from_ ~recipient ~subject ~heading ~body" mod_name;
+            "Camavel.Mail.Outbox.register registry ~config ~mail %s.mailable"
+            mod_name;
+      };
+      {
+        file = "app/services/";
+        snippet =
+          Printf.sprintf
+            "Camavel.Mail.queue tx Mail.%s.mailable { recipient_email; \
+             recipient_name = None; reference_id }"
+            mod_name;
       };
     ]
   in

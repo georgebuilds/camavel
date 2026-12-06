@@ -62,3 +62,6 @@ let bindings =
       W.html_post_attachments_store Att.store_html;
     R.authenticated W.html_post_attachments_delete Att.delete_html;
   ]
+
+let dev_entries ~config ~fs ?load_session () =
+  Camavel.Mail.Dev_inspector.router_entries ~config ~fs ?load_session ()

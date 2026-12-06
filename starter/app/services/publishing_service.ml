@@ -54,16 +54,23 @@ let publish_post ~clock ~db ~verified ~post_id =
               match Models.Publishing.publish_post_tx tx ~now_iso ~post_id with
               | None -> Error `Not_found
               | Some published ->
+                  let author_email =
+                    Camavel_http.Session.Verified_principal.email verified
+                  in
                   ignore
-                    (Camavel_db.Jobs.enqueue tx Jobs.Notify_post_published.spec
+                    (Camavel.Mail.queue tx Mail.Post_published_mail.mailable
                        {
-                         Jobs.Notify_post_published.post_id = published.id;
-                         author_id =
-                           Camavel_http.Session.Verified_principal.user_id
-                             verified;
-                         version =
-                           Starter_shared.Ids.Int32_count.to_int32
-                             published.version;
+                         Mail.Post_published_mail.post_id = published.id;
+                         team_slug =
+                           Domain.Team_slug.to_shared_id published.team_slug;
+                         post_title =
+                           Domain.Posts.Post_title.to_string published.title;
+                         post_subtitle =
+                           Option.map Domain.Posts.Post_subtitle.to_string
+                             published.subtitle;
+                         author_email;
+                         recipient_email = author_email;
+                         version = published.version;
                        });
                   Ok published)))
 

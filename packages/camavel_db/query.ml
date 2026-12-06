@@ -121,6 +121,56 @@ let validate_sql_identifier ~context name =
       done)
     segments
 
+let validate_from_table ~context raw =
+  let trimmed = String.trim raw in
+  if trimmed = "" then
+    invalid_arg (Printf.sprintf "%s: table name cannot be empty" context);
+  let tokens =
+    String.split_on_char ' ' trimmed
+    |> List.filter (fun s -> String.length s > 0)
+  in
+  let check_single_ident tok =
+    if String.contains tok '.' then
+      invalid_arg (Printf.sprintf "%s: unsafe table alias %S" context raw);
+    validate_sql_identifier ~context tok
+  in
+  match tokens with
+  | [ tbl ] -> validate_sql_identifier ~context tbl
+  | [ tbl; alias ] ->
+      validate_sql_identifier ~context tbl;
+      check_single_ident alias
+  | [ tbl; as_kw; alias ] when String.uppercase_ascii as_kw = "AS" ->
+      validate_sql_identifier ~context tbl;
+      check_single_ident alias
+  | _ ->
+      invalid_arg
+        (Printf.sprintf "%s: unsafe SQL table expression %S" context raw)
+
+let validate_pg_cast ~context cast =
+  let len = String.length cast in
+  if len = 0 then
+    invalid_arg (Printf.sprintf "%s: cast cannot be empty" context);
+  let rec split_double_colon start i acc =
+    if i >= len then List.rev (String.sub cast start (len - start) :: acc)
+    else if i + 1 < len && cast.[i] = ':' && cast.[i + 1] = ':' then
+      split_double_colon (i + 2) (i + 2)
+        (String.sub cast start (i - start) :: acc)
+    else split_double_colon start (i + 1) acc
+  in
+  let parts = split_double_colon 0 0 [] in
+  List.iter
+    (fun part ->
+      let plen = String.length part in
+      if plen = 0 then
+        invalid_arg (Printf.sprintf "%s: unsafe SQL cast %S" context cast);
+      let base =
+        if plen >= 2 && String.ends_with ~suffix:"[]" part then
+          String.sub part 0 (plen - 2)
+        else part
+      in
+      validate_sql_identifier ~context base)
+    parts
+
 module Scope = struct
   type direction = Asc | Desc
   type param_pack = No_param | Some_param : 'a Caqti_type.t * 'a -> param_pack
@@ -342,8 +392,26 @@ module Page = struct
     | [ x ] -> Some x
     | _ :: tl -> last_opt tl
 
-  let paginate_offset ?(name = "Camavel_db.Query.Page.paginate_offset") pool
-      ~select_columns ~from_table ~row_type ~decode ~scope ~page ~per_page =
+  type exec_target = Target_pool of Pool.t | Target_tx of Tx.t
+
+  let target_dialect = function
+    | Target_pool p -> Pool.dialect p
+    | Target_tx tx -> Tx.dialect tx
+
+  let target_find ~name target req param =
+    match target with
+    | Target_pool p -> On_pool.find ~name p req param
+    | Target_tx tx -> find ~name tx req param
+
+  let target_collect ~name target req param =
+    match target with
+    | Target_pool p -> On_pool.collect_list ~name p req param
+    | Target_tx tx -> collect_list ~name tx req param
+
+  let paginate_offset_impl ~name ~target ~select_columns ~from_table ~decode
+      ~scope ~page ~per_page ~row_type =
+    validate_from_table ~context:"Camavel_db.Query.Page.paginate_offset"
+      from_table;
     let page = max 1 page in
     let per_page = clamp_per_page per_page in
     let offset = (page - 1) * per_page in
@@ -363,7 +431,7 @@ module Page = struct
     in
     let total_count =
       Int64.to_int
-        (On_pool.find ~name:(name ^ ".count") pool count_req param_value)
+        (target_find ~name:(name ^ ".count") target count_req param_value)
     in
     let rows_sql =
       Printf.sprintf "SELECT %s FROM %s%s%s LIMIT ? OFFSET ?" select_columns
@@ -374,7 +442,7 @@ module Page = struct
       Caqti_request.Infix.(rows_param_t ->* row_type) ~oneshot:true rows_sql
     in
     let raw_rows =
-      On_pool.collect_list ~name:(name ^ ".rows") pool rows_req
+      target_collect ~name:(name ^ ".rows") target rows_req
         (param_value, (per_page, offset))
     in
     let items = List.filter_map decode raw_rows in
@@ -391,16 +459,25 @@ module Page = struct
       has_next = page * per_page < total_count;
     }
 
-  let paginate_keyset ?(name = "Camavel_db.Query.Page.paginate_keyset")
-      ?id_pg_cast ?sort_pg_cast pool ~select_columns ~from_table ~sort_column
-      ~id_column ~direction ~row_type ~decode ~cursor_of_item ~scope ~after
-      ~per_page =
+  let paginate_keyset_impl ~name ~target ~id_pg_cast ~sort_pg_cast
+      ~cursor_of_raw ~select_columns ~from_table ~sort_column ~id_column
+      ~direction ~row_type ~decode ~cursor_of_item ~scope ~after ~per_page =
+    validate_from_table
+      ~context:"Camavel_db.Query.Page.paginate_keyset(from_table)" from_table;
     validate_sql_identifier
       ~context:"Camavel_db.Query.Page.paginate_keyset(sort_column)" sort_column;
     validate_sql_identifier
       ~context:"Camavel_db.Query.Page.paginate_keyset(id_column)" id_column;
+    Option.iter
+      (validate_pg_cast
+         ~context:"Camavel_db.Query.Page.paginate_keyset(sort_pg_cast)")
+      sort_pg_cast;
+    Option.iter
+      (validate_pg_cast
+         ~context:"Camavel_db.Query.Page.paginate_keyset(id_pg_cast)")
+      id_pg_cast;
     let per_page = clamp_per_page per_page in
-    let is_pg = Dialect.equal (Pool.dialect pool) Dialect.Postgres in
+    let is_pg = Dialect.equal (target_dialect target) Dialect.Postgres in
     let sort_ph =
       match (is_pg, sort_pg_cast) with
       | true, Some cast -> "?::" ^ cast
@@ -445,22 +522,62 @@ module Page = struct
     let req =
       Caqti_request.Infix.(rows_param_t ->* row_type) ~oneshot:true sql
     in
-    let fetched =
-      On_pool.collect_list ~name pool req (param_value, per_page + 1)
-      |> List.filter_map decode
+    let raw_rows =
+      target_collect ~name target req (param_value, per_page + 1)
     in
-    let has_more = List.length fetched > per_page in
-    let items = if has_more then take per_page fetched else fetched in
+    let has_more = List.length raw_rows > per_page in
+    let raw_page = if has_more then take per_page raw_rows else raw_rows in
+    let items = List.filter_map decode raw_page in
     let next_cursor =
       if not has_more then None
       else
-        match last_opt items with
-        | None -> None
-        | Some item ->
+        match (cursor_of_raw, last_opt raw_page, last_opt items) with
+        | Some of_raw, Some last_raw, _ ->
+            let sort_value, tie_breaker_id = of_raw last_raw in
+            Some (Cursor.encode ~sort_value ~tie_breaker_id)
+        | None, _, Some item ->
             let sort_value, tie_breaker_id = cursor_of_item item in
             Some (Cursor.encode ~sort_value ~tie_breaker_id)
+        | _ -> None
     in
     { items; per_page; has_more; next_cursor }
+
+  module On_tx = struct
+    let paginate_offset ?(name = "Camavel_db.Query.Page.On_tx.paginate_offset")
+        tx ~select_columns ~from_table ~row_type ~decode ~scope ~page ~per_page
+        =
+      paginate_offset_impl ~name ~target:(Target_tx tx) ~select_columns
+        ~from_table ~row_type ~decode ~scope ~page ~per_page
+
+    let paginate_keyset ?(name = "Camavel_db.Query.Page.On_tx.paginate_keyset")
+        ?id_pg_cast ?sort_pg_cast ?cursor_of_raw tx ~select_columns ~from_table
+        ~sort_column ~id_column ~direction ~row_type ~decode ~cursor_of_item
+        ~scope ~after ~per_page =
+      paginate_keyset_impl ~name ~target:(Target_tx tx) ~id_pg_cast
+        ~sort_pg_cast ~cursor_of_raw ~select_columns ~from_table ~sort_column
+        ~id_column ~direction ~row_type ~decode ~cursor_of_item ~scope ~after
+        ~per_page
+  end
+
+  let paginate_offset ?(name = "Camavel_db.Query.Page.paginate_offset") pool
+      ~select_columns ~from_table ~row_type ~decode ~scope ~page ~per_page =
+    match
+      Tx.transaction ~sqlite_mode:`Deferred pool (fun tx ->
+          Ok
+            (On_tx.paginate_offset ~name tx ~select_columns ~from_table
+               ~row_type ~decode ~scope ~page ~per_page))
+    with
+    | Ok page_res -> page_res
+    | Error () -> assert false
+
+  let paginate_keyset ?(name = "Camavel_db.Query.Page.paginate_keyset")
+      ?id_pg_cast ?sort_pg_cast ?cursor_of_raw pool ~select_columns ~from_table
+      ~sort_column ~id_column ~direction ~row_type ~decode ~cursor_of_item
+      ~scope ~after ~per_page =
+    paginate_keyset_impl ~name ~target:(Target_pool pool) ~id_pg_cast
+      ~sort_pg_cast ~cursor_of_raw ~select_columns ~from_table ~sort_column
+      ~id_column ~direction ~row_type ~decode ~cursor_of_item ~scope ~after
+      ~per_page
 end
 
 module Batch_loader = struct
@@ -560,6 +677,11 @@ module Batch_loader = struct
       ~row_type ids () =
     validate_sql_identifier
       ~context:"Camavel_db.Query.Batch_loader.in_clause_request" in_column;
+    Option.iter
+      (validate_pg_cast
+         ~context:
+           "Camavel_db.Query.Batch_loader.in_clause_request(pg_elem_cast)")
+      pg_elem_cast;
     let unique_ids = dedupe_ordered ids in
     match unique_ids with
     | [] -> None

@@ -12,6 +12,7 @@ let max_attachment_body_bytes =
 
 let bindings =
   [
+    R.authenticated A.api_posts_index C.index_api;
     R.authenticated A.api_posts_show C.show_api;
     R.authenticated ~max_body_bytes:max_api_body_bytes A.api_posts_update
       C.update_api;

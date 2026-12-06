@@ -20,5 +20,6 @@ module Shutdown = Shutdown
 module Env = Env
 module Dev = Dev
 module Auth = Auth
+module Uuid_v7 = Uuid_v7
 
 val ensure_runtime_shims : unit -> unit

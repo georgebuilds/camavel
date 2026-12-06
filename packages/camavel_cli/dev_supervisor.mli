@@ -36,7 +36,7 @@ type config = {
   ready_timeout_s : float;  (** Default: [10.0] *)
   swap_park_timeout_s : float;  (** Default: [10.0] *)
   vite_enabled : bool;  (** Default: [true]; [false] under [--no-vite] *)
-  vite_port : int;  (** Default: [5173] *)
+  vite_port : int;  (** Default: [18350] *)
   json_events : bool;  (** Emit NDJSON lifecycle telemetry to stderr *)
 }
 
@@ -65,5 +65,9 @@ module Overlay : sig
   val render_html : state -> string
   val render_json : state -> string
 end
+
+val resolve_bind_addr : string -> (Unix.inet_addr, string) result
+(** Strictly parses [host] into a bind address ([localhost], IPv4, or IPv6
+    literal with optional brackets). Never falls back to [0.0.0.0]. *)
 
 val run : sw:Eio.Switch.t -> env:Eio_unix.Stdenv.base -> config:config -> unit

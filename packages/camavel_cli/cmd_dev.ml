@@ -81,7 +81,7 @@ let subcommand : Subcommand_registry.entry =
   in
   let vite_port_arg =
     Arg.(
-      value & opt int 5173
+      value & opt int 18350
       & info [ "vite-port" ] ~docv:"PORT"
           ~doc:"Port for the companion Vite dev server.")
   in

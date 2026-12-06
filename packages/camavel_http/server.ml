@@ -189,8 +189,26 @@ let writer_sink_ops = Eio.Flow.Pi.sink (module Writer_sink)
 let make_writer_sink write_str : Eio.Flow.sink_ty Eio.Resource.t =
   Eio.Resource.T ({ Writer_sink.write_str }, writer_sink_ops)
 
+let has_unsafe_wire_chars s =
+  let len = String.length s in
+  let rec loop i =
+    if i >= len then false
+    else
+      let c = Char.code s.[i] in
+      if c = 0x00 || c = 0x0d || c = 0x0a || c = 0x7f || (c < 0x20 && c <> 0x09)
+      then true
+      else loop (i + 1)
+  in
+  loop 0
+
 let write_response ~output ~keep_alive (resp : Response.t) =
   let resp_headers_list = Headers.to_list resp.headers in
+  List.iter
+    (fun (k, v) ->
+      if has_unsafe_wire_chars k || has_unsafe_wire_chars v then
+        invalid_arg
+          "Camavel_http.Server: refusing to serialize unsafe HTTP header")
+    resp_headers_list;
   let base_headers =
     List.fold_left
       (fun acc (k, v) -> Cohttp.Header.add acc k v)
@@ -294,77 +312,91 @@ let serve_socket ~sw:_ ~clock ~(config : Config.t) ~socket ~stop ?on_ready
                   (Response.empty Status.bad_request)
               with _ -> ())
           | Ok (`Ok cohttp_req) -> (
-              let headers =
-                Headers.of_list
-                  (Cohttp.Header.to_list (Cohttp.Request.headers cohttp_req))
-              in
-              match method_of_cohttp (Cohttp.Request.meth cohttp_req) with
-              | None ->
+              match
+                try
+                  Ok
+                    (Headers.of_list
+                       (Cohttp.Header.to_list
+                          (Cohttp.Request.headers cohttp_req)))
+                with Invalid_argument _ -> Error ()
+              with
+              | Error () ->
                   write_response ~output ~keep_alive:false
-                    (Response.empty Status.method_not_allowed)
-              | Some meth -> (
-                  let content_length = parse_content_length headers in
-                  let req_has_body = has_request_body cohttp_req headers in
-                  let body_eof = ref (not req_has_body) in
-                  let body_source () =
-                    if not req_has_body then
-                      (Eio.Flow.string_source ""
-                        :> Eio.Flow.source_ty Eio.Resource.t)
-                    else
-                      let reader = Req_io.make_body_reader cohttp_req input in
-                      make_body_source
-                        ~read_chunk:(fun () -> Req_io.read_body_chunk reader)
-                        ~on_eof:(fun () -> body_eof := true)
-                  in
-                  let resp_opt =
-                    Eio.Switch.run @@ fun req_sw ->
-                    let req =
-                      Request.make_stream ~meth
-                        ~raw_target:(Cohttp.Request.resource cohttp_req)
-                        ~headers ~content_length ~client_addr ~sw:req_sw
-                        ~body_source
-                    in
-                    try
-                      let resp =
-                        Deadline.with_deadline ~clock
-                          ~timeout_s:config.request_deadline_s
-                          (fun r ->
-                            try handler r
-                            with Request.Payload_too_large { max_bytes; _ } ->
-                              Response.content_too_large ~max_bytes ())
-                          req
+                    (Response.empty Status.bad_request)
+              | Ok headers -> (
+                  match method_of_cohttp (Cohttp.Request.meth cohttp_req) with
+                  | None ->
+                      write_response ~output ~keep_alive:false
+                        (Response.empty Status.method_not_allowed)
+                  | Some meth -> (
+                      let content_length = parse_content_length headers in
+                      let req_has_body = has_request_body cohttp_req headers in
+                      let body_eof = ref (not req_has_body) in
+                      let body_source () =
+                        if not req_has_body then
+                          (Eio.Flow.string_source ""
+                            :> Eio.Flow.source_ty Eio.Resource.t)
+                        else
+                          let reader =
+                            Req_io.make_body_reader cohttp_req input
+                          in
+                          make_body_source
+                            ~read_chunk:(fun () ->
+                              Req_io.read_body_chunk reader)
+                            ~on_eof:(fun () -> body_eof := true)
                       in
-                      Some resp
-                    with
-                    | Eio.Io (Eio.Net.E (Connection_reset _), _) -> None
-                    | End_of_file -> None
-                    | Eio.Cancel.Cancelled _ as exn -> raise exn
-                    | _ -> Some (Response.empty Status.internal_server_error)
-                  in
-                  match resp_opt with
-                  | None -> ()
-                  | Some resp ->
-                      let resp_wants_close =
-                        match Response.header resp "Connection" with
-                        | Some v ->
-                            String.equal
-                              (String.lowercase_ascii (String.trim v))
-                              "close"
-                        | None -> false
+                      let resp_opt =
+                        Eio.Switch.run @@ fun req_sw ->
+                        let req =
+                          Request.make_stream ~meth
+                            ~raw_target:(Cohttp.Request.resource cohttp_req)
+                            ~headers ~content_length ~client_addr ~sw:req_sw
+                            ~body_source
+                        in
+                        try
+                          let resp =
+                            Deadline.with_deadline ~clock
+                              ~timeout_s:config.request_deadline_s
+                              (fun r ->
+                                try handler r
+                                with
+                                | Request.Payload_too_large { max_bytes; _ } ->
+                                  Response.content_too_large_for_request
+                                    ~max_bytes r)
+                              req
+                          in
+                          Some resp
+                        with
+                        | Eio.Io (Eio.Net.E (Connection_reset _), _) -> None
+                        | End_of_file -> None
+                        | Eio.Cancel.Cancelled _ as exn -> raise exn
+                        | _ ->
+                            Some (Response.empty Status.internal_server_error)
                       in
-                      let force_close =
-                        Eio.Promise.is_resolved stop
-                        || resp.status = Status.content_too_large
-                        || resp.status = Status.request_timeout
-                        || (req_has_body && not !body_eof)
-                        || resp_wants_close
-                      in
-                      let keep_alive =
-                        (not force_close)
-                        && Cohttp.Request.is_keep_alive cohttp_req
-                      in
-                      write_response ~output ~keep_alive resp;
-                      if keep_alive then loop ~is_first:false))
+                      match resp_opt with
+                      | None -> ()
+                      | Some resp ->
+                          let resp_wants_close =
+                            match Response.header resp "Connection" with
+                            | Some v ->
+                                String.equal
+                                  (String.lowercase_ascii (String.trim v))
+                                  "close"
+                            | None -> false
+                          in
+                          let force_close =
+                            Eio.Promise.is_resolved stop
+                            || resp.status = Status.content_too_large
+                            || resp.status = Status.request_timeout
+                            || (req_has_body && not !body_eof)
+                            || resp_wants_close
+                          in
+                          let keep_alive =
+                            (not force_close)
+                            && Cohttp.Request.is_keep_alive cohttp_req
+                          in
+                          write_response ~output ~keep_alive resp;
+                          if keep_alive then loop ~is_first:false)))
       in
       loop ~is_first:true
     with
@@ -384,17 +416,26 @@ let serve_socket ~sw:_ ~clock ~(config : Config.t) ~socket ~stop ?on_ready
       Eio.Promise.await stop;
       Eio.Time.sleep clock config.shutdown_drain_s)
 
+let strip_ipv6_brackets s =
+  let len = String.length s in
+  if len >= 2 && s.[0] = '[' && s.[len - 1] = ']' then String.sub s 1 (len - 2)
+  else s
+
 let ip_of_host host =
-  let trimmed = String.trim host in
-  if
-    String.equal trimmed "127.0.0.1"
-    || String.equal (String.lowercase_ascii trimmed) "localhost"
-  then Eio.Net.Ipaddr.V4.loopback
-  else if String.equal trimmed "" || String.equal trimmed "0.0.0.0" then
-    Eio.Net.Ipaddr.V4.any
+  let trimmed = strip_ipv6_brackets (String.trim host) in
+  if String.equal (String.lowercase_ascii trimmed) "localhost" then
+    Eio.Net.Ipaddr.V4.loopback
+  else if String.equal trimmed "127.0.0.1" then Eio.Net.Ipaddr.V4.loopback
+  else if String.equal trimmed "0.0.0.0" then Eio.Net.Ipaddr.V4.any
+  else if String.equal trimmed "" then
+    invalid_arg "Camavel_http.Server.ip_of_host: bind host cannot be empty"
   else
-    try Eio_unix.Net.Ipaddr.of_unix (Unix.inet_addr_of_string trimmed)
-    with Failure _ -> Eio.Net.Ipaddr.V4.loopback
+    match Unix.inet_addr_of_string trimmed with
+    | addr -> Eio_unix.Net.Ipaddr.of_unix addr
+    | exception Failure _ ->
+        invalid_arg
+          (Printf.sprintf "Camavel_http.Server.ip_of_host: invalid bind host %S"
+             host)
 
 let serve ~sw ~env ~config ~bind ~stop ?on_ready handler =
   let net = (env#net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t) in

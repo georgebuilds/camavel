@@ -52,6 +52,16 @@ val check_many :
 (** Evaluates rules in order (coarse IP bucket before per-account bucket) and
     returns the strictest [Rate_limited] error if any bucket is exhausted. *)
 
+val peek_many :
+  Camavel_db.Pool.t ->
+  app_key:Secret.t ->
+  now:Ptime.t ->
+  (rule * string) list ->
+  (unit, [ `Rate_limited of rate_limited ]) result
+(** Read-only check that returns [Error (`Rate_limited _)] if any rule's active
+    window already has [attempts >= rule.max_attempts], without incrementing
+    counters. *)
+
 val clear_bucket :
   Camavel_db.Pool.t ->
   app_key:Secret.t ->

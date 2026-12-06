@@ -48,7 +48,7 @@ Negative compile-fail proofs for access-indexed GADT routes, Verified_principal.
 
   $ printf '%s\n' 'let _entry = Camavel_http.Router.public Starter_shared.Web_paths.posts_edit (fun () _id _req -> Camavel_http.Response.empty Camavel_http.Status.ok)' > bad_auth_on_public.ml
   $ printf '%s\n' 'let _entry = Camavel_http.Router.authenticated Starter_shared.Web_paths.posts_publish (fun () _principal _id _req -> Camavel_http.Response.empty Camavel_http.Status.ok)' > bad_verified_on_auth.ml
-  $ printf '%s\n' 'let _check (p : Camavel_http.Session.Principal.t) (post : Domain.Posts.post) = Starter_policies.Post_policy.publish ~verified:p post' > bad_unverified_publish.ml
+  $ printf '%s\n' 'let _check (p : Camavel_http.Session.Principal.t) (team : Starter_shared.Ids.Team_slug.t) (post : Domain.Posts.post) = Starter_policies.Post_policy.publish ~verified:p ~active_team:team post' > bad_unverified_publish.ml
   $ printf '%s\n' 'let _forged (p : Camavel_http.Session.Principal.t) : Camavel_http.Session.Verified_principal.t = p' > bad_forged_verified.ml
   $ printf '%s\n' 'let (_ : Camavel.Secret.t Camavel_shared.Contract.t) = Camavel_shared.Contract.string' > bad_secret_contract.ml
   $ printf '%s\n' 'let (_ : Camavel_db.Database_url.t Camavel_shared.Contract.t) = Camavel_shared.Contract.string' > bad_db_url_contract.ml

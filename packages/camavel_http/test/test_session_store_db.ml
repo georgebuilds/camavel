@@ -543,6 +543,81 @@ let run_expiry_and_pruning _dialect pool =
     "deleted user's cookie returns anonymous session" true
     (Option.is_none (Session.principal s_after_del))
 
+let run_clean_anon_and_remember_matrix _dialect pool =
+  let mock_clock = Eio_mock.Clock.make () in
+  let t0 = 1_700_500_000.0 in
+  Eio_mock.Clock.set_time mock_clock t0;
+  let clock = (mock_clock :> float Eio.Time.clock_ty Eio.Resource.t) in
+  let uid_s = "01950000-0000-7000-8000-000000000404" in
+  let uid = Result.get_ok (Camavel_shared.Id.User_id.of_string uid_s) in
+  insert_user pool ~id:uid_s ~email:"clean@example.com" ~verified_at:None;
+  let principal : Session.Principal.t =
+    { user_id = uid; email = "clean@example.com"; email_verified_at = None }
+  in
+
+  (* 1. Clean anonymous GET executes 0 SQL queries and emits no Set-Cookie *)
+  let db_store = Store.database ~pool () in
+  let query_count = ref 0 in
+  let resp_anon =
+    Db.Observer.with_observer
+      (fun _ev -> incr query_count)
+      (fun () ->
+        let req = Http.Request.make_test GET "/public-page" in
+        Store.Middleware.wrap ~store:db_store ~clock ~secure_cookies:false
+          (fun _req -> Http.Response.text Http.Status.ok "hello")
+          req)
+  in
+  Alcotest.(check int) "0 SQL queries on clean anonymous GET" 0 !query_count;
+  Alcotest.(check int)
+    "0 Set-Cookie headers on clean anonymous GET" 0
+    (List.length
+       (Http.Headers.get_all (Http.Response.headers resp_anon) "Set-Cookie"));
+  Alcotest.(check int)
+    "0 rows written to sessions table" 0
+    (List.length (list_session_rows pool));
+
+  (* 2. remember_me expiry matrix across database, cookie_aead, and in_memory *)
+  let codec =
+    Session.Codec.create ~key_material:"0123456789abcdef0123456789abcdef"
+      ~cookie_name:"camavel_session" ~ttl_s:7200 ()
+  in
+  let backends =
+    [
+      ("database", Store.database ~pool ());
+      ("cookie_aead", Store.cookie_aead ~codec ~cookie_name:"camavel_session" ());
+      ("in_memory", Store.in_memory ());
+    ]
+  in
+  List.iter
+    (fun (label, store) ->
+      Eio_mock.Clock.set_time mock_clock t0;
+      let s = store.Session.Store.load_or_create ~clock ~cookie_value:None in
+      Session.set_principal s (Some principal);
+      Session.set_remember_me s true;
+      let ck = Result.get_ok (store.persist ~clock s) in
+      (* Past 2h idle_ttl_s (+7201s) and past 15d (+1_296_000s): still authenticated *)
+      Eio_mock.Clock.set_time mock_clock (t0 +. 7_201.0);
+      let s_2h = store.load_or_create ~clock ~cookie_value:(Some ck) in
+      Alcotest.(check bool)
+        (label ^ " remember_me survives >2h idle")
+        true
+        (Option.is_some (Session.principal s_2h));
+      Eio_mock.Clock.set_time mock_clock (t0 +. 1_296_000.0);
+      let s_15d = store.load_or_create ~clock ~cookie_value:(Some ck) in
+      Alcotest.(check bool)
+        (label ^ " remember_me survives 15d idle (30d policy)")
+        true
+        (Option.is_some (Session.principal s_15d));
+      let ck2 = Result.get_ok (store.persist ~clock s_15d) in
+      (* Past 30d absolute cap: expired even after day-15 activity *)
+      Eio_mock.Clock.set_time mock_clock (t0 +. 2_592_001.0);
+      let s_30d = store.load_or_create ~clock ~cookie_value:(Some ck2) in
+      Alcotest.(check bool)
+        (label ^ " remember_me expires past 30d absolute cap")
+        true
+        (Option.is_none (Session.principal s_30d)))
+    backends
+
 let () =
   Alcotest.run "test_session_store_db"
     [
@@ -566,5 +641,12 @@ let () =
               with_sqlite_0001 run_expiry_and_pruning);
           Alcotest.test_case "postgres 16" `Quick (fun () ->
               with_postgres_0001 run_expiry_and_pruning);
+        ] );
+      ( "Clean_anon_and_remember_matrix",
+        [
+          Alcotest.test_case "sqlite3 WAL" `Quick (fun () ->
+              with_sqlite_0001 run_clean_anon_and_remember_matrix);
+          Alcotest.test_case "postgres 16" `Quick (fun () ->
+              with_postgres_0001 run_clean_anon_and_remember_matrix);
         ] );
     ]

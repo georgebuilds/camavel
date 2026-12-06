@@ -13,8 +13,6 @@ type scrubbed_log_entry = {
 
 type scrubber = { literals : string list }
 
-let () = Mirage_crypto_rng_unix.use_default ()
-
 let hex_of_string s =
   let hex_chars = "0123456789abcdef" in
   let len = String.length s in
@@ -359,6 +357,7 @@ let to_log_json entry =
   `Assoc fields
 
 let new_error_id () =
+  Rng_init.ensure ();
   let raw = Mirage_crypto_rng.generate 16 in
   "err_" ^ hex_of_string raw
 
@@ -367,37 +366,7 @@ let rfc3339_utc_of_float now_s =
   | Some pt -> Ptime.to_rfc3339 ~tz_offset_s:0 ~frac_s:0 pt
   | None -> "1970-01-01T00:00:00Z"
 
-let contains_ci ~sub s =
-  let sub_l = String.lowercase_ascii sub in
-  let s_l = String.lowercase_ascii s in
-  let sub_len = String.length sub_l in
-  let s_len = String.length s_l in
-  if sub_len = 0 then true
-  else if sub_len > s_len then false
-  else
-    let rec loop i =
-      if i + sub_len > s_len then false
-      else if String.sub s_l i sub_len = sub_l then true
-      else loop (i + 1)
-    in
-    loop 0
-
-let prefers_json_error req =
-  let path = Camavel_http.Request.path req in
-  let is_api =
-    String.equal path "/api" || String.starts_with ~prefix:"/api/" path
-  in
-  let is_inertia =
-    match Camavel_http.Request.header req "X-Inertia" with
-    | Some v -> String.equal (String.lowercase_ascii (String.trim v)) "true"
-    | None -> false
-  in
-  let accepts_json =
-    match Camavel_http.Request.header req "Accept" with
-    | Some v -> contains_ci ~sub:"application/json" v
-    | None -> false
-  in
-  is_api || is_inertia || accepts_json
+let prefers_json_error = Camavel_http.Request.prefers_json
 
 let exception_name_of = function
   | Camavel_db.Error.Db_error _ -> "Camavel_db.Error.Db_error"

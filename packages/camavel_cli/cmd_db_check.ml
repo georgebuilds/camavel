@@ -300,7 +300,8 @@ let entry ?entries () : Subcommand_registry.entry =
       & opt (some string) None
       & info [ "database-url" ] ~docv:"URI"
           ~doc:
-            "PostgreSQL 16 connection URI (defaults to DATABASE_URL env var).")
+            "PostgreSQL 16 connection URI (defaults to DATABASE_URL env var or \
+             .env).")
   in
   let sqlite_url_arg =
     Cmdliner.Arg.(
@@ -326,13 +327,13 @@ let entry ?entries () : Subcommand_registry.entry =
           match Sys.getenv_opt "DATABASE_URL" with
           | Some s when String.length (String.trim s) > 0 ->
               Some (String.trim s)
-          | _ -> None)
+          | _ -> Project_context.read_dotenv_var ~key:"DATABASE_URL" ())
     in
     match resolved_db_url with
     | None ->
         usage_error
-          "Missing PostgreSQL connection URL: pass --database-url URI or set \
-           DATABASE_URL."
+          "Missing PostgreSQL connection URL: pass --database-url URI, set \
+           DATABASE_URL, or define DATABASE_URL in .env."
     | Some database_url -> (
         match entries with
         | Some es -> run_in_process ~database_url ?sqlite_url ~entries:es ()

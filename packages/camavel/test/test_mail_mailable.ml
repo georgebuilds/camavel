@@ -570,6 +570,116 @@ let test_capture_driver_atomic_eml_links_and_pruning () =
   in
   Alcotest.(check int) "0 entries remain after clear" 0 (List.length empty_list)
 
+let test_mail_hardening_perms_folding_and_outside_eio () =
+  (* 1. Tx.is_active_in_fiber and Mail.send_now work outside Eio_main.run *)
+  Alcotest.(check bool)
+    "Tx.is_active_in_fiber returns false outside Eio" false
+    (Camavel_db.Tx.is_active_in_fiber ());
+  let cfg_out = Camavel.Config.make_test () in
+  let fake_out_h = Mail.Fake.make () in
+  let fake_out = Mail.Fake.service fake_out_h in
+  let m_out =
+    Mail.Mailable.make ~name:"test.outside_eio"
+      ~contract:Camavel_shared.Contract.string
+      ~envelope:(fun email ->
+        let addr = Result.get_ok (Mail.Address.make email) in
+        Mail.Envelope.make ~to_:[ addr ] ~subject:"Outside Eio" ())
+      ~render_html:(fun _ _ -> Camavel_html.p [] [ Camavel_html.text "hi" ])
+      ~render_text:(fun _ _ -> "hi")
+      ()
+  in
+  Alcotest.(check bool)
+    "Mail.send_now with Mail.Fake succeeds outside Eio" true
+    (Result.is_ok
+       (Mail.send_now ~config:cfg_out fake_out m_out "a@example.com"));
+
+  (* 2. X-Camavel-Capture-Id is reserved *)
+  Alcotest.(check bool)
+    "X-Camavel-Capture-Id reserved" true
+    (Result.is_error
+       (Mail.Header.validate_custom ~name:"X-Camavel-Capture-Id" ~value:"fake"));
+
+  (* 3. RFC 2047 UTF-8 encoding & 998-byte folding on 900-byte UTF-8 subject and 30 To addresses *)
+  let long_utf8_subject =
+    String.concat " "
+      (List.init 45 (fun i -> Printf.sprintf "Caf\xc3\xa9-update-%02d" i))
+  in
+  let thirty_to =
+    List.init 30 (fun i ->
+        {
+          Mail.name = Some (Printf.sprintf "User \xc3\x89 %d" i);
+          email = Printf.sprintf "user%02d@example.com" i;
+        })
+  in
+  let eml =
+    Mail.Capture_driver.format_eml
+      ~entry_id:"20261206T120000000Z-0123456789abcdef0123456789abcdef"
+      ~message_id:"0123456789abcdef@camavel.local" ~now:Ptime.epoch
+      {
+        from_ =
+          { name = Some "Camavel \xc3\x9c"; email = "noreply@example.com" };
+        to_ = thirty_to;
+        cc = [];
+        bcc = [];
+        reply_to = None;
+        subject = long_utf8_subject;
+        html_body = Some "<p>Hello</p>";
+        text_body = "Hello";
+        headers = [ ("X-Camavel-Mailable", "test.folding") ];
+        idempotency_key = None;
+      }
+  in
+  let eml_lines = String.split_on_char '\n' eml in
+  List.iter
+    (fun raw_line ->
+      let line =
+        if String.ends_with ~suffix:"\r" raw_line then
+          String.sub raw_line 0 (String.length raw_line - 1)
+        else raw_line
+      in
+      Alcotest.(check bool)
+        (Printf.sprintf "eml line <= 998 octets (got %d)" (String.length line))
+        true
+        (String.length line <= 998);
+      for i = 0 to String.length line - 1 do
+        Alcotest.(check bool)
+          "eml line is pure 7-bit ASCII" true
+          (Char.code line.[i] < 0x80)
+      done)
+    eml_lines;
+
+  (* 4. Mail_capture writes 0o700 dir and 0o600 .eml/.json files *)
+  Eio_main.run @@ fun stdenv ->
+  let tmp_root =
+    Filename.concat
+      (Filename.get_temp_dir_name ())
+      (Printf.sprintf "camavel-mail-perm-%d-%d" (Unix.getpid ())
+         (Random.int 1_000_000))
+  in
+  Unix.mkdir tmp_root 0o700;
+  let dir = Eio.Path.(stdenv#fs / tmp_root) in
+  let mock_clock = Eio_mock.Clock.make () in
+  Eio_mock.Clock.set_time mock_clock 1_796_510_052.108;
+  let clock = (mock_clock :> float Eio.Time.clock_ty Eio.Resource.t) in
+  let driver = Mail.Capture_driver.make ~fs:dir ~clock ~dir:"mail-capture" () in
+  let _ = Result.get_ok (driver.send base_valid_msg) in
+  let entries =
+    Result.get_ok (Mail.Capture_driver.list ~fs:dir ~dir:"mail-capture")
+  in
+  let e = List.hd entries in
+  let cap_dir = Filename.concat tmp_root "mail-capture" in
+  let eml_path = Filename.concat cap_dir (e.id ^ ".eml") in
+  let json_path = Filename.concat cap_dir (e.id ^ ".json") in
+  Alcotest.(check int)
+    "mail-capture dir mode has no group/other bits" 0
+    ((Unix.stat cap_dir).st_perm land 0o077);
+  Alcotest.(check int)
+    ".eml mode has no group/other bits" 0
+    ((Unix.stat eml_path).st_perm land 0o077);
+  Alcotest.(check int)
+    ".json mode has no group/other bits" 0
+    ((Unix.stat json_path).st_perm land 0o077)
+
 let () =
   Alcotest.run "test_mail_mailable"
     [
@@ -598,5 +708,9 @@ let () =
             "atomic .eml + .json, quoted-printable <= 998B, link extraction, \
              pruning, and clear"
             `Quick test_capture_driver_atomic_eml_links_and_pruning;
+          Alcotest.test_case
+            "0o600 permissions, RFC 2047 folding, reserved \
+             X-Camavel-Capture-Id, and outside-Eio safety"
+            `Quick test_mail_hardening_perms_folding_and_outside_eio;
         ] );
     ]

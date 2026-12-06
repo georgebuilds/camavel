@@ -12,12 +12,7 @@ type t = {
   asset_version : string Atomic.t;
 }
 
-let rng_initialized = Atomic.make false
-
-let ensure_rng () =
-  if not (Atomic.get rng_initialized) then
-    if Atomic.compare_and_set rng_initialized false true then
-      Mirage_crypto_rng_unix.use_default ()
+let ensure_rng = Rng_init.ensure
 
 let default_sessions ~(db : Camavel_db.Pool.t) (config : Config.t) =
   let policy = Config.session_ttl_policy config in

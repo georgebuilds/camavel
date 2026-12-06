@@ -7,6 +7,7 @@ val persist_promoted_attachment :
   ?on_after_insert:(Camavel_db.Tx.t -> unit) ->
   env:Camavel.Env.t ->
   principal:Session.Principal.t ->
+  active_team:Ids.Team_slug.t ->
   post_id:Ids.Post_id.t ->
   storage_key:Camavel.Storage.Key.t ->
   validated:Requests.Upload_attachment.validated ->
@@ -16,15 +17,17 @@ val persist_promoted_attachment :
     | `Forbidden of Camavel.Gate.Error.t
     | `Validation of Field_errors.t ] )
   result
-(** Executes the inside-transaction policy re-check, 20-attachment cap check,
-    and metadata insert, compensating outside [Camavel_db.Tx.t] with
-    [Eio.Cancel.protect] to delete [storage_key] whenever the transaction
-    returns [Error _], raises a database error, or is cancelled. *)
+(** Executes the inside-transaction parent-row lock ([FOR UPDATE] on
+    PostgreSQL), policy re-check, 20-attachment cap check, and metadata insert,
+    compensating outside [Camavel_db.Tx.t] with [Eio.Cancel.protect] to delete
+    [storage_key] whenever the transaction returns [Error _], raises a database
+    error, or is cancelled. *)
 
 val delete_attachment_with_post_commit_unlink :
   ?on_after_delete:(Camavel_db.Tx.t -> unit) ->
   env:Camavel.Env.t ->
   principal:Session.Principal.t ->
+  active_team:Ids.Team_slug.t ->
   post_id:Ids.Post_id.t ->
   attachment_id:Ids.Attachment_id.t ->
   unit ->

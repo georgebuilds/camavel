@@ -132,6 +132,8 @@ let render ~(config : Config.t) ~session ~req ~title ?(shared = [])
   let regular_props = merge_assoc shared_with_errors encoded_props in
   let filtered_props =
     let is_partial =
+      is_inertia_request req
+      &&
       match Camavel_http.Request.header req "X-Inertia-Partial-Component" with
       | Some c -> String.equal (String.trim c) spec.component
       | None -> false
@@ -239,21 +241,30 @@ let normalize_authority ~scheme_opt ~host ~port_opt =
     in
     Some (h ^ port_str)
 
-let expected_request_authority req =
+let expected_request_authority ~scheme_opt req =
   match Camavel_http.Request.header req "Host" with
   | Some raw when String.trim raw <> "" ->
-      let u = Uri.of_string ("http://" ^ String.trim raw) in
-      Option.bind (Uri.host u) (fun host ->
-          normalize_authority ~scheme_opt:(Some "http") ~host
-            ~port_opt:(Uri.port u))
-  | _ -> (
-      match Camavel_http.Request.header req "Origin" with
-      | Some raw when String.trim raw <> "" ->
-          let u = Uri.of_string (String.trim raw) in
-          Option.bind (Uri.host u) (fun host ->
-              normalize_authority ~scheme_opt:(Uri.scheme u) ~host
-                ~port_opt:(Uri.port u))
-      | _ -> None)
+      let trimmed = String.trim raw in
+      let u = Uri.of_string ("http://" ^ trimmed) in
+      if
+        Option.is_some (Uri.user u)
+        || Option.is_some (Uri.password u)
+        || Uri.path u <> ""
+        || Uri.query u <> []
+        || Option.is_some (Uri.fragment u)
+      then None
+      else
+        let eff_scheme =
+          match scheme_opt with
+          | Some _ as s -> s
+          | None ->
+              if Camavel_http.Trusted_proxy.is_https req then Some "https"
+              else Some "http"
+        in
+        Option.bind (Uri.host u) (fun host ->
+            normalize_authority ~scheme_opt:eff_scheme ~host
+              ~port_opt:(Uri.port u))
+  | _ -> None
 
 let safe_referer_target ~req ~fallback =
   match Camavel_http.Request.header req "Referer" with
@@ -277,7 +288,7 @@ let safe_referer_target ~req ~fallback =
               if sch_l <> "http" && sch_l <> "https" then false
               else
                 match
-                  ( expected_request_authority req,
+                  ( expected_request_authority ~scheme_opt:(Some sch_l) req,
                     normalize_authority ~scheme_opt:(Some sch_l) ~host
                       ~port_opt:(Uri.port u) )
                 with

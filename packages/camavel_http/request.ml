@@ -18,7 +18,7 @@ type t = {
   content_length : int64 option;
   client_addr : string;
   sw : Eio.Switch.t option;
-  body_string : string option;
+  body_cache : (string, [ `Payload_too_large of int ]) result option ref;
   body_source : unit -> Eio.Flow.source_ty Eio.Resource.t;
   attrs : Attr.binding list;
   max_body_bytes : int option;
@@ -43,7 +43,7 @@ let make_stream ~meth ~raw_target ~headers ~content_length ~client_addr ~sw
     content_length;
     client_addr;
     sw = Some sw;
-    body_string = None;
+    body_cache = ref None;
     body_source;
     attrs = [];
     max_body_bytes = None;
@@ -70,7 +70,7 @@ let make ?(headers = []) ?(body = "") ?(client_addr = "127.0.0.1") ~meth ~target
     content_length;
     client_addr;
     sw = None;
-    body_string = Some body;
+    body_cache = ref (Some (Ok body));
     body_source =
       (fun () ->
         (Eio.Flow.string_source body :> Eio.Flow.source_ty Eio.Resource.t));
@@ -84,6 +84,7 @@ let make_test ?sw ?(client_addr = "127.0.0.1") ?(headers = []) ?(body = "") meth
   { req with sw }
 
 let meth t = t.meth
+let with_method meth t = { t with meth }
 let target t = t.raw_target
 let raw_target t = t.raw_target
 let path t = t.path
@@ -99,6 +100,42 @@ let query_param t name =
 
 let headers t = t.headers
 let header t name = Headers.get t.headers name
+
+let contains_ci ~sub s =
+  let sub_l = String.lowercase_ascii sub in
+  let s_l = String.lowercase_ascii s in
+  let sub_len = String.length sub_l in
+  let s_len = String.length s_l in
+  if sub_len = 0 then true
+  else if sub_len > s_len then false
+  else
+    let rec loop i =
+      if i + sub_len > s_len then false
+      else if String.sub s_l i sub_len = sub_l then true
+      else loop (i + 1)
+    in
+    loop 0
+
+let prefers_json t =
+  let is_api =
+    String.equal t.path "/api" || String.starts_with ~prefix:"/api/" t.path
+  in
+  let is_inertia =
+    match header t "X-Inertia" with
+    | Some v -> String.equal (String.lowercase_ascii (String.trim v)) "true"
+    | None -> false
+  in
+  let accepts_json =
+    match header t "Accept" with
+    | Some v -> contains_ci ~sub:"application/json" v
+    | None -> false
+  in
+  let content_type_json =
+    match header t "Content-Type" with
+    | Some v -> contains_ci ~sub:"application/json" v
+    | None -> false
+  in
+  is_api || is_inertia || accepts_json || content_type_json
 
 let cookie t name =
   let cookie_headers = Headers.get_all t.headers "Cookie" in
@@ -183,12 +220,13 @@ let bounded_source ~max_bytes (src : Eio.Flow.source_ty Eio.Resource.t) :
   Eio.Resource.T
     ({ Bounded_src.inner = src; max_bytes; seen = 0 }, bounded_source_ops)
 
+let effective_body_cap ~max_bytes t =
+  match t.max_body_bytes with
+  | Some cap -> min cap max_bytes
+  | None -> max_bytes
+
 let body_stream ~max_bytes t =
-  let effective_cap =
-    match t.max_body_bytes with
-    | Some cap -> min cap max_bytes
-    | None -> max_bytes
-  in
+  let effective_cap = effective_body_cap ~max_bytes t in
   (match t.content_length with
   | Some cl when cl > Int64.of_int effective_cap ->
       raise
@@ -198,30 +236,57 @@ let body_stream ~max_bytes t =
              observed_bytes = Int64.to_int (min cl (Int64.of_int max_int));
            })
   | _ -> ());
-  bounded_source ~max_bytes:effective_cap (t.body_source ())
+  match !(t.body_cache) with
+  | Some (Ok cached) ->
+      let len = String.length cached in
+      if len > effective_cap then
+        raise
+          (Payload_too_large { max_bytes = effective_cap; observed_bytes = len })
+      else
+        bounded_source ~max_bytes:effective_cap
+          (Eio.Flow.string_source cached :> Eio.Flow.source_ty Eio.Resource.t)
+  | Some (Error (`Payload_too_large observed_bytes)) ->
+      raise (Payload_too_large { max_bytes = effective_cap; observed_bytes })
+  | None -> bounded_source ~max_bytes:effective_cap (t.body_source ())
 
 let read_body ~max_bytes t =
-  try
-    let src = body_stream ~max_bytes t in
-    let buf = Buffer.create 1024 in
-    let chunk = Cstruct.create 4096 in
-    let rec loop () =
-      match Eio.Flow.single_read src chunk with
-      | n ->
-          Buffer.add_string buf (Cstruct.to_string (Cstruct.sub chunk 0 n));
-          loop ()
-      | exception End_of_file -> Ok (Buffer.contents buf)
-    in
-    loop ()
-  with Payload_too_large { observed_bytes; _ } ->
-    Error (`Payload_too_large observed_bytes)
+  let effective_cap = effective_body_cap ~max_bytes t in
+  match t.content_length with
+  | Some cl when cl > Int64.of_int effective_cap ->
+      Error (`Payload_too_large (Int64.to_int (min cl (Int64.of_int max_int))))
+  | _ -> (
+      match !(t.body_cache) with
+      | Some (Ok cached) ->
+          let len = String.length cached in
+          if len > effective_cap then Error (`Payload_too_large len)
+          else Ok cached
+      | Some (Error (`Payload_too_large obs)) -> Error (`Payload_too_large obs)
+      | None -> (
+          try
+            let src =
+              bounded_source ~max_bytes:effective_cap (t.body_source ())
+            in
+            let buf = Buffer.create 1024 in
+            let chunk = Cstruct.create 4096 in
+            let rec loop () =
+              match Eio.Flow.single_read src chunk with
+              | n ->
+                  Buffer.add_string buf
+                    (Cstruct.to_string (Cstruct.sub chunk 0 n));
+                  loop ()
+              | exception End_of_file ->
+                  let contents = Buffer.contents buf in
+                  t.body_cache := Some (Ok contents);
+                  Ok contents
+            in
+            loop ()
+          with Payload_too_large { observed_bytes; _ } ->
+            t.body_cache := Some (Error (`Payload_too_large observed_bytes));
+            Error (`Payload_too_large observed_bytes)))
 
 let body t =
-  match t.body_string with
-  | Some s -> s
-  | None -> (
-      let cap = Option.value ~default:1_048_576 t.max_body_bytes in
-      match read_body ~max_bytes:cap t with
-      | Ok s -> s
-      | Error (`Payload_too_large observed_bytes) ->
-          raise (Payload_too_large { max_bytes = cap; observed_bytes }))
+  let cap = Option.value ~default:1_048_576 t.max_body_bytes in
+  match read_body ~max_bytes:cap t with
+  | Ok s -> s
+  | Error (`Payload_too_large observed_bytes) ->
+      raise (Payload_too_large { max_bytes = cap; observed_bytes })

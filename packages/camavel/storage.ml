@@ -1,11 +1,6 @@
 (* MIT License. Traversal-proof storage keys, atomic local disk storage, and fault-injecting fakes. *)
 
-let rng_initialized = Atomic.make false
-
-let ensure_rng () =
-  if not (Atomic.get rng_initialized) then
-    if Atomic.compare_and_set rng_initialized false true then
-      Mirage_crypto_rng_unix.use_default ()
+let ensure_rng = Rng_init.ensure
 
 let generate_uuid_v4 () =
   ensure_rng ();
@@ -228,9 +223,17 @@ let write_meta confined_root (meta : object_meta) =
   let tmp_meta =
     Eio.Path.(meta_dir / (".tmp_" ^ generate_uuid_v4 () ^ ".json"))
   in
-  Eio.Path.save ~create:(`Or_truncate 0o600) tmp_meta
-    (Yojson.Safe.to_string json);
-  Eio.Path.rename tmp_meta final_meta
+  let renamed = ref false in
+  Fun.protect
+    ~finally:(fun () ->
+      if not !renamed then
+        Eio.Cancel.protect (fun () ->
+            try Eio.Path.unlink ~missing_ok:true tmp_meta with _ -> ()))
+    (fun () ->
+      Eio.Path.save ~create:(`Or_truncate 0o600) tmp_meta
+        (Yojson.Safe.to_string json);
+      Eio.Path.rename tmp_meta final_meta;
+      renamed := true)
 
 let read_meta_opt confined_root key =
   let path = meta_path_for confined_root key in
@@ -272,7 +275,9 @@ let read_meta_opt confined_root key =
                   }
             | _ -> None)
         | _ -> None
-      with _ -> None)
+      with
+      | Eio.Cancel.Cancelled _ as exn -> raise exn
+      | _ -> None)
   | _ -> None
 
 let compute_fallback_meta ~clock ~key target =
@@ -374,7 +379,6 @@ module Local = struct
                         match !exceeded with
                         | Some limit -> Error (`Quota_exceeded limit)
                         | None ->
-                            ensure_parent_dirs target;
                             let sha256_hex =
                               Digestif.SHA256.(get !ctx |> to_hex)
                             in
@@ -387,8 +391,17 @@ module Local = struct
                                 updated_at_s = Eio.Time.now clock;
                               }
                             in
-                            Eio.Path.rename tmp_path target;
                             write_meta confined_root meta;
+                            (try
+                               ensure_parent_dirs target;
+                               Eio.Path.rename tmp_path target
+                             with exn ->
+                               Eio.Cancel.protect (fun () ->
+                                   try
+                                     Eio.Path.unlink ~missing_ok:true
+                                       (meta_path_for confined_root valid_key)
+                                   with _ -> ());
+                               raise exn);
                             Ok meta))
           with
           | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -543,26 +556,37 @@ module Local = struct
       | `Not_found -> Ok 0
       | `Directory ->
           Eio.Path.with_subtree root_path (fun confined_root ->
-              let tmp_dir = Eio.Path.(confined_root / ".tmp") in
-              match Eio.Path.kind ~follow:false tmp_dir with
-              | `Directory ->
-                  let now = Eio.Time.now clock in
-                  let cutoff = now -. max_age_s in
-                  let entries = Eio.Path.read_dir tmp_dir in
-                  let removed = ref 0 in
-                  List.iter
-                    (fun name ->
-                      if Filename.check_suffix name ".part" then
-                        let p = Eio.Path.(tmp_dir / name) in
-                        try
-                          let st = Eio.Path.stat ~follow:false p in
-                          if st.kind = `Regular_file && st.mtime < cutoff then (
-                            Eio.Path.unlink ~missing_ok:true p;
-                            incr removed)
-                        with _ -> ())
-                    entries;
-                  Ok !removed
-              | _ -> Ok 0)
+              let now = Eio.Time.now clock in
+              let cutoff = now -. max_age_s in
+              let removed = ref 0 in
+              let sweep_dir dir ~matches =
+                match Eio.Path.kind ~follow:false dir with
+                | `Directory ->
+                    let entries = Eio.Path.read_dir dir in
+                    List.iter
+                      (fun name ->
+                        if matches name then
+                          let p = Eio.Path.(dir / name) in
+                          try
+                            let st = Eio.Path.stat ~follow:false p in
+                            if st.kind = `Regular_file && st.mtime < cutoff then (
+                              Eio.Path.unlink ~missing_ok:true p;
+                              incr removed)
+                          with
+                          | Eio.Cancel.Cancelled _ as exn -> raise exn
+                          | _ -> ())
+                      entries
+                | _ -> ()
+              in
+              sweep_dir
+                Eio.Path.(confined_root / ".tmp")
+                ~matches:(fun name -> Filename.check_suffix name ".part");
+              sweep_dir
+                Eio.Path.(confined_root / ".camavel_meta")
+                ~matches:(fun name ->
+                  String.starts_with ~prefix:".tmp_" name
+                  && Filename.check_suffix name ".json");
+              Ok !removed)
       | _ -> Ok 0
     with
     | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -570,6 +594,50 @@ module Local = struct
 end
 
 let local_disk = Local.make
+let fallback_staging_mutex = Mutex.create ()
+let fallback_staging_subdir : string option ref = ref None
+
+let get_fallback_staging_subdir () =
+  Mutex.lock fallback_staging_mutex;
+  Fun.protect
+    ~finally:(fun () -> Mutex.unlock fallback_staging_mutex)
+    (fun () ->
+      match !fallback_staging_subdir with
+      | Some s -> s
+      | None ->
+          ensure_rng ();
+          let raw = Mirage_crypto_rng.generate 16 in
+          let buf = Buffer.create 32 in
+          String.iter
+            (fun c ->
+              Buffer.add_string buf (Printf.sprintf "%02x" (Char.code c)))
+            raw;
+          let sub =
+            Filename.concat
+              (Filename.get_temp_dir_name ())
+              (Printf.sprintf "camavel-staging-%d-%s" (Unix.getpid ())
+                 (Buffer.contents buf))
+          in
+          fallback_staging_subdir := Some sub;
+          sub)
+
+let verify_private_dir path =
+  match Eio.Path.native path with
+  | None -> Ok ()
+  | Some native_path ->
+      let st = Unix.lstat native_path in
+      if st.Unix.st_kind <> Unix.S_DIR then
+        Error
+          (`Io_error ("Staging path is not a regular directory: " ^ native_path))
+      else if st.Unix.st_uid <> Unix.geteuid () then
+        Error
+          (`Io_error
+             ("Staging directory is not owned by current UID: " ^ native_path))
+      else if st.Unix.st_perm land 0o077 <> 0 then
+        Error
+          (`Io_error
+             ("Staging directory permissions are too permissive: " ^ native_path))
+      else Ok ()
 
 let staging_dir svc ~fallback_fs =
   try
@@ -577,20 +645,18 @@ let staging_dir svc ~fallback_fs =
     | Some (Local_backend { fs; root; _ }) ->
         let _root_path, tmp_dir = ensure_local_dirs ~fs ~root in
         Ok tmp_dir
-    | _ ->
+    | _ -> (
         let dir =
           match Eio.Path.native fallback_fs with
           | Some ("/" | "") ->
-              let sub =
-                Filename.concat
-                  (Filename.get_temp_dir_name ())
-                  (Printf.sprintf "camavel-staging-%d" (Unix.getpid ()))
-              in
+              let sub = get_fallback_staging_subdir () in
               Eio.Path.(fallback_fs / sub)
           | _ -> Eio.Path.(fallback_fs / ".tmp")
         in
         Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 dir;
-        Ok dir
+        match verify_private_dir dir with
+        | Ok () -> Ok dir
+        | Error _ as err -> err)
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn -> Error (`Io_error (Printexc.to_string exn))
@@ -644,9 +710,6 @@ let store_staged svc ?namespace (staged : Camavel_http.Multipart.staged_file) =
                   | Ok () ->
                       let src = Eio.Path.(confined_root / ".tmp" / part_name) in
                       let target = Eio.Path.(confined_root / valid_key) in
-                      ensure_parent_dirs target;
-                      Eio.Path.rename src target;
-                      staged.mark_promoted ();
                       let meta =
                         {
                           key = valid_key;
@@ -657,6 +720,17 @@ let store_staged svc ?namespace (staged : Camavel_http.Multipart.staged_file) =
                         }
                       in
                       write_meta confined_root meta;
+                      (try
+                         ensure_parent_dirs target;
+                         Eio.Path.rename src target;
+                         staged.mark_promoted ()
+                       with exn ->
+                         Eio.Cancel.protect (fun () ->
+                             try
+                               Eio.Path.unlink ~missing_ok:true
+                                 (meta_path_for confined_root valid_key)
+                             with _ -> ());
+                         raise exn);
                       Ok (key, meta))
             with
             | Eio.Cancel.Cancelled _ as exn ->

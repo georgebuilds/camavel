@@ -516,6 +516,25 @@ let parse_allowed_origins ~app_env ~app_url ~host ~port src =
         in
         loop [] [] parts
 
+let strip_ipv6_brackets s =
+  let len = String.length s in
+  if len >= 2 && s.[0] = '[' && s.[len - 1] = ']' then String.sub s 1 (len - 2)
+  else s
+
+let parse_bind_host src =
+  match parse_nonempty_default ~key:"HOST" ~default:"127.0.0.1" src with
+  | Error _ as e -> e
+  | Ok raw -> (
+      let bare = strip_ipv6_brackets raw in
+      if String.equal (String.lowercase_ascii bare) "localhost" then Ok bare
+      else
+        match Unix.inet_addr_of_string bare with
+        | _ -> Ok bare
+        | exception Failure _ ->
+            issue ~key:"HOST" ~code:"invalid_bind_host"
+              (Printf.sprintf
+                 "HOST %S must be localhost or a valid IPv4/IPv6 address" raw))
+
 let default_executor_domains () =
   let cores = Domain.recommended_domain_count () in
   max 1 (min 4 (cores - 1))
@@ -536,7 +555,7 @@ let decode src =
   let app_name_res =
     parse_nonempty_default ~key:"APP_NAME" ~default:"Camavel" src
   in
-  let host_res = parse_nonempty_default ~key:"HOST" ~default:"127.0.0.1" src in
+  let host_res = parse_bind_host src in
   let port_res =
     parse_int_range ~key:"PORT" ~min:1 ~max:65535 ~default:8000 src
   in
@@ -932,18 +951,20 @@ let fingerprint cfg =
   Digestif.SHA256.(digest_string (Yojson.Safe.to_string canonical) |> to_hex)
 
 let session_ttl_policy (cfg : t) : Camavel_http.Session_store.ttl_policy =
-  let remember_idle_ttl_s = min 1_209_600 cfg.session_remember_ttl_s in
   {
     Camavel_http.Session_store.idle_ttl_s = cfg.session_idle_ttl_s;
     absolute_ttl_s = cfg.session_absolute_ttl_s;
-    remember_idle_ttl_s;
+    remember_idle_ttl_s = cfg.session_remember_ttl_s;
     remember_absolute_ttl_s = cfg.session_remember_ttl_s;
   }
 
-let make_test ?(app_env = App_env.Test) ?(database_url = "sqlite3::memory:")
+let make_test ?(app_env = App_env.Test) ?(app_url = "http://127.0.0.1:8000")
+    ?(database_url = "sqlite3::memory:")
     ?(app_key_raw = "0123456789abcdef0123456789abcdef")
-    ?(asset_version = "test") ?(request_deadline_s = 30.0)
-    ?(shutdown_drain_s = 5.0)
+    ?(asset_version = "test") ?(storage_local_root = "storage/app")
+    ?(mail_capture_dir = "storage/mail-capture")
+    ?(mail_from_address = "noreply@camavel.local") ?(mail_from_name = "Camavel")
+    ?(request_deadline_s = 30.0) ?(shutdown_drain_s = 5.0)
     ?(session_driver = Camavel_http.Session_store.Database)
     ?(trusted_proxies = Camavel_http.Trusted_proxy.none) ?hsts_max_age_s
     ?csp_override () =
@@ -971,7 +992,7 @@ let make_test ?(app_env = App_env.Test) ?(database_url = "sqlite3::memory:")
   {
     app_env;
     app_name = "Camavel";
-    app_url = "http://127.0.0.1:8000";
+    app_url;
     app_key;
     host = "127.0.0.1";
     port = 8000;
@@ -989,10 +1010,10 @@ let make_test ?(app_env = App_env.Test) ?(database_url = "sqlite3::memory:")
     asset_version;
     dev_vite_origin = None;
     public_dir = "public";
-    storage_local_root = "storage/app";
-    mail_capture_dir = "storage/mail-capture";
-    mail_from_address = "noreply@camavel.local";
-    mail_from_name = "Camavel";
+    storage_local_root;
+    mail_capture_dir;
+    mail_from_address;
+    mail_from_name;
     request_deadline_s;
     header_read_timeout_s = 5.0;
     idle_keepalive_timeout_s = 30.0;
@@ -1009,10 +1030,14 @@ let pp fmt cfg =
     "@[<v>{ app_env = %a;@ app_name = %S;@ app_url = %S;@ app_key = %a;@ host \
      = %S;@ port = %d;@ database_url = %a;@ allow_sqlite_in_production = %b;@ \
      db_pool_max_size = %d;@ secure_cookies = %b;@ session_cookie_name = %S;@ \
-     session_ttl_s = %d;@ asset_version = %S;@ request_deadline_s = %.3f;@ \
-     shutdown_drain_s = %.3f;@ executor_pool_domains = %d }@]"
+     session_ttl_s = %d;@ asset_version = %S;@ storage_local_root = %S;@ \
+     mail_capture_dir = %S;@ mail_from_address = %S;@ mail_from_name = %S;@ \
+     request_deadline_s = %.3f;@ shutdown_drain_s = %.3f;@ \
+     executor_pool_domains = %d }@]"
     App_env.pp cfg.app_env cfg.app_name cfg.app_url Secret.pp cfg.app_key
     cfg.host cfg.port Camavel_db.Database_url.pp cfg.database_url
     cfg.allow_sqlite_in_production cfg.db_pool_max_size cfg.secure_cookies
     cfg.session_cookie_name cfg.session_ttl_s cfg.asset_version
-    cfg.request_deadline_s cfg.shutdown_drain_s cfg.executor_pool_domains
+    cfg.storage_local_root cfg.mail_capture_dir cfg.mail_from_address
+    cfg.mail_from_name cfg.request_deadline_s cfg.shutdown_drain_s
+    cfg.executor_pool_domains

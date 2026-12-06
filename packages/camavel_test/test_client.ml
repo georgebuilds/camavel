@@ -136,9 +136,9 @@ let request t ?(headers = []) ?(body = "") ?with_csrf meth target =
       (not (header_mem headers Http.Csrf.xsrf_header_name))
       && not (header_mem headers Http.Csrf.header_name)
     then
-      match cookie t Http.Csrf.xsrf_cookie_name with
-      | Some raw_xsrf ->
-          extra := (Http.Csrf.xsrf_header_name, raw_xsrf) :: !extra
+      match xsrf_token t with
+      | Some decoded_xsrf ->
+          extra := (Http.Csrf.xsrf_header_name, decoded_xsrf) :: !extra
       | None -> ());
   let final_headers = List.rev !extra @ headers in
   let req =
@@ -281,6 +281,13 @@ let escape_quoted_param s =
     s;
   Buffer.contents buf
 
+let sanitize_header_value s =
+  let buf = Buffer.create (String.length s) in
+  String.iter
+    (function '\r' | '\n' | '\x00' -> () | c -> Buffer.add_char buf c)
+    s;
+  Buffer.contents buf
+
 let encode_multipart ?(boundary = "----CamavelTestBoundary7MA4YWxkTrZu0gW")
     parts =
   let buf = Buffer.create 1024 in
@@ -305,7 +312,9 @@ let encode_multipart ?(boundary = "----CamavelTestBoundary7MA4YWxkTrZu0gW")
                (escape_quoted_param filename));
           (match content_type with
           | Some ct ->
-              Buffer.add_string buf (Printf.sprintf "Content-Type: %s\r\n" ct)
+              Buffer.add_string buf
+                (Printf.sprintf "Content-Type: %s\r\n"
+                   (sanitize_header_value ct))
           | None -> ());
           Buffer.add_string buf "\r\n";
           Buffer.add_string buf content;
@@ -362,6 +371,37 @@ let delete_inertia t ?version ?with_csrf target =
 let delete_htmx t ?target ?(with_csrf = true) path =
   let headers = htmx_headers t ?target ~include_csrf:with_csrf () in
   request t ~headers ~body:"" ~with_csrf Route.Method.DELETE path
+
+let get_route t ?headers route params = get t ?headers (Route.url route params)
+
+let post_route_json t ?headers ?with_csrf route params json =
+  post_json t ?headers ?with_csrf (Route.url route params) json
+
+let patch_route_json t ?headers ?with_csrf route params json =
+  patch_json t ?headers ?with_csrf (Route.url route params) json
+
+let post_route_form t ?headers ?with_csrf route params fields =
+  post_form t ?headers ?with_csrf (Route.url route params) fields
+
+let patch_route_form t ?headers ?with_csrf route params fields =
+  patch_form t ?headers ?with_csrf (Route.url route params) fields
+
+let delete_route t ?headers ?with_csrf route params =
+  delete t ?headers ?with_csrf (Route.url route params)
+
+let get_route_inertia t ?version ?partial_component ?partial_data
+    ?partial_except ?reset route params =
+  get_inertia t ?version ?partial_component ?partial_data ?partial_except ?reset
+    (Route.url route params)
+
+let post_route_inertia t ?version ?error_bag ?with_csrf route params json =
+  post_inertia t ?version ?error_bag ?with_csrf (Route.url route params) json
+
+let patch_route_inertia t ?version ?error_bag ?with_csrf route params json =
+  patch_inertia t ?version ?error_bag ?with_csrf (Route.url route params) json
+
+let delete_route_inertia t ?version ?with_csrf route params =
+  delete_inertia t ?version ?with_csrf (Route.url route params)
 
 let is_redirect_status = function
   | 301 | 302 | 303 | 307 | 308 -> true

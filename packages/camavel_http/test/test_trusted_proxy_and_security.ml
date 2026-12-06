@@ -881,6 +881,106 @@ let test_route_body_caps_and_leak_guard () =
   in
   Alcotest.(check bool) "Response_leak_guard trapped leaked secret" true trapped
 
+let test_headers_crlf_and_request_body_cache () =
+  let assert_invalid label f =
+    match f () with
+    | exception Invalid_argument _ -> ()
+    | _ -> Alcotest.fail ("Expected Invalid_argument for " ^ label)
+  in
+  assert_invalid "CRLF in Headers.set value" (fun () ->
+      ignore
+        (Http.Headers.set Http.Headers.empty "Location"
+           "/ok\r\nSet-Cookie: evil=1"));
+  assert_invalid "LF in Response.redirect" (fun () ->
+      ignore (Http.Response.redirect "/next\nX-Injected: 1"));
+  assert_invalid "NUL in Headers.add value" (fun () ->
+      ignore (Http.Headers.add Http.Headers.empty "X-Test" "a\x00b"));
+  assert_invalid "space in header name" (fun () ->
+      ignore (Http.Headers.set Http.Headers.empty "Bad Name" "x"));
+  assert_invalid "empty header name" (fun () ->
+      ignore (Http.Headers.of_list [ ("", "x") ]));
+  let valid_hdrs =
+    Http.Headers.of_list
+      [ ("HX-Trigger", "{\"saved\": true}"); ("X-Tab", "a\tb") ]
+  in
+  Alcotest.(check (option string))
+    "valid header value preserved" (Some "{\"saved\": true}")
+    (Http.Headers.get valid_hdrs "HX-Trigger");
+
+  (* Request.read_body caches streaming body and enforces tighter inner caps *)
+  Eio_main.run @@ fun _stdenv ->
+  Eio.Switch.run @@ fun sw ->
+  let consumed = ref false in
+  let one_shot_source () =
+    if !consumed then
+      (Eio.Flow.string_source "" :> Eio.Flow.source_ty Eio.Resource.t)
+    else (
+      consumed := true;
+      (Eio.Flow.string_source "hello=world&count=42"
+        :> Eio.Flow.source_ty Eio.Resource.t))
+  in
+  let req =
+    Http.Request.make_stream ~meth:POST ~raw_target:"/submit"
+      ~headers:Http.Headers.empty ~content_length:None ~client_addr:"127.0.0.1"
+      ~sw ~body_source:one_shot_source
+  in
+  Alcotest.(check bool)
+    "first streaming read_body succeeds" true
+    (Http.Request.read_body ~max_bytes:1024 req = Ok "hello=world&count=42");
+  let req_with_method = Http.Request.with_method PATCH req in
+  Alcotest.(check bool)
+    "second read_body returns cached payload" true
+    (Http.Request.read_body ~max_bytes:1024 req_with_method
+    = Ok "hello=world&count=42");
+  let req_tight = Http.Request.with_max_body_bytes 5 req_with_method in
+  Alcotest.(check bool)
+    "tighter inner cap rejects cached payload" true
+    (match Http.Request.read_body ~max_bytes:1024 req_tight with
+    | Error (`Payload_too_large 20) -> true
+    | _ -> false);
+  let req_no_cl =
+    Http.Request.make ~meth:POST ~target:"/x" ~body:"0123456789" ()
+    |> Http.Request.with_max_body_bytes 4
+  in
+  let raised_413 =
+    try
+      ignore (Http.Request.body req_no_cl);
+      false
+    with
+    | Http.Request.Payload_too_large { max_bytes = 4; observed_bytes = 10 } ->
+      true
+  in
+  Alcotest.(check bool)
+    "Request.body enforces max_body_bytes on buffered Request.make" true
+    raised_413;
+
+  (* Canonical Request.prefers_json + Deadline 408 JSON on /api/* with Accept: */* *)
+  let api_req_star =
+    Http.Request.make ~meth:GET ~target:"/api/slow"
+      ~headers:[ ("Accept", "*/*") ]
+      ()
+  in
+  Alcotest.(check bool)
+    "Request.prefers_json true for /api/* with Accept: */*" true
+    (Http.Request.prefers_json api_req_star);
+  let r_413_api = Http.Response.content_too_large_for_request api_req_star in
+  Alcotest.(check int) "413 status" 413 (Http.Response.status r_413_api);
+  Alcotest.(check (option string))
+    "413 on /api/* is application/json" (Some "application/json; charset=utf-8")
+    (Http.Response.header r_413_api "Content-Type");
+  Eio_main.run @@ fun stdenv ->
+  let slow_handler =
+    Http.Deadline.with_deadline ~clock:stdenv#clock ~timeout_s:0.01 (fun _req ->
+        Eio.Time.sleep stdenv#clock 0.5;
+        Http.Response.text Http.Status.ok "late")
+  in
+  let r_408_api = slow_handler api_req_star in
+  Alcotest.(check int) "408 status" 408 (Http.Response.status r_408_api);
+  Alcotest.(check (option string))
+    "Deadline 408 on /api/slow with Accept: */* is application/json"
+    (Some "application/json; charset=utf-8")
+    (Http.Response.header r_408_api "Content-Type")
+
 let () =
   Alcotest.run "test_trusted_proxy_and_security"
     [
@@ -923,5 +1023,8 @@ let () =
             "early 413 on fixed/chunked 64 KiB route, 2 MiB override, and \
              Response_leak_guard"
             `Quick test_route_body_caps_and_leak_guard;
+          Alcotest.test_case
+            "Headers CRLF/NUL/tchar validation and Request.read_body caching"
+            `Quick test_headers_crlf_and_request_body_cache;
         ] );
     ]

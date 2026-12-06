@@ -38,6 +38,7 @@ val make_test :
   t
 
 val meth : t -> Method.t
+val with_method : Method.t -> t -> t
 val target : t -> string
 val raw_target : t -> string
 val path : t -> string
@@ -47,6 +48,12 @@ val query : t -> (string * string list) list
 val query_param : t -> string -> string option
 val headers : t -> Headers.t
 val header : t -> string -> string option
+
+val prefers_json : t -> bool
+(** Canonical JSON content-negotiation predicate: returns [true] when the
+    request targets ["/api"] or ["/api/*"], carries [X-Inertia: true], includes
+    ["application/json"] in [Accept], or sends a JSON [Content-Type]. *)
+
 val cookie : t -> string -> string option
 val content_length : t -> int64 option
 val client_addr : t -> string

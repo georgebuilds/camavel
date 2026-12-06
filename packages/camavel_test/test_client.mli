@@ -186,6 +186,98 @@ val delete_inertia :
 val delete_htmx :
   t -> ?target:string -> ?with_csrf:bool -> string -> test_response
 
+(** {1 Typed Route.t helpers} *)
+
+val get_route :
+  t ->
+  ?headers:(string * string) list ->
+  ('params, _) Camavel_shared.Route.t ->
+  'params ->
+  test_response
+
+val post_route_json :
+  t ->
+  ?headers:(string * string) list ->
+  ?with_csrf:bool ->
+  ('params, _) Camavel_shared.Route.t ->
+  'params ->
+  Yojson.Safe.t ->
+  test_response
+
+val patch_route_json :
+  t ->
+  ?headers:(string * string) list ->
+  ?with_csrf:bool ->
+  ('params, _) Camavel_shared.Route.t ->
+  'params ->
+  Yojson.Safe.t ->
+  test_response
+
+val post_route_form :
+  t ->
+  ?headers:(string * string) list ->
+  ?with_csrf:bool ->
+  ('params, _) Camavel_shared.Route.t ->
+  'params ->
+  (string * string) list ->
+  test_response
+
+val patch_route_form :
+  t ->
+  ?headers:(string * string) list ->
+  ?with_csrf:bool ->
+  ('params, _) Camavel_shared.Route.t ->
+  'params ->
+  (string * string) list ->
+  test_response
+
+val delete_route :
+  t ->
+  ?headers:(string * string) list ->
+  ?with_csrf:bool ->
+  ('params, _) Camavel_shared.Route.t ->
+  'params ->
+  test_response
+
+val get_route_inertia :
+  t ->
+  ?version:string ->
+  ?partial_component:string ->
+  ?partial_data:string list ->
+  ?partial_except:string list ->
+  ?reset:string list ->
+  ('params, _) Camavel_shared.Route.t ->
+  'params ->
+  test_response
+
+val post_route_inertia :
+  t ->
+  ?version:string ->
+  ?error_bag:string ->
+  ?with_csrf:bool ->
+  ('params, _) Camavel_shared.Route.t ->
+  'params ->
+  Yojson.Safe.t ->
+  test_response
+
+val patch_route_inertia :
+  t ->
+  ?version:string ->
+  ?error_bag:string ->
+  ?with_csrf:bool ->
+  ('params, _) Camavel_shared.Route.t ->
+  'params ->
+  Yojson.Safe.t ->
+  test_response
+
+val delete_route_inertia :
+  t ->
+  ?version:string ->
+  ?with_csrf:bool ->
+  ('params, _) Camavel_shared.Route.t ->
+  'params ->
+  test_response
+
 val follow_redirect :
   t ->
   ?as_inertia:bool ->

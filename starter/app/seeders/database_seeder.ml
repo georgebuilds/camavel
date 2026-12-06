@@ -104,4 +104,6 @@ let run pool =
                 | Ok _ | Error _ -> incr posts_ensured))
           seed_posts;
         Ok { users_ensured = !users_ensured; posts_ensured = !posts_ensured })
-  with exn -> Error (Printexc.to_string exn)
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn -> Error (Printexc.to_string exn)

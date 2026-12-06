@@ -20,6 +20,7 @@ type audit_row = {
 }
 
 val queue_checked :
+  ?app_key:Secret.t ->
   ?available_at:Ptime.t ->
   Camavel_db.Tx.t ->
   'a Mail_mailable.Mailable.t ->
@@ -27,9 +28,14 @@ val queue_checked :
   (Mail_mailable.Job_id.t, Mail_mailable.error) result
 
 val queue :
-  Camavel_db.Tx.t -> 'a Mail_mailable.Mailable.t -> 'a -> Mail_mailable.Job_id.t
+  ?app_key:Secret.t ->
+  Camavel_db.Tx.t ->
+  'a Mail_mailable.Mailable.t ->
+  'a ->
+  Mail_mailable.Job_id.t
 
 val queue_later :
+  ?app_key:Secret.t ->
   available_at:Ptime.t ->
   Camavel_db.Tx.t ->
   'a Mail_mailable.Mailable.t ->

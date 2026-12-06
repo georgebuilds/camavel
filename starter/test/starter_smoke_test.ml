@@ -3,7 +3,8 @@ let test_starter_kernel () =
     "app_name" "camavel-starter"
     (Camavel.Application.app_name Starter_app.Kernel.app);
   Alcotest.(check int)
-    "registered routes" 1
+    "registered routes"
+    (List.length Starter_app.Application.route_meta)
     (List.length (Camavel.Application.routes Starter_app.Kernel.app));
   Alcotest.(check int)
     "registered migration sources" 1

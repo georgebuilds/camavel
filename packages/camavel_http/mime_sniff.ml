@@ -108,44 +108,89 @@ let detect_executable s =
     if String.starts_with ~prefix:"#!" after_bom then Some "text/x-shellscript"
     else None
 
-let detect_pdf_active_polyglot s =
-  let lower = String.lowercase_ascii s in
-  let header_region =
-    match index_substring ~haystack:lower ~needle:"stream" with
-    | Some pos -> String.sub lower 0 pos
-    | None -> lower
+let find_pdf_stream_keyword_pos lower =
+  let len = String.length lower in
+  let seen_obj_or_dict = ref false in
+  let rec scan_line pos =
+    if pos >= len then None
+    else
+      let line_end =
+        let rec find_eol i =
+          if i >= len then len
+          else if lower.[i] = '\n' || lower.[i] = '\r' then i
+          else find_eol (i + 1)
+        in
+        find_eol pos
+      in
+      let line = String.sub lower pos (line_end - pos) in
+      let trimmed = String.trim line in
+      let next_pos =
+        if
+          line_end < len
+          && lower.[line_end] = '\r'
+          && line_end + 1 < len
+          && lower.[line_end + 1] = '\n'
+        then line_end + 2
+        else if line_end < len then line_end + 1
+        else len
+      in
+      if String.starts_with ~prefix:"%" trimmed then scan_line next_pos
+      else if String.equal trimmed "stream" && !seen_obj_or_dict then Some pos
+      else (
+        if
+          contains_substring ~haystack:line ~needle:">>"
+          || contains_substring ~haystack:line ~needle:" obj"
+        then seen_obj_or_dict := true;
+        if !seen_obj_or_dict && String.ends_with ~suffix:">>stream" trimmed then
+          Some pos
+        else scan_line next_pos)
   in
-  let pdf_tags =
-    [
-      ("<svg", "image/svg+xml");
-      ("<script", "text/html");
-      ("<html", "text/html");
-      ("<!doctype", "text/html");
-      ("<iframe", "text/html");
-    ]
-  in
-  List.find_map
-    (fun (tag, mime) ->
-      if contains_substring ~haystack:header_region ~needle:tag then Some mime
-      else None)
-    pdf_tags
+  scan_line 0
+
+let active_html_tags =
+  [
+    "<!doctype";
+    "<html";
+    "<head";
+    "<body";
+    "<script";
+    "<iframe";
+    "<object";
+    "<embed";
+    "<math";
+    "<meta";
+    "<base";
+  ]
 
 let detect_active_content s =
   let lower = String.lowercase_ascii s in
   let is_xml = contains_substring ~haystack:lower ~needle:"<?xml" in
   if contains_substring ~haystack:lower ~needle:"<svg" then Some "image/svg+xml"
   else if
-    contains_substring ~haystack:lower ~needle:"<!doctype"
-    || contains_substring ~haystack:lower ~needle:"<html"
-    || contains_substring ~haystack:lower ~needle:"<head"
-    || contains_substring ~haystack:lower ~needle:"<body"
-    || contains_substring ~haystack:lower ~needle:"<script"
-    || contains_substring ~haystack:lower ~needle:"<iframe"
-    || contains_substring ~haystack:lower ~needle:"<object"
-    || contains_substring ~haystack:lower ~needle:"<embed"
+    List.exists
+      (fun tag -> contains_substring ~haystack:lower ~needle:tag)
+      active_html_tags
   then if is_xml then Some "application/xhtml+xml" else Some "text/html"
   else if is_xml then Some "application/xml"
   else None
+
+let detect_pdf_active_polyglot s =
+  let lower = String.lowercase_ascii s in
+  let header_region =
+    match find_pdf_stream_keyword_pos lower with
+    | Some pos -> String.sub lower 0 pos
+    | None -> lower
+  in
+  detect_active_content header_region
+
+let is_pdf_header s =
+  let len = String.length s in
+  len >= 8
+  && (String.starts_with ~prefix:"%PDF-1." s
+     || String.starts_with ~prefix:"%PDF-2." s)
+  && s.[7] >= '0'
+  && s.[7] <= '9'
+  && (len = 8 || s.[8] = '\r' || s.[8] = '\n' || s.[8] = ' ' || s.[8] = '%')
 
 let is_valid_utf8_trailing_prefix s pos =
   let rem = String.length s - pos in
@@ -215,11 +260,7 @@ let sniff ?(allowlist = default_allowlist) ~is_complete raw =
         else if
           len >= 12 && String.sub s 0 4 = "RIFF" && String.sub s 8 4 = "WEBP"
         then check_allowlist allowlist Webp
-        else if
-          len >= 7
-          && (String.starts_with ~prefix:"%PDF-1." s
-             || String.starts_with ~prefix:"%PDF-2." s)
-        then
+        else if is_pdf_header s then
           match detect_pdf_active_polyglot s with
           | Some detected -> Error (Blocked_active_content { detected })
           | None -> check_allowlist allowlist Pdf

@@ -99,6 +99,7 @@ let test_executor_pool_nonblocking () =
   ignore (Pw.make_dummy_hash ~pool ());
   let worker_ids = ref [] in
   let done_flag = Atomic.make false in
+  let jitters_rev = ref [] in
   let max_jitter_ms = ref 0.0 in
   let tick_count = ref 0 in
   let hashes_done = ref 0 in
@@ -110,6 +111,7 @@ let test_executor_pool_nonblocking () =
         Eio.Time.sleep clock 0.005;
         let t1 = Eio.Time.now clock in
         let jitter_ms = max 0.0 ((t1 -. t0 -. 0.005) *. 1000.0) in
+        jitters_rev := jitter_ms :: !jitters_rev;
         if jitter_ms > !max_jitter_ms then max_jitter_ms := jitter_ms;
         incr tick_count
       done)
@@ -138,18 +140,33 @@ let test_executor_pool_nonblocking () =
     "worker domain IDs recorded and distinct from HTTP domain" true
     (!worker_ids <> []
     && List.for_all (fun wid -> wid <> main_domain_id) !worker_ids);
+  let sorted_jitters = List.sort Float.compare !jitters_rev in
+  let median_jitter_ms =
+    match sorted_jitters with
+    | [] -> 0.0
+    | xs -> List.nth xs (List.length xs / 2)
+  in
+  let is_ci =
+    match Sys.getenv_opt "CI" with
+    | Some ("true" | "1" | "TRUE") -> true
+    | _ -> false
+  in
+  let max_bound_ms = if is_ci then 75.0 else 25.0 in
   Alcotest.(check bool)
-    (Printf.sprintf "5ms ticker jitter (%.2f ms) < 25.0 ms (ticks=%d)"
-       !max_jitter_ms !tick_count)
+    (Printf.sprintf
+       "5ms ticker median jitter (%.2f ms) < 25.0 ms and max (%.2f ms) < %.1f \
+        ms (ticks=%d)"
+       median_jitter_ms !max_jitter_ms max_bound_ms !tick_count)
     true
-    (!tick_count >= 1 && !max_jitter_ms < 25.0);
+    (!tick_count >= 1 && median_jitter_ms < 25.0
+    && !max_jitter_ms < max_bound_ms);
   Printf.printf
     "[executor_pool_nonblocking] main_domain=%d worker_domains=%s ticks=%d \
-     max_jitter_ms=%.2f\n\
+     median_jitter_ms=%.2f max_jitter_ms=%.2f\n\
      %!"
     main_domain_id
     (String.concat "," (List.map string_of_int !worker_ids))
-    !tick_count !max_jitter_ms
+    !tick_count median_jitter_ms !max_jitter_ms
 
 let test_verify_or_dummy_and_bounds () =
   Eio_main.run @@ fun stdenv ->

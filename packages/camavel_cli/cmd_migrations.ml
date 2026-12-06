@@ -34,26 +34,14 @@ let runner_error_result ~command (err : Runner.error) =
   (code, envelope, human_lines)
 
 let read_dotenv_database_url () =
-  let path = ".env" in
-  if not (Sys.file_exists path && not (Sys.is_directory path)) then None
-  else
-    try
-      let ic = open_in_bin path in
-      let contents =
-        Fun.protect
-          ~finally:(fun () -> close_in_noerr ic)
-          (fun () ->
-            let len = in_channel_length ic in
-            really_input_string ic len)
-      in
-      match Camavel.Dotenv.parse_string contents with
-      | Error _ -> None
-      | Ok pairs -> (
-          match List.assoc_opt "DATABASE_URL" pairs with
-          | Some v when String.length (String.trim v) > 0 ->
-              Some (String.trim v)
-          | _ -> None)
-    with _ -> None
+  Project_context.read_dotenv_var ~key:"DATABASE_URL" ()
+
+let resolve_migrations_dir = function
+  | Some d when String.length (String.trim d) > 0 -> String.trim d
+  | _ -> (
+      match Project_context.detect () with
+      | Ok ctx -> ctx.migrations_dir
+      | Error _ -> Runner.default_config.migrations_dir)
 
 let resolve_database_url ~command db_url_opt =
   let raw_opt =
@@ -131,9 +119,11 @@ let database_url_arg =
 let migrations_dir_arg =
   Cmdliner.Arg.(
     value
-    & opt string Runner.default_config.migrations_dir
+    & opt (some string) None
     & info [ "migrations-dir" ] ~docv:"DIR"
-        ~doc:"Directory containing SQL migration files.")
+        ~doc:
+          "Directory containing SQL migration files (defaults to detected \
+           project database/migrations).")
 
 let lock_timeout_arg =
   Cmdliner.Arg.(
@@ -178,8 +168,9 @@ let migrate_entry : Subcommand_registry.entry =
           ~doc:
             "Delete the failed_nontx ledger record so the migration can re-run.")
   in
-  let action _json db_url_opt migrations_dir lock_timeout_ms target_schema
+  let action _json db_url_opt migrations_dir_opt lock_timeout_ms target_schema
       resolve_ver mark_applied delete_record =
+    let migrations_dir = resolve_migrations_dir migrations_dir_opt in
     let config : Runner.config =
       {
         migrations_dir;
@@ -299,7 +290,8 @@ let format_status_line (e : Runner.status_entry) =
 let migrate_status_entry : Subcommand_registry.entry =
   let name = "migrate:status" in
   let synopsis = "Show applied and pending SQL database migrations." in
-  let action _json db_url_opt migrations_dir lock_timeout_ms target_schema =
+  let action _json db_url_opt migrations_dir_opt lock_timeout_ms target_schema =
+    let migrations_dir = resolve_migrations_dir migrations_dir_opt in
     let config : Runner.config =
       {
         migrations_dir;
@@ -443,8 +435,9 @@ let migrate_pretend_entry : Subcommand_registry.entry =
             "Compare against schema_migrations on --database-url and show only \
              pending migrations.")
   in
-  let action _json dialect_str migrations_dir only_pending db_url_opt
+  let action _json dialect_str migrations_dir_opt only_pending db_url_opt
       target_schema =
+    let migrations_dir = resolve_migrations_dir migrations_dir_opt in
     match Camavel_db.Dialect.of_string dialect_str with
     | Error msg ->
         make_error_result ~command:name ~code:Exit_code.Usage_error
@@ -616,8 +609,9 @@ let migrate_check_drift_entry : Subcommand_registry.entry =
       & info [ "skip-dialect-parity" ]
           ~doc:"Skip cross-dialect PostgreSQL vs. SQLite parity verification.")
   in
-  let action _json db_url_opt migrations_dir pg_parity_opt skip_parity
+  let action _json db_url_opt migrations_dir_opt pg_parity_opt skip_parity
       lock_timeout_ms target_schema =
+    let migrations_dir = resolve_migrations_dir migrations_dir_opt in
     match resolve_database_url ~command:name db_url_opt with
     | Error res -> res
     | Ok database_url -> (
@@ -764,8 +758,9 @@ let make_migration_entry : Subcommand_registry.entry =
             "Emit a 4-digit zero-padded sequential prefix instead of a \
              14-digit UTC timestamp.")
   in
-  let action _json migration_name migrations_dir nontx sqlite_override
+  let action _json migration_name migrations_dir_opt nontx sqlite_override
       postgres_override sequential =
+    let migrations_dir = resolve_migrations_dir migrations_dir_opt in
     let opts : Generator.options =
       {
         migrations_dir;

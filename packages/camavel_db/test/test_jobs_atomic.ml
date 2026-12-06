@@ -232,6 +232,150 @@ let test_jobs_atomicity dialect pool =
       Alcotest.(check string) "job_name" "test.post_created" rec_.job_name;
       Alcotest.(check int) "attempts = 1" 1 rec_.attempts
 
+let count_failed_jobs_req =
+  Caqti_request.Infix.(
+    (Caqti_type.unit ->! Caqti_type.int64) @@ "SELECT count(*) FROM failed_jobs")
+
+let expire_lease_pg_req =
+  Caqti_request.Infix.(
+    (Caqti_type.int64 ->. Caqti_type.unit)
+    @@ "UPDATE jobs SET leased_until = now() - interval '10 seconds' WHERE id \
+        = ?")
+
+let expire_lease_sqlite_req =
+  Caqti_request.Infix.(
+    (Caqti_type.int64 ->. Caqti_type.unit)
+    @@ "UPDATE jobs SET leased_until = '2020-01-01T00:00:00.000Z' WHERE id = ?")
+
+let test_jobs_retry_dead_letter_and_queue_validation dialect pool =
+  (* 0. Exponential backoff progression *)
+  let exp_backoff =
+    Camavel_db.Jobs.Exponential { base_s = 1.0; max_s = 10.0; jitter = false }
+  in
+  Alcotest.(check (float 0.001))
+    "backoff attempt 1 = 1s" 1.0
+    (Camavel_db.Jobs.backoff_seconds exp_backoff ~attempts:1);
+  Alcotest.(check (float 0.001))
+    "backoff attempt 2 = 2s" 2.0
+    (Camavel_db.Jobs.backoff_seconds exp_backoff ~attempts:2);
+  Alcotest.(check (float 0.001))
+    "backoff attempt 3 = 4s" 4.0
+    (Camavel_db.Jobs.backoff_seconds exp_backoff ~attempts:3);
+  Alcotest.(check (float 0.001))
+    "backoff capped at max_s" 10.0
+    (Camavel_db.Jobs.backoff_seconds exp_backoff ~attempts:6);
+
+  (* 1. Queue name validation rejects commas, empty, uppercase *)
+  List.iter
+    (fun bad_q ->
+      let bad_spec = { test_job_spec with queue = bad_q } in
+      (match
+         Camavel_db.Tx.transaction pool (fun tx ->
+             ignore (Camavel_db.Jobs.enqueue tx bad_spec "x");
+             Ok ())
+       with
+      | exception Invalid_argument _ -> ()
+      | _ -> Alcotest.fail ("Expected enqueue to reject queue " ^ bad_q));
+      match
+        Camavel_db.Jobs.claim_next pool ~worker_id:"w" ~queues:[ bad_q ]
+          ~lease_s:10.0
+      with
+      | exception Invalid_argument _ -> ()
+      | _ -> Alcotest.fail ("Expected claim_next to reject queue " ^ bad_q))
+    [ ""; "default,mail"; "UPPER"; "-leading-dash"; "bad space" ];
+
+  (* 2. Exhausted lease-expired job is NOT re-claimed forever; transitions to failed_jobs *)
+  let max2_spec = { test_job_spec with max_attempts = 2 } in
+  let jid =
+    Result.get_ok
+      (Camavel_db.Tx.transaction pool (fun tx ->
+           Ok (Camavel_db.Jobs.enqueue tx max2_spec "crash-payload")))
+  in
+  let r1 =
+    Option.get
+      (Camavel_db.Jobs.claim_next pool ~worker_id:"w1" ~queues:[ "default" ]
+         ~lease_s:30.0)
+  in
+  Alcotest.(check int) "attempt 1 claimed" 1 r1.attempts;
+  (* Simulate worker crash -> lease expires -> attempt 2 claimed *)
+  let expire_req =
+    match dialect with
+    | Camavel_db.Dialect.Postgres -> expire_lease_pg_req
+    | Camavel_db.Dialect.Sqlite -> expire_lease_sqlite_req
+  in
+  Camavel_db.Query.On_pool.exec ~name:"test.expire1" pool expire_req jid;
+  let r2 =
+    Option.get
+      (Camavel_db.Jobs.claim_next pool ~worker_id:"w2" ~queues:[ "default" ]
+         ~lease_s:30.0)
+  in
+  Alcotest.(check int) "attempt 2 claimed" 2 r2.attempts;
+  (* Final attempt crashes -> lease expires -> claim_next must dead-letter, never claim attempt 3 *)
+  Camavel_db.Query.On_pool.exec ~name:"test.expire2" pool expire_req jid;
+  let r3 =
+    Camavel_db.Jobs.claim_next pool ~worker_id:"w3" ~queues:[ "default" ]
+      ~lease_s:30.0
+  in
+  Alcotest.(check bool) "exhausted job is not re-claimed" true (r3 = None);
+  Alcotest.(check int64)
+    "0 rows left in jobs" 0L
+    (Camavel_db.Query.On_pool.find ~name:"cnt.j_after" pool count_jobs_req ());
+  Alcotest.(check int64)
+    "1 row moved to failed_jobs" 1L
+    (Camavel_db.Query.On_pool.find ~name:"cnt.fj_after" pool
+       count_failed_jobs_req ());
+
+  (* 3. Jobs.complete and Jobs.fail_or_retry *)
+  let jid_ok =
+    Result.get_ok
+      (Camavel_db.Tx.transaction pool (fun tx ->
+           Ok (Camavel_db.Jobs.enqueue tx test_job_spec "complete-me")))
+  in
+  let rec_ok =
+    Option.get
+      (Camavel_db.Jobs.claim_next pool ~worker_id:"w1" ~queues:[ "default" ]
+         ~lease_s:30.0)
+  in
+  Alcotest.(check int64) "claimed complete-me" jid_ok rec_ok.id;
+  Camavel_db.Jobs.complete pool ~job_id:rec_ok.id;
+  Alcotest.(check int64)
+    "complete deleted job" 0L
+    (Camavel_db.Query.On_pool.find ~name:"cnt.j_done" pool count_jobs_req ());
+
+  let jid_retry =
+    Result.get_ok
+      (Camavel_db.Tx.transaction pool (fun tx ->
+           Ok (Camavel_db.Jobs.enqueue tx max2_spec "retry-me")))
+  in
+  let rec_r1 =
+    Option.get
+      (Camavel_db.Jobs.claim_next pool ~worker_id:"w1" ~queues:[ "default" ]
+         ~lease_s:30.0)
+  in
+  Alcotest.(check int64) "claimed retry-me" jid_retry rec_r1.id;
+  (match
+     Camavel_db.Jobs.fail_or_retry pool ~record:rec_r1
+       ~backoff:(Camavel_db.Jobs.Fixed 0.0) ~error_msg:"transient"
+   with
+  | `Retried _ -> ()
+  | `Dead_lettered -> Alcotest.fail "Expected retry on attempt 1 of 2");
+  let rec_r2 =
+    Option.get
+      (Camavel_db.Jobs.claim_next pool ~worker_id:"w1" ~queues:[ "default" ]
+         ~lease_s:30.0)
+  in
+  Alcotest.(check int) "retry-me attempt 2" 2 rec_r2.attempts;
+  match
+    Camavel_db.Jobs.fail_or_retry pool ~record:rec_r2
+      ~backoff:(Camavel_db.Jobs.Fixed 0.0) ~error_msg:"permanent"
+  with
+  | `Dead_lettered ->
+      Alcotest.(check int64)
+        "2 total rows in failed_jobs" 2L
+        (Camavel_db.Query.On_pool.find ~name:"cnt.fj2" pool
+           count_failed_jobs_req ())
+  | `Retried _ -> Alcotest.fail "Expected dead-letter on final attempt"
+
 let () =
   let mdir = migrations_dir () in
   Alcotest.run "jobs_atomic"
@@ -248,4 +392,9 @@ let () =
           "Jobs.enqueue commits and rolls back atomically across \
            Ok/Error/exn/cancel"
           test_jobs_atomicity );
+      ( "jobs_lifecycle_and_validation",
+        Camavel_test.Db_harness.dual_dialect_cases ~migrations_dir:mdir
+          "attempts < max_attempts, expired dead-letter sweep, fail_or_retry, \
+           queue validation"
+          test_jobs_retry_dead_letter_and_queue_validation );
     ]

@@ -31,7 +31,7 @@ dune exec camavel -- migrate:check-drift --json
 
 ### 2. Authorize early and stream `multipart/form-data` with 512-byte `Mime_sniff`
 
-`Starter_app.Http.Controllers.Post_attachments` authorizes `Attachment_policy.can_upload principal post` before reading the request body, then calls `Camavel_http.Multipart.parse_request ~limits:Requests.Upload_attachment.upload_limits ~temp_dir req`:
+`Starter_app.Http.Controllers.Post_attachments` authorizes `Attachment_policy.upload ~principal ~active_team post` before reading the request body, then calls `Camavel_http.Multipart.parse_request ~limits:Requests.Upload_attachment.upload_limits ~temp_dir req`:
 
 - Limits: `max_files = 1`, `max_fields = 12`, `max_field_bytes = 4096`, `max_file_bytes = 10_485_760L` (10 MiB), `max_total_bytes = 10_616_832`. Exceeding any limit aborts the stream early with HTTP `413` and unlinks `.part` files immediately.
 - `Camavel_http.Mime_sniff.sniff` inspects the first 512 bytes against `Mime_sniff.default_allowlist` (`Pdf`, `Png`, `Jpeg`, `Webp`, `Text_plain`), rejecting disguised `<script>`, HTML/SVG/XML polyglots, and native/shebang executables with HTTP `422`.
@@ -56,7 +56,7 @@ let leaked_storage_key : Camavel.Storage.Key.t Camavel_shared.Contract.t =
 
 ### 4. Wrap metadata inserts in compensating cleanup outside `Tx.t`
 
-`Post_attachments.persist_promoted_attachment` keeps all filesystem I/O outside `Camavel_db.Tx.t`. Inside `Tx.transaction`, it re-checks `Attachment_policy.can_upload`, enforces the `20`-attachment cap per post, and inserts the `post_attachments` row. Whenever the transaction returns `Error _`, raises, or is cancelled, a compensating `env.storage.delete` runs inside `Eio.Cancel.protect` so zero orphan blobs remain. Deleting an attachment or its parent post commits the SQL delete first and unlinks blobs strictly post-commit.
+`Post_attachments.persist_promoted_attachment` keeps all filesystem I/O outside `Camavel_db.Tx.t`. Inside `Tx.transaction`, it locks the parent `posts` row (`FOR UPDATE` on PostgreSQL; `BEGIN IMMEDIATE` on SQLite), re-checks `Attachment_policy.upload`, enforces the `20`-attachment cap per post, and inserts the `post_attachments` row. Whenever the transaction returns `Error _`, raises, or is cancelled, a compensating `env.storage.delete` runs inside `Eio.Cancel.protect` so zero orphan blobs remain. Deleting an attachment or its parent post commits the SQL delete first and unlinks blobs strictly post-commit.
 
 ```ocaml check
 let persist_and_batch_load
@@ -79,7 +79,7 @@ let persist_and_batch_load
 
 ### 5. Serve authorized RFC 5987 downloads and test faults with `Storage.Fake`
 
-`Post_attachments.download` checks `Attachment_policy.can_download`, streams bytes via `env.storage.with_stream`, and emits `Camavel_http.Content_disposition.download_headers` (`attachment; filename="..."; filename*=UTF-8''...` with BiDi characters stripped, `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store`, `Content-Security-Policy: sandbox`, `Cross-Origin-Resource-Policy: same-origin`, and `ETag`).
+`Post_attachments.download` checks `Attachment_policy.download`, streams bytes via `env.storage.with_stream`, and emits `Camavel_http.Content_disposition.download_headers` (`attachment; filename="..."; filename*=UTF-8''...` with BiDi characters stripped, `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store`, `Content-Security-Policy: sandbox`, `Cross-Origin-Resource-Policy: same-origin`, and `ETag`).
 
 In feature tests (`starter/test/feature/attachments_feature_test.ml`), `Camavel_test.Test_client.post_multipart` paired with `Camavel.Storage.Fake.fail_next_on` exercises rollback cleanup and download authorization deterministically without disk state.
 

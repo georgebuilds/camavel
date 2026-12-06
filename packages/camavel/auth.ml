@@ -226,12 +226,25 @@ let login t ~session ~client_ip ~email ~password ~remember_me =
   | Error errs -> Error (`Validation errs)
   | Ok (norm_email, pwd) -> (
       let now = now_ptime t.env in
+      let acct_ip_subject = client_ip ^ "|" ^ norm_email in
+      let global_acct_rule : Throttle.rule =
+        {
+          scope = "login:acct_global";
+          max_attempts =
+            max 50 (t.throttle_policy.login_per_account.max_attempts * 10);
+          window_s = t.throttle_policy.login_per_account.window_s;
+        }
+      in
+      let login_rules =
+        [
+          (t.throttle_policy.login_per_ip, client_ip);
+          (t.throttle_policy.login_per_account, acct_ip_subject);
+          (global_acct_rule, norm_email);
+        ]
+      in
       match
-        Throttle.check_many t.env.db ~app_key:t.env.config.app_key ~now
-          [
-            (t.throttle_policy.login_per_ip, client_ip);
-            (t.throttle_policy.login_per_account, norm_email);
-          ]
+        Throttle.peek_many t.env.db ~app_key:t.env.config.app_key ~now
+          login_rules
       with
       | Error (`Rate_limited rl) -> Error (`Rate_limited rl)
       | Ok () -> (
@@ -260,13 +273,17 @@ let login t ~session ~client_ip ~email ~password ~remember_me =
                  | Error _ -> ());
               Throttle.clear_bucket t.env.db ~app_key:t.env.config.app_key
                 ~scope:t.throttle_policy.login_per_account.scope
-                ~subject:norm_email;
+                ~subject:acct_ip_subject;
               let principal = principal_of_account acct in
               Camavel_http.Session.regenerate ~rotate_csrf:true session;
               Camavel_http.Session.set_remember_me session remember_me;
               Camavel_http.Session.set_principal session (Some principal);
               Ok principal
-          | _ -> Error `Invalid_credentials))
+          | _ ->
+              ignore
+                (Throttle.check_many t.env.db ~app_key:t.env.config.app_key ~now
+                   login_rules);
+              Error `Invalid_credentials))
 
 let logout _t ~session = Camavel_http.Session.invalidate session
 

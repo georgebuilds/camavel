@@ -46,7 +46,7 @@ let htmx_swap_helper_script =
     [
       H.raw_trusted
         "document.addEventListener('htmx:beforeSwap',function(e){var \
-         s=e.detail.xhr.status;if(s===422||s===409){e.detail.shouldSwap=true;e.detail.isError=false;}});";
+         s=e.detail.xhr.status;if(s===400||s===409||s===413||s===422){e.detail.shouldSwap=true;e.detail.isError=false;}});";
     ]
 
 let shell ~title ~principal_email ~active_nav ~flash_success ~flash_error body =
@@ -470,13 +470,13 @@ let attachments_panel_node (vm : attachments_vm) =
 let render_attachments_partial vm = H.to_string (attachments_panel_node vm)
 let render_edit_partial vm = H.to_string (edit_panel_node vm)
 
-let render_edit_page vm =
+let render_edit_page ?(attachment_errors = Fe.empty) vm =
   let att_vm : attachments_vm =
     {
       post_id = vm.post.id;
       attachments = vm.attachments;
       csrf_token = vm.csrf_token;
-      errors = Fe.empty;
+      errors = attachment_errors;
       flash_success = None;
     }
   in
@@ -487,21 +487,4 @@ let render_edit_page vm =
       H.div [ H.class_ "cm-header-row" ] [ H.h1 [] [ H.txt "Edit Post" ] ];
       edit_panel_node vm;
       attachments_panel_node att_vm;
-    ]
-
-let render_login_page () =
-  shell ~title:"Sign in" ~principal_email:None ~active_nav:`Html
-    ~flash_success:None ~flash_error:None
-    [
-      H.section
-        [ H.class_ "cm-card" ]
-        [
-          H.h1 [] [ H.txt "Sign in" ];
-          H.p []
-            [
-              H.txt
-                "Authentication is required to access Camavel Publishing \
-                 routes.";
-            ];
-        ];
     ]

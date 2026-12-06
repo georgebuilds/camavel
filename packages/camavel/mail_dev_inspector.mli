@@ -4,19 +4,22 @@ val handler :
   config:Config.t ->
   fs:Eio.Fs.dir_ty Eio.Path.t ->
   ?load_session:(Camavel_http.Request.t -> Camavel_http.Session.t) ->
+  ?allow_remote_dev:bool ->
   unit ->
   Camavel_http.handler
 (** Serves [GET /_dev/mail], [GET /_dev/mail/:id] (including
     [?tab=html|text|headers] and [?format=eml|json]), and [DELETE /_dev/mail]
     (plus [POST /_dev/mail/clear] with [_method=DELETE] and CSRF verification
-    when [load_session] is supplied). Unconditionally returns [404 Not Found]
-    with [Cache-Control: no-store] and does not perform any filesystem
-    operations whenever [config.app_env = Production]. *)
+    when [load_session] is supplied). Restricts access to loopback clients by
+    default unless [allow_remote_dev = true]. Unconditionally returns
+    [404 Not Found] with [Cache-Control: no-store] and does not perform any
+    filesystem operations whenever [config.app_env = Production]. *)
 
 val router_entries :
   config:Config.t ->
   fs:Eio.Fs.dir_ty Eio.Path.t ->
   ?load_session:(Camavel_http.Request.t -> Camavel_http.Session.t) ->
+  ?allow_remote_dev:bool ->
   unit ->
   'env Camavel_http.Router.entry list
 (** Returns [[]] when [config.app_env = Production], and

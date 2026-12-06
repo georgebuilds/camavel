@@ -85,6 +85,15 @@ let find_post_pg_req =
       (Caqti_type.string ->? post_row_type)
       @@ "SELECT " ^ pg_select_cols ^ " FROM posts WHERE id = ?::uuid")
 
+let find_post_for_update_pg_req =
+  Camavel_db.Query_registry.register ~dialects:`Postgres_only
+    ~name:"Starter_app.Models.Publishing.find_post_for_update_pg"
+    ~module_path:"starter/app/models/publishing.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.string ->? post_row_type)
+      @@ "SELECT " ^ pg_select_cols
+      ^ " FROM posts WHERE id = ?::uuid FOR UPDATE")
+
 let find_post_sqlite_req =
   Camavel_db.Query_registry.register ~dialects:`Sqlite_only
     ~name:"Starter_app.Models.Publishing.find_post_sqlite"
@@ -293,15 +302,33 @@ let find_post_tx tx post_id =
        (Starter_shared.Ids.Post_id.to_string post_id))
     decode_post
 
-let list_posts_by_team pool team_slug =
+let find_post_for_update_tx tx post_id =
+  let req =
+    match Camavel_db.Tx.dialect tx with
+    | Camavel_db.Dialect.Postgres -> find_post_for_update_pg_req
+    | Camavel_db.Dialect.Sqlite -> find_post_sqlite_req
+  in
+  Option.bind
+    (Camavel_db.Query.find_opt ~name:"publishing.find_post_for_update_tx" tx req
+       (Starter_shared.Ids.Post_id.to_string post_id))
+    decode_post
+
+let rec take_list n xs =
+  if n <= 0 then []
+  else match xs with [] -> [] | x :: rest -> x :: take_list (n - 1) rest
+
+let list_posts_by_team ?limit pool team_slug =
   let req =
     match Camavel_db.Pool.dialect pool with
     | Camavel_db.Dialect.Postgres -> list_posts_by_team_pg_req
     | Camavel_db.Dialect.Sqlite -> list_posts_by_team_sqlite_req
   in
-  Camavel_db.Query.On_pool.collect_list ~name:"publishing.list_posts" pool req
-    (Starter_shared.Ids.Team_slug.to_string team_slug)
-  |> List.filter_map decode_post
+  let posts =
+    Camavel_db.Query.On_pool.collect_list ~name:"publishing.list_posts" pool req
+      (Starter_shared.Ids.Team_slug.to_string team_slug)
+    |> List.filter_map decode_post
+  in
+  match limit with Some n -> take_list n posts | None -> posts
 
 let find_post_or_fail pool post_id =
   let raw_id = Starter_shared.Ids.Post_id.to_string post_id in
@@ -535,6 +562,7 @@ let delete_post_tx tx ~post_id =
 
 let ensure_registered () =
   ignore count_posts_req;
+  ignore find_post_for_update_pg_req;
   ignore publish_post_pg_req;
   ignore publish_post_sqlite_req;
   ignore delete_post_pg_req;

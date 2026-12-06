@@ -40,24 +40,28 @@ At runtime, `Router.Web.dispatch` and `Router.Api.dispatch` enforce the static w
 The starter application ships two pure policy modules under `starter/app/policies/`:
 
 - `Starter_app.Policies.Post_policy` (`view`, `create`, `update`, `publish`, `delete`, `can_edit`): enforces team boundaries, draft privacy, author ownership, and static `Verified_principal.t` publication checks.
-- `Starter_app.Policies.Attachment_policy` (`upload`, `download`, `delete`, `can_upload`, `can_view_list`, `can_download`, `can_delete`): enforces `Private` versus `Team` visibility rules across post authors, uploaders, and team members.
+- `Starter_app.Policies.Attachment_policy` (`upload`, `view_list`, `download`, `delete`): enforces workspace team isolation, draft-post privacy, and `Private` versus `Team` visibility rules across post authors, uploaders, and team members.
 
 Generate new policy `.mli`/`.ml` pairs with `camavel make:policy Comment --json`.
 
 ```ocaml check
 let check_post_and_attachment_policies
     ~(verified : Camavel_http.Session.Verified_principal.t)
+    ~(active_team : Starter_shared.Ids.Team_slug.t)
     ~(post : Starter_app.Domain.Posts.post)
+    ~(attachment_id : Starter_shared.Ids.Attachment_id.t)
     ~(uploaded_by : Starter_shared.Ids.User_id.t option) =
   let principal = Camavel_http.Session.Verified_principal.to_principal verified in
   let publish_decision =
-    Starter_app.Policies.Post_policy.publish ~verified post
+    Starter_app.Policies.Post_policy.publish ~verified ~active_team post
+  in
+  let subj =
+    Starter_app.Policies.Attachment_policy.subject_of_post ~post ~attachment_id
+      ~uploaded_by ~visibility:Starter_app.Policies.Attachment_policy.Private
   in
   let download_decision =
-    Starter_app.Policies.Attachment_policy.can_download
-      ~principal_team_slug:(Starter_app.Domain.Team_slug.to_string post.team_slug)
-      principal post ~visibility:Starter_app.Policies.Attachment_policy.Private
-      ~uploaded_by
+    Starter_app.Policies.Attachment_policy.download ~principal:(Some principal)
+      ~active_team subj
   in
   Camavel.Gate.authorize (Camavel.Gate.all [ publish_decision; download_decision ])
 ```

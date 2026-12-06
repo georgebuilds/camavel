@@ -107,7 +107,19 @@ let test_mime_sniff_positive_and_adversarial () =
       ( "PDF+html polyglot",
         "%PDF-1.4\n<!doctype html><html><body>x</body></html>" );
       ("PDF+iframe polyglot", "%PDF-2.0\n<iframe src=x></iframe>\n%%EOF");
+      ( "PDF comment stream bypass polyglot",
+        "%PDF-1.7\n%stream\n<script>alert(1)</script>\n%%EOF" );
+      ("PDF body tag polyglot", "%PDF-1.7\n<body onload=alert(1)>\n%%EOF");
+      ( "PDF meta refresh polyglot",
+        "%PDF-1.7\n<meta http-equiv=\"refresh\" content=\"0\">\n%%EOF" );
+      ( "PDF base tag polyglot",
+        "%PDF-1.7\n<base href=\"https://evil.example\">\n%%EOF" );
     ];
+
+  (* Invalid PDF minor version bytes are rejected *)
+  assert_sniff_error ~label:"PDF invalid minor version bytes" ~is_complete:true
+    (function Sniff.Binary_or_invalid_utf8 -> true | _ -> false)
+    "%PDF-1.\x00\xff";
 
   (* Executable corpus *)
   List.iter
@@ -205,6 +217,9 @@ let test_content_disposition_sanitization () =
     "strip BiDi override and CRLF" "reportfdp.exe.pdf"
     (Cd.sanitize_filename "report\xE2\x80\xAE\r\nfdp.exe.pdf");
   Alcotest.(check string)
+    "strip C1 control characters" "report.pdf"
+    (Cd.sanitize_filename "rep\xc2\x85\xc2\x9bort.pdf");
+  Alcotest.(check string)
     "empty fallback" "attachment"
     (Cd.sanitize_filename "   ....   ");
   let long_utf8 = String.concat "" (List.init 120 (fun _ -> "\xc3\xa9")) in
@@ -247,7 +262,29 @@ let test_content_disposition_sanitization () =
   Alcotest.(check (option string))
     "etag"
     (Some ("\"sha256:" ^ sha ^ "\""))
-    (Camavel_http.Headers.get hdrs "ETag")
+    (Camavel_http.Headers.get hdrs "ETag");
+  let raises_invalid f =
+    try
+      ignore (f ());
+      false
+    with Invalid_argument _ -> true
+  in
+  Alcotest.(check bool)
+    "download_headers rejects invalid mime_type with CRLF" true
+    (raises_invalid (fun () ->
+         Cd.download_headers ~filename:"a.txt"
+           ~mime_type:"text/plain\r\nX-Injected: 1" ~byte_size:1L
+           ~sha256_hex:sha));
+  Alcotest.(check bool)
+    "download_headers rejects non-MIME type" true
+    (raises_invalid (fun () ->
+         Cd.download_headers ~filename:"a.txt" ~mime_type:"not a mime"
+           ~byte_size:1L ~sha256_hex:sha));
+  Alcotest.(check bool)
+    "download_headers rejects invalid sha256_hex" true
+    (raises_invalid (fun () ->
+         Cd.download_headers ~filename:"a.txt" ~mime_type:"text/plain"
+           ~byte_size:1L ~sha256_hex:"not-a-valid-sha"))
 
 let test_storage_key_generation_and_validation () =
   let k1 = Storage.Key.generate ~namespace:"attachments" () in
@@ -454,7 +491,66 @@ let test_storage_local_and_fake () =
   ignore (fake.delete ~key:"a/b");
   Alcotest.(check (list string))
     "delete_calls recorded" [ "a/b" ]
-    (Storage.Fake.delete_calls fake_h)
+    (Storage.Fake.delete_calls fake_h);
+
+  (* 5. Read-only .camavel_meta leaves zero orphaned blobs on store_staged failure *)
+  let meta_dir_native = Filename.concat app_dir_native ".camavel_meta" in
+  let count_files_in dir_p =
+    if not (Sys.file_exists dir_p) then 0 else Array.length (Sys.readdir dir_p)
+  in
+  let attachments_dir = Filename.concat app_dir_native "attachments" in
+  let blobs_before = count_files_in attachments_dir in
+  let part_ro = Eio.Path.(tmp_dir / "ro-meta-test.part") in
+  let ro_payload = "must not orphan blob when meta dir is read-only" in
+  Eio.Path.save ~create:(`Exclusive 0o600) part_ro ro_payload;
+  let promoted_ro = ref false in
+  let staged_ro : Camavel_http.Multipart.staged_file =
+    {
+      staged with
+      byte_size = Int64.of_int (String.length ro_payload);
+      sha256_hex = Digestif.SHA256.(digest_string ro_payload |> to_hex);
+      temp_path = part_ro;
+      mark_promoted = (fun () -> promoted_ro := true);
+      cleanup =
+        (fun () -> try Eio.Path.unlink ~missing_ok:true part_ro with _ -> ());
+    }
+  in
+  Unix.chmod meta_dir_native 0o500;
+  Fun.protect
+    ~finally:(fun () ->
+      (try Unix.chmod meta_dir_native 0o700 with _ -> ());
+      try Eio.Path.unlink ~missing_ok:true part_ro with _ -> ())
+    (fun () ->
+      (* Skip permission assertion only if running as root (uid 0 ignores 0o500) *)
+      if Unix.geteuid () <> 0 then (
+        Alcotest.(check bool)
+          "store_staged fails when .camavel_meta is read-only" true
+          (match
+             Storage.store_staged local ~namespace:"attachments" staged_ro
+           with
+          | Error (`Io_error _) -> true
+          | _ -> false);
+        Alcotest.(check bool)
+          "mark_promoted not called on meta write failure" false !promoted_ro;
+        Alcotest.(check int)
+          "zero orphaned blobs created in attachments/" blobs_before
+          (count_files_in attachments_dir)));
+
+  (* 6. sweep_stale_tmp also removes stale .camavel_meta/.tmp_*.json files *)
+  let stale_meta_tmp = Filename.concat meta_dir_native ".tmp_orphan.json" in
+  let oc_mt = open_out_bin stale_meta_tmp in
+  output_string oc_mt "{}";
+  close_out oc_mt;
+  Unix.utimes stale_meta_tmp (now -. 7200.0) (now -. 7200.0);
+  let swept_meta =
+    Result.get_ok
+      (Storage.Local.sweep_stale_tmp ~fs:dir ~clock ~root:"app"
+         ~max_age_s:3600.0 ())
+  in
+  Alcotest.(check int) "swept 1 stale meta tmp" 1 swept_meta;
+  Alcotest.(check bool)
+    "stale meta tmp removed" false
+    (Sys.file_exists stale_meta_tmp)
 
 let () =
   Alcotest.run "storage_and_sniff_test"

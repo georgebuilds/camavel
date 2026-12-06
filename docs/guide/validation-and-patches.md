@@ -52,7 +52,7 @@ The starter application seals validated domain values behind abstract `type t` s
 | Domain module | Validation invariant | Serialization / redaction rule |
 | --- | --- | --- |
 | `Starter_app.Domain.Email` | Trims whitespace, ASCII-lowercases local and domain labels, enforces RFC 5321/5322 web bounds | `to_string`, `domain_part` |
-| `Starter_app.Domain.Password_plain` | Preserves spaces verbatim, rejects NUL bytes and invalid UTF-8, `8..128` Unicode scalars, `<= 1024` bytes | Always prints `<REDACTED>`; omits `to_string` and `Contract.t`; explicit `expose_for_hashing` only |
+| `Starter_app.Domain.Password_plain` | Preserves spaces verbatim, rejects NUL bytes and invalid UTF-8, `12..128` UTF-8 bytes (matching `Camavel.Auth.Password.min_password_bytes`) | Always prints `<REDACTED>`; omits `to_string` and `Contract.t`; explicit `expose_for_hashing` only |
 | `Starter_app.Domain.Team_slug` | Lowercase `[a-z0-9]+(?:-[a-z0-9]+)*`, length `2..48`, rejects reserved segments (`admin`, `api`, `auth`, `_dev`) | Converts to/from `Starter_shared.Ids.Team_slug.t` |
 | `Starter_app.Domain.Posts` | `Post_title` (`<= 200` chars), `Post_subtitle` (`<= 180` chars), `Post_slug` (`<= 80` chars), `Post_body` (`<= 65_536` bytes) | Matches database `CHECK` constraints verbatim |
 

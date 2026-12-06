@@ -23,17 +23,19 @@ let _bad_mount =
 - Configure reverse proxies with `TRUSTED_PROXIES` (`Camavel_http.Trusted_proxy`); wrap handlers with `Security.middleware` (CSP, `nosniff`, `X-Frame-Options`, conditional HSTS, body caps) and `Camavel.Error_boundary.wrap` (production `500` scrubbing with `err_<32-hex>` IDs).
 
 ## Streaming uploads and hardened downloads (`Multipart`, `Mime_sniff`, `Content_disposition`)
-- Authorize `Attachment_policy.can_upload` before reading multipart bodies, stream with `Camavel_http.Multipart.parse_request` (512-byte magic-byte `Mime_sniff`, early `413` caps, `0o600` `.tmp/*.part` staging), and serve authorized downloads with `Camavel_http.Content_disposition.download_headers` (RFC 5987 `filename*=UTF-8''...`, `nosniff`, `Content-Security-Policy: sandbox`).
+- Authorize `Attachment_policy.upload` before reading multipart bodies, stream with `Camavel_http.Multipart.parse_request` (512-byte magic-byte `Mime_sniff`, early `413` caps, `0o600` `.tmp/*.part` staging), and serve authorized downloads with `Camavel_http.Content_disposition.download_headers` (RFC 5987 `filename*=UTF-8''...`, `nosniff`, `Content-Security-Policy: sandbox`).
 
 ## Inertia v3 and zero-PPX `Camavel_html` + HTMX
 - Render typed `Inertia.Page.t` values from Vue controllers (importing URL builders from `resources/js/generated/routes.ts`) and build escaped HTMX companion views with `Camavel_html` and `Hx.*`.
 
 ```ocaml
 let authorize_and_render_download_headers
-    (verified : Camavel_http.Session.Verified_principal.t)
+    ~(verified : Camavel_http.Session.Verified_principal.t)
+    ~(active_team : Starter_shared.Ids.Team_slug.t)
     (post : Starter_app.Domain.Posts.post) =
   let _auth : (unit, Camavel.Gate.Error.t) result =
-    Camavel.Gate.authorize (Starter_app.Policies.Post_policy.publish ~verified post)
+    Camavel.Gate.authorize
+      (Starter_app.Policies.Post_policy.publish ~verified ~active_team post)
   in
   Camavel_http.Content_disposition.download_headers ~filename:"report.pdf"
     ~mime_type:"application/pdf" ~byte_size:1024L

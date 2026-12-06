@@ -18,6 +18,15 @@ val validate_module_name :
     and OCaml keywords. Distinguishes [`Path_traversal] from [`Invalid_name] so
     CLI error envelopes report deterministic codes. *)
 
+val to_ts_pascal : string -> string
+(** Converts a [snake_case] stem (such as ["blog_post"]) into idiomatic
+    TypeScript / Inertia [PascalCase] (["BlogPost"]). *)
+
+val pluralize : string -> string
+(** Pluralizes a [snake_case] model stem cleanly (e.g. ["api_key"] ->
+    ["api_keys"], ["category"] -> ["categories"], ["address"] -> ["addresses"],
+    ["box"] -> ["boxes"], ["watch"] -> ["watches"], ["dish"] -> ["dishes"]). *)
+
 val run_make :
   ?root_override:string ->
   kind:kind ->

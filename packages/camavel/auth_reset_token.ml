@@ -9,13 +9,7 @@ type issued = {
 
 let default_ttl_s = 3_600
 let dummy_digest_64 = String.make 64 '0'
-let rng_initialized = Atomic.make false
-
-let ensure_rng () =
-  if not (Atomic.get rng_initialized) then
-    if Atomic.compare_and_set rng_initialized false true then
-      Mirage_crypto_rng_unix.use_default ()
-
+let ensure_rng = Rng_init.ensure
 let expose_for_url t = t
 let pp_raw_token fmt _ = Format.pp_print_string fmt "<REDACTED>"
 let token_hash_sha256 t = Digestif.SHA256.(digest_string t |> to_hex)

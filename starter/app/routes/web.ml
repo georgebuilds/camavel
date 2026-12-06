@@ -14,7 +14,27 @@ let max_attachment_body_bytes =
 
 let bindings =
   [
-    R.public W.healthz C.healthz;
+    R.authenticated W.posts_index C.index;
+    (* Literal /posts/create sits ahead of parameterized /posts/:post_id routes *)
+    R.authenticated W.posts_create C.create;
+    R.authenticated ~max_body_bytes:max_post_body_bytes W.posts_store C.store;
+    R.authenticated W.posts_edit C.edit;
+    R.authenticated ~max_body_bytes:max_post_body_bytes W.posts_update C.update;
+    R.authenticated W.posts_delete C.delete;
+    R.verified ~max_body_bytes:max_post_body_bytes W.posts_publish C.publish;
+    R.authenticated ~max_body_bytes:max_attachment_body_bytes
+      W.post_attachments_store Att.store_web;
+    R.authenticated W.post_attachments_download Att.download;
+    R.authenticated W.post_attachments_delete Att.delete_web;
+    R.authenticated W.html_posts_index C.html_index;
+    R.authenticated ~max_body_bytes:max_post_body_bytes W.html_posts_store
+      C.html_store;
+    R.authenticated W.html_posts_edit C.html_edit;
+    R.authenticated ~max_body_bytes:max_post_body_bytes W.html_posts_update
+      C.html_update;
+    R.authenticated ~max_body_bytes:max_attachment_body_bytes
+      W.html_post_attachments_store Att.store_html;
+    R.authenticated W.html_post_attachments_delete Att.delete_html;
     R.public W.register_show A.register_show;
     R.public ~max_body_bytes:max_auth_body_bytes W.register_store
       A.register_store;
@@ -40,27 +60,7 @@ let bindings =
     R.public W.html_reset_password_show A.html_reset_password_show;
     R.public ~max_body_bytes:max_auth_body_bytes W.html_reset_password_store
       A.html_reset_password_store;
-    R.authenticated W.posts_index C.index;
-    (* Literal /posts/create sits ahead of parameterized /posts/:post_id routes *)
-    R.authenticated W.posts_create C.create;
-    R.authenticated ~max_body_bytes:max_post_body_bytes W.posts_store C.store;
-    R.authenticated W.posts_edit C.edit;
-    R.authenticated ~max_body_bytes:max_post_body_bytes W.posts_update C.update;
-    R.authenticated W.posts_delete C.delete;
-    R.verified ~max_body_bytes:max_post_body_bytes W.posts_publish C.publish;
-    R.authenticated ~max_body_bytes:max_attachment_body_bytes
-      W.post_attachments_store Att.store_web;
-    R.authenticated W.post_attachments_download Att.download;
-    R.authenticated W.post_attachments_delete Att.delete_web;
-    R.authenticated W.html_posts_index C.html_index;
-    R.authenticated ~max_body_bytes:max_post_body_bytes W.html_posts_store
-      C.html_store;
-    R.authenticated W.html_posts_edit C.html_edit;
-    R.authenticated ~max_body_bytes:max_post_body_bytes W.html_posts_update
-      C.html_update;
-    R.authenticated ~max_body_bytes:max_attachment_body_bytes
-      W.html_post_attachments_store Att.store_html;
-    R.authenticated W.html_post_attachments_delete Att.delete_html;
+    R.public W.healthz C.healthz;
   ]
 
 let dev_entries ~config ~fs ?load_session () =

@@ -55,25 +55,39 @@ let is_valid_reset_token tok =
     in
     loop 0
 
-let reset_url ~app_url ~reset_token_plain =
+let reset_url_impl ~email_opt ~app_url ~reset_token_plain =
   if not (is_valid_reset_token reset_token_plain) then
     Error "reset_token_plain must match ^[A-Za-z0-9_-]{32,128}$"
   else
     let path =
       Camavel_shared.Route.url Starter_shared.Web_paths.reset_password_show ()
     in
-    let qs = Uri.encoded_of_query [ ("token", [ reset_token_plain ]) ] in
+    let query =
+      ("token", [ reset_token_plain ])
+      ::
+      (match email_opt with
+      | Some e when String.trim e <> "" -> [ ("email", [ String.trim e ]) ]
+      | _ -> [])
+    in
+    let qs = Uri.encoded_of_query query in
     Ok
       (Mail_layout.join_base_url ~base_url:app_url
          ~path_and_query:(path ^ "?" ^ qs))
 
-let reset_url_exn ~app_url ~reset_token_plain =
-  match reset_url ~app_url ~reset_token_plain with
+let reset_url ~app_url ~reset_token_plain =
+  reset_url_impl ~email_opt:None ~app_url ~reset_token_plain
+
+let reset_url_with_email ~app_url ~email ~reset_token_plain =
+  reset_url_impl ~email_opt:(Some email) ~app_url ~reset_token_plain
+
+let reset_url_exn ~email ~app_url ~reset_token_plain =
+  match reset_url_with_email ~app_url ~email ~reset_token_plain with
   | Ok u -> u
   | Error msg -> invalid_arg ("Password_reset_mail.reset_url: " ^ msg)
 
 let mailable : payload Camavel.Mail.Mailable.t =
-  Camavel.Mail.Mailable.make ~name:"auth.password_reset" ~contract
+  Camavel.Mail.Mailable.make ~name:"auth.password_reset" ~sensitive:true
+    ~contract
     ~idempotency_key:(fun p -> "password_reset:" ^ p.request_id)
     ~envelope:(fun p ->
       if not (is_valid_reset_token p.reset_token_plain) then
@@ -89,7 +103,7 @@ let mailable : payload Camavel.Mail.Mailable.t =
               ~subject:"[Camavel] Reset your password" ())
     ~render_html:(fun ctx p ->
       let link =
-        reset_url_exn ~app_url:ctx.app_url
+        reset_url_exn ~email:p.recipient_email ~app_url:ctx.app_url
           ~reset_token_plain:p.reset_token_plain
       in
       let mins = Ids.Int32_count.to_int32 p.expires_in_minutes in
@@ -112,7 +126,7 @@ let mailable : payload Camavel.Mail.Mailable.t =
            message. Your current password remains unchanged.")
     ~render_text:(fun ctx p ->
       let link =
-        reset_url_exn ~app_url:ctx.app_url
+        reset_url_exn ~email:p.recipient_email ~app_url:ctx.app_url
           ~reset_token_plain:p.reset_token_plain
       in
       let mins = Ids.Int32_count.to_int32 p.expires_in_minutes in

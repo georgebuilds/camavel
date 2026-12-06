@@ -45,15 +45,17 @@ Validate incoming JSON or form bodies with `Camavel.Form_request` (`invalid_resp
 
 - Because `post_meta_route` carries `Route.Auth.Authenticated`, `Router.authenticated` injects `Camavel_http.Session.Principal.t` directly into the controller.
 - Attempting to register it with `Router.public` fails at compile time.
-- Call `Camavel.Gate.authorize (Starter_app.Policies.Post_policy.update ~principal post)` (mapping `Error err` via `Camavel.Gate.to_response req err` to HTTP `403` JSON).
+- Call `Camavel.Gate.authorize (Starter_app.Policies.Post_policy.update ~principal ~active_team post)` (mapping `Error err` via `Camavel.Gate.to_response req err` to HTTP `403` JSON).
 
 ```ocaml check
 let authorize_and_negotiate_api
     ~(req : Camavel_http.Request.t)
     ~(principal : Camavel_http.Session.Principal.t)
+    ~(active_team : Starter_shared.Ids.Team_slug.t)
     ~(post : Starter_app.Domain.Posts.post) =
   match
-    Camavel.Gate.authorize (Starter_app.Policies.Post_policy.update ~principal post)
+    Camavel.Gate.authorize
+      (Starter_app.Policies.Post_policy.update ~principal ~active_team post)
   with
   | Error err -> Camavel.Gate.to_response req err
   | Ok () -> (

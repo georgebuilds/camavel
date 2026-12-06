@@ -78,7 +78,7 @@ let (_ : Camavel.Storage.Key.t Camavel_shared.Contract.t) =
 
 Filesystem writes and object deletes never run inside an open `Camavel_db.Tx.t`:
 
-1. **Upload flow (`Starter_app.Http.Controllers.Post_attachments`):** Checks `Attachment_policy.can_upload` before reading the request stream, parses and sniffs the multipart payload, promotes the staged file via `Storage.store_staged`, and then enters `Camavel_db.Tx.transaction` to re-check `Attachment_policy`, enforce the `20`-attachment cap (`Models.Attachments.max_attachments_per_post`), and insert the `post_attachments` row. If the transaction returns `Error _`, raises, or cancels, a compensating `env.storage.delete` runs under `Eio.Cancel.protect` so zero orphan blobs remain on disk.
+1. **Upload flow (`Starter_app.Http.Controllers.Post_attachments`):** Checks `Attachment_policy.upload` before reading the request stream, parses and sniffs the multipart payload, promotes the staged file via `Storage.store_staged`, and then enters `Camavel_db.Tx.transaction` to lock the parent `posts` row (`FOR UPDATE` on PostgreSQL; `BEGIN IMMEDIATE` on SQLite), re-check `Attachment_policy.upload`, enforce the `20`-attachment cap (`Models.Attachments.max_attachments_per_post`), and insert the `post_attachments` row. If the transaction returns `Error _`, raises, or cancels, a compensating `env.storage.delete` runs under `Eio.Cancel.protect` so zero orphan blobs remain on disk.
 2. **Delete flow:** Commits the SQL `DELETE ... RETURNING storage_key` inside `Tx.t` first, then unlinks the storage blob strictly after commit (`delete_attachment_with_post_commit_unlink` and `Publishing_service.delete_post_with_storage`) so rolled-back deletes never lose live files.
 
 ## RFC 5987 downloads and migration `0006`
@@ -89,7 +89,7 @@ Migration `0006_add_attachment_checksum_and_visibility.sql` (and its `.sqlite.sq
 - `visibility TEXT NOT NULL DEFAULT 'team' CHECK (visibility IN ('private', 'team'))`.
 - `uploaded_by UUID REFERENCES users(id) ON DELETE SET NULL` (backfilled from `posts.author_id` and indexed by `idx_post_attachments_uploaded_by`).
 
-Download handlers verify `Attachment_policy.can_download`, open the blob via `env.storage.with_stream`, and emit hardened headers via `Camavel_http.Content_disposition.download_headers`:
+Download handlers verify `Attachment_policy.download`, open the blob via `env.storage.with_stream`, and emit hardened headers via `Camavel_http.Content_disposition.download_headers`:
 
 - `Content-Disposition: attachment; filename="<ascii_fallback>"; filename*=UTF-8''<rfc5987>` after `sanitize_filename` strips path separators, control characters, and Unicode bidirectional override/isolate codepoints (`U+200E`, `U+200F`, `U+202A..U+202E`, `U+2066..U+2069`).
 - `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store`, `Content-Security-Policy: sandbox`, `Cross-Origin-Resource-Policy: same-origin`, and `ETag: "sha256:<sha256_hex>"`.

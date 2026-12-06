@@ -210,7 +210,8 @@ let test_starter_mailables () =
   in
   Alcotest.(check string)
     "Password_reset_mail link derived strictly from Config.app_url"
-    ("https://editorial.camavel.test/reset-password?token=" ^ valid_token)
+    ("https://editorial.camavel.test/reset-password?token=" ^ valid_token
+   ^ "&email=ada@example.com")
     reset_link;
   Alcotest.(check bool)
     "Password_reset_mail rejects short/malformed reset token" true
@@ -309,6 +310,14 @@ let test_dev_inspector_nonprod () =
   Client.assert_status 200 r_inbox_html;
   Client.assert_html_contains "APP_ENV=development" r_inbox_html;
   Client.assert_html_contains "[Camavel] Reset your password" r_inbox_html;
+  let inbox_csp =
+    Option.value ~default:""
+      (header_opt r_inbox_html.headers "Content-Security-Policy")
+  in
+  Alcotest.(check bool)
+    "inspector HTML has strict Content-Security-Policy header" true
+    (contains_sub ~needle:"default-src 'none'" inbox_csp
+    && contains_sub ~needle:"frame-ancestors 'none'" inbox_csp);
 
   (* GET /_dev/mail JSON *)
   let r_inbox_json =
@@ -327,7 +336,93 @@ let test_dev_inspector_nonprod () =
   let r_detail = Client.get client ("/_dev/mail/" ^ entry_id) in
   Client.assert_status 200 r_detail;
   Client.assert_html_contains "<iframe sandbox=\"\" srcdoc=\"" r_detail;
+  Client.assert_html_contains "Content-Security-Policy" r_detail;
   Client.assert_html_contains ("/reset-password?token=" ^ token) r_detail;
+
+  (* Non-loopback client rejected with 403 by default, allowed with ~allow_remote_dev:true *)
+  let direct_default =
+    Mail.Dev_inspector.handler ~config:env.config ~fs:env.fs ()
+  in
+  let remote_req =
+    Camavel_http.Request.make_test ~sw ~client_addr:"203.0.113.42"
+      Camavel_shared.Route.Method.GET "/_dev/mail"
+  in
+  let remote_resp = direct_default remote_req in
+  Alcotest.(check int)
+    "non-loopback client_addr gets 403 on /_dev/mail" 403 remote_resp.status;
+  let direct_allow_remote =
+    Mail.Dev_inspector.handler ~config:env.config ~fs:env.fs
+      ~allow_remote_dev:true ()
+  in
+  let remote_allowed_resp = direct_allow_remote remote_req in
+  Alcotest.(check int)
+    "non-loopback client_addr allowed when allow_remote_dev=true" 200
+    remote_allowed_resp.status;
+
+  (* POST /_dev/mail/clear without _method=DELETE returns 405 *)
+  let r_bad_clear =
+    Client.post_form client "/_dev/mail/clear" [ ("other", "1") ]
+  in
+  Client.assert_status 405 r_bad_clear;
+
+  (* Sessionless DELETE /_dev/mail missing Origin and Referer fails closed with 419 *)
+  let req_no_origin =
+    Camavel_http.Request.make_test ~sw ~client_addr:"127.0.0.1"
+      Camavel_shared.Route.Method.DELETE "/_dev/mail"
+  in
+  let resp_no_origin = direct_default req_no_origin in
+  Alcotest.(check int)
+    "sessionless DELETE missing Origin/Referer gets 419" 419
+    resp_no_origin.status;
+
+  (* Capture with Cc, Bcc, Reply-To surfaces all recipient fields in HTML & JSON *)
+  let cc_msg : Mail.message =
+    {
+      from_ = { name = Some "Camavel"; email = "noreply@camavel.local" };
+      to_ = [ { name = None; email = "primary@example.com" } ];
+      cc = [ { name = None; email = "cc-team@example.com" } ];
+      bcc = [ { name = None; email = "bcc-audit@example.com" } ];
+      reply_to = Some { name = None; email = "support@example.com" };
+      subject = "Recipient Visibility Check";
+      text_body = "Plain text.";
+      html_body = Some "<p>HTML</p>";
+      headers = [ ("X-Camavel-Mailable", "test.recipients") ];
+      idempotency_key = None;
+    }
+  in
+  ignore (Result.get_ok (env.mail.send cc_msg));
+  let entries_after_cc =
+    Result.get_ok (Mail.Capture_driver.list ~fs:dir ~dir:"mail-capture")
+  in
+  let cc_id =
+    (List.find
+       (fun e ->
+         e.Mail.Capture_driver.message.subject = "Recipient Visibility Check")
+       entries_after_cc)
+      .id
+  in
+  let r_cc_json =
+    Client.get client
+      ~headers:[ ("Accept", "application/json") ]
+      ("/_dev/mail/" ^ cc_id)
+  in
+  Client.assert_status 200 r_cc_json;
+  let j_cc = Yojson.Safe.from_string r_cc_json.body in
+  Alcotest.(check (list string))
+    "detail JSON exposes cc" [ "cc-team@example.com" ]
+    Yojson.Safe.Util.(member "cc" j_cc |> to_list |> List.map to_string);
+  Alcotest.(check (list string))
+    "detail JSON exposes bcc"
+    [ "bcc-audit@example.com" ]
+    Yojson.Safe.Util.(member "bcc" j_cc |> to_list |> List.map to_string);
+  Alcotest.(check (option string))
+    "detail JSON exposes replyTo" (Some "support@example.com")
+    Yojson.Safe.Util.(member "replyTo" j_cc |> to_string_option);
+  let r_cc_html = Client.get client ("/_dev/mail/" ^ cc_id) in
+  Client.assert_status 200 r_cc_html;
+  Client.assert_html_contains "cc-team@example.com" r_cc_html;
+  Client.assert_html_contains "bcc-audit@example.com" r_cc_html;
+  Client.assert_html_contains "support@example.com" r_cc_html;
 
   (* GET /_dev/mail/:id?tab=text and ?tab=headers *)
   let r_text = Client.get client ("/_dev/mail/" ^ entry_id ^ "?tab=text") in
@@ -362,7 +457,7 @@ let test_dev_inspector_nonprod () =
   in
   Client.assert_status 419 r_cross;
   Alcotest.(check int)
-    "captured file survives cross-site DELETE" 1
+    "captured files survive cross-site DELETE" 2
     (List.length
        (Result.get_ok (Mail.Capture_driver.list ~fs:dir ~dir:"mail-capture")));
 
@@ -385,7 +480,7 @@ let test_dev_inspector_nonprod () =
   Client.assert_status 200 r_del;
   let j_del = Yojson.Safe.from_string r_del.body in
   Alcotest.(check int)
-    "DELETE cleared 1 message" 1
+    "DELETE cleared 2 messages" 2
     Yojson.Safe.Util.(member "cleared" j_del |> to_int);
   Alcotest.(check int)
     "0 files remain after DELETE /_dev/mail" 0
@@ -748,17 +843,18 @@ let run_outbox_worker_and_idempotency _dialect pool =
     (Option.is_some failed_row.last_error)
 
 (* 8. Mail_assertions_journey *)
-let test_mail_assertions_journey () =
+let test_mail_assertions_journey _dialect pool =
   Eio_main.run @@ fun stdenv ->
   Eio.Switch.run @@ fun sw ->
-  with_sqlite_in_eio ~stdenv ~sw @@ fun pool ->
   let mock_clock = Eio_mock.Clock.make () in
   Eio_mock.Clock.set_time mock_clock 1_796_510_000.0;
   let clock = (mock_clock :> float Eio.Time.clock_ty Eio.Resource.t) in
   let fake_h = Mail.Fake.make ~clock () in
-  let env =
-    make_env ~sw ~stdenv ~clock ~pool ~mail:(Mail.Fake.service fake_h) ()
-  in
+  let fake = Mail.Fake.service fake_h in
+  let env = make_env ~sw ~stdenv ~clock ~pool ~mail:fake () in
+  let registry = Camavel_db.Jobs.Registry.create () in
+  Starter_app.Mail.Mail_registry.register_all registry ~config:env.config
+    ~mail:fake;
   let handler =
     Starter_app.Application.make_handler
       ~inertia_assets:(Inertia.Vite.test_stub ~asset_version:"test-v1" ())
@@ -766,7 +862,7 @@ let test_mail_assertions_journey () =
   in
   let client = Client.make ~sw handler in
 
-  (* 1. Register user; no password reset email yet *)
+  (* 1. Register user; Welcome_mail is queued in outbox (0 sync sends yet) and delivered via worker *)
   ignore (Client.get_inertia client "/register");
   let r_reg =
     Client.post_inertia client ~error_bag:"authRegister" "/register"
@@ -779,6 +875,41 @@ let test_mail_assertions_journey () =
   in
   Client.assert_status 302 r_reg;
   Mail_assert.assert_nothing_sent fake_h;
+  Alcotest.(check int64)
+    "registration queued 1 Welcome_mail job" 1L (count_table pool "jobs");
+  let welcome_job =
+    Option.get
+      (Camavel_db.Jobs.claim_next pool ~worker_id:"journey-w" ~queues:[ "mail" ]
+         ~lease_s:30.0)
+  in
+  Result.get_ok (Camavel_db.Jobs.run_record pool registry welcome_job);
+  ignore
+    (Mail_assert.assert_mailable_sent Starter_app.Mail.Welcome_mail.mailable
+       ~to_email:"ada@example.com" fake_h);
+
+  (* 1b. Creating a post with publish_now=true queues Post_published_mail cleanly *)
+  let r_pub_now =
+    Client.post_inertia client ~error_bag:"postCreate" "/posts"
+      (`Assoc
+         [
+           ("title", `String "Published On Create");
+           ("slug", `String "published-on-create");
+           ("subtitle", `Null);
+           ("body", `String "Published immediately.");
+           ("publish_now", `Bool true);
+         ])
+  in
+  Client.assert_status 302 r_pub_now;
+  let pub_job =
+    Option.get
+      (Camavel_db.Jobs.claim_next pool ~worker_id:"journey-w" ~queues:[ "mail" ]
+         ~lease_s:30.0)
+  in
+  Result.get_ok (Camavel_db.Jobs.run_record pool registry pub_job);
+  ignore
+    (Mail_assert.assert_mailable_sent
+       Starter_app.Mail.Post_published_mail.mailable ~to_email:"ada@example.com"
+       fake_h);
 
   (* 2. Request password reset with forged Host header *)
   let c2 = Client.make ~sw handler in
@@ -798,7 +929,7 @@ let test_mail_assertions_journey () =
   Client.assert_status 302 r_fp;
 
   (* 3. Inspect via Camavel_test.Mail_assertions *)
-  Mail_assert.assert_sent_count 1 fake_h;
+  Mail_assert.assert_sent_count 3 fake_h;
   let msg =
     Mail_assert.assert_sent_to ~subject_contains:"Reset your password"
       ~email:"ADA@EXAMPLE.COM" fake_h
@@ -820,6 +951,9 @@ let test_mail_assertions_journey () =
     "reset link uses Config.app_url (ignores forged Host)" true
     (String.starts_with ~prefix:"http://127.0.0.1:8000/reset-password?token="
        reset_link);
+  Alcotest.(check (option string))
+    "reset link preserves email query parameter" (Some "ada@example.com")
+    (Uri.get_query_param (Uri.of_string reset_link) "email");
   Alcotest.(check bool)
     "reset link does not contain forged host" false
     (contains_sub ~needle:"evil.example" reset_link);
@@ -838,7 +972,256 @@ let test_mail_assertions_journey () =
          ])
   in
   Client.assert_status 302 r_rp;
-  Client.assert_header "Location" "/login" r_rp
+  Client.assert_header "Location" "/login" r_rp;
+
+  (* 5. Mail_assertions checks cc and bcc in assert_not_sent_to and assert_sent_to ~include_cc_bcc:true *)
+  let cc_fake_h = Mail.Fake.make ~clock () in
+  let cc_fake = Mail.Fake.service cc_fake_h in
+  ignore
+    (Result.get_ok
+       (cc_fake.send
+          {
+            from_ = { name = Some "Camavel"; email = "noreply@camavel.local" };
+            to_ = [ { name = None; email = "primary@example.com" } ];
+            cc = [ { name = None; email = "copied@example.com" } ];
+            bcc = [ { name = None; email = "secret-bcc@example.com" } ];
+            reply_to = None;
+            subject = "CC/BCC check";
+            html_body = Some "<!DOCTYPE html><p>Hi</p>";
+            text_body = "Hi";
+            headers = [];
+            idempotency_key = None;
+          }));
+  ignore
+    (Mail_assert.assert_sent_to ~include_cc_bcc:true ~email:"copied@example.com"
+       cc_fake_h);
+  ignore
+    (Mail_assert.assert_sent_to ~include_cc_bcc:true
+       ~email:"secret-bcc@example.com" cc_fake_h);
+  let bcc_caught =
+    try
+      Mail_assert.assert_not_sent_to ~email:"secret-bcc@example.com" cc_fake_h;
+      false
+    with _ -> true
+  in
+  Alcotest.(check bool)
+    "assert_not_sent_to catches bcc recipients" true bcc_caught
+
+(* 9. Outbox_hardening_dual_db *)
+let run_outbox_hardening dialect pool =
+  let config = Camavel.Config.make_test () in
+  let fake_h = Mail.Fake.make () in
+  let fake = Mail.Fake.service fake_h in
+
+  (* A. Eager body validation in Mail.queue_checked rejects empty render_text with 0 DB rows *)
+  let empty_text_mailable : string Mail.Mailable.t =
+    Mail.Mailable.make ~name:"test.empty_text"
+      ~contract:Camavel_shared.Contract.string
+      ~envelope:(fun email ->
+        match Mail.Address.make email with
+        | Error (`Invalid_recipient r) -> Error (`Invalid_recipient r)
+        | Ok addr -> Mail.Envelope.make ~to_:[ addr ] ~subject:"Hi" ())
+      ~render_html:(fun _ _ -> Camavel_html.(p [] [ text "ok" ]))
+      ~render_text:(fun _ _ -> "   ")
+      ()
+  in
+  let empty_res =
+    Camavel_db.Tx.transaction pool (fun tx ->
+        Ok (Mail.queue_checked tx empty_text_mailable "ada@example.com"))
+  in
+  (match empty_res with
+  | Ok (Error `Empty_text_body) -> ()
+  | _ -> Alcotest.fail "Expected Mail.queue_checked Error `Empty_text_body");
+  Alcotest.(check int64)
+    "0 jobs after empty render_text rejection" 0L (count_table pool "jobs");
+  Alcotest.(check int64)
+    "0 audit rows after empty render_text rejection" 0L
+    (count_table pool "mail_outbox_audit");
+
+  (* B. Sensitive mailable fails closed without ~app_key and encrypts payload at rest with ~app_key *)
+  let secret_token = "rsk_0123456789abcdef0123456789abcdef0123" in
+  let reset_payload : Starter_app.Mail.Password_reset_mail.payload =
+    {
+      user_id = sample_user_id;
+      recipient_email = "nora@acme-editorial.test";
+      reset_token_plain = secret_token;
+      expires_in_minutes = Result.get_ok (Ids.Int32_count.of_int 60);
+      request_id = "req_sealed_outbox_1";
+    }
+  in
+  let failed_without_key =
+    try
+      ignore
+        (Camavel_db.Tx.transaction pool (fun tx ->
+             ignore
+               (Mail.queue tx Starter_app.Mail.Password_reset_mail.mailable
+                  reset_payload);
+             Ok ()));
+      false
+    with Mail.Invalid_mailable (`Invalid_header _) -> true
+  in
+  Alcotest.(check bool)
+    "sensitive Password_reset_mail fails closed without ~app_key" true
+    failed_without_key;
+  Alcotest.(check int64)
+    "0 jobs after missing ~app_key" 0L (count_table pool "jobs");
+  let reset_jid =
+    Result.get_ok
+      (Camavel_db.Tx.transaction pool (fun tx ->
+           Ok
+             (Mail.queue ~app_key:config.app_key tx
+                Starter_app.Mail.Password_reset_mail.mailable reset_payload)))
+  in
+  let payload_req =
+    Caqti_request.Infix.(Caqti_type.int64 ->! Caqti_type.string)
+      ~oneshot:true "SELECT payload FROM jobs WHERE id = ?"
+  in
+  let stored_payload =
+    Camavel_db.Query.On_pool.find pool payload_req
+      (Mail.Job_id.to_int64 reset_jid)
+  in
+  Alcotest.(check bool)
+    "jobs.payload contains sealedData envelope" true
+    (contains_sub ~needle:"sealedData" stored_payload);
+  Alcotest.(check bool)
+    "jobs.payload contains zero plaintext reset token" false
+    (contains_sub ~needle:secret_token stored_payload);
+  let claimed_reset =
+    Option.get
+      (Camavel_db.Jobs.claim_next pool ~worker_id:"w-reset" ~queues:[ "mail" ]
+         ~lease_s:30.0)
+  in
+  let reset_spec =
+    Mail.Outbox.job_spec ~config ~mail:fake
+      Starter_app.Mail.Password_reset_mail.mailable
+  in
+  Result.get_ok (Camavel_db.Jobs.run_job pool reset_spec claimed_reset);
+  Camavel_db.Jobs.complete pool ~job_id:claimed_reset.id;
+  let reset_sent =
+    Mail_assert.assert_mailable_sent
+      Starter_app.Mail.Password_reset_mail.mailable
+      ~to_email:"nora@acme-editorial.test" fake_h
+  in
+  let delivered_link =
+    Mail_assert.find_link_matching ~substring:"/reset-password?token="
+      (List.hd reset_sent)
+  in
+  Alcotest.(check bool)
+    "decrypted outbox reset link contains original token" true
+    (contains_sub ~needle:secret_token delivered_link);
+  Mail.Fake.clear fake_h;
+
+  (* C. Out-of-order non-idempotent job correlation via Jobs.run_job binds exact job_id *)
+  let non_idem_mailable : string Mail.Mailable.t =
+    Mail.Mailable.make ~name:"test.non_idempotent"
+      ~contract:Camavel_shared.Contract.string
+      ~envelope:(fun label ->
+        let addr = Result.get_ok (Mail.Address.make "same@example.com") in
+        Mail.Envelope.make ~to_:[ addr ] ~subject:("Notice " ^ label) ())
+      ~render_html:(fun _ tag -> Camavel_html.(p [] [ text tag ]))
+      ~render_text:(fun _ label -> "Notice " ^ label)
+      ()
+  in
+  let jid_a, jid_b =
+    Result.get_ok
+      (Camavel_db.Tx.transaction pool (fun tx ->
+           let a = Mail.queue tx non_idem_mailable "first" in
+           let b = Mail.queue tx non_idem_mailable "second" in
+           Ok (a, b)))
+  in
+  let rec_a =
+    Option.get
+      (Camavel_db.Jobs.claim_next pool ~worker_id:"w-a" ~queues:[ "mail" ]
+         ~lease_s:30.0)
+  in
+  let rec_b =
+    Option.get
+      (Camavel_db.Jobs.claim_next pool ~worker_id:"w-b" ~queues:[ "mail" ]
+         ~lease_s:30.0)
+  in
+  let non_idem_spec =
+    Mail.Outbox.job_spec ~config ~mail:fake non_idem_mailable
+  in
+  (* Run second job before first job; audit row for jid_b must transition while jid_a stays Queued *)
+  Result.get_ok (Camavel_db.Jobs.run_job pool non_idem_spec rec_b);
+  let audit_a_mid = Option.get (Mail.Outbox.find_by_job_id pool jid_a) in
+  let audit_b_mid = Option.get (Mail.Outbox.find_by_job_id pool jid_b) in
+  Alcotest.(check bool)
+    "jid_a still Queued when jid_b completes first" true
+    (audit_a_mid.status = Mail.Outbox.Queued);
+  Alcotest.(check bool)
+    "jid_b transitioned to Sent by exact job_id" true
+    (audit_b_mid.status = Mail.Outbox.Sent);
+  Result.get_ok (Camavel_db.Jobs.run_job pool non_idem_spec rec_a);
+  let audit_a_end = Option.get (Mail.Outbox.find_by_job_id pool jid_a) in
+  Alcotest.(check bool)
+    "jid_a transitioned to Sent when run" true
+    (audit_a_end.status = Mail.Outbox.Sent);
+  Camavel_db.Jobs.complete pool ~job_id:rec_a.id;
+  Camavel_db.Jobs.complete pool ~job_id:rec_b.id;
+
+  (* D. Repeatable_read concurrent duplicate idempotency_key returns existing Job_id cleanly *)
+  if dialect = Camavel_db.Dialect.Postgres then (
+    let idem_payload : Starter_app.Mail.Welcome_mail.payload =
+      {
+        user_id =
+          Result.get_ok
+            (Ids.User_id.of_string "019398d1-4a10-7000-8000-000000000077");
+        recipient_email = "rr@acme-editorial.test";
+        display_name = Some "RR User";
+      }
+    in
+    let tx1_snapshot_p, tx1_snapshot_u = Eio.Promise.create () in
+    let tx2_committed_p, tx2_committed_u = Eio.Promise.create () in
+    let jid_tx1 = ref None in
+    let jid_tx2 = ref None in
+    Eio.Fiber.both
+      (fun () ->
+        let j =
+          Result.get_ok
+            (Camavel_db.Tx.transaction ~isolation:`Repeatable_read pool
+               (fun tx ->
+                 (* Force snapshot acquisition before tx2 commits *)
+                 let probe =
+                   Caqti_request.Infix.(Caqti_type.unit ->! Caqti_type.int64)
+                     ~oneshot:true "SELECT COUNT(*) FROM mail_outbox_audit"
+                 in
+                 ignore (Camavel_db.Query.find tx probe ());
+                 Eio.Promise.resolve tx1_snapshot_u ();
+                 Eio.Promise.await tx2_committed_p;
+                 Ok
+                   (Mail.queue tx Starter_app.Mail.Welcome_mail.mailable
+                      idem_payload)))
+        in
+        jid_tx1 := Some j)
+      (fun () ->
+        Eio.Promise.await tx1_snapshot_p;
+        let j =
+          Result.get_ok
+            (Camavel_db.Tx.transaction pool (fun tx ->
+                 Ok
+                   (Mail.queue tx Starter_app.Mail.Welcome_mail.mailable
+                      idem_payload)))
+        in
+        jid_tx2 := Some j;
+        Eio.Promise.resolve tx2_committed_u ());
+    let j1 = Option.get !jid_tx1 in
+    let j2 = Option.get !jid_tx2 in
+    Alcotest.(check bool)
+      "Repeatable_read duplicate idempotency_key completes without raising" true
+      (Mail.Job_id.to_int64 j2 > 0L
+      && (Mail.Job_id.equal j1 j2 || Mail.Job_id.to_int64 j1 = 0L));
+    Alcotest.(check int64)
+      "only 1 job row persisted after Repeatable_read duplicate" 1L
+      (count_table pool "jobs");
+    let rr_audit_req =
+      Caqti_request.Infix.(Caqti_type.string ->! Caqti_type.int64)
+        ~oneshot:true
+        "SELECT COUNT(*) FROM mail_outbox_audit WHERE recipient_to = ?"
+    in
+    Alcotest.(check int64)
+      "only 1 audit row persisted after Repeatable_read duplicate" 1L
+      (Camavel_db.Query.On_pool.find pool rr_audit_req "rr@acme-editorial.test"))
 
 let () =
   Alcotest.run "test_mail_outbox_and_inspector"
@@ -882,10 +1265,13 @@ let () =
           "Outbox.job_spec send outside Tx, audit status, and idempotency"
           run_outbox_worker_and_idempotency );
       ( "Mail_assertions_journey",
-        [
-          Alcotest.test_case
-            "end-to-end forgot-password with Mail_assertions and forged Host \
-             defense"
-            `Quick test_mail_assertions_journey;
-        ] );
+        Db_harness.dual_dialect_cases ~migrations_dir
+          "end-to-end Welcome_mail, publish_now Post_published_mail, \
+           forgot-password, and cc/bcc Mail_assertions"
+          test_mail_assertions_journey );
+      ( "Outbox_hardening_dual_db",
+        Db_harness.dual_dialect_cases ~migrations_dir
+          "eager render_text check, sealed sensitive outbox, exact job_id \
+           correlation, and Repeatable_read idempotency"
+          run_outbox_hardening );
     ]

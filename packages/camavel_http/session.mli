@@ -47,6 +47,9 @@ val invalidate : t -> unit
     session token and CSRF secret. *)
 
 val is_invalidated : t -> bool
+val loaded_from_store : t -> bool
+val needs_persist : t -> bool
+val touch : t -> unit
 
 val drain_retired_token_hashes : t -> string list
 (** Returns and clears the list of 64-char SHA-256 digests superseded during
@@ -87,7 +90,12 @@ module Codec : sig
       [previous_keys]); raises [Invalid_argument] otherwise. *)
 
   val encode :
-    codec -> now_s:float -> t -> (string, [ `Cookie_too_large of int ]) result
+    codec ->
+    now_s:float ->
+    ?ttl_s:int ->
+    ?created_at:float ->
+    t ->
+    (string, [ `Cookie_too_large of int ]) result
 
   val decode : codec -> now_s:float -> string -> (t, decode_error) result
 
@@ -123,6 +131,7 @@ end
 module Internal : sig
   val fresh_at : now_s:float -> t
   val clone : t -> t
+  val clone_as_loaded : t -> t
 
   val rehydrate :
     id:string ->

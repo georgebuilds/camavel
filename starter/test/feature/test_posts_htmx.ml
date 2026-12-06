@@ -3,6 +3,7 @@
 module Http = Camavel_http
 module Inertia = Camavel_inertia
 module Client = Camavel_test.Test_client
+module Auth_harness = Camavel_test.Auth_harness
 
 let migrations_dir () =
   let candidates =
@@ -16,18 +17,6 @@ let migrations_dir () =
   | Some d -> d
   | None -> failwith "Could not locate starter/database/migrations"
 
-let with_test_pool f =
-  let mdir = migrations_dir () in
-  match Sys.getenv_opt "DATABASE_URL" with
-  | Some url
-    when String.starts_with ~prefix:"postgres://" url
-         || String.starts_with ~prefix:"postgresql://" url ->
-      Camavel_test.Db_harness.with_postgres_pool ~admin_url:url
-        ~migrations_dir:mdir (fun pool _uri -> f pool)
-  | _ ->
-      Camavel_test.Db_harness.with_sqlite_pool ~migrations_dir:mdir
-        (fun pool _uri -> f pool)
-
 let make_env ~sw ~stdenv ~pool =
   let cfg = Camavel.Config.make_test ~asset_version:"test-v1" () in
   let executor_pool =
@@ -38,35 +27,7 @@ let make_env ~sw ~stdenv ~pool =
     ~net:(stdenv#net :> [ `Generic ] Eio.Net.ty Eio.Resource.t)
     ~executor_pool ~db:pool ~sessions ()
 
-let make_client_with_login ~sw env ~principal =
-  let app_handler =
-    Starter_app.Application.make_handler
-      ~inertia_assets:(Inertia.Vite.test_stub ~asset_version:"test-v1" ())
-      env
-  in
-  let wrapped (req : Http.Request.t) =
-    match (Http.Request.meth req, Http.Request.path req) with
-    | GET, "/__test/login" -> (
-        let session =
-          env.sessions.load_or_create ~clock:env.clock ~cookie_value:None
-        in
-        Http.Session.set_principal session (Some principal);
-        match env.sessions.persist ~clock:env.clock session with
-        | Error _ -> Http.Response.empty Http.Status.internal_server_error
-        | Ok raw_cookie ->
-            Http.Response.redirect ~status:Http.Status.found "/html/posts"
-            |> Http.Response.add_set_cookie
-                 (Http.Session.cookie_header
-                    ~cookie_name:env.sessions.cookie_name
-                    ~max_age_s:env.sessions.ttl_s ~secure:false raw_cookie)
-            |> Http.Response.add_set_cookie
-                 (Http.Csrf.xsrf_cookie_header ~secure:false session))
-    | _ -> app_handler req
-  in
-  Client.make ~sw wrapped
-
-let test_htmx_companion_and_progressive_enhancement () =
-  with_test_pool @@ fun pool ->
+let test_htmx_companion_and_progressive_enhancement _dialect pool =
   Eio_main.run @@ fun stdenv ->
   Eio.Switch.run @@ fun sw ->
   Starter_test_support.Factories.reset_sequences ();
@@ -82,15 +43,23 @@ let test_htmx_companion_and_progressive_enhancement () =
     }
   in
   let env = make_env ~sw ~stdenv ~pool in
-  let client = make_client_with_login ~sw env ~principal in
+  let handler =
+    Starter_app.Application.make_handler
+      ~inertia_assets:(Inertia.Vite.test_stub ~asset_version:"test-v1" ())
+      env
+  in
+  let anon_client = Client.make ~sw handler in
 
   (* 1. Unauthenticated HTMX request receives HX-Redirect: /login *)
-  let r_unauth_hx = Client.get_htmx client "/html/posts" in
+  let r_unauth_hx = Client.get_htmx anon_client "/html/posts" in
   Client.assert_status 200 r_unauth_hx;
   Client.assert_header "HX-Redirect" "/login" r_unauth_hx;
 
-  (* 2. Authenticate and load full /html/posts page *)
-  ignore (Client.get client "/__test/login");
+  (* 2. Authenticate via Auth_harness.acting_as and load full /html/posts page *)
+  let client =
+    Client.make ~sw handler
+    |> Auth_harness.acting_as ~store:env.sessions ~clock:env.clock principal
+  in
   let r_index = Client.get client "/html/posts" in
   Client.assert_status 200 r_index;
   Client.assert_html_contains "<!DOCTYPE html>" r_index;
@@ -224,13 +193,12 @@ let test_htmx_companion_and_progressive_enhancement () =
   Client.assert_html_contains "Current subtitle: Restored Subtitle" r_after_prog
 
 let () =
+  let mdir = migrations_dir () in
   Alcotest.run "test_posts_htmx"
     [
       ( "htmx_and_progressive_enhancement",
-        [
-          Alcotest.test_case
-            "/html/posts HTMX 200/422/409/419 swaps and POST _method=PATCH \
-             fallback"
-            `Quick test_htmx_companion_and_progressive_enhancement;
-        ] );
+        Camavel_test.Db_harness.dual_dialect_cases ~migrations_dir:mdir
+          "/html/posts HTMX 200/422/409/419 swaps and POST _method=PATCH \
+           fallback"
+          test_htmx_companion_and_progressive_enhancement );
     ]

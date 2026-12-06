@@ -14,11 +14,13 @@ let contains_sub ~needle haystack =
 
 let norm_email s = String.lowercase_ascii (String.trim s)
 
-let msg_has_recipient_email email (msg : Camavel.Mail.message) =
+let msg_has_recipient_email ?(include_cc_bcc = false) email
+    (msg : Camavel.Mail.message) =
   let target = norm_email email in
+  let rcpts = if include_cc_bcc then msg.to_ @ msg.cc @ msg.bcc else msg.to_ in
   List.exists
     (fun (a : Camavel.Mail.address) -> norm_email a.email = target)
-    msg.to_
+    rcpts
 
 let find_header_ci headers key =
   let k_low = String.lowercase_ascii key in
@@ -38,12 +40,12 @@ let assert_sent_count expected handle =
     (Printf.sprintf "expected %d sent email(s)" expected)
     expected (List.length msgs)
 
-let assert_sent_to ?subject_contains ~email handle =
+let assert_sent_to ?(include_cc_bcc = false) ?subject_contains ~email handle =
   let msgs = sent_messages handle in
   let matches =
     List.filter
       (fun (m : Camavel.Mail.message) ->
-        msg_has_recipient_email email m
+        msg_has_recipient_email ~include_cc_bcc email m
         &&
         match subject_contains with
         | None -> true
@@ -60,7 +62,23 @@ let assert_sent_to ?subject_contains ~email handle =
               String.concat ", "
                 (List.map (fun (a : Camavel.Mail.address) -> a.email) m.to_)
             in
-            Printf.sprintf "to=[%s] subject=%S" rcpts m.subject)
+            let cc_s =
+              match m.cc with
+              | [] -> ""
+              | xs ->
+                  Printf.sprintf " cc=[%s]"
+                    (String.concat ", "
+                       (List.map (fun (a : Camavel.Mail.address) -> a.email) xs))
+            in
+            let bcc_s =
+              match m.bcc with
+              | [] -> ""
+              | xs ->
+                  Printf.sprintf " bcc=[%s]"
+                    (String.concat ", "
+                       (List.map (fun (a : Camavel.Mail.address) -> a.email) xs))
+            in
+            Printf.sprintf "to=[%s]%s%s subject=%S" rcpts cc_s bcc_s m.subject)
         |> String.concat "; "
       in
       Alcotest.fail
@@ -75,14 +93,16 @@ let assert_sent_to ?subject_contains ~email handle =
 
 let assert_not_sent_to ~email handle =
   let msgs = sent_messages handle in
-  let hits = List.filter (msg_has_recipient_email email) msgs in
+  let hits =
+    List.filter (msg_has_recipient_email ~include_cc_bcc:true email) msgs
+  in
   if hits <> [] then
     Alcotest.fail
       (Printf.sprintf "Expected no emails sent to %S, but found %d" email
          (List.length hits))
 
-let assert_mailable_sent (mailable : 'a Camavel.Mail.Mailable.t) ?to_email
-    handle =
+let assert_mailable_sent ?(include_cc_bcc = false)
+    (mailable : 'a Camavel.Mail.Mailable.t) ?to_email handle =
   let msgs = sent_messages handle in
   let matches =
     List.filter
@@ -91,7 +111,7 @@ let assert_mailable_sent (mailable : 'a Camavel.Mail.Mailable.t) ?to_email
         | Some name when String.equal name mailable.name -> (
             match to_email with
             | None -> true
-            | Some email -> msg_has_recipient_email email m)
+            | Some email -> msg_has_recipient_email ~include_cc_bcc email m)
         | _ -> false)
       msgs
   in

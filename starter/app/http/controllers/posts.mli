@@ -79,6 +79,13 @@ val html_update :
   Camavel_http.Request.t ->
   Camavel_http.Response.t
 
+val index_api :
+  Context.t ->
+  Camavel_http.Session.Principal.t ->
+  unit ->
+  Camavel_http.Request.t ->
+  Camavel_http.Response.t
+
 val show_api :
   Context.t ->
   Camavel_http.Session.Principal.t ->
@@ -99,9 +106,6 @@ val publish_api :
   Starter_shared.Ids.Post_id.t ->
   Camavel_http.Request.t ->
   Camavel_http.Response.t
-
-val login_show :
-  Context.t -> unit -> Camavel_http.Request.t -> Camavel_http.Response.t
 
 val healthz :
   Context.t -> unit -> Camavel_http.Request.t -> Camavel_http.Response.t

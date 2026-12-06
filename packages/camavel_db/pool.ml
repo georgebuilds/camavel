@@ -249,21 +249,24 @@ let with_owned_slot (pool : t) (st : owned_state)
     (f : Caqti_eio.connection -> bool ref -> 'a) : 'a =
   if Atomic.get pool.draining || Atomic.get pool.closed then
     raise Error.Pool_draining;
-  (try
-     Eio.Time.with_timeout_exn st.clock pool.config.acquire_timeout_s (fun () ->
-         Eio.Semaphore.acquire st.slots)
-   with Eio.Time.Timeout ->
-     raise
-       (Error.Pool_acquire_timeout
-          {
-            max_size = pool.config.max_size;
-            timeout_s = pool.config.acquire_timeout_s;
-          }));
+  let acquired_slot = ref false in
   let acquired_in_use = ref false in
   let handle_ref : Caqti_eio.connection option ref = ref None in
   let poisoned = ref false in
   Fun.protect
     (fun () ->
+      (try
+         Eio.Time.with_timeout_exn st.clock pool.config.acquire_timeout_s
+           (fun () ->
+             Eio.Semaphore.acquire st.slots;
+             acquired_slot := true)
+       with Eio.Time.Timeout ->
+         raise
+           (Error.Pool_acquire_timeout
+              {
+                max_size = pool.config.max_size;
+                timeout_s = pool.config.acquire_timeout_s;
+              }));
       if Atomic.get pool.draining || Atomic.get pool.closed then
         raise Error.Pool_draining;
       let popped =
@@ -301,7 +304,7 @@ let with_owned_slot (pool : t) (st : owned_state)
                 if !poisoned then st.poisoned_total <- st.poisoned_total + 1;
                 st.in_use <- max 0 (st.in_use - 1);
                 if st.in_use = 0 then Eio.Condition.broadcast st.drain_cond);
-          Eio.Semaphore.release st.slots))
+          if !acquired_slot then Eio.Semaphore.release st.slots))
 
 let with_slot (pool : t) f =
   match pool.impl with
@@ -368,15 +371,14 @@ let drain pool ~timeout_s =
       (try
          ignore
            (Eio.Time.with_timeout st.clock timeout_s (fun () ->
-                let rec wait_loop () =
-                  let busy = Eio.Mutex.use_ro st.mu (fun () -> st.in_use > 0) in
-                  if busy then (
-                    Eio.Condition.await_no_mutex st.drain_cond;
-                    wait_loop ())
-                  else Ok ()
-                in
-                wait_loop ()))
-       with _ -> ());
+                Eio.Mutex.use_rw ~protect:false st.mu (fun () ->
+                    while st.in_use > 0 do
+                      Eio.Condition.await st.drain_cond st.mu
+                    done);
+                Ok ()))
+       with
+      | Eio.Cancel.Cancelled _ as exn -> raise exn
+      | _ -> ());
       List.iter (disconnect_bounded st pool.config) (pop_all_idle ())
 
 let close pool =
@@ -422,7 +424,11 @@ let with_pool ~sw ~clock ~stdenv ~(config : config) f =
 
 let with_connection pool f =
   check_nested_guard pool ~attempted_op:"Camavel_db.Pool.with_connection";
-  with_slot pool (fun conn _poisoned -> f conn)
+  with_slot pool (fun conn poisoned ->
+      try f conn
+      with exn ->
+        poisoned := true;
+        raise exn)
 
 module Internal = struct
   let active_tx_key = active_tx_key
@@ -458,6 +464,7 @@ module Admin = struct
           ~finally:(fun () -> try conn#finish with _ -> ())
           (fun () -> f conn)
     with
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
     | Postgresql.Error err -> Error (Postgresql.string_of_error err)
     | exn -> Error (Printexc.to_string exn)
 
@@ -548,5 +555,7 @@ module Admin = struct
             ("PRAGMA foreign_keys = ON" :: "PRAGMA journal_mode = WAL"
            :: "PRAGMA synchronous = NORMAL" :: "PRAGMA busy_timeout = 5000"
            :: stmts))
-    with exn -> Error (Printexc.to_string exn)
+    with
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
+    | exn -> Error (Printexc.to_string exn)
 end

@@ -7,7 +7,7 @@ let is_bidi_control cp =
   || (cp >= 0x202A && cp <= 0x202E)
   || (cp >= 0x2066 && cp <= 0x2069)
 
-let is_ascii_control cp = cp <= 0x1F || cp = 0x7F
+let is_ascii_control cp = cp <= 0x1F || cp = 0x7F || (cp >= 0x80 && cp <= 0x9F)
 
 let basename_unix_and_windows s =
   let len = String.length s in
@@ -119,12 +119,62 @@ let attachment_header_value ~filename =
   Printf.sprintf "attachment; filename=\"%s\"; filename*=UTF-8''%s"
     (ascii_fallback clean) (rfc5987_encode clean)
 
+let is_mime_token_char = function
+  | 'A' .. 'Z'
+  | 'a' .. 'z'
+  | '0' .. '9'
+  | '!' | '#' | '$' | '&' | '^' | '_' | '.' | '+' | '-' ->
+      true
+  | _ -> false
+
+let validate_mime_type raw =
+  let trimmed = String.trim raw in
+  match String.split_on_char '/' trimmed with
+  | [ ty; sub ] when String.length ty > 0 && String.length sub > 0 ->
+      let check_part p =
+        let len = String.length p in
+        let rec loop i =
+          if i >= len then true
+          else if is_mime_token_char p.[i] then loop (i + 1)
+          else false
+        in
+        ((p.[0] >= 'a' && p.[0] <= 'z')
+        || (p.[0] >= 'A' && p.[0] <= 'Z')
+        || (p.[0] >= '0' && p.[0] <= '9'))
+        && loop 1
+      in
+      if check_part ty && check_part sub then trimmed
+      else
+        invalid_arg
+          (Printf.sprintf
+             "Camavel_http.Content_disposition: invalid mime_type %S" raw)
+  | _ ->
+      invalid_arg
+        (Printf.sprintf "Camavel_http.Content_disposition: invalid mime_type %S"
+           raw)
+
+let validate_sha256_hex raw =
+  let len = String.length raw in
+  if len <> 64 then
+    invalid_arg
+      "Camavel_http.Content_disposition: sha256_hex must be 64 hex characters";
+  for i = 0 to len - 1 do
+    match raw.[i] with
+    | '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> ()
+    | _ ->
+        invalid_arg
+          "Camavel_http.Content_disposition: sha256_hex must be lowercase or \
+           uppercase hex"
+  done;
+  raw
+
 let download_headers ~filename ~mime_type ~byte_size ~sha256_hex =
+  let valid_mime = validate_mime_type mime_type in
+  let valid_sha = validate_sha256_hex sha256_hex in
   let content_type =
-    if
-      String.equal (String.lowercase_ascii (String.trim mime_type)) "text/plain"
-    then "text/plain; charset=utf-8"
-    else mime_type
+    if String.equal (String.lowercase_ascii valid_mime) "text/plain" then
+      "text/plain; charset=utf-8"
+    else valid_mime
   in
   Headers.of_list
     [
@@ -135,5 +185,5 @@ let download_headers ~filename ~mime_type ~byte_size ~sha256_hex =
       ("Cache-Control", "private, no-store");
       ("Content-Security-Policy", "sandbox");
       ("Cross-Origin-Resource-Policy", "same-origin");
-      ("ETag", Printf.sprintf "\"sha256:%s\"" sha256_hex);
+      ("ETag", Printf.sprintf "\"sha256:%s\"" valid_sha);
     ]

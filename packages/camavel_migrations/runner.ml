@@ -389,9 +389,26 @@ let find_oneshot (conn : Caqti_eio.connection) pt rt sql arg =
   let req = Caqti_request.Infix.(pt ->! rt) ~oneshot:true sql in
   C.find req arg
 
-let disconnect_safe (conn : Caqti_eio.connection) =
-  let (module C : Caqti_eio.CONNECTION) = conn in
-  Eio.Cancel.protect (fun () -> try C.disconnect () with _ -> ())
+let disconnect_safe ~clock (conn_ref : Caqti_eio.connection option ref) =
+  match !conn_ref with
+  | None -> false
+  | Some conn ->
+      conn_ref := None;
+      let (module C : Caqti_eio.CONNECTION) = conn in
+      let needs_gc = ref false in
+      Eio.Cancel.protect (fun () ->
+          try
+            match
+              Eio.Time.with_timeout clock 2.0 (fun () ->
+                  C.disconnect ();
+                  Ok ())
+            with
+            | Ok () -> ()
+            | Error `Timeout -> needs_gc := true
+          with
+          | Failure _ -> needs_gc := true
+          | _ -> ());
+      !needs_gc
 
 let with_connection ~sw ~env ~database_url f =
   let driver_uri = normalize_uri_for_driver database_url in
@@ -400,7 +417,14 @@ let with_connection ~sw ~env ~database_url f =
       Error
         (Connection_failed (scrub_secrets ~database_url (Caqti_error.show err)))
   | Ok conn ->
-      Fun.protect ~finally:(fun () -> disconnect_safe conn) (fun () -> f conn)
+      let conn_ref = ref (Some conn) in
+      let run () =
+        match !conn_ref with Some c -> f c | None -> assert false
+      in
+      Fun.protect
+        ~finally:(fun () ->
+          if disconnect_safe ~clock:env#clock conn_ref then Gc.full_major ())
+        run
 
 let quote_pg_ident ident =
   let buf = Buffer.create (String.length ident + 2) in

@@ -16,6 +16,7 @@ Each `'a Camavel.Mail.Mailable.t` bundles everything required to validate, rende
 - `render_html : Camavel.Mail.Render_context.t -> 'a -> Camavel_html.node`: zero-PPX HTML5 template renderer.
 - `render_text : Camavel.Mail.Render_context.t -> 'a -> string`: mandatory non-empty plain-text companion so every email is emitted as `multipart/alternative`.
 - `idempotency_key : ('a -> string) option`: optional deduplication key stored on `mail_outbox_audit`.
+- `sensitive : bool`: optional flag (default `false`) for mailables carrying one-time bearer tokens (such as `Password_reset_mail`), requiring `~app_key` when queued so `jobs.payload` is AEAD-encrypted at rest.
 
 Scaffold a new mailable in `app/mail/` with `camavel make:mail InvoiceReady`.
 
@@ -74,26 +75,26 @@ let (_ : Camavel.Secret.t Camavel_shared.Contract.t) =
 Email header injection is blocked at both construction time and transport dispatch:
 
 - `Camavel.Mail.Address.make`: validates RFC 5322 email bounds (`3..254` bytes, single `@`, valid local and domain labels) and optional display names (`<= 255` bytes), rejecting `\r`, `\n`, `\x00`, and C0/DEL control bytes.
-- `Camavel.Mail.Header.validate_subject` and `Header.validate_custom`: reject `\r`, `\n`, `\x00`, C0/DEL control bytes, values longer than `998` bytes, and reserved envelope or MIME header names (`from`, `to`, `cc`, `bcc`, `reply-to`, `subject`, `date`, `message-id`, `mime-version`, `content-type`, `content-transfer-encoding`, `return-path`, `sender`).
+- `Camavel.Mail.Header.validate_subject` and `Header.validate_custom`: reject `\r`, `\n`, `\x00`, C0/DEL control bytes, header lines longer than `998` bytes, and reserved envelope or MIME header names (`from`, `to`, `cc`, `bcc`, `reply-to`, `subject`, `date`, `message-id`, `mime-version`, `content-type`, `content-transfer-encoding`, `return-path`, `sender`, `x-camavel-capture-id`). `Capture_driver` RFC 2047-encodes non-ASCII header values and folds emitted `.eml` lines to RFC 5322 limits.
 - `Camavel.Mail.validate_message`: re-validates recipients, non-empty `text_body`, non-empty `Some html_body`, subjects, and headers across `Mailable.to_message`, `Mail.queue`, `Capture_driver`, and `Mail.Fake`.
 - `Camavel.Config.load` also validates `MAIL_FROM_ADDRESS` and `MAIL_FROM_NAME` at boot so malformed mail defaults fail startup immediately.
 
 ## Local capture and dev-only `/_dev/mail`
 
-In development, `Camavel.Env` wires `Camavel.Mail.Capture_driver.make` (aliased as `Camavel.Mail.capture_local`) to write paired RFC 5322 + quoted-printable `multipart/alternative` `.eml` files and `schemaVersion: 1` `.json` metadata files into `MAIL_CAPTURE_DIR` (default `storage/mail-capture/`). Files are staged in `.tmp/` and renamed atomically, retaining up to `200` newest entries and extracting every `http(s)://` action link.
+In development, `Camavel.Env` wires `Camavel.Mail.Capture_driver.make` (aliased as `Camavel.Mail.capture_local`) to write paired RFC 5322 + quoted-printable `multipart/alternative` `.eml` files and `schemaVersion: 1` `.json` metadata files into `MAIL_CAPTURE_DIR` (default `storage/mail-capture/`). Files are staged in `.tmp/` with `0o700`/`0o600` permissions and renamed atomically, retaining up to `200` newest entries and extracting every `http(s)://` action link.
 
-`Camavel.Mail.Dev_inspector` mounts a local inbox at `/_dev/mail` in `development` and `test`:
+`Camavel.Mail.Dev_inspector` mounts a local inbox at `/_dev/mail` in `development` and `test` (restricted to loopback clients by default unless `~allow_remote_dev:true` is passed, and served with a dedicated strict `Content-Security-Policy`):
 
 - `GET /_dev/mail`: HTML inbox or `Accept: application/json` listing with extracted action links.
-- `GET /_dev/mail/:id`: strict ID validation (`^[0-9]{8}T[0-9]{9}Z-[0-9a-f]{32}$`), sandboxed `<iframe sandbox="" srcdoc="...">` HTML preview, plain-text tab (`?tab=text`), raw headers and `.eml` tab (`?tab=headers`), or `.eml` download (`?format=eml`).
-- `DELETE /_dev/mail` (and `POST /_dev/mail/clear` with `_method=DELETE`): CSRF-verified and origin-checked inbox clear.
+- `GET /_dev/mail/:id`: strict ID validation (`^[0-9]{8}T[0-9]{9}Z-[0-9a-f]{32}$`), recipient visibility (`To`, `Cc`, `Bcc`, `Reply-To`), sandboxed `<iframe sandbox="" srcdoc="...">` HTML preview with an embedded restrictive meta CSP, plain-text tab (`?tab=text`), raw headers and `.eml` tab (`?tab=headers`), or `.eml` download (`?format=eml`).
+- `DELETE /_dev/mail` (and `POST /_dev/mail/clear` with `_method=DELETE`): CSRF-verified and origin-checked inbox clear (failing closed when `Origin` and `Referer` are absent).
 - **Double-gated production `404`:** When `APP_ENV=production`, both `Dev_inspector.router_entries` and `Dev_inspector.handler` short-circuit with HTTP `404 Not Found` and `Cache-Control: no-store` without touching disk.
 
 ## Transactional outbox (`Mail.queue` and `0007`)
 
 Synchronous mail transport I/O must not execute while holding an open database transaction:
 
-- Inside `Camavel_db.Tx.transaction`, call `Camavel.Mail.queue tx mailable payload` (or `queue_later ~available_at` / `queue_checked`). It eagerly validates the envelope and atomically inserts correlated rows into `jobs` (`queue = "mail"`) and `mail_outbox_audit` (migration `0007_create_mail_outbox_audit.{sql,sqlite.sql}`). When a transaction rolls back or cancels, zero mail jobs or audit rows survive.
+- Inside `Camavel_db.Tx.transaction`, call `Camavel.Mail.queue tx mailable payload` (or `queue_later ~available_at` / `queue_checked`, passing `~app_key` for `sensitive` mailables). It eagerly validates the envelope and rendered bodies and atomically inserts correlated rows into `jobs` (`queue = "mail"`) and `mail_outbox_audit` (migration `0007_create_mail_outbox_audit.{sql,sqlite.sql}`). When a transaction rolls back or cancels, zero mail jobs or audit rows survive.
 - Outside transactions, call `Camavel.Mail.send_now ~config env.mail mailable payload`. `send_now` checks `Camavel_db.Tx.is_active_in_fiber ()` and returns ``Error `Mail_io_inside_transaction`` immediately if called inside an active transaction.
 - Queue workers execute `Camavel.Mail.Outbox.job_spec ~config ~mail mailable` outside `Tx.t`, deduplicating repeated `idempotency_key` runs and transitioning `mail_outbox_audit.status` from `'queued'` to `'sent'` or `'failed'`.
 
@@ -111,12 +112,14 @@ The starter application registers three mailables in `Starter_app.Mail.Mail_regi
 
 ```ocaml check
 let enqueue_and_assert_reset_mail
+    ~(app_key : Camavel.Secret.t)
     ~(tx : Camavel_db.Tx.t)
     ~(fake : Camavel.Mail.Fake.handle)
     ~(payload : Starter_app.Mail.Password_reset_mail.payload) =
   let _in_tx : bool = Camavel_db.Tx.is_active_in_fiber () in
   let job_id : Camavel.Mail.Job_id.t =
-    Camavel.Mail.queue tx Starter_app.Mail.Password_reset_mail.mailable payload
+    Camavel.Mail.queue ~app_key tx Starter_app.Mail.Password_reset_mail.mailable
+      payload
   in
   let _reset_link =
     Starter_app.Mail.Password_reset_mail.reset_url

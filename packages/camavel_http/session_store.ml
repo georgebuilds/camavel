@@ -26,7 +26,7 @@ let default_ttl_policy =
   {
     idle_ttl_s = 7_200;
     absolute_ttl_s = 86_400;
-    remember_idle_ttl_s = 1_209_600;
+    remember_idle_ttl_s = 2_592_000;
     remember_absolute_ttl_s = 2_592_000;
   }
 
@@ -43,6 +43,14 @@ let effective_ttls policy session =
   if Session.remember_me session then
     (policy.remember_idle_ttl_s, policy.remember_absolute_ttl_s)
   else (policy.idle_ttl_s, policy.absolute_ttl_s)
+
+let effective_remaining_ttl_s policy ~now_s session =
+  let idle_ttl, abs_ttl = effective_ttls policy session in
+  let created = Session.created_at_s session in
+  let abs_remaining =
+    int_of_float (Float.floor (created +. float_of_int abs_ttl -. now_s))
+  in
+  min idle_ttl abs_remaining
 
 let rfc3339_of_float s =
   let pt = Option.value ~default:Ptime.epoch (Ptime.of_float_s s) in
@@ -198,8 +206,19 @@ let cookie_aead ~codec ?(policy = default_ttl_policy) ~cookie_name () :
         else s);
     persist =
       (fun ~clock s ->
+        let now_s = Eio.Time.now clock in
         ignore (Session.drain_retired_token_hashes s);
-        if should_omit_persist s then Ok "" else base.persist ~clock s);
+        if (not (Session.needs_persist s)) || should_omit_persist s then Ok ""
+        else
+          let rem = effective_remaining_ttl_s policy ~now_s s in
+          if rem <= 0 then Ok ""
+          else
+            match
+              Session.Codec.encode codec ~now_s ~ttl_s:rem
+                ~created_at:(Session.created_at_s s) s
+            with
+            | Ok value -> Ok value
+            | Error (`Cookie_too_large n) -> Error (`Cookie_too_large n));
   }
 
 type mem_entry = {
@@ -236,39 +255,43 @@ let in_memory ?(policy = default_ttl_policy) ?(cookie_name = "camavel_session")
                     then (
                       Hashtbl.remove table key;
                       Session.Internal.fresh_at ~now_s)
-                    else Session.Internal.clone s
+                    else Session.Internal.clone_as_loaded s
                 | None -> Session.Internal.fresh_at ~now_s)
             | _ -> Session.Internal.fresh_at ~now_s));
     persist =
       (fun ~clock s ->
         let now_s = Eio.Time.now clock in
         Eio.Mutex.use_rw ~protect:true mutex (fun () ->
-            List.iter
-              (fun h -> Hashtbl.remove table h)
-              (Session.drain_retired_token_hashes s);
-            if should_omit_persist s then (
-              Hashtbl.remove table (Session.sha256_token (Session.id s));
-              Ok "")
-            else
-              let idle_ttl, abs_ttl = effective_ttls policy s in
-              let created = Session.created_at_s s in
-              let expires_at_s =
-                min
-                  (created +. float_of_int abs_ttl)
-                  (now_s +. float_of_int idle_ttl)
-              in
-              let snap = Session.Internal.clone s in
-              Hashtbl.replace table
-                (Session.sha256_token (Session.id s))
-                { snapshot = snap; last_active_s = now_s; expires_at_s };
-              Ok (Session.id s)));
+            if not (Session.needs_persist s) then Ok ""
+            else (
+              List.iter
+                (fun h -> Hashtbl.remove table h)
+                (Session.drain_retired_token_hashes s);
+              if should_omit_persist s then (
+                Hashtbl.remove table (Session.sha256_token (Session.id s));
+                Ok "")
+              else
+                let idle_ttl, abs_ttl = effective_ttls policy s in
+                let created = Session.created_at_s s in
+                let expires_at_s =
+                  min
+                    (created +. float_of_int abs_ttl)
+                    (now_s +. float_of_int idle_ttl)
+                in
+                let snap = Session.Internal.clone s in
+                Hashtbl.replace table
+                  (Session.sha256_token (Session.id s))
+                  { snapshot = snap; last_active_s = now_s; expires_at_s };
+                Ok (Session.id s))));
   }
 
 let delete_stale_row pool token_hash =
   try
     Camavel_db.Query.On_pool.exec ~name:"session_store.delete_stale" pool
       delete_session_req token_hash
-  with _ -> ()
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | _ -> ()
 
 let database ~pool ?(policy = default_ttl_policy)
     ?(cookie_name = "camavel_session") () : Session.Store.t =
@@ -371,11 +394,12 @@ let database ~pool ?(policy = default_ttl_policy)
         | _ -> Session.Internal.fresh_at ~now_s);
     persist =
       (fun ~clock s ->
-        let now_s = Eio.Time.now clock in
-        let retired = Session.drain_retired_token_hashes s in
-        let current_hash = Session.sha256_token (Session.id s) in
-        let omit = should_omit_persist s in
-        let result =
+        if not (Session.needs_persist s) then Ok ""
+        else
+          let now_s = Eio.Time.now clock in
+          let retired = Session.drain_retired_token_hashes s in
+          let current_hash = Session.sha256_token (Session.id s) in
+          let omit = should_omit_persist s in
           try
             Camavel_db.Tx.transaction pool (fun tx ->
                 List.iter
@@ -414,9 +438,9 @@ let database ~pool ?(policy = default_ttl_policy)
                       rfc3339_of_float now_s,
                       rfc3339_of_float expires_at_s );
                   Ok (Session.id s))
-          with exn -> Error (`Store_error (Printexc.to_string exn))
-        in
-        result);
+          with
+          | Eio.Cancel.Cancelled _ as exn -> raise exn
+          | exn -> Error (`Store_error (Printexc.to_string exn)));
   }
 
 let revoke_user_sessions_tx ?except_token_hash tx ~user_id =
@@ -482,22 +506,28 @@ module Middleware = struct
     let session = store.load_or_create ~clock ~cookie_value in
     let req_with_session = Request.with_attr session_key session req in
     let resp = next req_with_session in
-    let omit = should_omit_persist session in
-    match store.persist ~clock session with
-    | Error _ ->
-        Response.text Status.internal_server_error "Failed to persist session"
-    | Ok cookie_val ->
-        let session_cookie =
-          if omit || String.length cookie_val = 0 then
-            Session.clear_cookie_header ~cookie_name:store.cookie_name
-              ~secure:secure_cookies
-          else
-            let max_age_s, _ = effective_ttls policy session in
-            Session.cookie_header ~cookie_name:store.cookie_name ~max_age_s
-              ~secure:secure_cookies cookie_val
-        in
-        resp
-        |> Response.add_set_cookie session_cookie
-        |> Response.add_set_cookie
-             (Csrf.xsrf_cookie_header ~secure:secure_cookies session)
+    if not (Session.needs_persist session) then resp
+    else
+      let omit = should_omit_persist session in
+      let is_secure = secure_cookies || Trusted_proxy.is_https req in
+      match store.persist ~clock session with
+      | Error _ ->
+          Response.text Status.internal_server_error "Failed to persist session"
+      | Ok cookie_val ->
+          let session_cookie =
+            if omit || String.length cookie_val = 0 then
+              Session.clear_cookie_header ~cookie_name:store.cookie_name
+                ~secure:is_secure
+            else
+              let now_s = Eio.Time.now clock in
+              let max_age_s =
+                max 1 (effective_remaining_ttl_s policy ~now_s session)
+              in
+              Session.cookie_header ~cookie_name:store.cookie_name ~max_age_s
+                ~secure:is_secure cookie_val
+          in
+          resp
+          |> Response.add_set_cookie session_cookie
+          |> Response.add_set_cookie
+               (Csrf.xsrf_cookie_header ~secure:is_secure session)
 end

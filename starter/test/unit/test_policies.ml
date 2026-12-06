@@ -96,36 +96,60 @@ let test_post_policy_matrix () =
 
   (* update & can_edit *)
   Alcotest.(check bool)
-    "author can update" true
-    (Gate.is_allowed (Post_policy.update ~principal:author_unver draft)
-    && Post_policy.can_edit author_unver draft);
+    "author can update in active team" true
+    (Gate.is_allowed
+       (Post_policy.update ~principal:author_unver ~active_team:team_acme draft)
+    && Post_policy.can_edit ~active_team:team_acme author_unver draft);
+  Alcotest.(check bool)
+    "author denied update across foreign team" true
+    (Gate.is_denied
+       (Post_policy.update ~principal:author_ver ~active_team:team_beta draft)
+    && not (Post_policy.can_edit ~active_team:team_beta author_ver draft));
   Alcotest.(check bool)
     "other user cannot update" true
-    (Gate.is_denied (Post_policy.update ~principal:other_ver draft)
-    && not (Post_policy.can_edit other_ver draft));
+    (Gate.is_denied
+       (Post_policy.update ~principal:other_ver ~active_team:team_acme draft)
+    && not (Post_policy.can_edit ~active_team:team_acme other_ver draft));
 
   (* publish *)
   Alcotest.(check bool)
-    "verified author can publish" true
-    (Gate.is_allowed (Post_policy.publish ~verified:vp_author draft));
+    "verified author can publish in active team" true
+    (Gate.is_allowed
+       (Post_policy.publish ~verified:vp_author ~active_team:team_acme draft));
+  Alcotest.(check bool)
+    "verified author cannot publish across foreign team" true
+    (Gate.is_denied
+       (Post_policy.publish ~verified:vp_author ~active_team:team_beta draft));
   Alcotest.(check bool)
     "verified non-author cannot publish" true
-    (Gate.is_denied (Post_policy.publish ~verified:vp_other draft));
+    (Gate.is_denied
+       (Post_policy.publish ~verified:vp_other ~active_team:team_acme draft));
 
   (* delete *)
   Alcotest.(check bool)
-    "unverified author can delete draft" true
-    (Gate.is_allowed (Post_policy.delete ~principal:author_unver draft));
+    "unverified author can delete draft in active team" true
+    (Gate.is_allowed
+       (Post_policy.delete ~principal:author_unver ~active_team:team_acme draft));
+  Alcotest.(check bool)
+    "verified author cannot delete across foreign team" true
+    (Gate.is_denied
+       (Post_policy.delete ~principal:author_ver ~active_team:team_beta draft)
+    && Gate.is_denied
+         (Post_policy.delete ~principal:author_ver ~active_team:team_beta pub));
   Alcotest.(check bool)
     "unverified author cannot delete published post" true
-    (Gate.is_denied (Post_policy.delete ~principal:author_unver pub));
+    (Gate.is_denied
+       (Post_policy.delete ~principal:author_unver ~active_team:team_acme pub));
   Alcotest.(check bool)
-    "verified author can delete published post" true
-    (Gate.is_allowed (Post_policy.delete ~principal:author_ver pub));
+    "verified author can delete published post in active team" true
+    (Gate.is_allowed
+       (Post_policy.delete ~principal:author_ver ~active_team:team_acme pub));
   Alcotest.(check bool)
     "verified non-author cannot delete draft or published" true
-    (Gate.is_denied (Post_policy.delete ~principal:other_ver draft)
-    && Gate.is_denied (Post_policy.delete ~principal:other_ver pub))
+    (Gate.is_denied
+       (Post_policy.delete ~principal:other_ver ~active_team:team_acme draft)
+    && Gate.is_denied
+         (Post_policy.delete ~principal:other_ver ~active_team:team_acme pub))
 
 let test_attachment_policy_matrix () =
   Alcotest.(check string)
@@ -152,14 +176,48 @@ let test_attachment_policy_matrix () =
   let team_acme = shared_team "acme" in
   let team_beta = shared_team "beta" in
   let draft = make_post ~author_id:"u-author" ~team:"acme" ~published:false in
+  let pub = make_post ~author_id:"u-author" ~team:"acme" ~published:true in
 
   (* upload *)
   Alcotest.(check bool)
-    "author can upload" true
-    (Gate.is_allowed (Attachment_policy.upload ~principal:author draft));
+    "author can upload in active team" true
+    (Gate.is_allowed
+       (Attachment_policy.upload ~principal:author ~active_team:team_acme draft));
+  Alcotest.(check bool)
+    "author denied upload across foreign team" true
+    (Gate.is_denied
+       (Attachment_policy.upload ~principal:author ~active_team:team_beta draft));
   Alcotest.(check bool)
     "non-author cannot upload" true
-    (Gate.is_denied (Attachment_policy.upload ~principal:teammate draft));
+    (Gate.is_denied
+       (Attachment_policy.upload ~principal:teammate ~active_team:team_acme
+          draft));
+
+  (* view_list *)
+  Alcotest.(check bool)
+    "anon cannot list attachments" true
+    (Gate.is_denied
+       (Attachment_policy.view_list ~principal:None ~active_team:team_acme pub));
+  Alcotest.(check bool)
+    "author can list attachments on own draft in active team" true
+    (Gate.is_allowed
+       (Attachment_policy.view_list ~principal:(Some author)
+          ~active_team:team_acme draft));
+  Alcotest.(check bool)
+    "teammate cannot list attachments on another author's draft" true
+    (Gate.is_denied
+       (Attachment_policy.view_list ~principal:(Some teammate)
+          ~active_team:team_acme draft));
+  Alcotest.(check bool)
+    "teammate can list attachments on published post in same team" true
+    (Gate.is_allowed
+       (Attachment_policy.view_list ~principal:(Some teammate)
+          ~active_team:team_acme pub));
+  Alcotest.(check bool)
+    "teammate denied list on cross-team published post" true
+    (Gate.is_denied
+       (Attachment_policy.view_list ~principal:(Some teammate)
+          ~active_team:team_beta pub));
 
   let make_subject ~published ~visibility : Attachment_policy.subject =
     {
@@ -228,10 +286,21 @@ let test_attachment_policy_matrix () =
 
   (* delete *)
   Alcotest.(check bool)
-    "author and uploader can delete attachment; teammate cannot" true
-    (Gate.is_allowed (Attachment_policy.delete ~principal:author priv_pub)
-    && Gate.is_allowed (Attachment_policy.delete ~principal:uploader priv_pub)
-    && Gate.is_denied (Attachment_policy.delete ~principal:teammate priv_pub))
+    "author and uploader can delete attachment in active team; teammate and \
+     cross-team denied"
+    true
+    (Gate.is_allowed
+       (Attachment_policy.delete ~principal:author ~active_team:team_acme
+          priv_pub)
+    && Gate.is_allowed
+         (Attachment_policy.delete ~principal:uploader ~active_team:team_acme
+            priv_pub)
+    && Gate.is_denied
+         (Attachment_policy.delete ~principal:teammate ~active_team:team_acme
+            priv_pub)
+    && Gate.is_denied
+         (Attachment_policy.delete ~principal:author ~active_team:team_beta
+            priv_pub))
 
 let test_qcheck_500_policy_combinations () =
   let users = [| "u-1"; "u-2"; "u-3" |] in
@@ -310,28 +379,54 @@ let test_qcheck_500_policy_combinations () =
           match caller_opt with
           | None -> false
           | Some _ ->
-              if is_private then is_author || is_uploader
-              else same_team && (is_published || is_author || is_uploader)
+              if not same_team then false
+              else if is_private then is_author || is_uploader
+              else is_published || is_author || is_uploader
         in
         let att_dl_ok =
           Gate.is_allowed
             (Attachment_policy.download ~principal ~active_team subj)
           = expected_att_dl
         in
+        let expected_att_list =
+          match caller_opt with
+          | None -> false
+          | Some _ -> same_team && (is_published || is_author)
+        in
+        let att_list_ok =
+          Gate.is_allowed
+            (Attachment_policy.view_list ~principal ~active_team post)
+          = expected_att_list
+        in
         let mut_ok =
           match principal with
           | None -> true
           | Some p ->
               let is_verified = Option.is_some p.email_verified_at in
-              Gate.is_allowed (Post_policy.update ~principal:p post) = is_author
-              && Gate.is_allowed (Post_policy.delete ~principal:p post)
-                 = (is_author && ((not is_published) || is_verified))
-              && Gate.is_allowed (Attachment_policy.upload ~principal:p post)
-                 = is_author
-              && Gate.is_allowed (Attachment_policy.delete ~principal:p subj)
-                 = (is_author || is_uploader)
+              let publish_ok =
+                match Session.Verified_principal.of_principal p with
+                | None -> true
+                | Some vp ->
+                    Gate.is_allowed
+                      (Post_policy.publish ~verified:vp ~active_team post)
+                    = (same_team && is_author)
+              in
+              Gate.is_allowed
+                (Post_policy.update ~principal:p ~active_team post)
+              = (same_team && is_author)
+              && publish_ok
+              && Gate.is_allowed
+                   (Post_policy.delete ~principal:p ~active_team post)
+                 = (same_team && is_author
+                   && ((not is_published) || is_verified))
+              && Gate.is_allowed
+                   (Attachment_policy.upload ~principal:p ~active_team post)
+                 = (same_team && is_author)
+              && Gate.is_allowed
+                   (Attachment_policy.delete ~principal:p ~active_team subj)
+                 = (same_team && (is_author || is_uploader))
         in
-        post_view_ok && att_dl_ok && mut_ok)
+        post_view_ok && att_dl_ok && att_list_ok && mut_ok)
   in
   QCheck2.Test.check_exn prop
 

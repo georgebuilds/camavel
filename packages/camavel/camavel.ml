@@ -20,6 +20,7 @@ module Shutdown = Shutdown
 module Env = Env
 module Dev = Dev
 module Auth = Auth
+module Uuid_v7 = Uuid_v7
 
 let ensure_runtime_shims () =
   Camavel_db.ensure_bytecode_shim ();

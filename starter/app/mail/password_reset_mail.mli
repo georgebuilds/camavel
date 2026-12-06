@@ -13,4 +13,10 @@ val contract : payload Camavel_shared.Contract.t
 val reset_url :
   app_url:string -> reset_token_plain:string -> (string, string) result
 
+val reset_url_with_email :
+  app_url:string ->
+  email:string ->
+  reset_token_plain:string ->
+  (string, string) result
+
 val mailable : payload Camavel.Mail.Mailable.t

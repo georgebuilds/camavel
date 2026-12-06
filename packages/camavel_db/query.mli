@@ -159,6 +159,7 @@ module Page : sig
     ?name:string ->
     ?id_pg_cast:string ->
     ?sort_pg_cast:string ->
+    ?cursor_of_raw:('row -> string * string) ->
     Pool.t ->
     select_columns:string ->
     from_table:string ->
@@ -172,6 +173,39 @@ module Page : sig
     after:Cursor.t option ->
     per_page:int ->
     'a keyset
+
+  module On_tx : sig
+    val paginate_offset :
+      ?name:string ->
+      Tx.t ->
+      select_columns:string ->
+      from_table:string ->
+      row_type:'row Caqti_type.t ->
+      decode:('row -> 'a option) ->
+      scope:Scope.t ->
+      page:int ->
+      per_page:int ->
+      'a offset
+
+    val paginate_keyset :
+      ?name:string ->
+      ?id_pg_cast:string ->
+      ?sort_pg_cast:string ->
+      ?cursor_of_raw:('row -> string * string) ->
+      Tx.t ->
+      select_columns:string ->
+      from_table:string ->
+      sort_column:string ->
+      id_column:string ->
+      direction:Scope.direction ->
+      row_type:'row Caqti_type.t ->
+      decode:('row -> 'a option) ->
+      cursor_of_item:('a -> string * string) ->
+      scope:Scope.t ->
+      after:Cursor.t option ->
+      per_page:int ->
+      'a keyset
+  end
 end
 
 module Batch_loader : sig

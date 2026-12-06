@@ -1,11 +1,11 @@
 ---
 title: "Chapter 1: Setup and migrations"
-description: "Scaffold a new Camavel application with camavel new, inspect migrations 0001 through 0004 across SQLite 3 WAL and PostgreSQL 16, run migrate:check-drift, and explore routes and tinker."
+description: "Scaffold a new Camavel application with camavel new, inspect migrations 0001 through 0007 across SQLite 3 WAL and PostgreSQL 16, run migrate:check-drift, and explore routes and tinker."
 ---
 
 # Chapter 1: Setup and migrations
 
-In this chapter you scaffold a fresh Camavel project, inspect all four shipping SQL migrations (`0001` through `0004`) and their `.sqlite.sql` companions, apply them cleanly, verify zero schema drift, and inspect the running starter app with `camavel dev`, `camavel route:list`, and `camavel tinker`.
+In this chapter you scaffold a fresh Camavel project, inspect the seven ordered SQL migrations (`0001` through `0007`) and their `.sqlite.sql` companions, apply them cleanly, verify zero schema drift, and inspect the running starter application with `camavel dev`, `camavel route:list`, and `camavel tinker`.
 
 ## 1. Scaffold the project
 
@@ -24,11 +24,11 @@ To scaffold directly against PostgreSQL 16 instead, run:
 camavel new ./team-press --db postgres
 ```
 
-`camavel new` generates a fresh 64-hex `APP_KEY` in `.env`, writes `.env.example`, rewrites `starter_shared` and `starter_app` to `team_press_shared` and `team_press_app`, and formats all OCaml and Dune files automatically so `dune build @all @melange @check @fmt` passes immediately.
+`camavel new` generates a fresh 64-hex `APP_KEY` in `.env`, writes `.env.example`, rewrites `starter_shared` and `starter_app` to `team_press_shared` and `team_press_app`, installs the six `.agents/skills/` guides, and formats all OCaml and Dune files automatically so `dune build @all @melange @check @fmt` passes immediately.
 
-## 2. Inspect migrations `0001` through `0004`
+## 2. Inspect migrations `0001` through `0007`
 
-Open `database/migrations/` to review the four ordered SQL migrations and their `.sqlite.sql` companions:
+Open `database/migrations/` to review the core schema (`0001..0004`) plus the auth, attachment, and mail outbox tables (`0005..0007`) exercised in Chapters 2 through 6:
 
 ### `0001_create_accounts_and_sessions.sql`
 
@@ -67,9 +67,15 @@ Creates `jobs` (with `BIGSERIAL` / `INTEGER PRIMARY KEY AUTOINCREMENT`, `payload
 
 Alters `posts` to add nullable `subtitle` (`CHECK (subtitle IS NULL OR (length(btrim(subtitle)) >= 1 AND length(btrim(subtitle)) <= 180))`) and creates `post_attachments` referencing `posts(id) ON DELETE CASCADE` with unique `storage_key` and positive `byte_size`.
 
+### `0005` through `0007` (covered in Chapters 2, 5, and 6)
+
+- `0005_create_password_resets_and_auth_throttles.{sql,sqlite.sql}`: adds `password_reset_tokens` and `auth_rate_buckets` (Chapter 2).
+- `0006_add_attachment_checksum_and_visibility.{sql,sqlite.sql}`: adds `sha256_hex`, `visibility`, and `uploaded_by` on `post_attachments` (Chapter 5).
+- `0007_create_mail_outbox_audit.{sql,sqlite.sql}`: creates `mail_outbox_audit` for transactional email queuing (Chapter 6).
+
 ## 3. Apply migrations and verify drift
 
-Preview the SQL statements, apply all four migrations, and verify catalog parity:
+Preview the SQL statements, apply all seven migrations, and verify catalog parity:
 
 ```bash
 camavel migrate:pretend --dialect sqlite
@@ -82,7 +88,7 @@ When running against PostgreSQL 16, also run `camavel db:check --json` to prepar
 
 ## 4. Inspect routes, contracts, and the database seeder
 
-List all starter routes (Inertia v3 `/posts`, HTMX `/html/posts`, `/login`, `/healthz`, and `/api/posts/:post_id`):
+List all starter routes (Inertia v3 `/posts`, HTMX `/html/posts`, auth endpoints, attachment endpoints, `/healthz`, and `/api/posts/:post_id`):
 
 ```bash
 camavel route:list
@@ -115,4 +121,4 @@ camavel tinker --eval 'Starter_app.Domain.Posts.Post_slug.of_string "hello-camav
 
 ## Next chapter
 
-Continue to [Chapter 2: Accounts and session auth (preview)](/tutorial/02-accounts-and-auth) to see how Argon2id password hashing and database-backed sessions build on migration `0001`.
+Continue to [Chapter 2: Accounts and session auth](/tutorial/02-accounts-and-auth) to walk through Argon2id password hashing on `Eio.Executor_pool.t`, database-backed `Session_store` rotation, password resets, and auth throttling over migration `0005`.

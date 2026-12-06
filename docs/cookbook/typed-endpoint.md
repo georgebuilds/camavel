@@ -39,12 +39,32 @@ let encode_post_meta (dto : post_meta_dto) : Camavel_http.Response.t =
     (Camavel_http.Contract_yojson.encode post_meta_contract dto)
 ```
 
-## 2. Bind the handler with `Camavel_http.Router.authenticated`
+## 2. Validate with `Form_request`, authorize with `Camavel.Gate`, and bind with `Router.authenticated`
 
-Register `post_meta_route` in `app/routes/api.ml` with `Router.authenticated`:
+Validate incoming JSON or form bodies with `Camavel.Form_request` (`invalid_response` returns structured `422` JSON on `/api/*` automatically), enforce resource ownership through a pure `Camavel.Gate` policy, and register `post_meta_route` in `app/routes/api.ml` with `Router.authenticated`:
 
 - Because `post_meta_route` carries `Route.Auth.Authenticated`, `Router.authenticated` injects `Camavel_http.Session.Principal.t` directly into the controller.
 - Attempting to register it with `Router.public` fails at compile time.
+- Call `Camavel.Gate.authorize (Starter_app.Policies.Post_policy.update ~principal post)` (mapping `Error err` via `Camavel.Gate.to_response req err` to HTTP `403` JSON).
+
+```ocaml check
+let authorize_and_negotiate_api
+    ~(req : Camavel_http.Request.t)
+    ~(principal : Camavel_http.Session.Principal.t)
+    ~(post : Starter_app.Domain.Posts.post) =
+  match
+    Camavel.Gate.authorize (Starter_app.Policies.Post_policy.update ~principal post)
+  with
+  | Error err -> Camavel.Gate.to_response req err
+  | Ok () -> (
+      match Starter_app.Http.Requests.Update_post.decode_request req with
+      | Error (`Invalid errs) -> Camavel.Form_request.invalid_response req errs
+      | Error (`Payload_too_large _) ->
+          Camavel_http.Response.empty Camavel_http.Status.payload_too_large
+      | Error (`Unsupported_media_type _) ->
+          Camavel_http.Response.empty Camavel_http.Status.bad_request
+      | Ok _patch -> Camavel_http.Response.empty Camavel_http.Status.ok)
+```
 
 Append `Route.meta post_meta_route` to `Api_paths.all_meta` and `Contract.Any post_meta_contract` to `Posts_contract.all` so `camavel route:list` and `camavel contract:generate` discover them automatically.
 

@@ -1,26 +1,26 @@
 ---
 title: "Team Publishing Tutorial overview"
-description: "Seven-chapter roadmap for building a full-stack multi-user team publishing application with Camavel, from zero-Docker SQLite and PostgreSQL 16 setup through verification."
+description: "Seven-chapter hands-on walkthrough for building and verifying a full-stack multi-user team publishing application with Camavel across migrations 0001 through 0007."
 ---
 
 # Tutorial: Team Publishing App
 
-This seven-chapter tutorial walks through the design and verification of Camavel's reference team publishing application, covering both the Inertia v3 + Vue 3 interface and the zero-PPX `Camavel_html` + HTMX companion interface.
+This seven-chapter tutorial walks through every layer of Camavel's reference team publishing application, pairing the Inertia v3 + Vue 3 interface with the zero-PPX `Camavel_html` + HTMX companion interface across both zero-Docker SQLite 3 WAL and canonical PostgreSQL 16.
 
 ## Prerequisites
 
-Before starting Chapter 1, install the pinned OCaml 5.5, Dune 3.25, Node.js, and native C libraries documented in [Getting started](/guide/getting-started) and verify `camavel doctor` exits `0`. Docker is not required for Chapter 1; SQLite 3 WAL mode works locally out of the box, and PostgreSQL 16 can be enabled at any time.
+Before starting Chapter 1, install the pinned OCaml 5.5, Dune 3.25, Node.js, and native C libraries documented in [Getting started](/guide/getting-started) and verify `camavel doctor` exits `0`. Docker is not required: SQLite 3 WAL works locally out of the box, and PostgreSQL 16 runs with identical migrations and queries whenever you set `DATABASE_URL`.
 
-## Chapter roadmap
+## Seven-chapter progression across migrations `0001..0007`
 
-| Chapter | Focus | Availability |
+| Chapter | Migrations | Core modules and subsystems |
 | --- | --- | --- |
-| [Chapter 1: Setup and migrations](/tutorial/01-setup-and-migrations) | `camavel new`, SQL migrations `0001` through `0004` (SQLite 3 + PostgreSQL 16), `migrate:check-drift`, `dev`, `tinker`, and `route:list` | Shipping on `main` |
-| [Chapter 2: Accounts and session auth](/tutorial/02-accounts-and-auth) | Migration `0005`, Argon2id on `Eio.Executor_pool.t`, database `Session_store`, session rotation, and auth throttling | Alpha workspace preview |
-| [Chapter 3: Validation, smart types, and Patch](/tutorial/03-validation-and-patch) | Applicative `Camavel.Validation`, `.mli`-abstract smart types, unique-constraint mapping, 3-state `Patch.t`, and `409` optimistic locking | Alpha workspace preview |
-| [Chapter 4: Policies and browser security](/tutorial/04-policies-and-security) | Access-indexed route guards, `Camavel.Gate`, pure `Post_policy` and `Attachment_policy`, `Trusted_proxy`, CSRF, and security headers | Alpha workspace preview |
-| [Chapter 5: File uploads and local storage](/tutorial/05-uploads-and-storage) | Migration `0006`, streaming `multipart_form-eio` uploads, magic-byte MIME sniffing, atomic `Storage.Local`, and authorized downloads | Alpha workspace preview |
-| [Chapter 6: Typed mail and dev capture](/tutorial/06-typed-mail-and-capture) | Migration `0007`, `Camavel.Mail.Mailable`, `storage/mail-capture`, dev-only `/_dev/mail`, and transactional `Mail.queue` | Alpha workspace preview |
-| [Chapter 7: Testing and verification](/tutorial/07-testing-and-verification) | Dual-dialect `Db_harness`, `Test_client`, `Query_counter`, `contract:generate --check`, `vue-tsc`, `db:check`, and `skills:check` | Alpha workspace preview |
+| [Chapter 1: Setup and migrations](/tutorial/01-setup-and-migrations) | `0001..0004` (core tables) and `0005..0007` catalog overview | `camavel new`, dual-dialect SQL migrations, `migrate:check-drift`, `camavel dev`, `camavel tinker`, `route:list` |
+| [Chapter 2: Accounts and session auth](/tutorial/02-accounts-and-auth) | `0005` (`password_reset_tokens`, `auth_rate_buckets`) | `Camavel.Auth.{Password,Reset_token,Throttle}`, `Eio.Executor_pool.t`, `Camavel_http.Session_store`, `Auth_harness` |
+| [Chapter 3: Validation, smart types, and Patch](/tutorial/03-validation-and-patch) | `0002`, `0004` (`posts`, `subtitle`, `version`) | `Camavel.Validation.Syntax`, `.mli` smart types, `Form_request`, `savepoint_on_unique_field`, `Patch.t`, `Patch_sql`, `usePatchForm`, `409` conflicts |
+| [Chapter 4: Policies and browser security](/tutorial/04-policies-and-security) | None (compile-time + runtime guards) | `Route.Auth.{public,authenticated,verified}`, pure `Camavel.Gate`, `Post_policy`, `Attachment_policy`, `Publishing_service`, `Trusted_proxy`, CSRF/CSP, `Error_boundary` |
+| [Chapter 5: File uploads and local storage](/tutorial/05-uploads-and-storage) | `0006` (`sha256_hex`, `visibility`, `uploaded_by`) | `Camavel_http.{Multipart,Mime_sniff,Content_disposition}`, `Camavel.Storage.{Key,Local,Fake}`, compensating cleanup outside `Tx.t` |
+| [Chapter 6: Typed mail and dev capture](/tutorial/06-typed-mail-and-capture) | `0007` (`mail_outbox_audit`) | `Camavel.Mail.{Address,Header,Mailable,Capture_driver,Outbox,Dev_inspector}`, `/_dev/mail`, transactional `Mail.queue tx`, `Mail_assertions` |
+| [Chapter 7: Testing and verification](/tutorial/07-testing-and-verification) | Full `0001..0007` suite | Offline `Alcotest`/`QCheck2`, `Db_harness` (SQLite 3 + PG 16), `Query_counter` N+1 ceilings, compile-fail cram suites, and the 11-command QA pass |
 
 Start with [Chapter 1: Setup and migrations](/tutorial/01-setup-and-migrations).

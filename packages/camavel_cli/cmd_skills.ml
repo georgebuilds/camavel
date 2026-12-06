@@ -1,9 +1,17 @@
-type finding = { skill : string; line : int; rule : string; detail : string }
+type finding = {
+  skill : string;
+  source : string;
+  line : int;
+  rule : string;
+  detail : string;
+}
 
 type snippet = {
   skill : string;
+  source : string;
   start_line : int;
   expect_compile_fail : bool;
+  expect_error : string option;
   code : string;
 }
 
@@ -18,6 +26,8 @@ let required_skills =
   ]
 
 let max_skill_lines = 160
+let default_min_doc_positive_snippets = 24
+let default_min_doc_compile_fail_snippets = 4
 
 let forbidden_tokens =
   [
@@ -64,6 +74,22 @@ let contains_sub haystack needle =
     in
     loop 0
 
+let collapse_whitespace s =
+  let buf = Buffer.create (String.length s) in
+  let in_ws = ref false in
+  String.iter
+    (fun c ->
+      match c with
+      | ' ' | '\t' | '\n' | '\r' ->
+          if not !in_ws then (
+            Buffer.add_char buf ' ';
+            in_ws := true)
+      | _ ->
+          Buffer.add_char buf c;
+          in_ws := false)
+    s;
+  String.trim (Buffer.contents buf)
+
 let split_lines content =
   let raw = String.split_on_char '\n' content in
   let strip_cr s =
@@ -73,7 +99,27 @@ let split_lines content =
   let lines = List.map strip_cr raw in
   match List.rev lines with "" :: rest -> List.rev rest | _ -> lines
 
-let extract_ocaml_snippets ~skill content =
+let extract_expect_error lines =
+  let prefix = "(* expect-error:" in
+  let plen = String.length prefix in
+  List.find_map
+    (fun line ->
+      let t = String.trim line in
+      let tlen = String.length t in
+      if
+        tlen >= plen + 2
+        && String.starts_with ~prefix t
+        && String.ends_with ~suffix:"*)" t
+      then
+        let inner = String.trim (String.sub t plen (tlen - plen - 2)) in
+        if inner = "" then None else Some inner
+      else None)
+    lines
+
+let extract_ocaml_snippets ?source ?(require_check_tag = false) ~skill content =
+  let src =
+    match source with Some s -> s | None -> Printf.sprintf "%s/SKILL.md" skill
+  in
   let lines = split_lines content in
   let snippets = ref [] in
   let findings = ref [] in
@@ -95,10 +141,17 @@ let extract_ocaml_snippets ~skill content =
             in
             match tokens with
             | "ocaml" :: rest ->
-                if List.mem "ignore" rest then (
+                if require_check_tag then
+                  if List.mem "check" rest then (
+                    let expect_cf = List.mem "compile-fail" rest in
+                    buf := [];
+                    in_block := Some (`Ocaml expect_cf, line_no + 1))
+                  else in_block := Some (`Other, line_no)
+                else if List.mem "ignore" rest then (
                   findings :=
                     {
                       skill;
+                      source = src;
                       line = line_no;
                       rule = "disallowed_ignore_tag";
                       detail =
@@ -117,9 +170,19 @@ let extract_ocaml_snippets ~skill content =
           if String.equal trimmed "```" then (
             (match kind with
             | `Ocaml expect_compile_fail ->
-                let code = String.concat "\n" (List.rev !buf) in
+                let code_lines = List.rev !buf in
+                let code = String.concat "\n" code_lines in
+                let expect_error = extract_expect_error code_lines in
                 snippets :=
-                  { skill; start_line; expect_compile_fail; code } :: !snippets
+                  {
+                    skill;
+                    source = src;
+                    start_line;
+                    expect_compile_fail;
+                    expect_error;
+                    code;
+                  }
+                  :: !snippets
             | `Skip | `Other -> ());
             buf := [];
             in_block := None)
@@ -133,6 +196,7 @@ let extract_ocaml_snippets ~skill content =
       findings :=
         {
           skill;
+          source = src;
           line = start_line;
           rule = "unclosed_code_fence";
           detail = "Unclosed fenced OCaml code block.";
@@ -143,7 +207,7 @@ let extract_ocaml_snippets ~skill content =
   let findings = List.rev !findings in
   if findings <> [] then Error findings else Ok snippets
 
-let check_frontmatter ~skill lines =
+let check_frontmatter ~skill ~source lines =
   match lines with
   | first :: rest when String.equal (String.trim first) "---" -> (
       let rec collect acc line_no = function
@@ -152,6 +216,7 @@ let check_frontmatter ~skill lines =
               [
                 {
                   skill;
+                  source;
                   line = 1;
                   rule = "invalid_frontmatter";
                   detail = "Unterminated YAML frontmatter block.";
@@ -182,6 +247,7 @@ let check_frontmatter ~skill lines =
               errs :=
                 {
                   skill;
+                  source;
                   line = 2;
                   rule = "frontmatter_name_mismatch";
                   detail =
@@ -194,6 +260,7 @@ let check_frontmatter ~skill lines =
               errs :=
                 {
                   skill;
+                  source;
                   line = 1;
                   rule = "missing_frontmatter_name";
                   detail = "Missing 'name:' field in YAML frontmatter.";
@@ -205,6 +272,7 @@ let check_frontmatter ~skill lines =
               errs :=
                 {
                   skill;
+                  source;
                   line = 1;
                   rule = "missing_frontmatter_description";
                   detail =
@@ -217,19 +285,21 @@ let check_frontmatter ~skill lines =
         [
           {
             skill;
+            source;
             line = 1;
             rule = "missing_frontmatter";
             detail = "SKILL.md must begin with YAML frontmatter ('---').";
           };
         ]
 
-let check_prose_and_length ~skill lines =
+let check_prose_and_length ~skill ~source lines =
   let findings = ref [] in
   let nlines = List.length lines in
   if nlines > max_skill_lines then
     findings :=
       {
         skill;
+        source;
         line = nlines;
         rule = "line_limit_exceeded";
         detail =
@@ -243,7 +313,8 @@ let check_prose_and_length ~skill lines =
       List.iter
         (fun (tok, rule, detail) ->
           if contains_sub line tok then
-            findings := { skill; line = line_no; rule; detail } :: !findings)
+            findings :=
+              { skill; source; line = line_no; rule; detail } :: !findings)
         forbidden_tokens)
     lines;
   List.rev !findings
@@ -255,6 +326,16 @@ let read_file_string path =
     (fun () ->
       let len = in_channel_length ic in
       really_input_string ic len)
+
+let sanitize_compiler_env env =
+  let filtered =
+    env |> Array.to_list
+    |> List.filter (fun entry ->
+        not
+          (String.starts_with ~prefix:"OCAML_COLOR=" entry
+          || String.starts_with ~prefix:"CLICOLOR_FORCE=" entry))
+  in
+  Array.of_list ("OCAML_COLOR=never" :: filtered)
 
 let run_process_capture ~env prog argv =
   try
@@ -307,6 +388,25 @@ let rec collect_objs_byte_dirs ~root acc =
             else a)
           acc entries
 
+let rec collect_markdown_files ~root acc =
+  if not (Sys.file_exists root && Sys.is_directory root) then acc
+  else
+    match Sys.readdir root with
+    | exception _ -> acc
+    | entries ->
+        Array.sort String.compare entries;
+        Array.fold_left
+          (fun a name ->
+            if name = "node_modules" || name = ".vitepress" || name = "scripts"
+            then a
+            else
+              let full = Filename.concat root name in
+              if try Sys.is_directory full with _ -> false then
+                collect_markdown_files ~root:full a
+              else if String.ends_with ~suffix:".md" name then full :: a
+              else a)
+          acc entries
+
 let dedup_list xs =
   let seen = Hashtbl.create (List.length xs) in
   List.filter
@@ -318,15 +418,20 @@ let dedup_list xs =
     xs
 
 let query_ocamlfind_includes ~env pkgs =
-  let args = [ "query"; "-r"; "-i-format" ] @ pkgs in
-  match run_process_capture ~env "ocamlfind" args with
-  | Ok (0, out_s, _) ->
-      out_s |> String.split_on_char '\n'
-      |> List.concat_map (String.split_on_char ' ')
-      |> List.filter_map (fun tok ->
-          let t = String.trim tok in
-          if t = "" || t = "-I" then None else Some t)
-  | _ -> []
+  if pkgs = [] then []
+  else
+    let args = [ "query"; "-r"; "-i-format" ] @ pkgs in
+    match run_process_capture ~env "ocamlfind" args with
+    | Ok (0, out_s, _) ->
+        out_s |> String.split_on_char '\n'
+        |> List.concat_map (String.split_on_char ' ')
+        |> List.filter_map (fun tok ->
+            let t = String.trim tok in
+            if t = "" || t = "-I" then None else Some t)
+    | _ -> []
+
+let query_optional_ocamlfind_includes ~env pkgs =
+  List.concat_map (fun pkg -> query_ocamlfind_includes ~env [ pkg ]) pkgs
 
 let resolve_include_dirs ~env (ctx : Project_context.t) =
   let build_root = Filename.concat ctx.dune_root "_build/default" in
@@ -364,6 +469,17 @@ let resolve_include_dirs ~env (ctx : Project_context.t) =
       "alcotest";
     ]
   in
+  let optional_ext_pkgs =
+    [
+      "ipaddr";
+      "digestif";
+      "eqaf";
+      "multipart_form";
+      "multipart_form-eio";
+      "mirage-crypto";
+      "qcheck-core";
+    ]
+  in
   let fw_pkgs =
     match ctx.layout with
     | Project_context.Monorepo_starter -> []
@@ -384,11 +500,14 @@ let resolve_include_dirs ~env (ctx : Project_context.t) =
             "camavel_test";
           ]
   in
-  let ext_dirs = query_ocamlfind_includes ~env (fw_pkgs @ base_ext_pkgs) in
+  let ext_dirs =
+    query_ocamlfind_includes ~env (fw_pkgs @ base_ext_pkgs)
+    @ query_optional_ocamlfind_includes ~env optional_ext_pkgs
+  in
   dedup_list (local_dirs @ ext_dirs)
 
-let parse_ocamlc_line_number ~skill err_text fallback_line =
-  let needle = Printf.sprintf "File \"%s/SKILL.md\", line " skill in
+let parse_ocamlc_line_number ~source err_text fallback_line =
+  let needle = Printf.sprintf "File \"%s\", line " source in
   let nlen = String.length needle in
   let elen = String.length err_text in
   let rec find i =
@@ -432,8 +551,8 @@ let rec rm_rf path =
 let compile_snippet ~env ~include_args ~tmp_dir ~idx (snip : snippet) =
   let ml_path = Filename.concat tmp_dir (Printf.sprintf "snippet_%d.ml" idx) in
   let content =
-    Printf.sprintf "module Snippet_%d = struct\n# %d \"%s/SKILL.md\"\n%s\nend\n"
-      idx snip.start_line snip.skill snip.code
+    Printf.sprintf "module Snippet_%d = struct\n# %d \"%s\"\n%s\nend\n" idx
+      snip.start_line snip.source snip.code
   in
   let oc = open_out_bin ml_path in
   Fun.protect
@@ -454,6 +573,7 @@ let compile_snippet ~env ~include_args ~tmp_dir ~idx (snip : snippet) =
       Some
         {
           skill = snip.skill;
+          source = snip.source;
           line = snip.start_line;
           rule = "compiler_exec_failed";
           detail = msg;
@@ -461,24 +581,59 @@ let compile_snippet ~env ~include_args ~tmp_dir ~idx (snip : snippet) =
   | Ok (rc, _out_s, err_s) -> (
       match (snip.expect_compile_fail, rc = 0) with
       | false, true -> None
-      | true, false -> None
+      | true, false -> (
+          let normalized_err = collapse_whitespace err_s in
+          match snip.expect_error with
+          | Some expected ->
+              let norm_expected = collapse_whitespace expected in
+              if contains_sub normalized_err norm_expected then None
+              else
+                Some
+                  {
+                    skill = snip.skill;
+                    source = snip.source;
+                    line = snip.start_line;
+                    rule = "compile_fail_error_mismatch";
+                    detail =
+                      Printf.sprintf
+                        "Snippet marked 'compile-fail' did not emit expected \
+                         error %S (got: %s)."
+                        expected (first_error_detail err_s);
+                  }
+          | None ->
+              if contains_sub normalized_err "Unbound module" then
+                Some
+                  {
+                    skill = snip.skill;
+                    source = snip.source;
+                    line = snip.start_line;
+                    rule = "compile_fail_unbound_module";
+                    detail =
+                      Printf.sprintf
+                        "Snippet marked 'compile-fail' failed with an unbound \
+                         module instead of an API boundary error (%s)."
+                        (first_error_detail err_s);
+                  }
+              else None)
       | true, true ->
           Some
             {
               skill = snip.skill;
+              source = snip.source;
               line = snip.start_line;
               rule = "compile_fail_unexpected_pass";
               detail =
-                "Snippet marked 'ocaml compile-fail' unexpectedly typechecked \
+                "Snippet marked 'compile-fail' unexpectedly typechecked \
                  without error.";
             }
       | false, false ->
           let err_line =
-            parse_ocamlc_line_number ~skill:snip.skill err_s snip.start_line
+            parse_ocamlc_line_number ~source:snip.source err_s snip.start_line
           in
           Some
             {
               skill = snip.skill;
+              source = snip.source;
               line = err_line;
               rule = "ocaml_typecheck_failed";
               detail = first_error_detail err_s;
@@ -488,6 +643,7 @@ let finding_to_yojson (f : finding) : Yojson.Safe.t =
   `Assoc
     [
       ("skill", `String f.skill);
+      ("source", `String f.source);
       ("line", `Int f.line);
       ("rule", `String f.rule);
       ("detail", `String f.detail);
@@ -500,8 +656,16 @@ let relative_display ~base path =
       (String.length path - String.length prefix)
   else path
 
-let run_skills_check ?root_override ~json:_ () =
+let resolve_docs_root ~ctx docs_dir =
+  match docs_dir with
+  | Some d ->
+      if Filename.is_relative d then Filename.concat (Sys.getcwd ()) d else d
+  | None -> Filename.concat ctx.Project_context.dune_root "docs"
+
+let run_skills_check ?root_override ?(include_docs = false) ?docs_dir
+    ?min_doc_snippets ?min_doc_compile_fail ~json:_ () =
   let command = "skills:check" in
+  let check_docs = include_docs || Option.is_some docs_dir in
   match Project_context.detect ?start_dir:root_override () with
   | Error msg ->
       let err_item =
@@ -510,22 +674,24 @@ let run_skills_check ?root_override ~json:_ () =
       let envelope = Cli_json.error_envelope ~command ~errors:[ err_item ] () in
       (Exit_code.Usage_error, envelope, [ msg ])
   | Ok ctx ->
-      let env = Native_env.subprocess_env () in
+      let env = Native_env.subprocess_env () |> sanitize_compiler_env in
       let skills_dir = ctx.skills_dir in
       let all_findings = ref [] in
-      let all_snippets = ref [] in
+      let skill_snippets = ref [] in
       let checked_skills = ref 0 in
       List.iter
         (fun skill ->
           let skill_path =
             Filename.concat (Filename.concat skills_dir skill) "SKILL.md"
           in
+          let source = relative_display ~base:ctx.dune_root skill_path in
           if
             not (Sys.file_exists skill_path && not (Sys.is_directory skill_path))
           then
             all_findings :=
               {
                 skill;
+                source;
                 line = 1;
                 rule = "missing_skill_file";
                 detail = Printf.sprintf "Missing required file %s." skill_path;
@@ -535,17 +701,21 @@ let run_skills_check ?root_override ~json:_ () =
             incr checked_skills;
             let content = read_file_string skill_path in
             let lines = split_lines content in
-            (match check_frontmatter ~skill lines with
+            (match check_frontmatter ~skill ~source lines with
             | Ok () -> ()
             | Error fs -> all_findings := List.rev_append fs !all_findings);
-            let prose_fs = check_prose_and_length ~skill lines in
+            let prose_fs = check_prose_and_length ~skill ~source lines in
             all_findings := List.rev_append prose_fs !all_findings;
-            match extract_ocaml_snippets ~skill content with
+            match
+              extract_ocaml_snippets ~source ~require_check_tag:false ~skill
+                content
+            with
             | Error fs -> all_findings := List.rev_append fs !all_findings
             | Ok [] ->
                 all_findings :=
                   {
                     skill;
+                    source;
                     line = 1;
                     rule = "missing_ocaml_snippet";
                     detail =
@@ -553,9 +723,101 @@ let run_skills_check ?root_override ~json:_ () =
                        example block.";
                   }
                   :: !all_findings
-            | Ok snips -> all_snippets := List.rev_append snips !all_snippets))
+            | Ok snips ->
+                skill_snippets := List.rev_append snips !skill_snippets))
         required_skills;
-      let snippets = List.rev !all_snippets in
+      let skill_snippets_list = List.rev !skill_snippets in
+      let doc_snippets = ref [] in
+      let checked_doc_files = ref 0 in
+      let docs_root_path = resolve_docs_root ~ctx docs_dir in
+      let display_docs_root =
+        relative_display ~base:ctx.dune_root docs_root_path
+      in
+      (if check_docs then
+         if
+           not
+             (Sys.file_exists docs_root_path && Sys.is_directory docs_root_path)
+         then
+           all_findings :=
+             {
+               skill = display_docs_root;
+               source = display_docs_root;
+               line = 1;
+               rule = "missing_docs_dir";
+               detail =
+                 Printf.sprintf "Documentation directory does not exist: %s."
+                   docs_root_path;
+             }
+             :: !all_findings
+         else
+           let md_files =
+             collect_markdown_files ~root:docs_root_path [] |> List.rev
+           in
+           List.iter
+             (fun md_path ->
+               incr checked_doc_files;
+               let source = relative_display ~base:ctx.dune_root md_path in
+               let content = read_file_string md_path in
+               match
+                 extract_ocaml_snippets ~source ~require_check_tag:true
+                   ~skill:source content
+               with
+               | Error fs -> all_findings := List.rev_append fs !all_findings
+               | Ok snips -> doc_snippets := List.rev_append snips !doc_snippets)
+             md_files);
+      let doc_snippets_list = List.rev !doc_snippets in
+      let doc_pos_count =
+        List.length
+          (List.filter (fun s -> not s.expect_compile_fail) doc_snippets_list)
+      in
+      let doc_cf_count =
+        List.length
+          (List.filter (fun s -> s.expect_compile_fail) doc_snippets_list)
+      in
+      if check_docs && !checked_doc_files > 0 then (
+        let eff_min_pos =
+          match min_doc_snippets with
+          | Some n -> n
+          | None ->
+              if Option.is_some docs_dir then 0
+              else default_min_doc_positive_snippets
+        in
+        let eff_min_cf =
+          match min_doc_compile_fail with
+          | Some n -> n
+          | None ->
+              if Option.is_some docs_dir then 0
+              else default_min_doc_compile_fail_snippets
+        in
+        if doc_pos_count < eff_min_pos then
+          all_findings :=
+            {
+              skill = display_docs_root;
+              source = display_docs_root;
+              line = 1;
+              rule = "min_snippets";
+              detail =
+                Printf.sprintf
+                  "Expected at least %d positive 'ocaml check' documentation \
+                   snippets, found %d."
+                  eff_min_pos doc_pos_count;
+            }
+            :: !all_findings;
+        if doc_cf_count < eff_min_cf then
+          all_findings :=
+            {
+              skill = display_docs_root;
+              source = display_docs_root;
+              line = 1;
+              rule = "min_snippets";
+              detail =
+                Printf.sprintf
+                  "Expected at least %d negative 'ocaml check compile-fail' \
+                   documentation snippets, found %d."
+                  eff_min_cf doc_cf_count;
+            }
+            :: !all_findings);
+      let all_snippets = skill_snippets_list @ doc_snippets_list in
       let include_dirs = resolve_include_dirs ~env ctx in
       let include_args = List.concat_map (fun d -> [ "-I"; d ]) include_dirs in
       let tmp_dir =
@@ -565,37 +827,72 @@ let run_skills_check ?root_override ~json:_ () =
              (int_of_float (Unix.gettimeofday () *. 1000.0) mod 100_000))
       in
       Unix.mkdir tmp_dir 0o700;
+      let compile_fail_verified = ref 0 in
       Fun.protect
         ~finally:(fun () -> try rm_rf tmp_dir with _ -> ())
         (fun () ->
           List.iteri
             (fun idx snip ->
               match compile_snippet ~env ~include_args ~tmp_dir ~idx snip with
-              | None -> ()
+              | None ->
+                  if snip.expect_compile_fail then incr compile_fail_verified
               | Some f -> all_findings := f :: !all_findings)
-            snippets);
+            all_snippets);
       let findings = List.rev !all_findings in
       let finding_count = List.length findings in
       let display_root = relative_display ~base:ctx.dune_root skills_dir in
+      let base_fields =
+        [
+          ("skillsRoot", `String display_root);
+          ("checkedSkills", `Int !checked_skills);
+          ("compiledSnippets", `Int (List.length all_snippets));
+          ("compiledSkillSnippets", `Int (List.length skill_snippets_list));
+          ("compileFailVerified", `Int !compile_fail_verified);
+        ]
+      in
+      let doc_fields =
+        if check_docs then
+          [
+            ("docsRoot", `String display_docs_root);
+            ("checkedDocFiles", `Int !checked_doc_files);
+            ("compiledDocSnippets", `Int (List.length doc_snippets_list));
+            ("compiledDocPositiveSnippets", `Int doc_pos_count);
+            ("compiledDocCompileFailSnippets", `Int doc_cf_count);
+          ]
+        else []
+      in
       let data =
         `Assoc
-          [
-            ("skillsRoot", `String display_root);
-            ("checkedSkills", `Int !checked_skills);
-            ("compiledSnippets", `Int (List.length snippets));
-            ("findingCount", `Int finding_count);
-            ("findings", `List (List.map finding_to_yojson findings));
-          ]
+          (base_fields @ doc_fields
+          @ [
+              ("findingCount", `Int finding_count);
+              ("findings", `List (List.map finding_to_yojson findings));
+            ])
       in
       if finding_count = 0 then
         let envelope = Cli_json.ok_envelope ~command ~data in
         let human =
-          [
-            Printf.sprintf
-              "skills:check passed (%d skills, %d OCaml snippets compiled, 0 \
-               findings) in %s"
-              !checked_skills (List.length snippets) display_root;
-          ]
+          if check_docs then
+            [
+              Printf.sprintf
+                "skills:check passed (%d skills, %d skill snippets, %d doc \
+                 files, %d doc snippets [%d positive, %d compile-fail], 0 \
+                 findings)"
+                !checked_skills
+                (List.length skill_snippets_list)
+                !checked_doc_files
+                (List.length doc_snippets_list)
+                doc_pos_count doc_cf_count;
+            ]
+          else
+            [
+              Printf.sprintf
+                "skills:check passed (%d skills, %d OCaml snippets compiled, 0 \
+                 findings) in %s"
+                !checked_skills
+                (List.length skill_snippets_list)
+                display_root;
+            ]
         in
         (Exit_code.Ok, envelope, human)
       else
@@ -605,7 +902,7 @@ let run_skills_check ?root_override ~json:_ () =
               {
                 Cli_json.code = f.rule;
                 message =
-                  Printf.sprintf "%s/SKILL.md:%d [%s]: %s" f.skill f.line f.rule
+                  Printf.sprintf "%s:%d [%s]: %s" f.source f.line f.rule
                     f.detail;
                 details = Some (finding_to_yojson f);
               })
@@ -622,7 +919,9 @@ let run_skills_check ?root_override ~json:_ () =
 
 let subcommand : Subcommand_registry.entry =
   let name = "skills:check" in
-  let synopsis = "Compile-check bundled Camavel skill snippets." in
+  let synopsis =
+    "Compile-check bundled Camavel skill and documentation snippets."
+  in
   let json_flag =
     Cmdliner.Arg.(
       value & flag
@@ -636,9 +935,47 @@ let subcommand : Subcommand_registry.entry =
       & info [ "root" ] ~docv:"DIR"
           ~doc:"Project root directory override (defaults to cwd walk-up).")
   in
-  let action json root_override = run_skills_check ?root_override ~json () in
+  let include_docs_flag =
+    Cmdliner.Arg.(
+      value & flag
+      & info [ "include-docs" ]
+          ~doc:
+            "Also typecheck 'ocaml check' and 'ocaml check compile-fail' \
+             snippets across docs/.")
+  in
+  let docs_dir_arg =
+    Cmdliner.Arg.(
+      value
+      & opt (some string) None
+      & info [ "docs-dir" ] ~docv:"DIR"
+          ~doc:
+            "Documentation directory override (implies --include-docs; \
+             defaults to <dune_root>/docs).")
+  in
+  let min_doc_snippets_arg =
+    Cmdliner.Arg.(
+      value
+      & opt (some int) None
+      & info [ "min-doc-snippets" ] ~docv:"N"
+          ~doc:"Minimum required positive 'ocaml check' blocks in docs.")
+  in
+  let min_doc_cf_arg =
+    Cmdliner.Arg.(
+      value
+      & opt (some int) None
+      & info [ "min-doc-compile-fail" ] ~docv:"N"
+          ~doc:"Minimum required 'ocaml check compile-fail' blocks in docs.")
+  in
+  let action json root_override include_docs docs_dir min_doc_snippets
+      min_doc_compile_fail =
+    run_skills_check ?root_override ~include_docs ?docs_dir ?min_doc_snippets
+      ?min_doc_compile_fail ~json ()
+  in
   let info = Cmdliner.Cmd.info name ~doc:synopsis in
   let cmd =
-    Cmdliner.Cmd.v info Cmdliner.Term.(const action $ json_flag $ root_arg)
+    Cmdliner.Cmd.v info
+      Cmdliner.Term.(
+        const action $ json_flag $ root_arg $ include_docs_flag $ docs_dir_arg
+        $ min_doc_snippets_arg $ min_doc_cf_arg)
   in
   { Subcommand_registry.name; synopsis; implemented = true; cmd }

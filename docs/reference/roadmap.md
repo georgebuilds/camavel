@@ -1,33 +1,33 @@
 ---
 title: Roadmap and status
-description: "Current pre-1.0 alpha capabilities shipping on main, upcoming alpha subsystems, and public beta milestones for Camavel."
+description: "Shipped Pre-1.0 Alpha capabilities on main versus upcoming Production Operations and Public Beta milestones for Camavel."
 ---
 
 # Roadmap and status
 
-Camavel is in active **pre-1.0 alpha** development under the MIT License. This page separates capabilities that are built and tested on `main` today from upcoming alpha and public-beta milestones.
+Camavel has completed its **Pre-1.0 Alpha** feature set under the MIT License. This page separates capabilities that are built, compiled, and verified on `main` today from upcoming **Production Operations** and **Public Beta** milestones.
 
-## Shipping on `main` today
+## Shipped in Pre-1.0 Alpha
 
 - **Nine-package MIT workspace & optional S3 overlay:** `camavel_shared`, `camavel_db`, `camavel_migrations`, `camavel_http`, `camavel_html`, `camavel_inertia`, `camavel`, `camavel_test`, `camavel_cli`, isolated `drivers/s3` (`camavel_driver_s3`), and automated two-tier `scripts/audit-licenses.py`.
-- **Typed configuration & Eio lifecycle:** Applicative `Camavel.Config` decoding, `<REDACTED>` `Secret.t` and `Database_url.t`, LIFO `Camavel.Application.with_resource`, request deadlines, body caps, and graceful `SIGTERM` drain.
-- **Access-indexed GADT routes & dual-mode contracts:** `Stdlib`-only `camavel_shared` (`(modes :standard melange)`), Yojson codecs, deterministic `camavel contract:generate` (`scalars.ts`, `patch.ts`, `types.ts`, `routes.ts`, `manifest.json`), 3-state `Patch.t`, and `camavel route:list`.
-- **Cancellation-safe data layer & SQL migrations:** Framework-owned `Camavel_db.Pool`, single-connection `Camavel_db.Tx.t` with protected rollback and mid-query poisoning, savepoints, `Batch_loader`, `Patch_sql` constant-shape partial updates, atomic `Jobs.enqueue`, `camavel db:check`, SQL migrations `0001` through `0005` with `.sqlite.sql` companions, and `camavel migrate:check-drift`.
-- **Accounts & session auth:** Offloaded Argon2id hashing on `Eio.Executor_pool.t`, database-backed `Session_store` with privilege-change rotation, password reset tokens, and auth throttling (migration `0005`).
-- **Validation, smart constructors, and optimistic locking:** Applicative `Camavel.Validation` with UTF-8 scalar counting, `Camavel.Form_request` Inertia/HTMX/JSON negotiation, `.mli`-abstract starter domain types (`Email.t`, `Team_slug.t`, `Password_plain.t`, `Posts.*`), `savepoint_on_unique_field` race translation, 3-state `Patch.t` + `Patch_sql`, and atomic `version` conflict rebase responses (`409` / `303`).
-- **Dual frontend paths:** Full Inertia v3 server adapter (`Camavel_inertia`) with Vue 3 + Vite 6 alongside zero-PPX escaped `Camavel_html` + HTMX 2.
-- **Unified CLI & developer workflow:** 20-command `camavel` CLI (`new`, `doctor`, `dev` hot-reload supervisor, `tinker`, `migrate*`, `db:check`, `route:list`, `contract:generate`, `skills:check`, `make:*`) and six verified `.agents/skills/` manuals.
-- **Documentation & CI:** GitHub Actions CI across Ubuntu 24.04 and macOS 15, VitePress documentation site with build-time `/llms.txt` and `/llms-full.txt`, and compiled documentation snippet checks.
+- **Typed configuration & Eio lifecycle:** Applicative `Camavel.Config` decoding, `Config.fingerprint`, `<REDACTED>` `Secret.t` and `Database_url.t`, LIFO `Camavel.Application.with_resource`, request deadlines (`408`), body caps (`413`), and graceful `SIGTERM` drain.
+- **Access-indexed GADT routes & dual-mode contracts:** `Stdlib`-only `camavel_shared` (`(modes :standard melange)`), Yojson codecs, deterministic `camavel contract:generate` (`scalars.ts`, `patch.ts` with `usePatchForm`, `types.ts`, `routes.ts`, `manifest.json`), 3-state `Patch.t`, and `camavel route:list`.
+- **Cancellation-safe data layer & SQL migrations (`0001..0007`):** Framework-owned `Camavel_db.Pool`, single-connection `Camavel_db.Tx.t` with protected rollback and mid-query poisoning, savepoints, `Batch_loader`, `Patch_sql` constant-shape partial updates, atomic `Jobs.enqueue`, `camavel db:check`, SQL migrations `0001` through `0007` with `.sqlite.sql` companions, and `camavel migrate:check-drift`.
+- **Accounts & session auth:** Offloaded Argon2id hashing on `Eio.Executor_pool.t`, database-backed `Session_store` with fixation rotation, single-use SHA-256 password reset tokens, persistent HMAC-keyed `429` throttling (migration `0005`), and `Camavel_test.Auth_harness`.
+- **Validation, `.mli` smart constructors, and optimistic locking:** Single-pass `Camavel.Validation.Syntax` with `utf8_char_count`, `Camavel.Form_request` Inertia/HTMX/JSON negotiation, `.mli`-abstract starter domain types (`Email.t`, `Team_slug.t`, `Password_plain.t`, `Posts.*`), `savepoint_on_unique_field` race translation, 3-state `Patch.t` + `Patch_sql`, and atomic `version` conflict recovery (`409` / `303`).
+- **Policies & browser security:** Compile-time `Router.{public,authenticated,verified}` guards, pure zero-I/O `Camavel.Gate` (`Post_policy`, `Attachment_policy`), inside-transaction `Publishing_service` rechecks, CIDR `Camavel_http.Trusted_proxy`, `Sec-Fetch-Site` + `Origin` + `Eqaf.equal` CSRF (`419`), strict CSP and conditional HSTS, and `Camavel.Error_boundary` production `500` scrubbing + dev/test `Response_leak_guard`.
+- **Streaming uploads & local storage:** Constant-memory `Camavel_http.Multipart` over `multipart_form-eio` with early `413` caps, 512-byte magic-byte `Mime_sniff`, opaque traversal-proof `Camavel.Storage.Key.t` and atomic `Storage.Local` staging, compensating cleanup outside `Tx.t`, RFC 5987 hardened downloads (migration `0006`), and fault-injecting `Storage.Fake`.
+- **Typed mail & dev capture:** Dual-body `'a Camavel.Mail.Mailable.t` with CRLF header-injection guards, atomic `storage/mail-capture/` `.json`/`.eml` capture, dev-only sandboxed `/_dev/mail` inspector (`404` in production), transactional `Camavel.Mail.queue tx` + `mail_outbox_audit` (migration `0007`), host-header-safe starter mailables, and `Camavel_test.Mail_assertions`.
+- **Dual frontend paths, CLI, and compiler-verified docs:** Inertia v3 + Vue 3 alongside zero-PPX `Camavel_html` + HTMX 2, 20-command `camavel` CLI (`dev`, `tinker`, `make:*`, `skills:check --include-docs`), six updated `.agents/skills/` manuals, GitHub Actions CI, and the complete 7-chapter VitePress manual with `/llms.txt` and `/llms-full.txt`.
 
-## Next alpha milestones
+## Upcoming: Production Operations
 
-1. **Policies & browser security:** `Camavel.Gate` authorization, pure `Post_policy` and `Attachment_policy`, CIDR-checked `Trusted_proxy`, and default security headers middleware.
-2. **Streaming uploads & local storage:** `multipart_form-eio` streaming parser with magic-byte MIME sniffing, atomic `Storage.Local` staging, and authorized downloads (migration `0006`).
-3. **Typed mail & dev capture:** `Camavel.Mail.Mailable`, `storage/mail-capture` writer, dev-only `/_dev/mail` inspector, and transactional `Mail.queue` (migration `0007`).
+- Durable multi-worker PostgreSQL 16 `FOR UPDATE SKIP LOCKED` + `LISTEN` background queue daemon and `failed_jobs` operational CLI.
+- Advisory-lock-coordinated POSIX cron task scheduler, typed `Cache.t` store adapters, and shared distributed rate limiting.
+- Production `camavel_driver_s3` (presigned URLs and multipart uploads) and `camavel_driver_smtp` (STARTTLS / SMTPS) drivers in isolated workspace overlays.
+- Structured OpenTelemetry tracing, `/healthz` + `/readyz` readiness probes, and native `ocamlopt` container deployment guides with Caddy.
 
-## Operational and public-beta milestones
+## Upcoming: Public Beta
 
-- Durable multi-worker PostgreSQL 16 `SKIP LOCKED` + `LISTEN` queue runner and `failed_jobs` CLI.
-- Overlap-safe POSIX cron scheduler, typed `Cache.t`, and shared rate limiting.
-- Isolated production `camavel_driver_s3` and `camavel_driver_smtp` drivers, structured observability and `/healthz` + `/readyz` probes, and native `ocamlopt` container deployment with Caddy.
-- First-class Melange + `reason-react` (`--melange`) starter, versioned docs snapshots, unified `odoc` API reference, and public-beta release matrix.
+- First-class Melange + `reason-react` (`--melange`) starter workspace sharing `camavel_shared` routes and contracts directly with the browser.
+- Versioned documentation snapshots (`/v0.1/`), unified `odoc` API reference (`/api/`), and multi-platform public-beta release matrix.

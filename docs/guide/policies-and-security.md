@@ -1,57 +1,125 @@
 ---
 title: Policies and security
-description: "Access-indexed GADT route policies, pure Camavel.Gate resource authorization, Trusted_proxy CIDR extraction, CSRF, browser security headers, and production error redaction."
+description: "Access-indexed GADT route guards, pure Camavel.Gate resource policies, service-layer rechecks, Trusted_proxy CIDR resolution, CSRF/CSP/HSTS defaults, body caps, and Error_boundary scrubbing."
 ---
 
 # Policies and security
 
-Camavel enforces authorization and browser edge security across four cooperating layers: compile-time route access tiers, pure offline resource policies re-checked inside database transactions, spoof-proof reverse-proxy CIDR parsing, and default browser defense headers with production error redaction.
+Camavel enforces authorization and browser edge security across four cooperating layers: compile-time route access witnesses, pure offline resource policies re-evaluated inside database transactions, spoof-proof reverse-proxy CIDR parsing, and hardened browser headers with production error scrubbing.
 
-## Access-indexed route enforcement (`Camavel_http.Router`)
+## Access-indexed GADT route guards
 
-Every route descriptor in `shared/web_paths.ml` and `shared/api_paths.ml` carries a phantom `Route.Auth.level` witness (`Auth.Public`, `Auth.Authenticated`, or `Auth.Verified`). Mounting a route with the wrong constructor (`Router.public`, `Router.authenticated`, or `Router.verified`) fails OCaml type-checking before a binary is produced.
+Every route descriptor declared in `starter/shared/web_paths.ml` and `starter/shared/api_paths.ml` carries a phantom `Camavel_shared.Route.Auth.level` witness:
 
-- **`Router.Web`:** Unauthenticated browser or Inertia requests to `Auth.authenticated` or `Auth.verified` routes record a sanitized relative target under `Router.Web.intended_url_session_key` (`"auth.intended_url"`) on `GET` requests (rejecting `//evil.example`, backslashes, control characters, auth endpoints, and `/_dev/`) and redirect to `/login` (`302` / `303` with `Vary: X-Inertia`). Authenticated requests with `email_verified_at = None` hitting `Auth.verified` receive HTTP `403` with `X-Camavel-Auth-Reason: email_unverified`.
-- **`Router.Api`:** Unauthenticated requests return HTTP `401 Unauthorized` JSON (`{"error":"unauthenticated","message":"Authentication required."}`); unverified principals on `Auth.verified` routes return HTTP `403 Forbidden` JSON (`{"error":"email_unverified","message":"Email address verification is required."}`).
+- `Route.Auth.Public`: bound with `Router.public`; handler receives `env -> params -> Request.t -> Response.t`.
+- `Route.Auth.Authenticated`: bound with `Router.authenticated`; handler statically receives `Camavel_http.Session.Principal.t`.
+- `Route.Auth.Verified`: bound with `Router.verified`; handler statically receives `Camavel_http.Session.Verified_principal.t` (which can only be constructed from a principal whose `email_verified_at` is `Some _`).
 
-## Pure resource authorization (`Camavel.Gate`)
+Attempting to mount an authenticated or verified route on a weaker router constructor fails OCaml typechecking at compile time:
 
-`Camavel.Gate` provides pure, zero-I/O authorization combinators (`decision = Allow | Deny of string`, `allow`, `deny`, `allow_if`, `deny_if`, `all`, `any`, `authorize`, `authorize_exn`, and `to_response`). Starter policies in `starter/app/policies/post_policy.ml` and `starter/app/policies/attachment_policy.ml` execute offline in milliseconds without booting Eio or opening a database connection.
-
-```ocaml
-(* Pure authorization check in starter/app/policies/post_policy.ml *)
-let publish ~verified (post : Starter_app.Domain.Posts.post) =
-  Camavel.Gate.allow_if
-    (Starter_shared.Ids.User_id.equal
-       (Camavel_http.Session.Verified_principal.user_id verified)
-       post.author_id)
-    ~reason:"Only the post author can publish this post."
+```ocaml check compile-fail
+(* expect-error: Type Camavel_shared.Route.Auth.authenticated is not compatible with type Camavel_shared.Route.Auth.public *)
+let _downgraded_route =
+  Camavel_http.Router.public Starter_shared.Web_paths.posts_edit
+    (fun () _post_id _req -> Camavel_http.Response.empty Camavel_http.Status.ok)
 ```
 
-Scaffold new `Camavel.Gate` policy pairs with:
+At runtime, `Router.Web.dispatch` and `Router.Api.dispatch` enforce the static witnesses cleanly by route group:
 
-```sh
-camavel make:policy Comment --json
+- **Web / Inertia (`Router.Web`):** Unauthenticated visits to `authenticated` or `verified` routes save a sanitized same-origin relative target under `Router.Web.intended_url_session_key` (`"auth.intended_url"`) on `GET` requests (rejecting `//evil.example`, backslashes, control bytes, auth routes, and `/_dev/`) and redirect to `/login` (`302` / `303` with `Vary: X-Inertia`). Unverified principals hitting `verified` routes receive HTTP `403` with `X-Camavel-Auth-Reason: email_unverified`.
+- **JSON API (`Router.Api`):** Unauthenticated visits receive HTTP `401 Unauthorized` (`{"error":"unauthenticated","message":"Authentication required."}`); unverified principals on `verified` routes receive HTTP `403 Forbidden` (`{"error":"email_unverified","message":"Email address verification is required."}`).
+
+## Pure resource policies (`Camavel.Gate`)
+
+`Camavel.Gate` models object-level authorization as pure, synchronous OCaml functions with zero Eio or database dependencies:
+
+- `type decision = Allow | Deny of string`
+- Combinators: `Gate.allow`, `Gate.deny`, `Gate.allow_if`, `Gate.deny_if`, `Gate.all`, `Gate.any`, `Gate.is_allowed`, `Gate.is_denied`
+- Translators: `Gate.authorize : decision -> (unit, Gate.Error.t) result`, `Gate.authorize_exn : decision -> unit` (raising `Gate.Forbidden` caught by `Error_boundary.wrap`), and `Gate.to_response` (emitting HTTP `403` JSON for API routes or an escaped `Camavel_html` `403` response with `Cache-Control: no-store, private` for browser routes).
+
+The starter application ships two pure policy modules under `starter/app/policies/`:
+
+- `Starter_app.Policies.Post_policy` (`view`, `create`, `update`, `publish`, `delete`, `can_edit`): enforces team boundaries, draft privacy, author ownership, and static `Verified_principal.t` publication checks.
+- `Starter_app.Policies.Attachment_policy` (`upload`, `download`, `delete`, `can_upload`, `can_view_list`, `can_download`, `can_delete`): enforces `Private` versus `Team` visibility rules across post authors, uploaders, and team members.
+
+Generate new policy `.mli`/`.ml` pairs with `camavel make:policy Comment --json`.
+
+```ocaml check
+let check_post_and_attachment_policies
+    ~(verified : Camavel_http.Session.Verified_principal.t)
+    ~(post : Starter_app.Domain.Posts.post)
+    ~(uploaded_by : Starter_shared.Ids.User_id.t option) =
+  let principal = Camavel_http.Session.Verified_principal.to_principal verified in
+  let publish_decision =
+    Starter_app.Policies.Post_policy.publish ~verified post
+  in
+  let download_decision =
+    Starter_app.Policies.Attachment_policy.can_download
+      ~principal_team_slug:(Starter_app.Domain.Team_slug.to_string post.team_slug)
+      principal post ~visibility:Starter_app.Policies.Attachment_policy.Private
+      ~uploaded_by
+  in
+  Camavel.Gate.authorize (Camavel.Gate.all [ publish_decision; download_decision ])
 ```
 
-Mutating operations in `Starter_app.Services.Publishing_service` (`update_post`, `publish_post`, and `delete_post`) re-evaluate `Post_policy` inside `Camavel_db.Tx.transaction` on the freshly loaded row before issuing SQL writes, rolling back cleanly with `Error (`Forbidden err)` if authorization fails from any caller.
+## Service-layer permission rechecks
 
-## Trusted proxies (`Camavel_http.Trusted_proxy`)
+Route guards and controller checks protect HTTP entry points, while domain services protect every caller including CLI tasks and background workers. `Starter_app.Services.Publishing_service` (`update_post`, `publish_post`, `delete_post`, `delete_post_with_storage`) loads the fresh `posts` row inside `Camavel_db.Tx.transaction` and re-evaluates `Camavel.Gate.authorize (Post_policy.* ...)` before executing any `UPDATE`, `DELETE`, or `Jobs.enqueue` statement. If authorization denies the request, the transaction rolls back cleanly with ``Error (`Forbidden err)`` and zero side effects.
 
-Camavel does not trust any reverse proxies by default (`Trusted_proxy.none`). Set `TRUSTED_PROXIES` to a comma-separated list of IPv4 CIDRs, IPv6 CIDRs, bare IPs, or `"unix"` (for local Unix domain sockets):
+## CIDR trusted proxies (`Trusted_proxy`)
+
+`Camavel_http.Trusted_proxy` defaults to `Trusted_proxy.none`, trusting zero proxies until configured explicitly via `TRUSTED_PROXIES`:
 
 ```sh
 TRUSTED_PROXIES="10.0.0.0/8,2001:db8:1::/48,unix"
 ```
 
-- When the immediate socket peer is not matched by `TRUSTED_PROXIES`, `Trusted_proxy.resolve` ignores all `X-Forwarded-*` headers completely and returns the peer IP with `scheme = Http`.
-- When the immediate socket peer is trusted, `Trusted_proxy.resolve` normalizes IPv4-mapped IPv6 peers (`::ffff:0:0/96`), walks `X-Forwarded-For` right-to-left stopping at the first non-trusted IP, and resolves `X-Forwarded-Proto` from the rightmost value.
+Built on `ipaddr`, `Trusted_proxy.parse_csv` accepts IPv4 CIDRs, bare IPv4 hosts (normalized to `/32`), IPv6 CIDRs, bare IPv6 hosts (`/128`), and `"unix"` for local Unix domain sockets:
 
-## CSRF, security headers, body caps, and error redaction
+- When the immediate socket peer is not matched by the ruleset, `Trusted_proxy.resolve` ignores every `X-Forwarded-*` header completely and returns the raw peer IP with `scheme = Http`.
+- When the immediate peer is trusted, `Trusted_proxy.resolve` normalizes IPv4-mapped IPv6 peers (`::ffff:0:0/96`), scans `X-Forwarded-For` right-to-left skipping trusted proxies until it reaches the first untrusted client IP, and reads `X-Forwarded-Proto` from the rightmost trusted value.
 
-- **Defense-in-depth CSRF (`Camavel_http.Csrf`):** On `POST`, `PUT`, `PATCH`, `DELETE`, and `QUERY`, `Csrf.verify` rejects `Sec-Fetch-Site: cross-site`, validates normalized `Origin` (rejecting `"null"`, paths, and userinfo) or `Referer` against `ALLOWED_ORIGINS`, and compares 32-byte SHA-256 digests with `Eqaf.equal`, returning HTTP `419` on mismatch across Web and session-authenticated `/api/*` routes. Stateless routes without cookie principals may opt out explicitly via `~csrf_policy:Csrf.Exempt_stateless`.
-- **Browser security headers (`Camavel_http.Security`):** `Security.middleware` emits strict production `Content-Security-Policy` (`script-src 'self'`, compatible with Inertia v3's `<script type="application/json" data-page="app">` block without `'unsafe-inline'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, authenticated `Cache-Control: no-store, private` (preserving `public, max-age=31536000, immutable` on `/build/*` assets), and conditional `Strict-Transport-Security` strictly when the effective request scheme is HTTPS.
-- **Per-route body caps:** `Router` enforces per-route `~max_body_bytes` overrides and global `MAX_BODY_BYTES`, rejecting oversize `Content-Length` headers before reading body bytes and aborting oversize chunked streams early with HTTP `413 Content Too Large` and `Connection: close`.
-- **Production error boundary and leak guard (`Camavel.Error_boundary`):** Re-raises `Eio.Cancel.Cancelled` untouched, translates `Gate.Forbidden` (`403`), `Payload_too_large` (`413`), and `Record_not_found` (`404`), emits generic `err_<32-hex>` `500` responses in `APP_ENV=production` while scrubbing `Secret.t` encodings, `Database_url.t` credentials, sensitive headers, and SQL statements from logs, and enables `Security.Response_leak_guard` in development and test modes to trap accidental secret emission immediately.
+## Cookie, CSRF, Origin, and CSP defaults
 
-See [Chapter 4: Policies and browser security](/tutorial/04-policies-and-security) and [Environment variables](/reference/configuration) for runnable verification commands.
+Camavel pairs cookie hardening with browser-native CSRF and header policies:
+
+- **Cookies:** Session cookies carry `HttpOnly; SameSite=Lax; Path=/`, plus `Secure` automatically when `APP_ENV=production` (or `APP_SECURE_COOKIES=true`).
+- **Defense-in-depth CSRF (`Camavel_http.Csrf`):** On `POST`, `PUT`, `PATCH`, `DELETE`, and `QUERY`, `Csrf.verify` rejects `Sec-Fetch-Site: cross-site`, validates normalized `Origin` (rejecting `"null"`, userinfo, and paths) or `Referer` against `ALLOWED_ORIGINS`, and compares 32-byte SHA-256 digests with `Eqaf.equal`, returning HTTP `419` on failure across Web and session-authenticated `/api/*` routes. Stateless routes without session principals may opt out explicitly via `~csrf_policy:Csrf.Exempt_stateless`.
+- **Browser security headers (`Camavel_http.Security.Headers_policy`):**
+  - Default production `Content-Security-Policy`: `default-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; object-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'`. Because Inertia v3 embeds page JSON in `<script type="application/json" data-page="app">` rather than executable inline scripts, production CSP requires zero `'unsafe-inline'` directives.
+  - `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`.
+  - Authenticated `Set-Cookie` responses enforce private non-cacheable headers, while fingerprinted `/build/*` assets preserve `public, max-age=31536000, immutable`.
+  - `Strict-Transport-Security` (`HSTS_MAX_AGE_SECONDS`, default `31536000` in production, `0` in dev/test) emits strictly when `Trusted_proxy.is_https req` holds.
+
+## Body caps and `Error_boundary` scrubbing
+
+- **Per-route body caps:** `Router` enforces per-route `~max_body_bytes` (for example `16_384` on auth endpoints, `65_536` on post writes, and upload limits on attachment endpoints) and global `MAX_BODY_BYTES` (`1_048_576`). Oversize `Content-Length` headers fail before reading body bytes, and oversize chunked streams abort early with HTTP `413 Content Too Large` and `Connection: close`.
+- **Secret exclusion and leak guard:** `Camavel.Secret.t` and `Camavel_db.Database_url.t` cannot enter `Camavel_shared.Contract.t` at compile time. In `development` and `test`, `Error_boundary.leak_guard_of_config` enables `Security.Response_leak_guard` to raise immediately if any encoding of `APP_KEY` or database password ever appears in a response body or header.
+- **Production `Error_boundary.wrap`:** Re-raises `Eio.Cancel.Cancelled` untouched, maps `Gate.Forbidden` to `403`, `Payload_too_large` to `413`, and `Record_not_found` to `404`. All unexpected exceptions receive a CSPRNG correlation token (`err_<32-hex>` in `X-Error-Id`), log a scrubbed `scrubbed_log_entry` (redacting secrets, `Cookie`/`Authorization`/`X-CSRF-Token` headers, URI credentials, and raw SQL), and return a static generic `500` HTML or JSON body in `APP_ENV=production`.
+
+```ocaml check
+let build_security_stack (cfg : Camavel.Config.t) =
+  let proxies =
+    match Camavel_http.Trusted_proxy.parse_csv "10.0.0.0/8,2001:db8::/32,unix" with
+    | Ok tp -> tp
+    | Error _ -> Camavel_http.Trusted_proxy.none
+  in
+  let headers =
+    Camavel_http.Security.Headers_policy.default
+      ?csp_override:cfg.csp_override
+      ~hsts_max_age_s:cfg.hsts_max_age_s ()
+  in
+  let scrubber = Camavel.Error_boundary.make_scrubber cfg in
+  let leak_guard = Camavel.Error_boundary.leak_guard_of_config cfg in
+  let sec_cfg : Camavel_http.Security.config =
+    {
+      trusted_proxies = proxies;
+      headers;
+      default_max_body_bytes = cfg.max_body_bytes;
+      leak_guard;
+    }
+  in
+  (Camavel_http.Security.middleware sec_cfg, scrubber)
+```
+
+Continue with [Chapter 4: Policies and browser security](/tutorial/04-policies-and-security) and [Environment variables](/reference/configuration).

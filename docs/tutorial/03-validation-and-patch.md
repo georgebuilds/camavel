@@ -1,61 +1,90 @@
 ---
 title: "Chapter 3: Validation, smart types, and Patch"
-description: "Hands-on walkthrough of applicative Camavel.Validation, Camavel.Form_request, .mli-abstract smart constructors, unique-constraint savepoints, 3-state Patch.t, and 409 optimistic version locking."
+description: "Build single-pass Validation.Syntax decoders, .mli-abstract domain smart constructors, savepoint unique-constraint handling, 3-state Patch.t updates over Patch_sql and usePatchForm, and 409 optimistic locking."
 ---
 
-# Chapter 3: Validation, smart types, and `Patch`
+# Chapter 3: Validation, smart types, and Patch
 
-This chapter walks through Camavel's full-stack boundary integrity pipeline across Inertia v3 + Vue 3, `Camavel_html` + HTMX 2, and `/api/*` JSON routes.
+## Goal and prerequisites
 
-## 1. Accumulating field errors in one pass
+In this chapter you harden post creation and partial updates so invalid fields accumulate in one pass, raw strings cannot bypass domain smart constructors, concurrent duplicate slugs never abort PostgreSQL transactions, nullable `subtitle` clears stay distinct from untouched fields, and stale browser tabs recover cleanly from HTTP `409 Conflict`. You build directly on [Chapter 2: Accounts and session auth](/tutorial/02-accounts-and-auth).
 
-Every starter request module under `starter/app/http/requests/` (`Store_post`, `Update_post`, `Register_user`) decodes either `application/json` or `application/x-www-form-urlencoded` through `Camavel.Form_request.validate_raw` and composes field checks with `let+` and `and+`:
+## Files touched
 
-```ocaml check
-let validate_registration_example (raw : Camavel.Form_request.Raw_input.t) :
-    Starter_app.Http.Requests.Register_user.t Camavel.Validation.t =
-  Starter_app.Http.Requests.Register_user.validate_raw raw
-```
+- `starter/app/domain/{email,password_plain,team_slug,posts}.{mli,ml}`
+- `starter/shared/posts_contract.{mli,ml}`
+- `starter/app/http/requests/{store_post,update_post,register_user}.{mli,ml}`
+- `starter/app/models/publishing.{mli,ml}`
+- `starter/app/http/controllers/posts.{mli,ml}`
+- `starter/resources/js/generated/patch.ts` and `starter/resources/js/pages/Posts/Edit.vue`
 
-Generate a new request module wired to `Camavel.Validation.Syntax` and `Camavel.Form_request` at any time:
+## Step-by-step implementation
 
-```sh
-camavel make:request StoreComment --json
-```
+### 1. Compose single-pass applicative validation with UTF-8 scalar bounds
 
-## 2. Constructing unforgeable domain types
-
-Smart constructors in `starter/app/domain/` hide their underlying `string` representation behind abstract `type t` declarations in `.mli` files (`Email.t`, `Team_slug.t`, `Password_plain.t`, `Post_title.t`, `Post_subtitle.t`, `Post_slug.t`, `Post_body.t`).
-
-`Password_plain.t` does not expose `to_string` or a `Camavel_shared.Contract.t` codec, and its `pp` formatter always prints `<REDACTED>`. Only explicit hashing sites call `Password_plain.expose_for_hashing`.
+`Starter_app.Http.Requests.Store_post` uses `Camavel.Validation.Syntax` (`let+` and `and+`) so submitting an empty form evaluates `title`, `slug`, `subtitle`, and `body` simultaneously and returns every error in one `Field_errors.t` bag. Character caps (`200` chars for titles, `180` chars for subtitles) use `Camavel.Validation.utf8_char_count`, matching PostgreSQL and SQLite `length(text)` on accented characters and emoji.
 
 ```ocaml check
-let check_subtitle_scalar_limit (raw : string) :
-    (Starter_app.Domain.Posts.Post_subtitle.t, string) result =
-  Starter_app.Domain.Posts.Post_subtitle.parse raw
+let decode_create_post_request (req : Camavel_http.Request.t) =
+  Starter_app.Http.Requests.Store_post.decode_request req
 ```
 
-## 3. Translating unique-constraint races without `25P02`
+### 2. Seal domain types behind `.mli` interfaces
 
-`Accounts.register_user_tx` and `Publishing.create_post_tx` wrap inserts in `Camavel.Validation.savepoint_on_unique_field`. When two concurrent requests submit the same email or post slug, the losing fiber rolls back only its savepoint, leaves its enclosing transaction healthy, and returns a normal field error (`email` or `slug`) instead of HTTP `500`.
+Each domain type under `starter/app/domain/` exposes an abstract `type t` in its `.mli` file (`Email.t`, `Password_plain.t`, `Team_slug.t`, `Posts.Post_title.t`, `Posts.Post_subtitle.t`, `Posts.Post_slug.t`, `Posts.Post_body.t`). Downstream models accept only those validated types, so passing an unvalidated string fails at compile time. `Password_plain.t` also omits `to_string` and prints `<REDACTED>` in `pp`.
 
-## 4. 3-state `Patch.t` updates and optimistic `version` rebase
+### 3. Negotiate Inertia, HTMX, and JSON API responses with `Form_request`
 
-`Starter_app.Models.Publishing.update_post_tx` encodes `title`, `slug`, `subtitle`, and `body` patches with `Camavel_db.Patch_sql` into constant-shape `CASE` statements guarded by `WHERE id = ?::uuid AND version = ? RETURNING ...` (PostgreSQL) or `WHERE id = ? AND version = ? RETURNING ...` (SQLite):
+`Starter_app.Http.Controllers.Posts` passes `Field_errors.t` straight to `Camavel.Form_request.invalid_response`:
 
-- **Tab A clears `subtitle`** (`{"subtitle": null, "version": 1}`): writes SQL `NULL` and advances `version` from `1` to `2`.
-- **Tab B submits a stale title edit** (`{"title": "Rebased Title", "version": 1}`, omitting `subtitle` so it decodes to `Patch.Keep`): receives HTTP `409 Conflict` JSON on `/api/posts/:post_id`, `303 See Other` with `errors.postEdit.version` plus `flash.conflict` on Inertia `/posts/:post_id`, or HTTP `409` HTML with `HX-Reswap: outerHTML` on HTMX `/html/posts/:post_id`.
-- **Tab B rebases onto `version = 2`**: `Edit.vue` preserves Tab B's draft inputs and calls `form.rebaseVersion(2)`. Submitting at `version = 2` commits `version = 3` with Tab B's new title while preserving Tab A's `NULL` subtitle.
+- Inertia v3 (`X-Inertia: true`) receives `303 See Other` (or `302` on `POST`) with errors scoped to `X-Inertia-Error-Bag`.
+- HTMX 2 (`HX-Request: true`) receives `422 Unprocessable Entity` with `HX-Reswap: outerHTML` and the re-rendered `Posts_html` form fragment.
+- JSON API (`/api/posts/:post_id`) receives `422` JSON (`{"error":"validation_failed","fields":{...},"firstErrors":{...}}`).
 
-## Verification commands
+### 4. Catch concurrent duplicate slugs with `savepoint_on_unique_field`
 
-```sh
-opam exec -- dune exec packages/camavel/test/test_validation.exe
-opam exec -- dune build @starter/test/domain/compile_fail
-opam exec -- dune exec starter/test/domain/test_domain_types.exe
-opam exec -- dune exec starter/test/feature/test_unique_races.exe
-opam exec -- dune exec starter/test/feature/test_posts_patch_and_locking.exe
-opam exec -- dune exec -- camavel contract:generate --check --json
+Inside `Starter_app.Models.Publishing.create_post_tx`, the `INSERT INTO posts` executes inside `Camavel.Validation.savepoint_on_unique_field`:
+
+- On PostgreSQL 16, it matches `~constraint_:"posts_team_slug_key"` inside a `SAVEPOINT` so a concurrent duplicate slug rolls back only the savepoint and never poisons the outer transaction with `SQLSTATE 25P02`.
+- On SQLite 3, it matches `~sqlite_columns:["posts.team_slug"; "posts.slug"]` and returns the identical `Field_errors.singleton "slug" ...` result.
+
+### 5. Wire 3-state `Patch.t` across `Patch_sql` and Vue `usePatchForm`
+
+`Starter_shared.Posts_contract.update_post_input` types `title`, `slug`, `subtitle`, and `body` as `string Camavel_shared.Patch.t` alongside `version : Ids.Int32_count.t`.
+
+- On the Vue 3 editor (`starter/resources/js/pages/Posts/Edit.vue`), `usePatchForm` (generated into `resources/js/generated/patch.ts`) tracks each field as `keep()`, `clear()`, or `set(value)`. Calling `form.clearField("subtitle")` serializes `"subtitle": null` while omitting untouched fields (`"title"` stays absent -> `Keep`).
+- On the server, `Starter_app.Models.Publishing.update_post_tx` binds `Camavel_db.Patch_sql.encode_nullable` and `encode_required` / `encode_required_sqlite` into static SQL `CASE` expressions verified by `camavel db:check`.
+
+### 6. Enforce atomic optimistic locking (`409 Conflict`)
+
+`update_post_tx` predicates the update on `WHERE id = ? AND version = ? RETURNING ...`. If another tab incremented `version` first, `RETURNING` yields zero rows, `update_post_tx` loads the latest row and returns ``Error (`Version_conflict { expected_version; actual_version; latest })``, and `Form_request.conflict_response` returns HTTP `409` JSON (for `/api/*`) or `303` with `flash.conflict` (for Inertia) so `Posts/Edit.vue` lets the user call `form.reloadFromServer(actualVersion)` or `form.rebaseVersion(actualVersion)`.
+
+```ocaml check
+let update_post_with_optimistic_lock
+    ~(tx : Camavel_db.Tx.t)
+    ~(now_iso : string)
+    ~(post_id : Starter_shared.Ids.Post_id.t)
+    (patch : Starter_app.Domain.Posts.validated_patch) =
+  Starter_app.Models.Publishing.update_post_tx tx ~now_iso ~post_id patch
 ```
 
-See also [Validation, smart constructors, and Patch](/guide/validation-and-patches) and [Chapter 4: Policies and browser security](/tutorial/04-policies-and-security).
+## Observable checkpoint
+
+1. Verify zero contract drift and clean Vue 3 TypeScript types for `usePatchForm` and `VersionConflictPayload`:
+
+```bash
+dune exec camavel -- contract:generate --check --json
+npm --prefix starter run typecheck
+```
+
+2. Run the domain smart-constructor compile-fail tests, unique-race tests, and `Patch.t` + `409` conflict feature suites:
+
+```bash
+dune runtest starter/test/domain starter/test/feature
+```
+
+3. Open the same post in two browser tabs at `/posts/:id/edit`, clear `subtitle` in Tab A while leaving `title` unchanged, confirm `subtitle` becomes `NULL` while `title` stays intact, and then save Tab B to trigger the `409` conflict recovery banner.
+
+## Next chapter and related core concept
+
+Continue to [Chapter 4: Policies and browser security](/tutorial/04-policies-and-security), and review [Validation, smart constructors, and Patch](/guide/validation-and-patches) and [Type-safe contracts and Patch](/concepts/type-safe-contracts).

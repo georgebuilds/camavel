@@ -83,7 +83,7 @@ const link = (path: string) => withBase(path)
         <p>Port-holding <code>camavel dev</code> over Dune RPC v1 and direct <code>ocamlrun</code> bytecode workers with HTML/JSON <code>500</code> compile overlays, <code>camavel tinker</code> REPL, <code>make:*</code> generators, and <code>skills:check</code>.</p>
       </li>
     </ul>
-    <p class="fw-note">This is a pre-1.0 alpha release. Core runtime, routing, contracts, SQLite 3 and PostgreSQL 16 data layers, migrations, Inertia v3 + Vue 3, <code>Camavel_html</code> + HTMX, and the <code>camavel</code> CLI are live on <code>main</code>. Upcoming alpha chapters (Argon2id accounts, smart-type validation, resource gates, streaming uploads, and typed mail capture) are previewed in the sidebar and tracked on the <a :href="link('/reference/roadmap.html')">roadmap</a>.</p>
+    <p class="fw-note">This is a pre-1.0 alpha release. All core runtime, routing, contracts, SQLite 3 and PostgreSQL 16 data layers, migrations <code>0001..0007</code>, Argon2id accounts and database sessions, smart-type validation and 3-state <code>Patch.t</code>, pure <code>Camavel.Gate</code> policies and edge security, streaming uploads, typed mail with <code>/_dev/mail</code> capture, Inertia v3 + Vue 3, <code>Camavel_html</code> + HTMX, and the <code>camavel</code> CLI are live on <code>main</code>. Upcoming Production Operations and Public Beta milestones are tracked on the <a :href="link('/reference/roadmap.html')">roadmap</a>.</p>
   </section>
 
   <section class="fw-section" aria-labelledby="proof">
@@ -108,8 +108,10 @@ const link = (path: string) => withBase(path)
         <ul>
           <li><a :href="link('/guide/getting-started.html')">Zero-Docker quickstart</a></li>
           <li><a :href="link('/tutorial/01-setup-and-migrations.html')">Ch. 1: Setup and migrations</a></li>
-          <li><a :href="link('/tutorial/02-accounts-and-auth.html')">Ch. 2: Accounts and auth (preview)</a></li>
-          <li><a :href="link('/tutorial/07-testing-and-verification.html')">Ch. 7: Testing and QA (preview)</a></li>
+          <li><a :href="link('/tutorial/02-accounts-and-auth.html')">Ch. 2: Accounts and session auth</a></li>
+          <li><a :href="link('/tutorial/05-uploads-and-storage.html')">Ch. 5: File uploads and storage</a></li>
+          <li><a :href="link('/tutorial/06-typed-mail-and-capture.html')">Ch. 6: Typed mail and capture</a></li>
+          <li><a :href="link('/tutorial/07-testing-and-verification.html')">Ch. 7: Testing and verification</a></li>
         </ul>
       </article>
       <article>

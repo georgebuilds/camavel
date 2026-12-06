@@ -11,10 +11,10 @@ Camavel provides four testing layers through `camavel_test` so you can keep feed
 
 | Layer | Tooling | Needs DB or sockets? | Best for |
 | --- | --- | --- | --- |
-| Pure unit & property | `Alcotest` + `QCheck2` | No | Smart types, `Patch.t`, policies, HTML escaping, `Contract.t` roundtrips |
-| Deterministic mocks | `Camavel_test.Env_mock` | No | Clocks, `Mail.Fake`, `Storage.Fake`, config validation |
-| In-process HTTP feature | `Camavel_test.Test_client` | SQLite in-memory or file | CSRF `419`, Inertia v3 `303`/`409`/flash, `Camavel_html` + HTMX partials |
-| Dual-dialect DB suite | `Camavel_test.Db_harness` + `Query_counter` | SQLite 3 WAL + optional PG 16 | Transactions, savepoints, unique mapping, N+1 budgets, cancellation |
+| Pure unit & property | `Alcotest` + `QCheck2` | No | Smart types, `Patch.t`, `Post_policy` / `Attachment_policy`, `Mime_sniff`, `Mail.Header`, HTML escaping, `Contract.t` roundtrips |
+| Deterministic mocks | `Camavel_test.Env_mock`, `Storage.Fake`, `Mail.Fake` + `Mail_assertions` | No | Clocks, fault-injected upload rollback, dual-body mail assertions, config validation |
+| In-process HTTP feature | `Camavel_test.Test_client` + `Auth_harness` (`fast_password_cost`, `acting_as`, `post_multipart`) | SQLite in-memory or file | Login/reset throttling, CSRF `419`, Inertia v3 `303`/`409`/flash, streaming uploads, `/_dev/mail` production `404`, HTMX partials |
+| Dual-dialect DB suite | `Camavel_test.Db_harness` + `Query_counter` | SQLite 3 WAL + optional PG 16 | Migrations `0001..0007`, transactions, `savepoint_on_unique_field`, `Patch_sql` `409` locks, N+1 budgets, cancellation |
 
 ## In-process HTTP feature test with query budget
 

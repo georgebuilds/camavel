@@ -101,7 +101,7 @@ let create_post_pg_req =
           (t4 (option string) string string (option string)))
       ->. Caqti_type.unit
       @@ "INSERT INTO posts (id, team_slug, author_id, slug, title, subtitle, body, status, published_at) \
-          VALUES (?::uuid, ?, ?::uuid, ?, ?, ?, ?, ?, ?::timestamptz)")
+          VALUES (?::uuid, ?, ?::uuid, ?, ?, ?, ?, ?, ?::text::timestamptz)")
 
 let create_post_sqlite_req =
   Db.Query_registry.register

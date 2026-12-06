@@ -69,7 +69,7 @@ let insert_user_pg_req =
     Caqti_request.Infix.(
       Caqti_type.(t4 string string string (option string)) ->. Caqti_type.unit
       @@ "INSERT INTO users (id, email, password_hash, email_verified_at) \
-          VALUES (?::uuid, ?, ?, ?::timestamptz)")
+          VALUES (?::uuid, ?, ?, ?::text::timestamptz)")
 
 let insert_user_sqlite_req =
   Db.Query_registry.register

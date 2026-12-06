@@ -5,55 +5,7 @@ module Session = Framework.Session
 module Csrf = Framework.Csrf
 module Db = Framework.Db
 
-let escape_html s =
-  let buf = Buffer.create (String.length s + 16) in
-  String.iter
-    (function
-      | '&' -> Buffer.add_string buf "&amp;"
-      | '<' -> Buffer.add_string buf "&lt;"
-      | '>' -> Buffer.add_string buf "&gt;"
-      | '"' -> Buffer.add_string buf "&quot;"
-      | '\'' -> Buffer.add_string buf "&#39;"
-      | c -> Buffer.add_char buf c)
-    s;
-  Buffer.contents buf
-
-let default_render_root (props : Inertia.Root_props.t) : string =
-  let head_assets =
-    match props.dev_vite_origin with
-    | Some origin ->
-        Printf.sprintf
-          "<script type=\"module\" src=\"%s/@vite/client\"></script>\n  <script type=\"module\" src=\"%s/%s\"></script>"
-          (escape_html origin) (escape_html origin) (escape_html props.entry_js)
-    | None ->
-        let css_links =
-          List.map
-            (fun href ->
-              Printf.sprintf "<link rel=\"stylesheet\" href=\"%s\">" (escape_html href))
-            props.entry_css
-        in
-        let js_tag =
-          Printf.sprintf "<script type=\"module\" src=\"%s\"></script>"
-            (escape_html props.entry_js)
-        in
-        String.concat "\n  " (css_links @ [ js_tag ])
-  in
-  Printf.sprintf
-    "<!doctype html>\n\
-     <html lang=\"en\">\n\
-     <head>\n\
-     \  <meta charset=\"utf-8\">\n\
-     \  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-     \  <title>%s</title>\n\
-     \  %s\n\
-     </head>\n\
-     <body>\n\
-     \  <div id=\"%s\"></div>\n\
-     \  <script id=\"page\" data-page=\"%s\" type=\"application/json\">%s</script>\n\
-     </body>\n\
-     </html>\n"
-    (escape_html props.title) head_assets (escape_html props.app_id)
-    (escape_html props.app_id) props.escaped_page_json
+let default_render_root = Views.Inertia_root.render
 
 let read_file_opt path =
   if not (Sys.file_exists path) then
@@ -98,8 +50,8 @@ let load_vite_manifest ~public_dir =
         | _ -> None
       with _ -> None)
 
-let make_inertia_config ?(render_root = default_render_root) ~(config : Config.t)
-    ~asset_version () : Inertia.Config.t =
+let make_inertia_config ?(render_root = default_render_root)
+    ~(config : Config.t) ~asset_version () : Inertia.Config.t =
   let entry_js, entry_css =
     match config.dev_vite_origin with
     | Some _ -> ("resources/js/app.ts", [])

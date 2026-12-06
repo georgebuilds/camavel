@@ -7,6 +7,9 @@ module Db_check = App.Framework.Db_check
 let force_link_query_modules () =
   let _ = App.Framework.Jobs.Registry.create in
   let _ = App.Jobs.Notify_post_published.spec in
+  let _ = App.Framework.Session.cookie_name in
+  let _ = App.Models.Accounts.find_by_email in
+  let _ = App.Models.Publishing.list_posts in
   ()
 
 let emit_json json =

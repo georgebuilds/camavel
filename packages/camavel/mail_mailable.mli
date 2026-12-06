@@ -77,6 +77,7 @@ module Mailable : sig
     max_attempts : int;
     backoff : Camavel_db.Jobs.backoff;
     idempotency_key : ('a -> string) option;
+    sensitive : bool;
     envelope : 'a -> (Envelope.t, error) result;
     render_html : Render_context.t -> 'a -> Camavel_html.node;
     render_text : Render_context.t -> 'a -> string;
@@ -89,6 +90,7 @@ module Mailable : sig
     ?max_attempts:int ->
     ?backoff:Camavel_db.Jobs.backoff ->
     ?idempotency_key:('a -> string) ->
+    ?sensitive:bool ->
     contract:'a Camavel_shared.Contract.t ->
     envelope:('a -> (Envelope.t, error) result) ->
     render_html:(Render_context.t -> 'a -> Camavel_html.node) ->

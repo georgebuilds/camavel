@@ -38,6 +38,7 @@ val make_test :
   t
 
 val meth : t -> Method.t
+val with_method : Method.t -> t -> t
 val target : t -> string
 val raw_target : t -> string
 val path : t -> string

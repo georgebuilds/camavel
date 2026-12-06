@@ -93,12 +93,7 @@ let error_to_message = function
 let pp_error fmt err =
   Format.fprintf fmt "%s: %s" (error_to_code err) (error_to_message err)
 
-let rng_initialized = Atomic.make false
-
-let ensure_rng () =
-  if not (Atomic.get rng_initialized) then
-    if Atomic.compare_and_set rng_initialized false true then
-      Mirage_crypto_rng_unix.use_default ()
+let ensure_rng = Rng_init.ensure
 
 let generate_uuid_v4 () =
   ensure_rng ();
@@ -168,58 +163,64 @@ exception Abort_parse
 let unlink_quietly path =
   try Eio.Path.unlink ~missing_ok:true path with _ -> ()
 
-let contains_substring ~haystack ~needle =
-  let hlen = String.length haystack and nlen = String.length needle in
-  if nlen = 0 then true
-  else if nlen > hlen then false
-  else
-    let rec loop i =
-      if i + nlen > hlen then false
-      else if String.sub haystack i nlen = needle then true
-      else loop (i + 1)
-    in
-    loop 0
-
 module Closing_boundary_source = struct
   type t = {
     inner : Eio.Flow.source_ty Eio.Resource.t;
-    marker : string;
-    mutable tail : string;
-    saw_closing : bool ref;
+    keep_len : int;
+    tail_ref : string ref;
+    total_read_ref : int ref;
   }
 
   let read_methods = []
 
   let single_read t dst =
     let n = Eio.Flow.single_read t.inner dst in
-    (if not !(t.saw_closing) then
-       let chunk = Cstruct.to_string ~len:n dst in
-       let combined = t.tail ^ chunk in
-       if contains_substring ~haystack:combined ~needle:t.marker then (
-         t.saw_closing := true;
-         t.tail <- "")
-       else
-         let keep = max 0 (String.length t.marker - 1) in
-         let clen = String.length combined in
-         t.tail <-
-           (if clen <= keep then combined
-            else String.sub combined (clen - keep) keep));
+    if n > 0 then (
+      t.total_read_ref := !(t.total_read_ref) + n;
+      let chunk = Cstruct.to_string ~len:n dst in
+      let combined = !(t.tail_ref) ^ chunk in
+      let clen = String.length combined in
+      t.tail_ref :=
+        if clen <= t.keep_len then combined
+        else String.sub combined (clen - t.keep_len) t.keep_len);
     n
 end
 
 let closing_boundary_ops = Eio.Flow.Pi.source (module Closing_boundary_source)
 
+let trim_trailing_epilogue_ws s =
+  let i = ref (String.length s - 1) in
+  while
+    !i >= 0 && match s.[!i] with ' ' | '\t' | '\r' | '\n' -> true | _ -> false
+  do
+    decr i
+  done;
+  if !i < 0 then "" else String.sub s 0 (!i + 1)
+
+let has_closing_boundary_at_end ~boundary ~tail ~total_read =
+  let marker = "--" ^ boundary ^ "--" in
+  let trimmed = trim_trailing_epilogue_ws tail in
+  String.ends_with ~suffix:("\r\n" ^ marker) trimmed
+  || String.ends_with ~suffix:("\n" ^ marker) trimmed
+  || (total_read <= String.length tail && String.equal trimmed marker)
+
 let track_closing_boundary ~boundary src =
-  let saw_closing = ref false in
+  let tail_ref = ref "" in
+  let total_read_ref = ref 0 in
+  let keep_len = String.length boundary + 128 in
   let wrapped : Eio.Flow.source_ty Eio.Resource.t =
     Eio.Resource.T
       ( {
           Closing_boundary_source.inner = src;
-          marker = "--" ^ boundary ^ "--";
-          tail = "";
-          saw_closing;
+          keep_len;
+          tail_ref;
+          total_read_ref;
         },
         closing_boundary_ops )
+  in
+  let saw_closing () =
+    has_closing_boundary_at_end ~boundary ~tail:!tail_ref
+      ~total_read:!total_read_ref
   in
   (wrapped, saw_closing)
 
@@ -253,12 +254,13 @@ let parse_request ?(limits = default_limits) ~temp_dir req =
                 List.iter (fun f -> f.cleanup ()) !files)
           in
           let ensure_temp_dir () =
-            try Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 temp_dir
-            with exn ->
-              fail_with
-                (Storage_io_error
-                   ("Unable to create staging directory: "
-                  ^ Printexc.to_string exn))
+            try Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 temp_dir with
+            | Eio.Cancel.Cancelled _ as exn -> raise exn
+            | exn ->
+                fail_with
+                  (Storage_io_error
+                     ("Unable to create staging directory: "
+                    ^ Printexc.to_string exn))
           in
           let consume_field ~field_name chunk_stream =
             incr field_count;
@@ -310,21 +312,24 @@ let parse_request ?(limits = default_limits) ~temp_dir req =
                     temp_path_ref := Some path;
                     sink_ref := Some sink;
                     sink
-                  with exn ->
-                    fail_with
-                      (Storage_io_error
-                         ("Unable to open staging file: "
-                        ^ Printexc.to_string exn))
+                  with
+                  | Eio.Cancel.Cancelled _ as exn -> raise exn
+                  | exn ->
+                      fail_with
+                        (Storage_io_error
+                           ("Unable to open staging file: "
+                          ^ Printexc.to_string exn))
                 in
                 let write_chunk sink s =
                   if String.length s > 0 then (
                     sha_ctx := Digestif.SHA256.feed_string !sha_ctx s;
-                    try Eio.Flow.copy_string s sink
-                    with exn ->
-                      fail_with
-                        (Storage_io_error
-                           ("Unable to write staging file: "
-                          ^ Printexc.to_string exn)))
+                    try Eio.Flow.copy_string s sink with
+                    | Eio.Cancel.Cancelled _ as exn -> raise exn
+                    | exn ->
+                        fail_with
+                          (Storage_io_error
+                             ("Unable to write staging file: "
+                            ^ Printexc.to_string exn)))
                 in
                 let rec drain () =
                   match Eio.Stream.take chunk_stream with
@@ -487,7 +492,7 @@ let parse_request ?(limits = default_limits) ~temp_dir req =
           in
           match run_parse () with
           | () ->
-              if not !saw_closing then (
+              if not (saw_closing ()) then (
                 cleanup_staged ();
                 Error
                   (Malformed_multipart
@@ -502,6 +507,14 @@ let parse_request ?(limits = default_limits) ~temp_dir req =
                  with Invalid_argument _ -> ());
                 Ok parsed
           | exception Abort_parse -> (
+              cleanup_staged ();
+              match (!transport_exn, !result_err) with
+              | Some exn, _ -> raise exn
+              | None, Some err -> Error err
+              | None, None ->
+                  Error (Malformed_multipart "Multipart parsing aborted"))
+          | exception Eio.Exn.Multiple exns
+            when List.for_all (fun (e, _) -> e = Abort_parse) exns -> (
               cleanup_staged ();
               match (!transport_exn, !result_err) with
               | Some exn, _ -> raise exn

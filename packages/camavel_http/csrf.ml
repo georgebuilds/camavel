@@ -13,7 +13,11 @@ let form_field_name = "_csrf"
 let header_name = "X-CSRF-Token"
 let xsrf_header_name = "X-XSRF-Token"
 let xsrf_cookie_name = "XSRF-TOKEN"
-let token s = Session.csrf_secret s
+
+let token s =
+  Session.touch s;
+  Session.csrf_secret s
+
 let token_to_string t = t
 
 let xsrf_cookie_header ~secure session =

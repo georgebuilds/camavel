@@ -11,6 +11,8 @@ permissions:
 
 env:
   OCAML_COLOR: never
+  DUNE_CACHE: enabled
+  DUNE_CACHE_STORAGE_MODE: hardlink
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -38,41 +40,78 @@ jobs:
       - name: Install native C libraries (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install pkgconf libpq sqlite argon2 libffi
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ENV_HINTS=1 \
+            brew install argon2 libffi
           BREW_PREFIX="$(brew --prefix)"
           echo "${BREW_PREFIX}/opt/libpq/bin" >> "$GITHUB_PATH"
           echo "${BREW_PREFIX}/opt/sqlite/bin" >> "$GITHUB_PATH"
           echo "LIBRARY_PATH=${BREW_PREFIX}/opt/libpq/lib:${BREW_PREFIX}/opt/sqlite/lib:${BREW_PREFIX}/opt/libffi/lib:${BREW_PREFIX}/lib" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_PATH=${BREW_PREFIX}/opt/libpq/lib/pkgconfig:${BREW_PREFIX}/opt/sqlite/lib/pkgconfig:${BREW_PREFIX}/opt/libffi/lib/pkgconfig:${BREW_PREFIX}/lib/pkgconfig" >> "$GITHUB_ENV"
 
-      - name: Setup OCaml 5.5.2 and locked opam switch
+      - name: Restore populated opam switch
+        id: opam-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.opam
+            ~/.local/bin/opam
+            _opam
+          key: v1-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-${{ matrix.os == 'macos-15' && 'nofmt' || 'fmt' }}-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
+
+      - name: Activate cached opam switch
+        if: steps.opam-cache.outputs.cache-hit == 'true'
+        run: |
+          echo "${HOME}/.local/bin" >> "$GITHUB_PATH"
+          echo "${GITHUB_WORKSPACE}/_opam/bin" >> "$GITHUB_PATH"
+          echo "OPAMROOT=${HOME}/.opam" >> "$GITHUB_ENV"
+          echo "OPAMSWITCH=${GITHUB_WORKSPACE}" >> "$GITHUB_ENV"
+
+      - name: Setup OCaml 5.5.2 (on cache miss)
+        if: steps.opam-cache.outputs.cache-hit != 'true'
         uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.5.2"
-          cache: true
+          cache: false
+          opam-pin: false
 
-      - name: Install locked workspace dependencies
+      - name: Populate locked opam switch (on cache miss)
+        if: steps.opam-cache.outputs.cache-hit != 'true'
+        env:
+          OPAMJOBS: ${{ runner.os == 'macOS' && '3' || '4' }}
         run: |
-          opam exec -- opam install . --deps-only --locked --with-test --with-dev-setup --yes
+          mkdir -p "${HOME}/.local/bin"
+          cp "$(command -v opam)" "${HOME}/.local/bin/opam"
+          opam exec -- opam install ./camavel.opam.locked --deps-only --locked --with-test --assume-depexts --yes
+          if [ "${RUNNER_OS}" = "macOS" ]; then
+            opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 --assume-depexts --yes
+          else
+            opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 ocamlformat.0.30.0 --assume-depexts --yes
+          fi
           opam exec -- dune --version | grep -q '^3\.25\.'
+          opam clean --download-cache --logs --untracked
 
-      - uses: actions/setup-node@v7
+      - name: Restore Dune build cache
+        uses: actions/cache@v4
         with:
-          node-version: "22"
-          cache: "npm"
-          cache-dependency-path: starter/package-lock.json
+          path: ~/.cache/dune
+          key: v1-dune-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: |
+            v1-dune-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Install starter frontend dependencies
-        run: npm --prefix starter ci
+      - name: Build workspace, Melange shared library, .mli checks, formatting, and test suites (Ubuntu)
+        if: runner.os == 'Linux'
+        run: opam exec -- dune build --profile ci @all @melange @check @fmt @runtest
 
-      - name: Build workspace, Melange shared library, .mli checks, and ocamlformat check
-        run: opam exec -- dune build --profile ci @all @melange @check @fmt
-
-      - name: Run zero-Docker unit, property, cram, and SQLite 3 WAL test suites
-        run: opam exec -- dune runtest
+      - name: Build workspace, Melange shared library, .mli checks, and test suites (macOS)
+        if: runner.os == 'macOS'
+        run: opam exec -- dune build --profile ci @all @melange @check @runtest
 
       - name: Audit default runtime closure for MIT compatibility and cloud SDK isolation
         run: opam exec -- python3 scripts/audit-licenses.py --mode minimum --package camavel_cli --dune-dir . --json
+
+      - name: Trim Dune cache
+        if: always()
+        run: opam exec -- dune cache trim --size=500MB || true
 
   s3-driver-overlay:
     name: Optional S3 driver overlay (ubuntu-24.04)
@@ -81,22 +120,58 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install native C libraries
+      - name: Install minimal native tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            bubblewrap pkg-config libpq-dev libsqlite3-dev libargon2-dev libffi-dev
+          sudo apt-get install -y --no-install-recommends bubblewrap pkg-config
 
-      - name: Setup OCaml 5.5.2
+      - name: Restore populated S3 overlay opam switch
+        id: opam-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.opam
+            ~/.local/bin/opam
+            _opam
+          key: v1-opam-s3-${{ runner.os }}-${{ runner.arch }}-5.5.2-${{ hashFiles('drivers/s3/*.opam', 'drivers/s3/camavel_driver_s3.opam.locked') }}
+
+      - name: Activate cached opam switch
+        if: steps.opam-cache.outputs.cache-hit == 'true'
+        run: |
+          echo "${HOME}/.local/bin" >> "$GITHUB_PATH"
+          echo "${GITHUB_WORKSPACE}/_opam/bin" >> "$GITHUB_PATH"
+          echo "OPAMROOT=${HOME}/.opam" >> "$GITHUB_ENV"
+          echo "OPAMSWITCH=${GITHUB_WORKSPACE}" >> "$GITHUB_ENV"
+
+      - name: Setup OCaml 5.5.2 (on cache miss)
+        if: steps.opam-cache.outputs.cache-hit != 'true'
         uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.5.2"
-          cache: true
+          cache: false
+          opam-pin: false
 
-      - name: Build and audit isolated S3 overlay workspace
+      - name: Populate locked S3 overlay switch (on cache miss)
+        if: steps.opam-cache.outputs.cache-hit != 'true'
+        env:
+          OPAMJOBS: "4"
         run: |
-          opam exec -- opam install . drivers/s3 --deps-only --with-test --with-dev-setup --yes
-          opam exec -- dune build --workspace dune-workspace.s3 @all @runtest
+          mkdir -p "${HOME}/.local/bin"
+          cp "$(command -v opam)" "${HOME}/.local/bin/opam"
+          opam exec -- opam install ./drivers/s3/camavel_driver_s3.opam.locked --deps-only --locked --with-test --assume-depexts --yes
+          opam clean --download-cache --logs --untracked
+
+      - name: Restore Dune build cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/dune
+          key: v1-dune-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: |
+            v1-dune-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build, test, and audit isolated S3 overlay workspace
+        run: |
+          opam exec -- dune build --root drivers/s3 --workspace "$PWD/dune-workspace.s3" --profile ci @all @runtest
           opam exec -- python3 scripts/audit-licenses.py --mode s3-overlay --package camavel_driver_s3 --dune-dir drivers/s3 --workspace dune-workspace.s3 --json
 
   postgres-integration:
@@ -114,9 +189,9 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd pg_isready
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+          --health-interval 1s
+          --health-timeout 2s
+          --health-retries 30
     env:
       DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/camavel_test
       TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/camavel_test
@@ -129,40 +204,68 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             bubblewrap pkg-config libpq-dev postgresql-client libsqlite3-dev sqlite3 libargon2-dev libffi-dev
 
-      - name: Setup OCaml 5.5.2
+      - name: Restore populated opam switch
+        id: opam-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.opam
+            ~/.local/bin/opam
+            _opam
+          key: v1-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
+
+      - name: Activate cached opam switch
+        if: steps.opam-cache.outputs.cache-hit == 'true'
+        run: |
+          echo "${HOME}/.local/bin" >> "$GITHUB_PATH"
+          echo "${GITHUB_WORKSPACE}/_opam/bin" >> "$GITHUB_PATH"
+          echo "OPAMROOT=${HOME}/.opam" >> "$GITHUB_ENV"
+          echo "OPAMSWITCH=${GITHUB_WORKSPACE}" >> "$GITHUB_ENV"
+
+      - name: Setup OCaml 5.5.2 (on cache miss)
+        if: steps.opam-cache.outputs.cache-hit != 'true'
         uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.5.2"
-          cache: true
+          cache: false
+          opam-pin: false
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "22"
-          cache: "npm"
-          cache-dependency-path: starter/package-lock.json
-
-      - name: Install dependencies and build workspace
+      - name: Populate locked opam switch (on cache miss)
+        if: steps.opam-cache.outputs.cache-hit != 'true'
+        env:
+          OPAMJOBS: "4"
         run: |
-          opam exec -- opam install . --deps-only --locked --with-test --with-dev-setup --yes
-          npm --prefix starter ci
-          opam exec -- dune build --profile ci @all
+          mkdir -p "${HOME}/.local/bin"
+          cp "$(command -v opam)" "${HOME}/.local/bin/opam"
+          opam exec -- opam install ./camavel.opam.locked --deps-only --locked --with-test --assume-depexts --yes
+          opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 ocamlformat.0.30.0 --assume-depexts --yes
+          opam clean --download-cache --logs --untracked
 
-      - name: Run full PostgreSQL 16 integration and cancellation test suites
-        run: opam exec -- dune runtest
+      - name: Restore Dune build cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/dune
+          key: v1-dune-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: |
+            v1-dune-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build and run full PostgreSQL 16 integration and cancellation test suites
+        run: opam exec -- dune build --profile ci @all @runtest
 
       - name: Verify live CLI migrate, migrate:check-drift (exit 0 and exit 5), and db:check on fresh DB
         run: |
           set -euo pipefail
+          CAMAVEL_BIN="$PWD/_build/default/packages/camavel_cli/bin/main.exe"
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "CREATE DATABASE camavel_cli_probe"
           export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/camavel_cli_probe"
           EXPECTED_MIGS="$(find starter/database/migrations -maxdepth 1 -name '[0-9][0-9][0-9][0-9]_*.sql' ! -name '*.sqlite.sql' ! -name '*.postgres.sql' | wc -l | tr -d ' ')"
-          opam exec -- dune exec camavel -- migrate --migrations-dir starter/database/migrations --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['appliedCount']==int('${EXPECTED_MIGS}')"
-          opam exec -- dune exec camavel -- migrate:status --migrations-dir starter/database/migrations --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['pendingCount']==0"
-          opam exec -- dune exec camavel -- migrate:check-drift --migrations-dir starter/database/migrations --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['diffs']==[]"
-          opam exec -- dune exec camavel -- db:check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['failedCount']==0"
+          opam exec -- "$CAMAVEL_BIN" migrate --migrations-dir starter/database/migrations --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['appliedCount']==int('${EXPECTED_MIGS}')"
+          opam exec -- "$CAMAVEL_BIN" migrate:status --migrations-dir starter/database/migrations --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['pendingCount']==0"
+          opam exec -- "$CAMAVEL_BIN" migrate:check-drift --migrations-dir starter/database/migrations --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['diffs']==[]"
+          opam exec -- "$CAMAVEL_BIN" db:check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['failedCount']==0"
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "CREATE TABLE ci_drift_canary (id INT)"
           set +e
-          opam exec -- dune exec camavel -- migrate:check-drift --migrations-dir starter/database/migrations --json > /tmp/drift.json
+          opam exec -- "$CAMAVEL_BIN" migrate:check-drift --migrations-dir starter/database/migrations --json > /tmp/drift.json
           RC=$?
           set -e
           test "$RC" -eq 5
@@ -181,11 +284,50 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             bubblewrap pkg-config libpq-dev libsqlite3-dev sqlite3 libargon2-dev libffi-dev
 
-      - name: Setup OCaml 5.5.2
+      - name: Restore populated opam switch
+        id: opam-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.opam
+            ~/.local/bin/opam
+            _opam
+          key: v1-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
+
+      - name: Activate cached opam switch
+        if: steps.opam-cache.outputs.cache-hit == 'true'
+        run: |
+          echo "${HOME}/.local/bin" >> "$GITHUB_PATH"
+          echo "${GITHUB_WORKSPACE}/_opam/bin" >> "$GITHUB_PATH"
+          echo "OPAMROOT=${HOME}/.opam" >> "$GITHUB_ENV"
+          echo "OPAMSWITCH=${GITHUB_WORKSPACE}" >> "$GITHUB_ENV"
+
+      - name: Setup OCaml 5.5.2 (on cache miss)
+        if: steps.opam-cache.outputs.cache-hit != 'true'
         uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.5.2"
-          cache: true
+          cache: false
+          opam-pin: false
+
+      - name: Populate locked opam switch (on cache miss)
+        if: steps.opam-cache.outputs.cache-hit != 'true'
+        env:
+          OPAMJOBS: "4"
+        run: |
+          mkdir -p "${HOME}/.local/bin"
+          cp "$(command -v opam)" "${HOME}/.local/bin/opam"
+          opam exec -- opam install ./camavel.opam.locked --deps-only --locked --with-test --assume-depexts --yes
+          opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 ocamlformat.0.30.0 --assume-depexts --yes
+          opam clean --download-cache --logs --untracked
+
+      - name: Restore Dune build cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/dune
+          key: v1-dune-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: |
+            v1-dune-${{ runner.os }}-${{ runner.arch }}-
 
       - uses: actions/setup-node@v7
         with:
@@ -193,26 +335,32 @@ jobs:
           cache: "npm"
           cache-dependency-path: starter/package-lock.json
 
-      - name: Build OCaml workspace and verify routes, contracts, starter frontend, and skills
-        run: |
-          opam exec -- opam install . --deps-only --locked --with-test --with-dev-setup --yes
-          npm --prefix starter ci
-          opam exec -- dune build --profile ci @all @melange @check
-          opam exec -- dune exec camavel -- route:list --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and len(d['data']['routes'])>0"
-          opam exec -- dune exec camavel -- contract:generate --check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['status']=='up_to_date'"
-          opam exec -- dune exec camavel -- skills:check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['findingCount']==0 and d['data']['checkedSkills']==6"
-          npm --prefix starter run typecheck
-          npm --prefix starter run build
-          test -f starter/public/build/.vite/manifest.json
-
-      - name: Smoke-test camavel new and make:* generators on zero-Docker SQLite
+      - name: Build workspace and verify contracts, starter frontend, CLI scaffold, skills, and doc snippets
         run: |
           set -euo pipefail
-          export OPAMSWITCH="$PWD"
-          TMP_APP="$(mktemp -d)/smoke-blog"
+          npm --prefix starter ci &
+          PID_NPM=$!
+          opam exec -- dune build --profile ci @all @melange @check &
+          PID_DUNE=$!
+          wait "$PID_NPM"
+          wait "$PID_DUNE"
+
           CAMAVEL_BIN="$PWD/_build/default/packages/camavel_cli/bin/main.exe"
-          opam exec -- "$CAMAVEL_BIN" new "$TMP_APP" --framework-path "$PWD" --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['database']=='sqlite'"
+          opam exec -- "$CAMAVEL_BIN" route:list --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and len(d['data']['routes'])>0"
+          opam exec -- "$CAMAVEL_BIN" contract:generate --check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['status']=='up_to_date'"
+          opam exec -- "$CAMAVEL_BIN" skills:check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['findingCount']==0 and d['data']['checkedSkills']==6"
+
           (
+            npm --prefix starter run typecheck
+            npm --prefix starter run build
+            test -f starter/public/build/.vite/manifest.json
+          ) &
+          PID_FRONTEND=$!
+
+          (
+            export OPAMSWITCH="$PWD"
+            TMP_APP="$(mktemp -d)/smoke-blog"
+            opam exec -- "$CAMAVEL_BIN" new "$TMP_APP" --framework-path "$PWD" --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['database']=='sqlite'"
             cd "$TMP_APP"
             opam exec -- "$CAMAVEL_BIN" migrate --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['appliedCount']>=4"
             opam exec -- "$CAMAVEL_BIN" migrate:check-drift --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['diffs']==[]"
@@ -222,14 +370,13 @@ jobs:
             opam exec -- "$CAMAVEL_BIN" make:job SendCommentDigest --json > /dev/null
             opam exec -- "$CAMAVEL_BIN" make:policy Comment --json > /dev/null
             opam exec -- "$CAMAVEL_BIN" make:mail CommentDigest --json > /dev/null
-            opam exec -- dune build @all @melange @check @fmt
-          )
+            opam exec -- dune build --profile ci @all @melange @check @fmt
+          ) &
+          PID_SCAFFOLD=$!
 
-      - name: Build VitePress documentation, verify dist invariants, and typecheck doc snippets
-        env:
-          DOCS_ORIGIN: https://georgebuilds.github.io
-        run: |
-          npm --prefix docs ci
-          npm --prefix docs run build
-          npm --prefix docs run verify:dist
-          opam exec -- npm --prefix docs run verify:snippets
+          opam exec -- node docs/scripts/check-doc-snippets.mjs &
+          PID_SNIPPETS=$!
+
+          wait "$PID_FRONTEND"
+          wait "$PID_SCAFFOLD"
+          wait "$PID_SNIPPETS"

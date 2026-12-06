@@ -330,13 +330,13 @@ let test_prod_honesty_gate () =
   Alcotest.(check bool) "secure_cookies default true" true cfg_pg.secure_cookies;
   Alcotest.(check int) "pg pool max size default 10" 10 cfg_pg.db_pool_max_size;
   (* 5. Insecure cookies rejected in production on https URL *)
-  match
-    Camavel.Config.decode
-      (Camavel.Config.Source.of_assoc
-         (("DATABASE_URL", "postgresql://app:pw@10.0.1.15:5432/camavel_prod")
-         :: ("APP_SECURE_COOKIES", "false")
-         :: base_prod))
-  with
+  (match
+     Camavel.Config.decode
+       (Camavel.Config.Source.of_assoc
+          (("DATABASE_URL", "postgresql://app:pw@10.0.1.15:5432/camavel_prod")
+          :: ("APP_SECURE_COOKIES", "false")
+          :: base_prod))
+   with
   | Ok _ -> Alcotest.fail "Expected insecure cookies in production to fail"
   | Error issues ->
       Alcotest.(check bool)
@@ -345,7 +345,34 @@ let test_prod_honesty_gate () =
            (fun (i : Camavel.Config.Boot_error.issue) ->
              i.key = "APP_SECURE_COOKIES"
              && i.code = "insecure_cookies_in_production")
-           issues)
+           issues));
+  (* 6. Invalid HOST fails closed with invalid_bind_host; valid literals decode *)
+  (match
+     Camavel.Config.decode
+       (Camavel.Config.Source.of_assoc
+          [ ("APP_KEY", valid_raw_key); ("HOST", "not-an-ip-host") ])
+   with
+  | Ok _ -> Alcotest.fail "Expected invalid HOST to fail closed"
+  | Error issues ->
+      Alcotest.(check bool)
+        "invalid_bind_host reported" true
+        (List.exists
+           (fun (i : Camavel.Config.Boot_error.issue) ->
+             i.key = "HOST" && i.code = "invalid_bind_host")
+           issues));
+  List.iter
+    (fun valid_host ->
+      let cfg =
+        Result.get_ok
+          (Camavel.Config.decode
+             (Camavel.Config.Source.of_assoc
+                [ ("APP_KEY", valid_raw_key); ("HOST", valid_host) ]))
+      in
+      Alcotest.(check bool)
+        ("valid host decoded: " ^ valid_host)
+        true
+        (String.length cfg.host > 0))
+    [ "127.0.0.1"; "0.0.0.0"; "::1"; "[::1]"; "localhost" ]
 
 (* ---- Config_fingerprint suite ---- *)
 

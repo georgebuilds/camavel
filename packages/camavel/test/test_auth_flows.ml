@@ -355,7 +355,46 @@ let run_password_reset_lifecycle _dialect pool =
     Reset.prune_expired_or_consumed pool
       ~now:(Option.get (Ptime.of_float_s (t0 +. 3_601.0)))
   in
-  Alcotest.(check bool) "pruned all 3 expired/consumed tokens" true (pruned = 3)
+  Alcotest.(check bool) "pruned all 3 expired/consumed tokens" true (pruned = 3);
+
+  (* 7. Per-(ip, account) login throttling blocks attacker IP without locking out
+        legitimate user on another IP, and valid logins do not trigger NAT IP lockouts *)
+  Eio_mock.Clock.set_time mock_clock (t0 +. 4_000.0);
+  for _ = 1 to 5 do
+    let s_bad = sessions.load_or_create ~clock ~cookie_value:None in
+    Alcotest.(check bool)
+      "attacker bad password returns Invalid_credentials" true
+      (match
+         Auth.login auth ~session:s_bad ~client_ip:"203.0.113.9"
+           ~email:"ada@example.com" ~password:"wrong-password-123"
+           ~remember_me:false
+       with
+      | Error `Invalid_credentials -> true
+      | _ -> false)
+  done;
+  let s_att_6 = sessions.load_or_create ~clock ~cookie_value:None in
+  Alcotest.(check bool)
+    "attacker 6th attempt from 203.0.113.9 is throttled" true
+    (match
+       Auth.login auth ~session:s_att_6 ~client_ip:"203.0.113.9"
+         ~email:"ada@example.com" ~password:winning_pw ~remember_me:false
+     with
+    | Error (`Rate_limited _) -> true
+    | _ -> false);
+  let s_legit = sessions.load_or_create ~clock ~cookie_value:None in
+  Alcotest.(check bool)
+    "legitimate owner on 198.51.100.4 still signs in cleanly" true
+    (Result.is_ok
+       (Auth.login auth ~session:s_legit ~client_ip:"198.51.100.4"
+          ~email:"ada@example.com" ~password:winning_pw ~remember_me:false));
+  for _ = 1 to 22 do
+    let s_nat = sessions.load_or_create ~clock ~cookie_value:None in
+    Alcotest.(check bool)
+      "shared NAT valid login never triggers login_per_ip lockout" true
+      (Result.is_ok
+         (Auth.login auth ~session:s_nat ~client_ip:"198.51.100.4"
+            ~email:"ada@example.com" ~password:winning_pw ~remember_me:false))
+  done
 
 let () =
   let mdir = migrations_dir () in

@@ -120,38 +120,6 @@ let resolve_assets (env : Camavel.Env.t) = function
             ()
       | Error err -> failwith (Inertia.Vite.error_to_string err))
 
-let rebuild_request_with_method ~meth ~body req =
-  let base =
-    match Http_lib.Request.sw req with
-    | sw ->
-        Http_lib.Request.make_stream ~meth
-          ~raw_target:(Http_lib.Request.raw_target req)
-          ~headers:(Http_lib.Request.headers req)
-          ~content_length:(Some (Int64.of_int (String.length body)))
-          ~client_addr:(Http_lib.Request.client_addr req)
-          ~sw
-          ~body_source:(fun () ->
-            (Eio.Flow.string_source body :> Eio.Flow.source_ty Eio.Resource.t))
-    | exception Invalid_argument _ ->
-        Http_lib.Request.make
-          ~headers:(Http_lib.Headers.to_list (Http_lib.Request.headers req))
-          ~body
-          ~client_addr:(Http_lib.Request.client_addr req)
-          ~meth
-          ~target:(Http_lib.Request.raw_target req)
-          ()
-  in
-  let with_session =
-    match Http_lib.Request.attr Http.Context.session_key req with
-    | Some s -> Http_lib.Request.with_attr Http.Context.session_key s base
-    | None -> base
-  in
-  match Http_lib.Request.attr Http_lib.Trusted_proxy.attr_key req with
-  | Some resolved ->
-      Http_lib.Request.with_attr Http_lib.Trusted_proxy.attr_key resolved
-        with_session
-  | None -> with_session
-
 let reset_req_counter = Atomic.make 1
 
 let default_notify_password_reset (env : Camavel.Env.t) ~email ~reset_url =
@@ -402,95 +370,104 @@ let make_handler ?inertia_assets ?(default_team_slug = "acme") ?password_cost
   in
   let scrubber = Camavel.Error_boundary.make_scrubber env.config in
   let core_handler req =
-    match try_serve_static ~public_dir:env.config.public_dir req with
-    | Some static_resp -> static_resp
-    | None -> (
-        let cookie_value =
-          Http_lib.Request.cookie req env.sessions.cookie_name
-        in
-        let session =
-          env.sessions.load_or_create ~clock:env.clock ~cookie_value
-        in
-        let req_with_session =
-          Http_lib.Request.with_attr Http.Context.session_key session req
-        in
-        let prepared_res =
-          if
-            Route.Method.is_state_changing (Http_lib.Request.meth req)
-            && is_form_urlencoded req
-          then
-            match
-              Http_lib.Request.read_body ~max_bytes:max_form_body_bytes
-                req_with_session
-            with
-            | Error (`Payload_too_large _) ->
-                Error
-                  (Http_lib.Response.content_too_large_for_request
-                     ~max_bytes:max_form_body_bytes req_with_session)
-            | Ok body ->
-                let fields = Uri.query_of_encoded body in
-                let req_meth =
-                  if Http_lib.Request.meth req = Route.Method.POST then
-                    match List.assoc_opt "_method" fields with
-                    | Some (raw :: _) -> (
-                        match parse_method_override raw with
-                        | Some m ->
-                            rebuild_request_with_method ~meth:m ~body
-                              req_with_session
-                        | None ->
-                            rebuild_request_with_method ~meth:POST ~body
-                              req_with_session)
-                    | _ ->
-                        rebuild_request_with_method ~meth:POST ~body
-                          req_with_session
-                  else
-                    rebuild_request_with_method
-                      ~meth:(Http_lib.Request.meth req)
-                      ~body req_with_session
-                in
-                Ok
-                  (Http_lib.Request.with_attr Http.Context.form_fields_key
-                     fields req_meth)
-          else Ok req_with_session
-        in
-        let resp =
-          match prepared_res with
-          | Error resp -> resp
-          | Ok final_req -> router_handler final_req
-        in
-        let omit =
-          Http_lib.Session.is_invalidated session
-          && Option.is_none (Http_lib.Session.principal session)
-          && Http_lib.Session.peek_flash session = []
-          && Http_lib.Session.peek_errors session = []
-        in
-        let is_secure_cookie =
-          env.config.secure_cookies || Http_lib.Trusted_proxy.is_https req
-        in
-        match env.sessions.persist ~clock:env.clock session with
-        | Error _ ->
-            Http_lib.Response.text Http_lib.Status.internal_server_error
-              "Failed to persist session"
-        | Ok cookie_val ->
-            let session_cookie =
-              if omit || String.length cookie_val = 0 then
-                Http_lib.Session.clear_cookie_header
-                  ~cookie_name:env.sessions.cookie_name ~secure:is_secure_cookie
-              else
-                let max_age_s =
-                  if Http_lib.Session.remember_me session then
-                    ttl_policy.remember_idle_ttl_s
-                  else ttl_policy.idle_ttl_s
-                in
-                Http_lib.Session.cookie_header
-                  ~cookie_name:env.sessions.cookie_name ~max_age_s
-                  ~secure:is_secure_cookie cookie_val
+    if
+      Http_lib.Request.meth req = Route.Method.GET
+      && String.equal (Http_lib.Request.path req) "/healthz"
+    then Http.Controllers.Posts.healthz ctx () req
+    else
+      match try_serve_static ~public_dir:env.config.public_dir req with
+      | Some static_resp -> static_resp
+      | None -> (
+          let cookie_value =
+            Http_lib.Request.cookie req env.sessions.cookie_name
+          in
+          let session =
+            env.sessions.load_or_create ~clock:env.clock ~cookie_value
+          in
+          let req_with_session =
+            Http_lib.Request.with_attr Http.Context.session_key session req
+          in
+          let prepared_res =
+            if
+              Route.Method.is_state_changing (Http_lib.Request.meth req)
+              && is_form_urlencoded req
+            then
+              match
+                Http_lib.Request.read_body ~max_bytes:max_form_body_bytes
+                  req_with_session
+              with
+              | Error (`Payload_too_large _) ->
+                  Error
+                    (Http_lib.Response.content_too_large_for_request
+                       ~max_bytes:max_form_body_bytes req_with_session)
+              | Ok body ->
+                  let fields = Uri.query_of_encoded body in
+                  let req_meth =
+                    if Http_lib.Request.meth req = Route.Method.POST then
+                      match List.assoc_opt "_method" fields with
+                      | Some (raw :: _) -> (
+                          match parse_method_override raw with
+                          | Some m ->
+                              Http_lib.Request.with_method m req_with_session
+                          | None -> req_with_session)
+                      | _ -> req_with_session
+                    else req_with_session
+                  in
+                  Ok
+                    (Http_lib.Request.with_attr Http.Context.form_fields_key
+                       fields req_meth)
+            else Ok req_with_session
+          in
+          let resp =
+            match prepared_res with
+            | Error resp -> resp
+            | Ok final_req -> router_handler final_req
+          in
+          if not (Http_lib.Session.needs_persist session) then resp
+          else
+            let omit =
+              Http_lib.Session.is_invalidated session
+              && Option.is_none (Http_lib.Session.principal session)
+              && Http_lib.Session.peek_flash session = []
+              && Http_lib.Session.peek_errors session = []
             in
-            resp
-            |> Http_lib.Response.add_set_cookie session_cookie
-            |> Http_lib.Response.add_set_cookie
-                 (Http_lib.Csrf.xsrf_cookie_header ~secure:is_secure_cookie
-                    session))
+            let is_secure_cookie =
+              env.config.secure_cookies || Http_lib.Trusted_proxy.is_https req
+            in
+            match env.sessions.persist ~clock:env.clock session with
+            | Error _ ->
+                Http_lib.Response.text Http_lib.Status.internal_server_error
+                  "Failed to persist session"
+            | Ok cookie_val ->
+                let session_cookie =
+                  if omit || String.length cookie_val = 0 then
+                    Http_lib.Session.clear_cookie_header
+                      ~cookie_name:env.sessions.cookie_name
+                      ~secure:is_secure_cookie
+                  else
+                    let now_s = Eio.Time.now env.clock in
+                    let idle_ttl, abs_ttl =
+                      if Http_lib.Session.remember_me session then
+                        ( ttl_policy.remember_idle_ttl_s,
+                          ttl_policy.remember_absolute_ttl_s )
+                      else (ttl_policy.idle_ttl_s, ttl_policy.absolute_ttl_s)
+                    in
+                    let abs_remaining =
+                      int_of_float
+                        (Float.floor
+                           (Http_lib.Session.created_at_s session
+                           +. float_of_int abs_ttl -. now_s))
+                    in
+                    let max_age_s = max 1 (min idle_ttl abs_remaining) in
+                    Http_lib.Session.cookie_header
+                      ~cookie_name:env.sessions.cookie_name ~max_age_s
+                      ~secure:is_secure_cookie cookie_val
+                in
+                resp
+                |> Http_lib.Response.add_set_cookie session_cookie
+                |> Http_lib.Response.add_set_cookie
+                     (Http_lib.Csrf.xsrf_cookie_header ~secure:is_secure_cookie
+                        session))
   in
   let secured_inner = Http_lib.Security.middleware security_cfg core_handler in
   let bounded =

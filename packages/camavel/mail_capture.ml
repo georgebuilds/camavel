@@ -15,12 +15,7 @@ type captured_entry = {
   eml_bytes : int;
 }
 
-let rng_initialized = Atomic.make false
-
-let ensure_rng () =
-  if not (Atomic.get rng_initialized) then
-    if Atomic.compare_and_set rng_initialized false true then
-      Mirage_crypto_rng_unix.use_default ()
+let ensure_rng = Rng_init.ensure
 
 let hex_of_bytes s =
   let hex = "0123456789abcdef" in
@@ -374,32 +369,166 @@ let encode_quoted_printable input =
   done;
   Buffer.contents out
 
-let format_addr_raw (a : Mail_mailable.address) =
-  match Mail_address.of_raw a with
-  | Ok valid -> Mail_address.format_rfc5322 valid
-  | Error _ -> a.email
+let has_non_ascii s =
+  let len = String.length s in
+  let rec loop i =
+    if i >= len then false
+    else if Char.code s.[i] >= 0x80 then true
+    else loop (i + 1)
+  in
+  loop 0
 
-let format_addr_list addrs = String.concat ", " (List.map format_addr_raw addrs)
+let encode_rfc2047_words s =
+  let len = String.length s in
+  let max_raw_chunk = 42 in
+  let words = ref [] in
+  let rec split pos =
+    if pos >= len then ()
+    else
+      let rec advance i count =
+        if i >= len then i
+        else
+          let d = String.get_utf_8_uchar s i in
+          let step =
+            if Uchar.utf_decode_is_valid d then Uchar.utf_decode_length d else 1
+          in
+          if count > 0 && count + step > max_raw_chunk then i
+          else advance (i + step) (count + step)
+      in
+      let next = advance pos 0 in
+      let chunk = String.sub s pos (next - pos) in
+      let b64 = Base64.encode_string chunk in
+      words := ("=?UTF-8?B?" ^ b64 ^ "?=") :: !words;
+      split next
+  in
+  split 0;
+  match List.rev !words with [] -> "" | ws -> String.concat "\r\n " ws
+
+let fold_ascii_header_value ~name_len value =
+  let max_first = max 16 (78 - name_len - 2) in
+  let max_cont = 76 in
+  let hard_max_first = max 32 (998 - name_len - 2) in
+  let hard_max_cont = 996 in
+  let vlen = String.length value in
+  if name_len + 2 + vlen <= 998 && name_len + 2 + vlen <= 78 then value
+  else if name_len + 2 + vlen <= 998 && not (String.contains value ' ') then
+    value
+  else
+    let out = Buffer.create (vlen + 32) in
+    let rec loop pos is_first =
+      let rem = vlen - pos in
+      if rem <= 0 then ()
+      else
+        let soft_limit = if is_first then max_first else max_cont in
+        let hard_limit = if is_first then hard_max_first else hard_max_cont in
+        if rem <= soft_limit then Buffer.add_substring out value pos rem
+        else
+          let find_ws_backward lo hi =
+            let rec scan i =
+              if i < lo then None
+              else if value.[i] = ' ' || value.[i] = '\t' then Some i
+              else scan (i - 1)
+            in
+            scan hi
+          in
+          let split_opt =
+            match
+              find_ws_backward (pos + 1) (min (vlen - 1) (pos + soft_limit))
+            with
+            | Some i -> Some i
+            | None ->
+                if rem <= hard_limit then None
+                else
+                  find_ws_backward (pos + 1) (min (vlen - 1) (pos + hard_limit))
+          in
+          match split_opt with
+          | Some sp ->
+              Buffer.add_substring out value pos (sp - pos);
+              let rec skip_ws i =
+                if i < vlen && (value.[i] = ' ' || value.[i] = '\t') then
+                  skip_ws (i + 1)
+                else i
+              in
+              let next = skip_ws sp in
+              if next < vlen then (
+                Buffer.add_string out "\r\n ";
+                loop next false)
+          | None ->
+              if rem <= hard_limit then Buffer.add_substring out value pos rem
+              else
+                (* Unbreakable ASCII token longer than 998 octets: RFC 2047 encode
+                   so every physical line stays strictly within 75 octets. *)
+                let rest = String.sub value pos rem in
+                if not is_first then Buffer.add_string out "\r\n ";
+                Buffer.add_string out (encode_rfc2047_words rest)
+    in
+    loop 0 true;
+    Buffer.contents out
+
+let format_header_value ~name value =
+  if has_non_ascii value then encode_rfc2047_words value
+  else fold_ascii_header_value ~name_len:(String.length name) value
+
+let format_addr_raw (a : Mail_mailable.address) =
+  match a.name with
+  | Some n when has_non_ascii n ->
+      Printf.sprintf "%s <%s>" (encode_rfc2047_words n) a.email
+  | _ -> (
+      match Mail_address.of_raw a with
+      | Ok valid -> Mail_address.format_rfc5322 valid
+      | Error _ -> a.email)
+
+let format_addr_list ~name addrs =
+  let formatted = List.map format_addr_raw addrs in
+  let buf = Buffer.create 128 in
+  let cur_len = ref (String.length name + 2) in
+  List.iteri
+    (fun idx item ->
+      let item_len = String.length item in
+      if idx = 0 then (
+        Buffer.add_string buf item;
+        cur_len := !cur_len + item_len)
+      else if !cur_len + 2 + item_len > 78 then (
+        Buffer.add_string buf ",\r\n ";
+        Buffer.add_string buf item;
+        cur_len := 1 + item_len)
+      else (
+        Buffer.add_string buf ", ";
+        Buffer.add_string buf item;
+        cur_len := !cur_len + 2 + item_len))
+    formatted;
+  Buffer.contents buf
 
 let format_eml ~entry_id ~message_id ~now (msg : Mail_mailable.message) =
   let buf = Buffer.create 1024 in
-  let add_hdr k v =
+  let add_hdr_raw k v =
     Buffer.add_string buf k;
     Buffer.add_string buf ": ";
     Buffer.add_string buf v;
     Buffer.add_string buf "\r\n"
   in
-  add_hdr "Date" (rfc5322_date now);
-  add_hdr "Message-ID" ("<" ^ message_id ^ ">");
-  add_hdr "From" (format_addr_raw msg.from_);
-  if msg.to_ <> [] then add_hdr "To" (format_addr_list msg.to_);
-  if msg.cc <> [] then add_hdr "Cc" (format_addr_list msg.cc);
+  let add_hdr k v = add_hdr_raw k (format_header_value ~name:k v) in
+  add_hdr_raw "Date" (rfc5322_date now);
+  add_hdr_raw "Message-ID" ("<" ^ message_id ^ ">");
+  add_hdr_raw "From" (format_addr_raw msg.from_);
+  if msg.to_ <> [] then add_hdr_raw "To" (format_addr_list ~name:"To" msg.to_);
+  if msg.cc <> [] then add_hdr_raw "Cc" (format_addr_list ~name:"Cc" msg.cc);
   (match msg.reply_to with
-  | Some r -> add_hdr "Reply-To" (format_addr_raw r)
+  | Some r -> add_hdr_raw "Reply-To" (format_addr_raw r)
   | None -> ());
   add_hdr "Subject" msg.subject;
-  List.iter (fun (k, v) -> add_hdr k v) msg.headers;
-  add_hdr "X-Camavel-Capture-Id" entry_id;
+  let seen_camavel = Hashtbl.create 4 in
+  List.iter
+    (fun (k, v) ->
+      let kl = String.lowercase_ascii k in
+      if kl = "x-camavel-capture-id" then ()
+      else if kl = "x-camavel-mailable" || kl = "x-camavel-idempotency-key" then (
+        if not (Hashtbl.mem seen_camavel kl) then (
+          Hashtbl.add seen_camavel kl ();
+          add_hdr k v))
+      else add_hdr k v)
+    msg.headers;
+  add_hdr_raw "X-Camavel-Capture-Id" entry_id;
   add_hdr "MIME-Version" "1.0";
   (match msg.html_body with
   | Some html ->
@@ -619,7 +748,8 @@ let make ~fs ~clock ?(max_entries = 200) ~dir () : Mail_mailable.t =
           ensure_rng ();
           let target_dir = Eio.Path.(fs / dir) in
           let tmp_dir = Eio.Path.(target_dir / ".tmp") in
-          Eio.Path.mkdirs ~exists_ok:true ~perm:0o755 tmp_dir;
+          Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 target_dir;
+          Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 tmp_dir;
           let sent_at_s = Eio.Time.now clock in
           let now = ptime_of_float_safe sent_at_s in
           let rand_hex = hex_of_bytes (Mirage_crypto_rng.generate 16) in
@@ -653,13 +783,15 @@ let make ~fs ~clock ?(max_entries = 200) ~dir () : Mail_mailable.t =
           let final_eml = Eio.Path.(target_dir / eml_filename) in
           let tmp_json = Eio.Path.(tmp_dir / (entry_id ^ ".json")) in
           let final_json = Eio.Path.(target_dir / (entry_id ^ ".json")) in
-          Eio.Path.save ~create:(`Or_truncate 0o644) tmp_eml eml_content;
+          Eio.Path.save ~create:(`Or_truncate 0o600) tmp_eml eml_content;
           Eio.Path.rename tmp_eml final_eml;
-          Eio.Path.save ~create:(`Or_truncate 0o644) tmp_json json_content;
+          Eio.Path.save ~create:(`Or_truncate 0o600) tmp_json json_content;
           Eio.Path.rename tmp_json final_json;
           prune_excess target_dir ~max_entries;
           Ok { Mail_mailable.message_id; driver = driver_name; sent_at_s }
-        with exn -> Error (`Transport_failed (Printexc.to_string exn)))
+        with
+        | Eio.Cancel.Cancelled _ as exn -> raise exn
+        | exn -> Error (`Transport_failed (Printexc.to_string exn)))
   in
   { Mail_mailable.driver_name; send }
 
@@ -673,7 +805,9 @@ let load_entry target_dir id =
       match entry_of_yojson json with
       | Ok entry -> Ok (Some entry)
       | Error msg -> Error msg
-    with exn -> Error (Printexc.to_string exn)
+    with
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
+    | exn -> Error (Printexc.to_string exn)
 
 let list ~fs ~dir =
   try
@@ -687,13 +821,16 @@ let list ~fs ~dir =
       let rec collect acc = function
         | [] -> Ok (List.rev acc)
         | id :: rest -> (
+            Eio.Fiber.check ();
             match load_entry target_dir id with
             | Ok (Some e) -> collect (e :: acc) rest
             | Ok None -> collect acc rest
             | Error _ -> collect acc rest)
       in
       collect [] ids
-  with exn -> Error (Printexc.to_string exn)
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn -> Error (Printexc.to_string exn)
 
 let get ~fs ~dir ~id =
   if not (is_valid_entry_id id) then Ok None
@@ -701,7 +838,9 @@ let get ~fs ~dir ~id =
     try
       let target_dir = Eio.Path.(fs / dir) in
       load_entry target_dir id
-    with exn -> Error (Printexc.to_string exn)
+    with
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
+    | exn -> Error (Printexc.to_string exn)
 
 let read_eml ~fs ~dir ~id =
   if not (is_valid_entry_id id) then Ok None
@@ -710,7 +849,9 @@ let read_eml ~fs ~dir ~id =
       let path = Eio.Path.(fs / dir / (id ^ ".eml")) in
       if not (Eio.Path.is_file path) then Ok None
       else Ok (Some (Eio.Path.load path))
-    with exn -> Error (Printexc.to_string exn)
+    with
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
+    | exn -> Error (Printexc.to_string exn)
 
 let clear ~fs ~dir =
   try
@@ -731,4 +872,6 @@ let clear ~fs ~dir =
               unlink_if_exists Eio.Path.(target_dir / fname);
               Hashtbl.replace seen stem ()));
       Ok (Hashtbl.length seen)
-  with exn -> Error (Printexc.to_string exn)
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn -> Error (Printexc.to_string exn)

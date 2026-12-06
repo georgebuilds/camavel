@@ -156,8 +156,9 @@ let check_pg_entry ~(conn : Postgresql.connection) ~oid_to_name ~enum_oids
         List.mapi
           (fun q_i q ->
             let sql_res =
-              try Ok (render_query ~mode:`Postgres q)
-              with exn -> Error (Printexc.to_string exn)
+              try Ok (render_query ~mode:`Postgres q) with
+              | Eio.Cancel.Cancelled _ as exn -> raise exn
+              | exn -> Error (Printexc.to_string exn)
             in
             match sql_res with
             | Error msg ->
@@ -314,8 +315,9 @@ let check_sqlite_entry (db : Sqlite3.db)
   List.mapi
     (fun _q_i q ->
       let sql_res =
-        try Ok (render_query ~mode:`Sqlite q)
-        with exn -> Error (Printexc.to_string exn)
+        try Ok (render_query ~mode:`Sqlite q) with
+        | Eio.Cancel.Cancelled _ as exn -> raise exn
+        | exn -> Error (Printexc.to_string exn)
       in
       match sql_res with
       | Error msg ->
@@ -349,6 +351,7 @@ let check_sqlite_entry (db : Sqlite3.db)
                 :: !acc;
             List.rev !acc
           with
+          | Eio.Cancel.Cancelled _ as exn -> raise exn
           | Sqlite3.Error msg ->
               [
                 {
@@ -400,7 +403,9 @@ let run_sqlite_pass ~sqlite_url sqlite_entries =
               Error
                 (Printf.sprintf "SQLite PRAGMA query_only error (%s): %s"
                    (Sqlite3.Rc.to_string rc) (Sqlite3.errmsg db)))
-    with exn -> Error ("SQLite connection error: " ^ Printexc.to_string exn)
+    with
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
+    | exn -> Error ("SQLite connection error: " ^ Printexc.to_string exn)
 
 let run ~database_url ?sqlite_url ~entries () =
   let pg_conn_res =
@@ -416,6 +421,7 @@ let run ~database_url ?sqlite_url ~entries () =
         conn#finish;
         Error ("PostgreSQL connection error: " ^ msg)
     with
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
     | Postgresql.Error err ->
         Error ("PostgreSQL connection error: " ^ Postgresql.string_of_error err)
     | exn -> Error ("PostgreSQL connection exception: " ^ Printexc.to_string exn)
@@ -428,6 +434,7 @@ let run ~database_url ?sqlite_url ~entries () =
         (fun () ->
           let maps_res =
             try Ok (load_pg_type_maps conn) with
+            | Eio.Cancel.Cancelled _ as exn -> raise exn
             | Postgresql.Error err ->
                 Error
                   ("Could not query pg_type: " ^ Postgresql.string_of_error err)

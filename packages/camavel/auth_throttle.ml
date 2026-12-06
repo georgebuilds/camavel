@@ -79,6 +79,24 @@ let hit_sqlite_req =
           auth_rate_buckets.reset_at <= ? THEN excluded.reset_at ELSE \
           auth_rate_buckets.reset_at END RETURNING attempts, reset_at")
 
+let peek_pg_req =
+  Camavel_db.Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel.Auth.Throttle.peek_pg"
+    ~module_path:"packages/camavel/auth_throttle.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.string ->? Caqti_type.(t2 int32 string))
+      @@ "SELECT attempts, to_char(reset_at AT TIME ZONE 'UTC', \
+          'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') FROM auth_rate_buckets WHERE \
+          bucket_key = ?")
+
+let peek_sqlite_req =
+  Camavel_db.Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Camavel.Auth.Throttle.peek_sqlite"
+    ~module_path:"packages/camavel/auth_throttle.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.string ->? Caqti_type.(t2 int32 string))
+      @@ "SELECT attempts, reset_at FROM auth_rate_buckets WHERE bucket_key = ?")
+
 let clear_bucket_req =
   Camavel_db.Query_registry.register ~dialects:`Both
     ~name:"Camavel.Auth.Throttle.clear_bucket"
@@ -140,6 +158,46 @@ let check_many pool ~app_key ~now rules =
     (fun (rule, subject) ->
       match hit pool ~app_key ~now ~rule ~subject with
       | Ok _ -> ()
+      | Error (`Rate_limited rl) -> (
+          match !strictest with
+          | None -> strictest := Some rl
+          | Some prev ->
+              if rl.retry_after_s > prev.retry_after_s then strictest := Some rl
+          ))
+    rules;
+  match !strictest with None -> Ok () | Some rl -> Error (`Rate_limited rl)
+
+let peek_one pool ~app_key ~now ~rule ~subject =
+  if rule.max_attempts <= 0 || rule.window_s <= 0 then
+    invalid_arg
+      "Camavel.Auth.Throttle.peek_many: max_attempts and window_s must be \
+       positive";
+  let key = derive_bucket_key ~app_key ~scope:rule.scope ~subject in
+  let req =
+    match Camavel_db.Pool.dialect pool with
+    | Camavel_db.Dialect.Postgres -> peek_pg_req
+    | Camavel_db.Dialect.Sqlite -> peek_sqlite_req
+  in
+  match
+    Camavel_db.Query.On_pool.find_opt ~name:"auth_throttle.peek" pool req key
+  with
+  | None -> Ok ()
+  | Some (attempts_i32, reset_at_str) -> (
+      let attempts = Int32.to_int attempts_i32 in
+      match parse_ptime reset_at_str with
+      | Some reset_pt when Ptime.compare reset_pt now <= 0 -> Ok ()
+      | Some reset_pt when attempts >= rule.max_attempts ->
+          let diff = Ptime.to_float_s reset_pt -. Ptime.to_float_s now in
+          let retry_after_s = max 1 (int_of_float (Float.ceil diff)) in
+          Error (`Rate_limited { scope = rule.scope; retry_after_s })
+      | _ -> Ok ())
+
+let peek_many pool ~app_key ~now rules =
+  let strictest = ref None in
+  List.iter
+    (fun (rule, subject) ->
+      match peek_one pool ~app_key ~now ~rule ~subject with
+      | Ok () -> ()
       | Error (`Rate_limited rl) -> (
           match !strictest with
           | None -> strictest := Some rl

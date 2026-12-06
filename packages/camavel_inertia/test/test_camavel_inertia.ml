@@ -533,6 +533,83 @@ let test_vite_manifest_and_dev_mode () =
             "prod dev_vite_origin None" None res.dev_vite_origin
       | Error err -> Alcotest.fail (Inertia.Vite.error_to_string err))
 
+let test_authority_https_and_non_inertia_partial () =
+  Eio_main.run @@ fun stdenv ->
+  let session = make_session stdenv in
+  let assets = Inertia.Vite.test_stub ~asset_version:"v1" () in
+  let config =
+    Inertia.Config.make
+      ~asset_version:(fun () -> "v1")
+      ~shared_props:(fun _req _s -> [ ("auth", `String "ok") ])
+      assets
+  in
+  (* 1. Host: example.com:443 matches Referer: https://example.com/posts *)
+  let req_https_443 =
+    Http.Request.make_test
+      ~headers:
+        [
+          ("Host", "example.com:443");
+          ("Referer", "https://example.com/posts?page=2");
+        ]
+      POST "/posts"
+  in
+  let r_https =
+    Inertia.redirect_with_errors ~session ~req:req_https_443 ~fallback:"/home"
+      [ ("title", [ "required" ]) ]
+  in
+  Alcotest.(check (option string))
+    "Host :443 matches https Referer" (Some "/posts?page=2")
+    (Http.Response.header r_https "Location");
+
+  (* 2. Missing Host does NOT fall back to untrusted Origin header *)
+  let req_no_host_evil_origin =
+    Http.Request.make_test
+      ~headers:
+        [
+          ("Origin", "https://evil.example");
+          ("Referer", "https://evil.example/phish");
+        ]
+      POST "/posts"
+  in
+  let r_evil =
+    Inertia.redirect_with_errors ~session ~req:req_no_host_evil_origin
+      ~fallback:"/safe"
+      [ ("title", [ "required" ]) ]
+  in
+  Alcotest.(check (option string))
+    "Origin fallback dropped when Host absent" (Some "/safe")
+    (Http.Response.header r_evil "Location");
+
+  (* 3. Initial HTML document boot ignores X-Inertia-Partial-Data without X-Inertia: true *)
+  let spec = Inertia.Page.make ~component:"Posts/Edit" ~props:bigint_contract in
+  let req_html_boot =
+    Http.Request.make_test
+      ~headers:
+        [
+          ("X-Inertia-Partial-Component", "Posts/Edit");
+          ("X-Inertia-Partial-Data", "title");
+        ]
+      GET "/posts/1/edit"
+  in
+  let r_html =
+    Inertia.render ~config ~session ~req:req_html_boot ~title:"Edit" spec
+      { title = "Post"; seq = 42L }
+  in
+  let html = Http.Response.body_string r_html in
+  Alcotest.(check bool)
+    "initial HTML boot keeps all props despite partial headers" true
+    (String.contains html '4'
+    && String.length html > 50
+    &&
+    let needle = "\"seq\"" in
+    let hlen = String.length html and nlen = String.length needle in
+    let rec find i =
+      if i + nlen > hlen then false
+      else if String.sub html i nlen = needle then true
+      else find (i + 1)
+    in
+    find 0)
+
 let () =
   Alcotest.run "test_camavel_inertia"
     [
@@ -545,6 +622,10 @@ let () =
           Alcotest.test_case
             "partial reloads, error bags, safe Referer, BigInt flags" `Quick
             test_partial_reloads_error_bags_referer_and_bigint;
+          Alcotest.test_case
+            "HTTPS :443 authority, dropped Origin fallback, HTML boot partial \
+             guard"
+            `Quick test_authority_https_and_non_inertia_partial;
         ] );
       ( "vite",
         [

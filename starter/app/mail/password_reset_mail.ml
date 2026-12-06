@@ -73,7 +73,8 @@ let reset_url_exn ~app_url ~reset_token_plain =
   | Error msg -> invalid_arg ("Password_reset_mail.reset_url: " ^ msg)
 
 let mailable : payload Camavel.Mail.Mailable.t =
-  Camavel.Mail.Mailable.make ~name:"auth.password_reset" ~contract
+  Camavel.Mail.Mailable.make ~name:"auth.password_reset" ~sensitive:true
+    ~contract
     ~idempotency_key:(fun p -> "password_reset:" ^ p.request_id)
     ~envelope:(fun p ->
       if not (is_valid_reset_token p.reset_token_plain) then

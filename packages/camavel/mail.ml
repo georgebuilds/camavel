@@ -62,28 +62,31 @@ let next_fake_message_id () =
 module Fake = struct
   type handle = {
     clock : float Eio.Time.clock_ty Eio.Resource.t option;
-    mutex : Eio.Mutex.t;
+    mutex : Mutex.t;
     mutable sent_rev : (receipt * message) list;
     mutable next_error : error option;
   }
 
-  let make ?clock () =
-    { clock; mutex = Eio.Mutex.create (); sent_rev = []; next_error = None }
+  let with_lock h f =
+    Mutex.lock h.mutex;
+    Fun.protect ~finally:(fun () -> Mutex.unlock h.mutex) f
 
-  let fail_next h err =
-    Eio.Mutex.use_rw ~protect:true h.mutex (fun () -> h.next_error <- Some err)
+  let make ?clock () =
+    { clock; mutex = Mutex.create (); sent_rev = []; next_error = None }
+
+  let fail_next h err = with_lock h (fun () -> h.next_error <- Some err)
 
   let clear h =
-    Eio.Mutex.use_rw ~protect:true h.mutex (fun () ->
+    with_lock h (fun () ->
         h.sent_rev <- [];
         h.next_error <- None)
 
-  let sent h = Eio.Mutex.use_ro h.mutex (fun () -> List.rev h.sent_rev)
+  let sent h = with_lock h (fun () -> List.rev h.sent_rev)
 
   let service h =
     let driver_name = "fake" in
     let send msg =
-      Eio.Mutex.use_rw ~protect:true h.mutex (fun () ->
+      with_lock h (fun () ->
           match h.next_error with
           | Some err ->
               h.next_error <- None;

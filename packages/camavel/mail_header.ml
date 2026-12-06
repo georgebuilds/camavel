@@ -69,6 +69,7 @@ let reserved_headers =
     "content-transfer-encoding";
     "return-path";
     "sender";
+    "x-camavel-capture-id";
   ]
 
 let validate_custom ~name ~value =
@@ -86,6 +87,8 @@ let validate_custom ~name ~value =
          (name, "header value contains forbidden control character or newline"))
   else
     let trimmed = trim_spaces value in
-    if String.length trimmed > 998 then
-      Error (`Invalid_header (name, "header value exceeds 998 bytes"))
+    if String.length name + 2 + String.length trimmed > 998 then
+      Error
+        (`Invalid_header
+           (name, "header line exceeds 998 bytes including name and separator"))
     else Ok (name, trimmed)

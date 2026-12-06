@@ -319,7 +319,69 @@ let test_55_record_offset_and_keyset_pagination dialect pool =
     "keyset visited all 55 original records without duplicates or drops" 55
     (List.length !keyset_seen);
   Alcotest.(check (list string))
-    "keyset exact same ordering as offset walk" !offset_seen !keyset_seen
+    "keyset exact same ordering as offset walk" !offset_seen !keyset_seen;
+
+  (* Filtered decode preserves has_more = true when raw_rows > per_page *)
+  let filtered_page =
+    Camavel_db.Query.Page.paginate_keyset pool ~select_columns
+      ~from_table:"posts" ~sort_column:"created_at" ~id_column:"id"
+      ~sort_pg_cast:"text::timestamptz" ~id_pg_cast:"uuid"
+      ~direction:Camavel_db.Query.Scope.Desc
+      ~row_type:Caqti_type.(t3 string string string)
+      ~decode:(fun (id, slug, ts) ->
+        if slug = "post-054" then None else Some (id, slug, ts))
+      ~cursor_of_item:(fun (id, _, ts) -> (ts, id))
+      ~scope:Camavel_db.Query.Scope.empty ~after:None ~per_page:5
+  in
+  Alcotest.(check bool)
+    "filtered row still keeps has_more = true" true filtered_page.has_more;
+  Alcotest.(check bool)
+    "filtered row still emits next_cursor" true
+    (Option.is_some filtered_page.next_cursor);
+
+  (* On_tx pagination runs inside Tx.transaction without Nested_pool_checkout *)
+  let tx_offset_count, tx_keyset_more =
+    Result.get_ok
+      (Camavel_db.Tx.transaction pool (fun tx ->
+           let off =
+             Camavel_db.Query.Page.On_tx.paginate_offset tx ~select_columns
+               ~from_table:"posts"
+               ~row_type:Caqti_type.(t3 string string string)
+               ~decode:Option.some ~scope ~page:1 ~per_page:5
+           in
+           let ks =
+             Camavel_db.Query.Page.On_tx.paginate_keyset tx ~select_columns
+               ~from_table:"posts" ~sort_column:"created_at" ~id_column:"id"
+               ~sort_pg_cast:"text::timestamptz" ~id_pg_cast:"uuid"
+               ~direction:Camavel_db.Query.Scope.Desc
+               ~row_type:Caqti_type.(t3 string string string)
+               ~decode:Option.some
+               ~cursor_of_item:(fun (id, _, ts) -> (ts, id))
+               ~scope:Camavel_db.Query.Scope.empty ~after:None ~per_page:5
+           in
+           Ok (off.total_count, ks.has_more)))
+  in
+  Alcotest.(check bool)
+    "On_tx.paginate_offset total >= 55" true (tx_offset_count >= 55);
+  Alcotest.(check bool) "On_tx.paginate_keyset has_more" true tx_keyset_more;
+
+  (* Invalid from_table and pg casts raise Invalid_argument *)
+  (match
+     Camavel_db.Query.Page.paginate_offset pool ~select_columns
+       ~from_table:"posts; DROP TABLE users"
+       ~row_type:Caqti_type.(t3 string string string)
+       ~decode:Option.some ~scope ~page:1 ~per_page:5
+   with
+  | exception Invalid_argument _ -> ()
+  | _ -> Alcotest.fail "Expected Invalid_argument for unsafe from_table");
+  match
+    Camavel_db.Query.Batch_loader.in_clause_request
+      ~pg_elem_cast:"uuid; DROP TABLE users"
+      ~select_prefix:"SELECT id FROM posts" ~in_column:"id"
+      ~row_type:Caqti_type.string [ "a" ] ()
+  with
+  | exception Invalid_argument _ -> ()
+  | _ -> Alcotest.fail "Expected Invalid_argument for unsafe pg_elem_cast"
 
 let () =
   let mdir = migrations_dir () in

@@ -165,6 +165,7 @@ module Mailable = struct
     max_attempts : int;
     backoff : Camavel_db.Jobs.backoff;
     idempotency_key : ('a -> string) option;
+    sensitive : bool;
     envelope : 'a -> (Envelope.t, error) result;
     render_html : Render_context.t -> 'a -> Camavel_html.node;
     render_text : Render_context.t -> 'a -> string;
@@ -174,8 +175,8 @@ module Mailable = struct
     Camavel_db.Jobs.Exponential { base_s = 1.0; max_s = 60.0; jitter = true }
 
   let make ~name ?(queue = "mail") ?(payload_version = 1) ?(max_attempts = 5)
-      ?(backoff = default_backoff) ?idempotency_key ~contract ~envelope
-      ~render_html ~render_text () =
+      ?(backoff = default_backoff) ?idempotency_key ?(sensitive = false)
+      ~contract ~envelope ~render_html ~render_text () =
     {
       name;
       queue;
@@ -184,6 +185,7 @@ module Mailable = struct
       max_attempts;
       backoff;
       idempotency_key;
+      sensitive;
       envelope;
       render_html;
       render_text;

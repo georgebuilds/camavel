@@ -127,6 +127,7 @@ module Mailable : sig
     max_attempts : int;
     backoff : Camavel_db.Jobs.backoff;
     idempotency_key : ('a -> string) option;
+    sensitive : bool;
     envelope : 'a -> (Envelope.t, error) result;
     render_html : Render_context.t -> 'a -> Camavel_html.node;
     render_text : Render_context.t -> 'a -> string;
@@ -139,6 +140,7 @@ module Mailable : sig
     ?max_attempts:int ->
     ?backoff:Camavel_db.Jobs.backoff ->
     ?idempotency_key:('a -> string) ->
+    ?sensitive:bool ->
     contract:'a Camavel_shared.Contract.t ->
     envelope:('a -> (Envelope.t, error) result) ->
     render_html:(Render_context.t -> 'a -> Camavel_html.node) ->
@@ -174,16 +176,25 @@ val send_now :
     [Error `Mail_io_inside_transaction] immediately if
     [Camavel_db.Tx.is_active_in_fiber ()] is [true]. *)
 
-val queue : Camavel_db.Tx.t -> 'a Mailable.t -> 'a -> Job_id.t
+val queue :
+  ?app_key:Secret.t -> Camavel_db.Tx.t -> 'a Mailable.t -> 'a -> Job_id.t
 (** Enqueues a mailable atomically inside [tx] onto [jobs] and
-    [mail_outbox_audit]. Validates [mailable.envelope payload] eagerly before
-    inserting; raises [Invalid_mailable err] if headers or recipients fail
-    validation. *)
+    [mail_outbox_audit]. Validates envelope, headers, recipients, and rendered
+    bodies eagerly before inserting; raises [Invalid_mailable err] on failure.
+    When [app_key] is supplied (required whenever [mailable.sensitive] is
+    [true]), the payload is AEAD-encrypted before persistence in [jobs.payload].
+*)
 
 val queue_later :
-  available_at:Ptime.t -> Camavel_db.Tx.t -> 'a Mailable.t -> 'a -> Job_id.t
+  ?app_key:Secret.t ->
+  available_at:Ptime.t ->
+  Camavel_db.Tx.t ->
+  'a Mailable.t ->
+  'a ->
+  Job_id.t
 
 val queue_checked :
+  ?app_key:Secret.t ->
   ?available_at:Ptime.t ->
   Camavel_db.Tx.t ->
   'a Mailable.t ->
@@ -303,6 +314,7 @@ module Dev_inspector : sig
     config:Config.t ->
     fs:Eio.Fs.dir_ty Eio.Path.t ->
     ?load_session:(Camavel_http.Request.t -> Camavel_http.Session.t) ->
+    ?allow_remote_dev:bool ->
     unit ->
     Camavel_http.handler
 
@@ -310,6 +322,7 @@ module Dev_inspector : sig
     config:Config.t ->
     fs:Eio.Fs.dir_ty Eio.Path.t ->
     ?load_session:(Camavel_http.Request.t -> Camavel_http.Session.t) ->
+    ?allow_remote_dev:bool ->
     unit ->
     'env Camavel_http.Router.entry list
 end

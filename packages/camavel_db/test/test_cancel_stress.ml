@@ -211,6 +211,51 @@ let test_500_cancellation_stress () =
       let leaked = wait_reaped 20 in
       Alcotest.(check int) "leakedBackends = 0" 0 leaked)
 
+let test_pool_drain_wakeup_and_with_connection_poison () =
+  let uri = Uri.of_string "sqlite3::memory:" in
+  (* 1. 50 iterations racing Pool.drain ~timeout_s:2.0 against active checkout *)
+  Eio_main.run @@ fun stdenv ->
+  let t0 = Unix.gettimeofday () in
+  for _ = 1 to 50 do
+    Eio.Switch.run @@ fun sw ->
+    let cfg = Camavel_db.Pool.default_config ~max_size:2 uri in
+    Camavel_db.Pool.with_pool ~sw ~clock:stdenv#clock ~stdenv ~config:cfg
+      (fun pool ->
+        let entered_p, entered_u = Eio.Promise.create () in
+        Eio.Fiber.both
+          (fun () ->
+            Camavel_db.Pool.with_connection pool (fun _conn ->
+                Eio.Promise.resolve entered_u ();
+                Eio.Fiber.yield ()))
+          (fun () ->
+            Eio.Promise.await entered_p;
+            Camavel_db.Pool.drain pool ~timeout_s:2.0))
+  done;
+  let elapsed_s = Unix.gettimeofday () -. t0 in
+  Alcotest.(check bool)
+    (Printf.sprintf "50 Pool.drain races finished without lost wakeup (%.3fs)"
+       elapsed_s)
+    true (elapsed_s < 1.5);
+
+  (* 2. Pool.with_connection poisons connection on unhandled exception/cancel *)
+  Eio.Switch.run @@ fun sw ->
+  let cfg = Camavel_db.Pool.default_config ~max_size:1 uri in
+  Camavel_db.Pool.with_pool ~sw ~clock:stdenv#clock ~stdenv ~config:cfg
+    (fun pool ->
+      let started_p, started_u = Eio.Promise.create () in
+      Eio.Fiber.first
+        (fun () ->
+          Camavel_db.Pool.with_connection pool (fun _conn ->
+              Eio.Promise.resolve started_u ();
+              let never_p, _ = Eio.Promise.create () in
+              Eio.Promise.await never_p))
+        (fun () -> Eio.Promise.await started_p);
+      let st = Camavel_db.Pool.stats pool in
+      Alcotest.(check int)
+        "cancelled with_connection poisoned connection" 1 st.poisoned_total;
+      Alcotest.(check int) "poisoned connection not returned to idle" 0 st.idle;
+      Alcotest.(check int) "in_use restored to 0" 0 st.in_use)
+
 let () =
   Alcotest.run "cancel_stress"
     [
@@ -221,5 +266,8 @@ let () =
           Alcotest.test_case
             "500-cancellation PostgreSQL 16 stress test (max_size=4)" `Quick
             test_500_cancellation_stress;
+          Alcotest.test_case
+            "Pool.drain wakeup race and with_connection cancel poisoning" `Quick
+            test_pool_drain_wakeup_and_with_connection_poison;
         ] );
     ]

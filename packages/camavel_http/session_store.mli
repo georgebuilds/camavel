@@ -8,7 +8,7 @@ val driver_kind_of_string : string -> (driver_kind, string) result
 type ttl_policy = {
   idle_ttl_s : int;  (** Default [7_200] (2 hours). *)
   absolute_ttl_s : int;  (** Default [86_400] (24 hours). *)
-  remember_idle_ttl_s : int;  (** Default [1_209_600] (14 days). *)
+  remember_idle_ttl_s : int;  (** Default [2_592_000] (30 days). *)
   remember_absolute_ttl_s : int;  (** Default [2_592_000] (30 days). *)
 }
 

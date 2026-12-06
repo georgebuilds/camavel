@@ -1,11 +1,6 @@
 module Hkdf_sha256 = Hkdf.Make (Digestif.SHA256)
 
-let rng_initialized = Atomic.make false
-
-let ensure_rng () =
-  if not (Atomic.get rng_initialized) then
-    if Atomic.compare_and_set rng_initialized false true then
-      Mirage_crypto_rng_unix.use_default ()
+let ensure_rng = Rng_init.ensure
 
 let hex_of_bytes raw =
   let buf = Buffer.create (String.length raw * 2) in
@@ -83,6 +78,8 @@ type t = {
   mutable invalidated : bool;
   created_at_s : float;
   mutable remember_me : bool;
+  loaded_from_store : bool;
+  mutable dirty : bool;
 }
 
 let max_cookie_bytes = 4096
@@ -100,6 +97,8 @@ let fresh_at ~now_s =
     invalidated = false;
     created_at_s = now_s;
     remember_me = false;
+    loaded_from_store = false;
+    dirty = false;
   }
 
 let clone s =
@@ -114,7 +113,12 @@ let clone s =
     invalidated = s.invalidated;
     created_at_s = s.created_at_s;
     remember_me = s.remember_me;
+    loaded_from_store = s.loaded_from_store;
+    dirty = s.dirty;
   }
+
+let clone_as_loaded s =
+  { (clone s) with loaded_from_store = true; dirty = false }
 
 let id s = s.id
 let csrf_secret s = s.csrf_secret
@@ -122,6 +126,7 @@ let principal s = s.principal
 
 let set_principal s p =
   s.principal <- p;
+  s.dirty <- true;
   if Option.is_some p then s.invalidated <- false
 
 let push_retired_hash s raw_id =
@@ -131,7 +136,8 @@ let push_retired_hash s raw_id =
 
 let rotate_id s =
   push_retired_hash s s.id;
-  s.id <- random_hex 32
+  s.id <- random_hex 32;
+  s.dirty <- true
 
 let regenerate ?(rotate_csrf = true) s =
   rotate_id s;
@@ -145,10 +151,17 @@ let invalidate s =
   s.errors <- [];
   s.remember_me <- false;
   s.invalidated <- true;
+  s.dirty <- true;
   s.id <- random_hex 32;
   s.csrf_secret <- random_hex 32
 
 let is_invalidated s = s.invalidated
+let loaded_from_store s = s.loaded_from_store
+let touch s = s.dirty <- true
+
+let needs_persist s =
+  s.loaded_from_store || s.dirty || s.invalidated || Option.is_some s.principal
+  || s.data <> [] || s.flash <> [] || s.errors <> [] || s.retired_hashes <> []
 
 let drain_retired_token_hashes s =
   let drained = List.rev s.retired_hashes in
@@ -157,17 +170,29 @@ let drain_retired_token_hashes s =
 
 let created_at_s s = s.created_at_s
 let remember_me s = s.remember_me
-let set_remember_me s b = s.remember_me <- b
+
+let set_remember_me s b =
+  s.remember_me <- b;
+  s.dirty <- true
+
 let get s ~key = List.assoc_opt key s.data
 
 let put s ~key value =
   let rest = List.filter (fun (k, _) -> not (String.equal k key)) s.data in
-  s.data <- rest @ [ (key, value) ]
+  s.data <- rest @ [ (key, value) ];
+  s.dirty <- true
 
 let remove s ~key =
-  s.data <- List.filter (fun (k, _) -> not (String.equal k key)) s.data
+  let had = List.exists (fun (k, _) -> String.equal k key) s.data in
+  if had then (
+    s.data <- List.filter (fun (k, _) -> not (String.equal k key)) s.data;
+    s.dirty <- true)
 
 let clear s =
+  if
+    Option.is_some s.principal || s.data <> [] || s.flash <> []
+    || s.errors <> []
+  then s.dirty <- true;
   s.principal <- None;
   s.data <- [];
   s.flash <- [];
@@ -175,7 +200,8 @@ let clear s =
 
 let put_flash s ~key value =
   let rest = List.filter (fun (k, _) -> not (String.equal k key)) s.flash in
-  s.flash <- rest @ [ (key, value) ]
+  s.flash <- rest @ [ (key, value) ];
+  s.dirty <- true
 
 let put_flash_message s ~level msg =
   put_flash s ~key:(Flash.key_of_level level) (`String msg)
@@ -184,19 +210,28 @@ let peek_flash s = s.flash
 
 let pop_flash s =
   let cur = s.flash in
-  s.flash <- [];
+  if cur <> [] then (
+    s.flash <- [];
+    s.dirty <- true);
   cur
 
 let put_errors s ?(bag = "default") errs =
+  let had = List.exists (fun (b, _) -> String.equal b bag) s.errors in
   let rest = List.filter (fun (b, _) -> not (String.equal b bag)) s.errors in
-  if Field_errors.is_empty errs then s.errors <- rest
-  else s.errors <- rest @ [ (bag, errs) ]
+  if Field_errors.is_empty errs then (
+    s.errors <- rest;
+    if had then s.dirty <- true)
+  else (
+    s.errors <- rest @ [ (bag, errs) ];
+    s.dirty <- true)
 
 let peek_errors s = s.errors
 
 let pop_errors s =
   let cur = s.errors in
-  s.errors <- [];
+  if cur <> [] then (
+    s.errors <- [];
+    s.dirty <- true);
   cur
 
 let cookie_header ~cookie_name ~max_age_s ~secure value =
@@ -399,6 +434,8 @@ module Codec = struct
                         invalidated = false;
                         created_at_s;
                         remember_me;
+                        loaded_from_store = true;
+                        dirty = false;
                       }
                 | _ -> Error `Malformed)
           | _ -> Error `Malformed)
@@ -417,11 +454,22 @@ module Codec = struct
       done;
       !ok
 
-  let encode codec ~now_s s =
+  let encode codec ~now_s ?ttl_s ?created_at s =
     ensure_rng ();
+    let effective_ttl =
+      match ttl_s with
+      | Some n when n > 0 -> n
+      | Some _ -> 1
+      | None -> codec.ttl_s
+    in
+    let s_for_wire =
+      match created_at with
+      | Some cat -> { s with created_at_s = cat }
+      | None -> s
+    in
     let iat = int_of_float (Float.floor now_s) in
-    let exp = iat + codec.ttl_s in
-    let plaintext = serialize_envelope ~iat ~exp s in
+    let exp = iat + effective_ttl in
+    let plaintext = serialize_envelope ~iat ~exp s_for_wire in
     let nonce = Mirage_crypto_rng.generate nonce_len in
     let ciphertext =
       Mirage_crypto.Chacha20.authenticate_encrypt ~key:codec.primary_key ~nonce
@@ -434,7 +482,7 @@ module Codec = struct
     let value = wire_prefix ^ encoded_payload in
     let header_len =
       String.length
-        (cookie_header ~cookie_name:codec.cookie_name ~max_age_s:codec.ttl_s
+        (cookie_header ~cookie_name:codec.cookie_name ~max_age_s:effective_ttl
            ~secure:true value)
     in
     if header_len > max_cookie_bytes then Error (`Cookie_too_large header_len)
@@ -538,7 +586,7 @@ module Store = struct
                   let key = sha256_token raw in
                   match Hashtbl.find_opt table key with
                   | Some entry when now < entry.expires_at ->
-                      clone entry.snapshot
+                      clone_as_loaded entry.snapshot
                   | Some _ ->
                       Hashtbl.remove table key;
                       fresh_at ~now_s:now
@@ -569,6 +617,7 @@ end
 module Internal = struct
   let fresh_at = fresh_at
   let clone = clone
+  let clone_as_loaded = clone_as_loaded
 
   let rehydrate ~id ~csrf_secret ~principal ~data ~flash ~errors ~created_at_s
       ~remember_me =
@@ -583,6 +632,8 @@ module Internal = struct
       invalidated = false;
       created_at_s;
       remember_me;
+      loaded_from_store = true;
+      dirty = false;
     }
 
   let payload_to_yojson (s : t) : Yojson.Safe.t =

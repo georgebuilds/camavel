@@ -749,181 +749,159 @@ let is_under_dir ~dir path =
   let norm_dir = if String.ends_with ~suffix:"/" dir then dir else dir ^ "/" in
   String.starts_with ~prefix:norm_dir path
 
+let validate_queue_option = function
+  | Job { queue } -> (
+      try
+        Camavel_db.Jobs.validate_queue_name queue;
+        Ok ()
+      with Invalid_argument msg -> Error msg)
+  | _ -> Ok ()
+
 let run_make ?root_override ~kind ~raw_name ~force ~json:_ () =
   let command = command_name_of_kind kind in
-  match validate_module_name raw_name with
-  | Error (`Path_traversal msg) ->
+  match validate_queue_option kind with
+  | Error msg ->
       let err_item =
-        {
-          Cli_json.code = "path_traversal_rejected";
-          message = msg;
-          details = Some (`Assoc [ ("input", `String raw_name) ]);
-        }
+        { Cli_json.code = "invalid_queue_name"; message = msg; details = None }
       in
       let envelope = Cli_json.error_envelope ~command ~errors:[ err_item ] () in
       (Exit_code.Usage_error, envelope, [ msg ])
-  | Error (`Invalid_name msg) ->
-      let err_item =
-        {
-          Cli_json.code = "invalid_generator_name";
-          message = msg;
-          details = Some (`Assoc [ ("input", `String raw_name) ]);
-        }
-      in
-      let envelope = Cli_json.error_envelope ~command ~errors:[ err_item ] () in
-      (Exit_code.Usage_error, envelope, [ msg ])
-  | Ok (pascal, snake) -> (
-      match Project_context.detect ?start_dir:root_override () with
-      | Error msg ->
+  | Ok () -> (
+      match validate_module_name raw_name with
+      | Error (`Path_traversal msg) ->
           let err_item =
             {
-              Cli_json.code = "project_not_found";
+              Cli_json.code = "path_traversal_rejected";
               message = msg;
-              details = None;
+              details = Some (`Assoc [ ("input", `String raw_name) ]);
             }
           in
           let envelope =
             Cli_json.error_envelope ~command ~errors:[ err_item ] ()
           in
           (Exit_code.Usage_error, envelope, [ msg ])
-      | Ok ctx -> (
-          let rel_stem, raw_mli, raw_ml, snippets =
-            match kind with
-            | Controller { resource; html } ->
-                render_controller ~pascal ~snake ~resource ~html
-            | Request -> render_request ~pascal ~snake
-            | Model _ -> render_model ~app_module:ctx.app_module ~pascal ~snake
-            | Job { queue } -> render_job ~pascal ~snake ~queue
-            | Policy -> render_policy ~pascal ~snake
-            | Mail -> render_mail ~pascal ~snake
+      | Error (`Invalid_name msg) ->
+          let err_item =
+            {
+              Cli_json.code = "invalid_generator_name";
+              message = msg;
+              details = Some (`Assoc [ ("input", `String raw_name) ]);
+            }
           in
-          let rel_mli = rel_stem ^ ".mli" in
-          let rel_ml = rel_stem ^ ".ml" in
-          let abs_mli = Filename.concat ctx.app_root rel_mli in
-          let abs_ml = Filename.concat ctx.app_root rel_ml in
-          let app_dir = Filename.concat ctx.app_root "app" in
-          if
-            (not (is_under_dir ~dir:app_dir abs_mli))
-            || not (is_under_dir ~dir:app_dir abs_ml)
-          then
-            let msg =
-              Printf.sprintf "Resolved generator target escapes %s." app_dir
-            in
-            let err_item =
-              {
-                Cli_json.code = "path_traversal_rejected";
-                message = msg;
-                details = Some (`Assoc [ ("input", `String raw_name) ]);
-              }
-            in
-            let envelope =
-              Cli_json.error_envelope ~command ~errors:[ err_item ] ()
-            in
-            (Exit_code.Usage_error, envelope, [ msg ])
-          else
-            let existing = List.filter Sys.file_exists [ abs_mli; abs_ml ] in
-            if existing <> [] && not force then
-              let rel_existing =
-                List.map
-                  (fun p ->
-                    let pfx = ctx.app_root ^ "/" in
-                    if String.starts_with ~prefix:pfx p then
-                      String.sub p (String.length pfx)
-                        (String.length p - String.length pfx)
-                    else p)
-                  existing
-              in
-              let msg =
-                Printf.sprintf
-                  "Target file(s) already exist (%s). Pass --force to \
-                   overwrite."
-                  (String.concat ", " rel_existing)
-              in
+          let envelope =
+            Cli_json.error_envelope ~command ~errors:[ err_item ] ()
+          in
+          (Exit_code.Usage_error, envelope, [ msg ])
+      | Ok (pascal, snake) -> (
+          match Project_context.detect ?start_dir:root_override () with
+          | Error msg ->
               let err_item =
                 {
-                  Cli_json.code = "target_already_exists";
+                  Cli_json.code = "project_not_found";
                   message = msg;
-                  details =
-                    Some
-                      (`Assoc
-                         [
-                           ( "existingFiles",
-                             `List (List.map (fun s -> `String s) rel_existing)
-                           );
-                         ]);
+                  details = None;
                 }
               in
               let envelope =
                 Cli_json.error_envelope ~command ~errors:[ err_item ] ()
               in
-              (Exit_code.Validation_failed, envelope, [ msg ])
-            else
-              let dune_rel_mli =
-                match ctx.layout with
-                | Project_context.Monorepo_starter -> "starter/" ^ rel_mli
-                | Project_context.Standalone_app -> rel_mli
+              (Exit_code.Usage_error, envelope, [ msg ])
+          | Ok ctx -> (
+              let rel_stem, raw_mli, raw_ml, snippets =
+                match kind with
+                | Controller { resource; html } ->
+                    render_controller ~pascal ~snake ~resource ~html
+                | Request -> render_request ~pascal ~snake
+                | Model _ ->
+                    render_model ~app_module:ctx.app_module ~pascal ~snake
+                | Job { queue } -> render_job ~pascal ~snake ~queue
+                | Policy -> render_policy ~pascal ~snake
+                | Mail -> render_mail ~pascal ~snake
               in
-              let dune_rel_ml =
-                match ctx.layout with
-                | Project_context.Monorepo_starter -> "starter/" ^ rel_ml
-                | Project_context.Standalone_app -> rel_ml
-              in
-              match
-                ( format_with_ocamlformat ~dune_root:ctx.dune_root
-                    ~rel_path:dune_rel_mli raw_mli,
-                  format_with_ocamlformat ~dune_root:ctx.dune_root
-                    ~rel_path:dune_rel_ml raw_ml )
-              with
-              | Error msg, _ | _, Error msg ->
+              let rel_mli = rel_stem ^ ".mli" in
+              let rel_ml = rel_stem ^ ".ml" in
+              let abs_mli = Filename.concat ctx.app_root rel_mli in
+              let abs_ml = Filename.concat ctx.app_root rel_ml in
+              let app_dir = Filename.concat ctx.app_root "app" in
+              if
+                (not (is_under_dir ~dir:app_dir abs_mli))
+                || not (is_under_dir ~dir:app_dir abs_ml)
+              then
+                let msg =
+                  Printf.sprintf "Resolved generator target escapes %s." app_dir
+                in
+                let err_item =
+                  {
+                    Cli_json.code = "path_traversal_rejected";
+                    message = msg;
+                    details = Some (`Assoc [ ("input", `String raw_name) ]);
+                  }
+                in
+                let envelope =
+                  Cli_json.error_envelope ~command ~errors:[ err_item ] ()
+                in
+                (Exit_code.Usage_error, envelope, [ msg ])
+              else
+                let existing =
+                  List.filter Sys.file_exists [ abs_mli; abs_ml ]
+                in
+                if existing <> [] && not force then
+                  let rel_existing =
+                    List.map
+                      (fun p ->
+                        let pfx = ctx.app_root ^ "/" in
+                        if String.starts_with ~prefix:pfx p then
+                          String.sub p (String.length pfx)
+                            (String.length p - String.length pfx)
+                        else p)
+                      existing
+                  in
+                  let msg =
+                    Printf.sprintf
+                      "Target file(s) already exist (%s). Pass --force to \
+                       overwrite."
+                      (String.concat ", " rel_existing)
+                  in
                   let err_item =
                     {
-                      Cli_json.code = "ocamlformat_failed";
+                      Cli_json.code = "target_already_exists";
                       message = msg;
-                      details = None;
+                      details =
+                        Some
+                          (`Assoc
+                             [
+                               ( "existingFiles",
+                                 `List
+                                   (List.map (fun s -> `String s) rel_existing)
+                               );
+                             ]);
                     }
                   in
                   let envelope =
                     Cli_json.error_envelope ~command ~errors:[ err_item ] ()
                   in
-                  (Exit_code.Runtime_io_error, envelope, [ msg ])
-              | Ok fmt_mli, Ok fmt_ml -> (
-                  let migration_res =
-                    match kind with
-                    | Model { with_migration = true } -> (
-                        let mig_name = "create_" ^ pluralize snake in
-                        let opts : Camavel_migrations.Generator.options =
-                          {
-                            migrations_dir = ctx.migrations_dir;
-                            name = mig_name;
-                            tx_mode = Camavel_migrations.Splitter.Transactional;
-                            numbering =
-                              Camavel_migrations.Generator.Utc_timestamp;
-                            sqlite_override = true;
-                            postgres_override = false;
-                            now = None;
-                          }
-                        in
-                        match Camavel_migrations.Generator.create opts with
-                        | Ok gen ->
-                            let pfx = ctx.app_root ^ "/" in
-                            let rels =
-                              List.map
-                                (fun p ->
-                                  if String.starts_with ~prefix:pfx p then
-                                    String.sub p (String.length pfx)
-                                      (String.length p - String.length pfx)
-                                  else p)
-                                gen.created_files
-                            in
-                            Ok rels
-                        | Error e -> Error e)
-                    | _ -> Ok []
+                  (Exit_code.Validation_failed, envelope, [ msg ])
+                else
+                  let dune_rel_mli =
+                    match ctx.layout with
+                    | Project_context.Monorepo_starter -> "starter/" ^ rel_mli
+                    | Project_context.Standalone_app -> rel_mli
                   in
-                  match migration_res with
-                  | Error msg ->
+                  let dune_rel_ml =
+                    match ctx.layout with
+                    | Project_context.Monorepo_starter -> "starter/" ^ rel_ml
+                    | Project_context.Standalone_app -> rel_ml
+                  in
+                  match
+                    ( format_with_ocamlformat ~dune_root:ctx.dune_root
+                        ~rel_path:dune_rel_mli raw_mli,
+                      format_with_ocamlformat ~dune_root:ctx.dune_root
+                        ~rel_path:dune_rel_ml raw_ml )
+                  with
+                  | Error msg, _ | _, Error msg ->
                       let err_item =
                         {
-                          Cli_json.code = "migration_generation_failed";
+                          Cli_json.code = "ocamlformat_failed";
                           message = msg;
                           details = None;
                         }
@@ -932,45 +910,96 @@ let run_make ?root_override ~kind ~raw_name ~force ~json:_ () =
                         Cli_json.error_envelope ~command ~errors:[ err_item ] ()
                       in
                       (Exit_code.Runtime_io_error, envelope, [ msg ])
-                  | Ok mig_files ->
-                      write_file_atomic abs_mli fmt_mli;
-                      write_file_atomic abs_ml fmt_ml;
-                      let created_files = [ rel_mli; rel_ml ] @ mig_files in
-                      let extra_fields =
+                  | Ok fmt_mli, Ok fmt_ml -> (
+                      let migration_res =
                         match kind with
-                        | Policy ->
-                            [ ("usesGate", `String "Camavel.Gate.decision") ]
-                        | _ -> []
+                        | Model { with_migration = true } -> (
+                            let mig_name = "create_" ^ pluralize snake in
+                            let opts : Camavel_migrations.Generator.options =
+                              {
+                                migrations_dir = ctx.migrations_dir;
+                                name = mig_name;
+                                tx_mode =
+                                  Camavel_migrations.Splitter.Transactional;
+                                numbering =
+                                  Camavel_migrations.Generator.Utc_timestamp;
+                                sqlite_override = true;
+                                postgres_override = false;
+                                now = None;
+                              }
+                            in
+                            match Camavel_migrations.Generator.create opts with
+                            | Ok gen ->
+                                let pfx = ctx.app_root ^ "/" in
+                                let rels =
+                                  List.map
+                                    (fun p ->
+                                      if String.starts_with ~prefix:pfx p then
+                                        String.sub p (String.length pfx)
+                                          (String.length p - String.length pfx)
+                                      else p)
+                                    gen.created_files
+                                in
+                                Ok rels
+                            | Error e -> Error e)
+                        | _ -> Ok []
                       in
-                      let data =
-                        `Assoc
-                          ([
-                             ("moduleName", `String pascal);
-                             ( "createdFiles",
-                               `List
-                                 (List.map (fun s -> `String s) created_files)
-                             );
-                             ("formattedWith", `String "ocamlformat 0.30.0");
-                             ( "registrationSnippets",
-                               `List
-                                 (List.map
-                                    (fun (s : registration_snippet) ->
-                                      `Assoc
-                                        [
-                                          ("file", `String s.file);
-                                          ("snippet", `String s.snippet);
-                                        ])
-                                    snippets) );
-                           ]
-                          @ extra_fields)
-                      in
-                      let envelope = Cli_json.ok_envelope ~command ~data in
-                      let human =
-                        List.map
-                          (fun f -> Printf.sprintf "Created %s" f)
-                          created_files
-                      in
-                      (Exit_code.Ok, envelope, human))))
+                      match migration_res with
+                      | Error msg ->
+                          let err_item =
+                            {
+                              Cli_json.code = "migration_generation_failed";
+                              message = msg;
+                              details = None;
+                            }
+                          in
+                          let envelope =
+                            Cli_json.error_envelope ~command
+                              ~errors:[ err_item ] ()
+                          in
+                          (Exit_code.Runtime_io_error, envelope, [ msg ])
+                      | Ok mig_files ->
+                          write_file_atomic abs_mli fmt_mli;
+                          write_file_atomic abs_ml fmt_ml;
+                          let created_files = [ rel_mli; rel_ml ] @ mig_files in
+                          let extra_fields =
+                            match kind with
+                            | Policy ->
+                                [
+                                  ("usesGate", `String "Camavel.Gate.decision");
+                                ]
+                            | _ -> []
+                          in
+                          let data =
+                            `Assoc
+                              ([
+                                 ("moduleName", `String pascal);
+                                 ( "createdFiles",
+                                   `List
+                                     (List.map
+                                        (fun s -> `String s)
+                                        created_files) );
+                                 ("formattedWith", `String "ocamlformat 0.30.0");
+                                 ( "registrationSnippets",
+                                   `List
+                                     (List.map
+                                        (fun (s : registration_snippet) ->
+                                          `Assoc
+                                            [
+                                              ("file", `String s.file);
+                                              ("snippet", `String s.snippet);
+                                            ])
+                                        snippets) );
+                               ]
+                              @ extra_fields)
+                          in
+                          let envelope = Cli_json.ok_envelope ~command ~data in
+                          let human =
+                            List.map
+                              (fun f -> Printf.sprintf "Created %s" f)
+                              created_files
+                          in
+                          (Exit_code.Ok, envelope, human)))))
 
 let json_flag =
   Cmdliner.Arg.(

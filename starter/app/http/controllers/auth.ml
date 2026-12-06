@@ -132,6 +132,7 @@ let build_reset_url ~(ctx : Context.t) ~email ~raw_token =
 
 let render_login_inertia (ctx : Context.t) ~session ~req ?retry_after_seconds ()
     =
+  Http.Session.touch session;
   let intended_path = resolve_intended_opt ~session ~req () in
   let retry_opt = Option.map int32_count_of_int retry_after_seconds in
   Inertia.render ~config:ctx.inertia ~session ~req ~title:"Sign in" login_page
@@ -144,6 +145,7 @@ let render_login_inertia (ctx : Context.t) ~session ~req ?retry_after_seconds ()
     }
 
 let render_register_inertia (ctx : Context.t) ~session ~req () =
+  Http.Session.touch session;
   Inertia.render ~config:ctx.inertia ~session ~req ~title:"Create account"
     register_page
     {
@@ -154,6 +156,7 @@ let render_register_inertia (ctx : Context.t) ~session ~req () =
     }
 
 let render_forgot_inertia (ctx : Context.t) ~session ~req () =
+  Http.Session.touch session;
   Inertia.render ~config:ctx.inertia ~session ~req ~title:"Forgot password"
     forgot_password_page
     {
@@ -162,6 +165,7 @@ let render_forgot_inertia (ctx : Context.t) ~session ~req () =
     }
 
 let render_reset_inertia (ctx : Context.t) ~session ~req () =
+  Http.Session.touch session;
   let initial_token =
     Option.value ~default:"" (Http.Request.query_param req "token")
   in

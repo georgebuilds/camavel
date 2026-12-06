@@ -247,6 +247,18 @@ let test_streaming_16mib_and_malformed () =
         Printf.sprintf "--%s\r\nContent-Disposition: form-data; name=\"f"
           boundary );
       ("garbage body without boundary", "not-a-multipart-payload-at-all");
+      ( "inline closing boundary in part 1 with truncated part 2",
+        Printf.sprintf
+          "--%s\r\n\
+           Content-Disposition: form-data; name=\"note\"\r\n\
+           \r\n\
+           fake marker inline --%s-- not on its own line\r\n\
+           --%s\r\n\
+           Content-Disposition: form-data; name=\"file\"; \
+           filename=\"cut2.txt\"\r\n\
+           \r\n\
+           partial file payload without closing boundary"
+          boundary boundary boundary );
     ]
   in
   List.iter
@@ -559,6 +571,88 @@ let test_caps_early_413_and_tcp_rst_cleanup () =
     "0 leftover .part files after 20 mid-upload TCP RST disconnects" 0
     (count_part_files temp_native)
 
+(* Source that emits an initial valid file part chunk, signals readiness, and then blocks awaiting cancellation. *)
+module Blocking_cancel_source = struct
+  type t = {
+    prefix : string;
+    mutable offset : int;
+    on_started : unit Eio.Promise.u;
+    mutable signalled : bool;
+  }
+
+  let read_methods = []
+
+  let single_read t dst =
+    if t.offset < String.length t.prefix then (
+      let avail = String.length t.prefix - t.offset in
+      let n = min avail (Cstruct.length dst) in
+      Cstruct.blit_from_string t.prefix t.offset dst 0 n;
+      t.offset <- t.offset + n;
+      n)
+    else (
+      if not t.signalled then (
+        t.signalled <- true;
+        Eio.Promise.resolve t.on_started ());
+      Eio.Fiber.await_cancel ())
+end
+
+let blocking_cancel_ops = Eio.Flow.Pi.source (module Blocking_cancel_source)
+
+let test_mid_upload_cancel_propagates_and_cleans_up () =
+  Eio_main.run @@ fun stdenv ->
+  with_temp_dir stdenv "camavel_mp_cancel" @@ fun ~path_str ~dir ->
+  let temp_dir = Eio.Path.(dir / ".tmp") in
+  let temp_native = Filename.concat path_str ".tmp" in
+  let started_p, started_u = Eio.Promise.create () in
+  let prefix =
+    Printf.sprintf
+      "--%s\r\n\
+       Content-Disposition: form-data; name=\"file\"; filename=\"cancel.txt\"\r\n\
+       Content-Type: text/plain\r\n\
+       \r\n\
+       %s"
+      boundary (String.make 4096 'C')
+  in
+  let src : Eio.Flow.source_ty Eio.Resource.t =
+    Eio.Resource.T
+      ( {
+          Blocking_cancel_source.prefix;
+          offset = 0;
+          on_started = started_u;
+          signalled = false;
+        },
+        blocking_cancel_ops )
+  in
+  let saw_cancelled = ref false in
+  let saw_result = ref false in
+  (try
+     Eio.Switch.run (fun sw ->
+         Eio.Fiber.fork ~sw (fun () ->
+             let req =
+               Http.Request.make_stream ~meth:POST ~raw_target:"/upload"
+                 ~headers:
+                   (Http.Headers.of_list [ ("Content-Type", content_type_hdr) ])
+                 ~content_length:None ~client_addr:"127.0.0.1" ~sw
+                 ~body_source:(fun () -> src)
+             in
+             try
+               ignore (Mp.parse_request ~temp_dir req);
+               saw_result := true
+             with Eio.Cancel.Cancelled _ as exn ->
+               saw_cancelled := true;
+               raise exn);
+         Eio.Promise.await started_p;
+         Eio.Time.sleep stdenv#clock 0.02;
+         Eio.Switch.fail sw Exit)
+   with Exit -> ());
+  Alcotest.(check bool)
+    "mid-upload cancel did not return Ok/Error result" false !saw_result;
+  Alcotest.(check bool)
+    "mid-upload cancel propagated Eio.Cancel.Cancelled" true !saw_cancelled;
+  Alcotest.(check int)
+    "0 leftover .part files after mid-upload cancel" 0
+    (count_part_files temp_native)
+
 let () =
   Alcotest.run "multipart_test"
     [
@@ -575,5 +669,8 @@ let () =
             "5-limit 413 caps, early stream abort, MIME cleanup, and 20 TCP \
              RST disconnects"
             `Quick test_caps_early_413_and_tcp_rst_cleanup;
+          Alcotest.test_case
+            "mid-upload Eio.Cancel propagates and leaves 0 .part files" `Quick
+            test_mid_upload_cancel_propagates_and_cleans_up;
         ] );
     ]

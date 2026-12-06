@@ -35,12 +35,7 @@ let owasp_production =
 let min_password_bytes = 12
 let max_password_bytes = 128
 let last_worker_domain_id : int option Atomic.t = Atomic.make None
-let rng_initialized = Atomic.make false
-
-let ensure_rng () =
-  if not (Atomic.get rng_initialized) then
-    if Atomic.compare_and_set rng_initialized false true then
-      Mirage_crypto_rng_unix.use_default ()
+let ensure_rng = Rng_init.ensure
 
 let validate_cost c =
   if c.m_cost_kib < 1024 || c.m_cost_kib > 4_194_304 then

@@ -716,12 +716,42 @@ let sample_rss_kb (pid : int) : int option =
   | Some s -> int_of_string_opt (String.trim s)
   | None -> None
 
-let rng_initialized = Atomic.make false
+let rng_mutex = Mutex.create ()
+let rng_ready = Atomic.make false
 
 let ensure_rng () =
-  if not (Atomic.get rng_initialized) then
-    if Atomic.compare_and_set rng_initialized false true then
-      Mirage_crypto_rng_unix.use_default ()
+  if not (Atomic.get rng_ready) then (
+    Mutex.lock rng_mutex;
+    Fun.protect
+      ~finally:(fun () -> Mutex.unlock rng_mutex)
+      (fun () ->
+        if not (Atomic.get rng_ready) then (
+          Mirage_crypto_rng_unix.use_default ();
+          Atomic.set rng_ready true)))
+
+let resolve_bind_addr host =
+  let trimmed = String.trim host in
+  let len = String.length trimmed in
+  let bare =
+    if len >= 2 && trimmed.[0] = '[' && trimmed.[len - 1] = ']' then
+      String.sub trimmed 1 (len - 2)
+    else trimmed
+  in
+  if String.equal bare "" then
+    Error
+      "HOST cannot be empty; pass 127.0.0.1, localhost, or a valid IP literal."
+  else if String.equal (String.lowercase_ascii bare) "localhost" then
+    Ok Unix.inet_addr_loopback
+  else if String.equal bare "::1" then Ok Unix.inet6_addr_loopback
+  else if String.equal bare "::" then Ok Unix.inet6_addr_any
+  else
+    match Unix.inet_addr_of_string bare with
+    | addr -> Ok addr
+    | exception Failure _ ->
+        Error
+          (Printf.sprintf
+             "Invalid bind host %S; expected localhost or an IPv4/IPv6 literal."
+             host)
 
 let generate_hex_app_key () =
   ensure_rng ();
@@ -895,10 +925,26 @@ let read_chunked_body (reader : Eio.Buf_read.t) : string =
   in
   loop ()
 
+let has_unsafe_header_wire_chars s =
+  let len = String.length s in
+  let rec loop i =
+    if i >= len then false
+    else
+      let c = Char.code s.[i] in
+      if c = 0x00 || c = 0x0d || c = 0x0a || c = 0x7f || (c < 0x20 && c <> 0x09)
+      then true
+      else loop (i + 1)
+  in
+  loop 0
+
 let forward_over_unix_socket ~net ~(socket_path : string) ~(meth_s : string)
     ~(raw_target : string) ~(req_headers : (string * string) list)
     ~(body_bytes : string) : (Http.Response.t, exn) result =
   try
+    if
+      has_unsafe_header_wire_chars meth_s
+      || has_unsafe_header_wire_chars raw_target
+    then invalid_arg "Camavel_cli.Dev_supervisor: unsafe request line bytes";
     Eio.Switch.run @@ fun hop_sw ->
     let flow = Eio.Net.connect ~sw:hop_sw net (`Unix socket_path) in
     let req_buf = Buffer.create (256 + String.length body_bytes) in
@@ -907,6 +953,8 @@ let forward_over_unix_socket ~net ~(socket_path : string) ~(meth_s : string)
     let has_host = ref false in
     List.iter
       (fun (k, v) ->
+        if has_unsafe_header_wire_chars k || has_unsafe_header_wire_chars v then
+          invalid_arg "Camavel_cli.Dev_supervisor: unsafe header wire bytes";
         let kl = String.lowercase_ascii k in
         if kl = "host" then has_host := true;
         if
@@ -1166,13 +1214,16 @@ let run ~sw:_ ~env ~(config : config) : unit =
     match config.mode with
     | Proxy_unix_fd -> None
     | Direct_fd ->
-        let fd = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
-        Unix.setsockopt fd Unix.SO_REUSEADDR true;
         let bind_addr =
-          if config.host = "127.0.0.1" || config.host = "localhost" then
-            Unix.inet_addr_loopback
-          else Unix.inet_addr_any
+          match resolve_bind_addr config.host with
+          | Ok addr -> addr
+          | Error msg -> invalid_arg ("Camavel_cli.Dev_supervisor: " ^ msg)
         in
+        let domain =
+          Unix.domain_of_sockaddr (Unix.ADDR_INET (bind_addr, config.port))
+        in
+        let fd = Unix.socket ~cloexec:true domain Unix.SOCK_STREAM 0 in
+        Unix.setsockopt fd Unix.SO_REUSEADDR true;
         Unix.bind fd (Unix.ADDR_INET (bind_addr, config.port));
         Unix.listen fd 128;
         Some fd
@@ -1237,7 +1288,9 @@ let run ~sw:_ ~env ~(config : config) : unit =
                         Http.Status.internal_server_error
                         (Http.Body.String
                            (Overlay.render_html_with_root ~base_dir:dune_root st)))
-              with _ -> ()))
+              with
+              | Eio.Cancel.Cancelled _ as exn -> raise exn
+              | _ -> ()))
   in
 
   let retire_worker (w : live_worker) : float =
@@ -1643,7 +1696,9 @@ let run ~sw:_ ~env ~(config : config) : unit =
                                 in
                                 loop_prog ()))
                       ()
-              with _ -> ()));
+              with
+              | Eio.Cancel.Cancelled _ as exn -> raise exn
+              | _ -> ()));
 
       (* Worker spawn / swap coordinator fiber *)
       Eio.Fiber.fork ~sw:sup_sw (fun () ->
@@ -1776,12 +1831,19 @@ let run ~sw:_ ~env ~(config : config) : unit =
                     ~executable:spawn_exec spawn_argv
                 in
                 Ok p
-              with exn ->
-                (if close_listen_in_parent then
-                   try Unix.close listen_raw_fd with _ -> ());
-                (try Unix.close ready_w with _ -> ());
-                (try Unix.close err_w with _ -> ());
-                Error exn
+              with
+              | Eio.Cancel.Cancelled _ as exn ->
+                  (if close_listen_in_parent then
+                     try Unix.close listen_raw_fd with _ -> ());
+                  (try Unix.close ready_w with _ -> ());
+                  (try Unix.close err_w with _ -> ());
+                  raise exn
+              | exn ->
+                  (if close_listen_in_parent then
+                     try Unix.close listen_raw_fd with _ -> ());
+                  (try Unix.close ready_w with _ -> ());
+                  (try Unix.close err_w with _ -> ());
+                  Error exn
             in
             match proc_res with
             | Error exn ->
@@ -1843,7 +1905,9 @@ let run ~sw:_ ~env ~(config : config) : unit =
                                 loop_err ()
                           in
                           loop_err ()
-                        with _ -> ()));
+                        with
+                        | Eio.Cancel.Cancelled _ as exn -> raise exn
+                        | _ -> ()));
                 let exited_p, exited_u = Eio.Promise.create () in
                 let w_rec =
                   {
@@ -2095,7 +2159,9 @@ let run ~sw:_ ~env ~(config : config) : unit =
                                          sink;
                                        pump ()
                                in
-                               try pump () with _ -> ()));
+                               try pump () with
+                               | Eio.Cancel.Cancelled _ as exn -> raise exn
+                               | _ -> ()));
                  })
           in
 

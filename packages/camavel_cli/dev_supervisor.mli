@@ -66,4 +66,8 @@ module Overlay : sig
   val render_json : state -> string
 end
 
+val resolve_bind_addr : string -> (Unix.inet_addr, string) result
+(** Strictly parses [host] into a bind address ([localhost], IPv4, or IPv6
+    literal with optional brackets). Never falls back to [0.0.0.0]. *)
+
 val run : sw:Eio.Switch.t -> env:Eio_unix.Stdenv.base -> config:config -> unit

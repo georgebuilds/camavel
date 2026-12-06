@@ -29,7 +29,8 @@ let dialect tx = Pool.dialect tx.pool
 let id tx = tx.id
 
 let is_active_in_fiber () =
-  Option.is_some (Eio.Fiber.get Pool.Internal.active_tx_key)
+  try Option.is_some (Eio.Fiber.get Pool.Internal.active_tx_key)
+  with Stdlib.Effect.Unhandled _ -> false
 
 let contains_substring haystack needle =
   let hlen = String.length haystack in

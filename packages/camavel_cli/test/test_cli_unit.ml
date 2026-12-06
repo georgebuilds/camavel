@@ -209,7 +209,25 @@ let test_dev_supervisor_helpers () =
   Alcotest.(check int) "overlay status" 500 (j |> member "status" |> to_int);
   Alcotest.(check string)
     "overlay state" "build_failed"
-    (j |> member "state" |> to_string)
+    (j |> member "state" |> to_string);
+
+  (* Strict bind address resolution never silently widens to 0.0.0.0 *)
+  Alcotest.(check (result string string))
+    "resolve_bind_addr 127.0.0.2 stays 127.0.0.2" (Ok "127.0.0.2")
+    (Camavel_cli.Dev_supervisor.resolve_bind_addr "127.0.0.2"
+    |> Result.map Unix.string_of_inet_addr);
+  Alcotest.(check (result string string))
+    "resolve_bind_addr localhost -> 127.0.0.1" (Ok "127.0.0.1")
+    (Camavel_cli.Dev_supervisor.resolve_bind_addr "localhost"
+    |> Result.map Unix.string_of_inet_addr);
+  Alcotest.(check (result string string))
+    "resolve_bind_addr [::1] -> ::1" (Ok "::1")
+    (Camavel_cli.Dev_supervisor.resolve_bind_addr "[::1]"
+    |> Result.map Unix.string_of_inet_addr);
+  Alcotest.(check bool)
+    "resolve_bind_addr rejects garbage" true
+    (Result.is_error
+       (Camavel_cli.Dev_supervisor.resolve_bind_addr "not-a-host-ip"))
 
 let test_skills_snippet_parser () =
   let md_ok =

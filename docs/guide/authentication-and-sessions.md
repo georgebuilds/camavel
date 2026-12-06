@@ -57,10 +57,10 @@ let verify_and_check_upgrade
 | `cookie` | `Session_store.cookie_aead ~codec` | ChaCha20-Poly1305 AEAD encrypted cookie (`<= 4096` bytes) | Stateless deployments without server-side session rows |
 | `memory` | `Session_store.in_memory` | Process-local table | Fast isolated unit and feature tests |
 
-With `SESSION_DRIVER=database`, `Session_store.ttl_policy` enforces both sliding idle timeouts and non-sliding absolute lifetimes measured from `created_at`:
+With `SESSION_DRIVER=database` and `SESSION_DRIVER=cookie`, `Session_store.ttl_policy` enforces both sliding idle timeouts and non-sliding absolute lifetimes measured from `created_at`:
 
 - Standard sessions: `idle_ttl_s = 7_200` (2 hours) capped by `absolute_ttl_s = 86_400` (24 hours).
-- `remember_me` sessions: `remember_idle_ttl_s = 1_209_600` (14 days) capped by `remember_absolute_ttl_s = 2_592_000` (30 days).
+- `remember_me` sessions: `remember_idle_ttl_s = 2_592_000` (30 days) capped by `remember_absolute_ttl_s = 2_592_000` (30 days).
 
 On every privilege transition, `Camavel.Auth` calls `Session.regenerate ~rotate_csrf:true session` (or `Session.invalidate session` on sign-out). When `Session_store.Middleware.wrap` persists the response, it drains `Session.drain_retired_token_hashes session` and deletes all retired `sessions.id` rows inside `Camavel_db.Tx.transaction` before upserting the newly issued digest.
 
@@ -88,7 +88,7 @@ Default `Throttle.default_policy` limits:
 | `reset_req:acct` | `reset_request_per_account` | `3` attempts | `900` s |
 | `reset_consume:ip` | `reset_consume_per_ip` | `10` attempts | `900` s |
 
-When a bucket is exceeded, `Throttle.hit` returns ``Error (`Rate_limited { scope; retry_after_s })``. `Throttle.json_429_response` and `Throttle.with_retry_after_headers` emit HTTP `429 Too Many Requests` with `Retry-After: <seconds>`. Successful sign-in calls `Throttle.clear_bucket` on the account login bucket.
+When a bucket is exceeded, `Throttle.hit` returns ``Error (`Rate_limited { scope; retry_after_s })``. `Throttle.json_429_response` and `Throttle.with_retry_after_headers` emit HTTP `429 Too Many Requests` with `Retry-After: <seconds>`. In `Camavel.Auth.login`, `login_per_account` is keyed on `(client_ip, email)` (with a separate high global per-account credential-stuffing ceiling) and failed attempts only are charged so an unauthenticated attacker from another IP cannot lock out a legitimate user's account; successful sign-in calls `Throttle.clear_bucket` on the `(client_ip, email)` bucket.
 
 ## Migration `0005` and `Auth_harness`
 

@@ -516,6 +516,25 @@ let parse_allowed_origins ~app_env ~app_url ~host ~port src =
         in
         loop [] [] parts
 
+let strip_ipv6_brackets s =
+  let len = String.length s in
+  if len >= 2 && s.[0] = '[' && s.[len - 1] = ']' then String.sub s 1 (len - 2)
+  else s
+
+let parse_bind_host src =
+  match parse_nonempty_default ~key:"HOST" ~default:"127.0.0.1" src with
+  | Error _ as e -> e
+  | Ok raw -> (
+      let bare = strip_ipv6_brackets raw in
+      if String.equal (String.lowercase_ascii bare) "localhost" then Ok bare
+      else
+        match Unix.inet_addr_of_string bare with
+        | _ -> Ok bare
+        | exception Failure _ ->
+            issue ~key:"HOST" ~code:"invalid_bind_host"
+              (Printf.sprintf
+                 "HOST %S must be localhost or a valid IPv4/IPv6 address" raw))
+
 let default_executor_domains () =
   let cores = Domain.recommended_domain_count () in
   max 1 (min 4 (cores - 1))
@@ -536,7 +555,7 @@ let decode src =
   let app_name_res =
     parse_nonempty_default ~key:"APP_NAME" ~default:"Camavel" src
   in
-  let host_res = parse_nonempty_default ~key:"HOST" ~default:"127.0.0.1" src in
+  let host_res = parse_bind_host src in
   let port_res =
     parse_int_range ~key:"PORT" ~min:1 ~max:65535 ~default:8000 src
   in
@@ -932,11 +951,10 @@ let fingerprint cfg =
   Digestif.SHA256.(digest_string (Yojson.Safe.to_string canonical) |> to_hex)
 
 let session_ttl_policy (cfg : t) : Camavel_http.Session_store.ttl_policy =
-  let remember_idle_ttl_s = min 1_209_600 cfg.session_remember_ttl_s in
   {
     Camavel_http.Session_store.idle_ttl_s = cfg.session_idle_ttl_s;
     absolute_ttl_s = cfg.session_absolute_ttl_s;
-    remember_idle_ttl_s;
+    remember_idle_ttl_s = cfg.session_remember_ttl_s;
     remember_absolute_ttl_s = cfg.session_remember_ttl_s;
   }
 

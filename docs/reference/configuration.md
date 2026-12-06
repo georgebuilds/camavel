@@ -17,7 +17,7 @@ description: "Complete reference of Camavel core and starter environment variabl
 | `APP_NAME` | No | `Camavel` | Non-empty trimmed string. In `Config.fingerprint`. |
 | `APP_URL` | No | `http://<HOST>:<PORT>` | Valid `http://` or `https://` URL without embedded userinfo credentials. Anchors password-reset links via `Mail_layout.join_base_url` so untrusted `Host` headers are ignored. In `Config.fingerprint`. |
 | `APP_KEY` | Yes | None | At least 32 decoded bytes (`base64:...`, 64+ hex chars, or raw bytes). Wrapped in `Camavel.Secret.t` (`<REDACTED>`); excluded from `Config.fingerprint`. Derives HKDF subkeys for AEAD cookies, CSRF, and `auth_rate_buckets` HMAC keys. |
-| `HOST` | No | `127.0.0.1` | Non-empty bind host. In `Config.fingerprint`. |
+| `HOST` | No | `127.0.0.1` | Validated IPv4/IPv6 bind host or `localhost` (invalid bind hosts fail closed at startup with `invalid_bind_host`). In `Config.fingerprint`. |
 | `PORT` | No | `8000` | Integer between `1` and `65535`. In `Config.fingerprint`. |
 | `DB_CONNECTION` | No | Inferred from `DATABASE_URL` | `sqlite` or `postgres`. Must match `DATABASE_URL` dialect when both are set. |
 | `DATABASE_URL` | In production / when `DB_CONNECTION=postgres` | `sqlite3://storage/camavel_dev.sqlite3` (`development`) or `sqlite3::memory:` (`test`) | `postgresql://...` or `sqlite3://...`. Wrapped in redacted `Camavel_db.Database_url.t` (password `<REDACTED>`, excluded from `Config.fingerprint`). |
@@ -28,7 +28,7 @@ description: "Complete reference of Camavel core and starter environment variabl
 | `SESSION_COOKIE_NAME` | No | `camavel_session` | Valid RFC 6265 cookie token. In `Config.fingerprint`. |
 | `SESSION_IDLE_TTL_SECONDS` | No | `7200` (2h; falls back to `SESSION_TTL_SECONDS`) | Positive integer (seconds) for sliding idle expiration. In `Config.fingerprint`. |
 | `SESSION_ABSOLUTE_TTL_SECONDS` | No | `86400` (24h) | Positive integer (seconds) for non-sliding absolute session expiration from `created_at`. In `Config.fingerprint`. |
-| `SESSION_REMEMBER_TTL_SECONDS` | No | `2592000` (30d) | Positive integer (seconds) for remembered session lifetime (`remember_me`, capped with 14d sliding idle in `Session_store.default_ttl_policy`). In `Config.fingerprint`. |
+| `SESSION_REMEMBER_TTL_SECONDS` | No | `2592000` (30d) | Positive integer (seconds) for remembered session lifetime (`remember_me`, matching `Session_store.default_ttl_policy` 30-day idle and absolute lifetimes). In `Config.fingerprint`. |
 | `SESSION_TTL_SECONDS` | No | `7200` | Legacy alias used when `SESSION_IDLE_TTL_SECONDS` is unset. |
 | `ALLOWED_ORIGINS` | No | Derived from `APP_URL` (+ local dev origins) | Comma-separated `scheme://host[:port]` origins without path, query, or fragment. Checked by `Camavel_http.Csrf`. In `Config.fingerprint`. |
 | `ASSET_VERSION` | No | `dev` | Non-empty asset version fallback when a Vite manifest is absent. In `Config.fingerprint`. |

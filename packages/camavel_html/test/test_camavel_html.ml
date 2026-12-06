@@ -174,6 +174,14 @@ let test_deterministic_guards () =
       ignore (H.unsafe_external_href "vbscript:msgbox(1)"));
   assert_invalid_arg "void element with children" (fun () ->
       ignore (H.el "input" [] [ H.txt "bad" ]));
+  assert_invalid_arg "tag name injection" (fun () ->
+      ignore (H.el "div onclick=alert(1)" [] []));
+  assert_invalid_arg "empty tag name" (fun () -> ignore (H.el "" [] []));
+  assert_invalid_arg "numeric leading tag name" (fun () ->
+      ignore (H.el "1div" [] []));
+  let custom_el = H.to_string (H.el "my-widget" [] [ H.txt "ok" ]) in
+  Alcotest.(check string)
+    "valid custom element tag allowed" "<my-widget>ok</my-widget>" custom_el;
   assert_invalid_arg "non-void element as void_el" (fun () ->
       ignore (H.void_el "div" []));
   assert_invalid_arg "empty attribute name" (fun () -> ignore (H.attr "" "x"));

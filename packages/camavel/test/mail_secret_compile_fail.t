@@ -41,3 +41,15 @@ and raw strings cannot be substituted for Camavel.Mail.Address.t:
   $ dune build ./bad_raw_address.exe > addr.out 2>&1; echo "addr_rc=$?"; tr '\n' ' ' < addr.out | sed 's/  */ /g' | grep -Eo "Error: This constant has type string but an expression was expected of type Camavel\.Mail\.Address\.t"
   addr_rc=1
   Error: This constant has type string but an expression was expected of type Camavel.Mail.Address.t
+
+3. Auth.Reset_token.raw_token and Auth.Password.encoded_hash cannot enter a typed Mailable payload contract:
+
+  $ printf '%s\n' '(executable (name bad_reset_mailable) (modules bad_reset_mailable) (libraries camavel camavel_shared))' '(executable (name bad_hash_mailable) (modules bad_hash_mailable) (libraries camavel camavel_shared))' >> dune
+  $ printf '%s\n' 'type p = { tok : Camavel.Auth.Reset_token.raw_token }' 'let _ : p Camavel_shared.Contract.t =' '  let open Camavel_shared.Contract in' '  object_ ~name:"BadResetPayload" (Obj.make (fun tok -> { tok }) |> Obj.field "tok" string (fun x -> x.tok))' > bad_reset_mailable.ml
+  $ printf '%s\n' 'type p = { hash : Camavel.Auth.Password.encoded_hash }' 'let _ : p Camavel_shared.Contract.t =' '  let open Camavel_shared.Contract in' '  object_ ~name:"BadHashPayload" (Obj.make (fun hash -> { hash }) |> Obj.field "hash" string (fun x -> x.hash))' > bad_hash_mailable.ml
+  $ dune build ./bad_reset_mailable.exe > reset_mail.out 2>&1; echo "reset_mail_rc=$?"; grep -E "Error:|raw_token" reset_mail.out
+  reset_mail_rc=1
+  Error: The field access x.tok has type Camavel__Auth_reset_token.raw_token
+  $ dune build ./bad_hash_mailable.exe > hash_mail.out 2>&1; echo "hash_mail_rc=$?"; grep -E "Error:|encoded_hash" hash_mail.out
+  hash_mail_rc=1
+  Error: The field access x.hash has type Camavel__Auth_password.encoded_hash

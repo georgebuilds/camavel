@@ -210,12 +210,26 @@ let classes xs =
 
 let class_if cond cls = if cond then Value_attr ("class", cls) else Empty_attr
 
+let validate_tag_name tag =
+  let len = String.length tag in
+  if len = 0 then invalid_arg "Camavel_html: tag name cannot be empty";
+  let first = tag.[0] in
+  if not ((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')) then
+    invalid_arg ("Camavel_html: invalid tag name: " ^ tag);
+  for i = 1 to len - 1 do
+    match tag.[i] with
+    | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' -> ()
+    | _ -> invalid_arg ("Camavel_html: invalid tag name: " ^ tag)
+  done
+
 let el tag attrs children =
+  validate_tag_name tag;
   if is_void_tag tag then
     invalid_arg ("Camavel_html.el: void element cannot take children: " ^ tag);
   Element (tag, attrs, children)
 
 let void_el tag attrs =
+  validate_tag_name tag;
   if not (is_void_tag tag) then
     invalid_arg
       ("Camavel_html.void_el: element is not an HTML5 void tag: " ^ tag);

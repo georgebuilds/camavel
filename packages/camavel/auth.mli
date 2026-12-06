@@ -50,7 +50,7 @@ val create :
   t
 (** Precomputes [dummy_hash] on [env.executor_pool] for [password_cost] (default
     [Password.owasp_production]) and defaults [resolve_client_ip] to
-    [Camavel_http.Request.client_addr]. *)
+    [Camavel_http.Trusted_proxy.client_ip]. *)
 
 val client_ip : t -> Camavel_http.Request.t -> string
 
@@ -84,11 +84,13 @@ val login :
     | `Validation of Validation.Field_errors.t
     | `Rate_limited of Throttle.rate_limited ] )
   result
-(** Checks [login_per_ip] and [login_per_account], runs [verify_user_or_dummy]
-    on [env.executor_pool], transparently upgrades [users.password_hash] when
-    [Password.needs_rehash] is [true], clears [login_per_account] on success,
-    calls [Session.regenerate ~rotate_csrf:true session], sets [remember_me],
-    and binds [Principal.t]. *)
+(** Checks [login_per_ip], the [(client_ip, email)] [login_per_account] bucket,
+    and a high global per-account stuffing ceiling; runs [verify_user_or_dummy]
+    on [env.executor_pool]; transparently upgrades [users.password_hash] when
+    [Password.needs_rehash] is [true]; clears the [(client_ip, email)] bucket on
+    success (charging failed attempts only); calls
+    [Session.regenerate ~rotate_csrf:true session], sets [remember_me], and
+    binds [Principal.t]. *)
 
 val logout : t -> session:Camavel_http.Session.t -> unit
 (** Calls [Session.invalidate session] so [Session_store.Middleware] deletes the

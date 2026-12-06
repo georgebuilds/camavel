@@ -13,8 +13,6 @@ type scrubbed_log_entry = {
 
 type scrubber = { literals : string list }
 
-let () = Mirage_crypto_rng_unix.use_default ()
-
 let hex_of_string s =
   let hex_chars = "0123456789abcdef" in
   let len = String.length s in
@@ -359,6 +357,7 @@ let to_log_json entry =
   `Assoc fields
 
 let new_error_id () =
+  Rng_init.ensure ();
   let raw = Mirage_crypto_rng.generate 16 in
   "err_" ^ hex_of_string raw
 

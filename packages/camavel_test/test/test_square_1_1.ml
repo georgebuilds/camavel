@@ -400,6 +400,9 @@ let test_subcommand_registry () =
       "queue:work";
       "queue:failed";
       "queue:retry";
+      "schedule:list";
+      "schedule:run";
+      "schedule:work";
       "make:migration";
       "make:controller";
       "make:request";
@@ -410,7 +413,7 @@ let test_subcommand_registry () =
     ]
   in
   Alcotest.(check (list string))
-    "canonical 23 grammar" expected_23
+    "canonical 26 grammar" expected_23
     Camavel_cli.Subcommand_registry.canonical_grammar;
   List.iter
     (fun name ->

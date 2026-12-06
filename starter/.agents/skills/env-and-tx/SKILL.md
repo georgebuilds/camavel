@@ -6,7 +6,9 @@ description: Use when writing direct-style Eio handlers, Executor_pool password 
 # Env and Transactions
 
 ## Direct-style capabilities (`Camavel.Env`)
-- Read runtime capabilities (`clock`, `fs`, `net`, `executor_pool`, `db`, `sessions`, `mail`, `storage`, `cache`) directly from `Camavel.Env.t`.
+- Read runtime capabilities (`clock`, `fs`, `net`, `executor_pool`, `db`, `sessions`, `mail`, `storage`, `local_cache`, `cache`, `rate_limiter`) directly from `Camavel.Env.t`.
+- Distinguish process-local L1 memory (`env.local_cache`, `Camavel.Cache.Process_local`) from multi-instance shared SQL cache (`env.cache`, `Camavel.Cache.Shared_multi_instance`), use `Camavel.Cache.Typed` with `Camavel_shared.Contract.t` for self-healing schema evolution, and rely on built-in `Single_flight` fiber coalescing on `remember`.
+- Attach distributed HTTP throttling via `Camavel_http.Rate_limit` over `env.rate_limiter` using `Key_by.ip` or `Key_by.user_or_ip` (CIDR-verified through `Trusted_proxy`), and register recurring maintenance tasks in `Starter_app.Console.Schedule_kernel` with `Camavel.Schedule.Task.without_overlapping`.
 - Do not introduce custom monad stacks for controllers or domain logic; return `('a, 'err) result` values directly in Eio fibers.
 - Offload CPU-bound Argon2id hashing and verification to `env.executor_pool` (`Camavel.Auth.Password.hash ~pool:env.executor_pool` and `verify_user_or_dummy`) strictly outside open database transactions so neither the accept loop nor a database connection stalls.
 - Accumulate all input validation errors in one pass with `Camavel.Validation.Syntax` (`let+` and `and+`) and decode JSON or HTML form bodies with `Camavel.Form_request`.

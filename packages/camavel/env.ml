@@ -8,7 +8,9 @@ type t = {
   sessions : Camavel_http.Session.Store.t;
   mail : Mail.t;
   storage : Storage.t;
+  local_cache : Cache.t;
   cache : Cache.t;
+  rate_limiter : Camavel_http.Rate_limit.Store.t;
   asset_version : string Atomic.t;
 }
 
@@ -33,8 +35,30 @@ let default_sessions ~(db : Camavel_db.Pool.t) (config : Config.t) =
       Camavel_http.Session_store.in_memory ~policy
         ~cookie_name:config.session_cookie_name ()
 
+let default_local_cache ~clock (config : Config.t) =
+  Cache.Memory.service
+    (Cache.Memory.create ~clock ~prefix:config.cache_key_prefix
+       ~max_entries:config.cache_l1_max_entries ())
+
+let default_cache ~clock ~db ~local_cache (config : Config.t) =
+  match config.cache_driver with
+  | Config.In_memory -> local_cache
+  | Config.Sql_shared ->
+      Cache.Sql.make ~clock ~prefix:config.cache_key_prefix db
+
+let default_rate_limiter ~clock ~db (config : Config.t) =
+  match config.rate_limit_driver with
+  | Config.Rate_limit_memory ->
+      Camavel_http.Rate_limit.Store.in_memory ~clock ()
+  | Config.Rate_limit_sql ->
+      let hmac_subkey =
+        Secret.derive_subkey config.app_key
+          ~context:"camavel.http.rate_limit.v1" ~bytes_len:32
+      in
+      Camavel_http.Rate_limit.Store.sql ~clock ~hmac_subkey db
+
 let make ~config ~clock ~fs ~net ~executor_pool ~db ?sessions ?mail ?storage
-    ?cache () =
+    ?local_cache ?cache ?rate_limiter () =
   let clock = (clock :> float Eio.Time.clock_ty Eio.Resource.t) in
   let fs = (fs :> Eio.Fs.dir_ty Eio.Path.t) in
   let net = (net :> [ `Generic ] Eio.Net.ty Eio.Resource.t) in
@@ -51,8 +75,20 @@ let make ~config ~clock ~fs ~net ~executor_pool ~db ?sessions ?mail ?storage
     | Some s -> s
     | None -> Storage.local_disk ~fs ~clock ~root:config.storage_local_root
   in
+  let local_cache =
+    match local_cache with
+    | Some c -> c
+    | None -> default_local_cache ~clock config
+  in
   let cache =
-    match cache with Some c -> c | None -> Cache.in_memory ~clock ()
+    match cache with
+    | Some c -> c
+    | None -> default_cache ~clock ~db ~local_cache config
+  in
+  let rate_limiter =
+    match rate_limiter with
+    | Some rl -> rl
+    | None -> default_rate_limiter ~clock ~db config
   in
   let asset_version = Atomic.make config.asset_version in
   {
@@ -65,12 +101,14 @@ let make ~config ~clock ~fs ~net ~executor_pool ~db ?sessions ?mail ?storage
     sessions;
     mail;
     storage;
+    local_cache;
     cache;
+    rate_limiter;
     asset_version;
   }
 
-let with_live ~sw ~stdenv ~(config : Config.t) ?sessions ?mail ?storage ?cache
-    fn =
+let with_live ~sw ~stdenv ~(config : Config.t) ?sessions ?mail ?storage
+    ?local_cache ?cache ?rate_limiter fn =
   ensure_rng ();
   let clock = Eio.Stdenv.clock stdenv in
   let fs = Eio.Stdenv.cwd stdenv in
@@ -86,7 +124,7 @@ let with_live ~sw ~stdenv ~(config : Config.t) ?sessions ?mail ?storage ?cache
   Camavel_db.Pool.with_pool ~sw ~clock ~stdenv ~config:pool_cfg (fun db ->
       let env =
         make ~config ~clock ~fs ~net ~executor_pool ~db ?sessions ?mail ?storage
-          ?cache ()
+          ?local_cache ?cache ?rate_limiter ()
       in
       fn env)
 

@@ -17,4 +17,5 @@ module Cmd_new = Cmd_new
 module Cmd_make = Cmd_make
 module Cmd_skills = Cmd_skills
 module Cmd_queue = Cmd_queue
+module Cmd_schedule = Cmd_schedule
 module Cli_runner = Cli_runner

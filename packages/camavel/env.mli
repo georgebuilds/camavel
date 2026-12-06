@@ -8,7 +8,9 @@ type t = {
   sessions : Camavel_http.Session.Store.t;
   mail : Mail.t;
   storage : Storage.t;
+  local_cache : Cache.t;
   cache : Cache.t;
+  rate_limiter : Camavel_http.Rate_limit.Store.t;
   asset_version : string Atomic.t;
 }
 
@@ -22,7 +24,9 @@ val make :
   ?sessions:Camavel_http.Session.Store.t ->
   ?mail:Mail.t ->
   ?storage:Storage.t ->
+  ?local_cache:Cache.t ->
   ?cache:Cache.t ->
+  ?rate_limiter:Camavel_http.Rate_limit.Store.t ->
   unit ->
   t
 
@@ -33,13 +37,17 @@ val with_live :
   ?sessions:Camavel_http.Session.Store.t ->
   ?mail:Mail.t ->
   ?storage:Storage.t ->
+  ?local_cache:Cache.t ->
   ?cache:Cache.t ->
+  ?rate_limiter:Camavel_http.Rate_limit.Store.t ->
   (t -> 'a) ->
   'a
 (** Initializes [Mirage_crypto_rng_unix.use_default ()] idempotently, creates
     the multicore [Eio.Executor_pool.t], opens [Camavel_db.Pool.with_pool], and
-    wires default AEAD cookie sessions, local mail capture, local disk storage,
-    and in-memory cache. *)
+    wires default sessions, local mail capture, local disk storage,
+    process-local [local_cache], configured [cache] ([Cache.Sql] or
+    [Cache.Memory]), and configured [rate_limiter] ([Rate_limit.Store.sql] or
+    [Rate_limit.Store.in_memory]). *)
 
 val current_asset_version : t -> string
 val set_asset_version : t -> string -> unit

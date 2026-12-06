@@ -26,7 +26,7 @@ CLI verification for migrate, migrate:status, migrate:pretend, migrate:check-dri
   [2]
   $ python3 -m json.tool make_bad.json > /dev/null
 
-2. Sequential make:migration after 0001..0007:
+2. Sequential make:migration after 0001..0008:
 
   $ mkdir -p seq_migs
   $ cp starter_migrations/* seq_migs/
@@ -34,7 +34,7 @@ CLI verification for migrate, migrate:status, migrate:pretend, migrate:check-dri
   $ python3 -c '
   > import json
   > d = json.load(open("make_seq.json"))
-  > assert d["ok"] is True and d["data"]["version"] == "0008" and d["data"]["name"] == "add_audit_log"
+  > assert d["ok"] is True and d["data"]["version"] == "0009" and d["data"]["name"] == "add_audit_log"
   > print("make_seq_ok")
   > '
   make_seq_ok
@@ -48,13 +48,13 @@ CLI verification for migrate, migrate:status, migrate:pretend, migrate:check-dri
   > for p, dial in [("pretend_pg.json", "postgres"), ("pretend_sq.json", "sqlite")]:
   >     d = json.load(open(p))
   >     assert d["schemaVersion"] == 1 and d["ok"] is True
-  >     assert d["data"]["dialect"] == dial and d["data"]["migrationCount"] == 7
+  >     assert d["data"]["dialect"] == dial and d["data"]["migrationCount"] == 8
   >     assert d["data"]["statementCount"] >= 10
   > print("pretend_ok")
   > '
   pretend_ok
 
-4. Apply 0001..0007 via .env DATABASE_URL fallback, idempotency, status, and check-drift on SQLite 3:
+4. Apply 0001..0008 via .env DATABASE_URL fallback, idempotency, status, and check-drift on SQLite 3:
 
   $ mkdir -p app_migs
   $ cp starter_migrations/* app_migs/
@@ -70,9 +70,9 @@ CLI verification for migrate, migrate:status, migrate:pretend, migrate:check-dri
   > u2 = json.load(open("up2.json"))
   > st = json.load(open("st1.json"))
   > dr = json.load(open("drift1.json"))
-  > assert u1["ok"] is True and u1["data"]["appliedCount"] == 7 and u1["data"]["alreadyAppliedCount"] == 0
-  > assert u2["ok"] is True and u2["data"]["appliedCount"] == 0 and u2["data"]["alreadyAppliedCount"] == 7
-  > assert st["ok"] is True and st["data"]["appliedCount"] == 7 and st["data"]["pendingCount"] == 0
+  > assert u1["ok"] is True and u1["data"]["appliedCount"] == 8 and u1["data"]["alreadyAppliedCount"] == 0
+  > assert u2["ok"] is True and u2["data"]["appliedCount"] == 0 and u2["data"]["alreadyAppliedCount"] == 8
+  > assert st["ok"] is True and st["data"]["appliedCount"] == 8 and st["data"]["pendingCount"] == 0
   > assert dr["ok"] is True and dr["data"]["matches"] is True and dr["data"]["diffs"] == []
   > print("sqlite_lifecycle_ok")
   > '

@@ -55,3 +55,25 @@
   yojson
   alcotest
   qcheck-core))
+
+(test
+ (name test_rate_limit)
+ (modules test_rate_limit)
+ (modes byte exe)
+ (deps
+  (package camavel_db)
+  (source_tree ../../../starter/database/migrations))
+ (libraries
+  camavel_http
+  camavel_db
+  camavel_shared
+  caqti
+  caqti.classic
+  eio
+  eio_main
+  eio.mock
+  ptime
+  uri
+  unix
+  yojson
+  alcotest))

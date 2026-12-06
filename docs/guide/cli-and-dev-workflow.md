@@ -5,7 +5,7 @@ description: "Daily development with camavel new, doctor, dev hot-reload supervi
 
 # CLI and dev workflow
 
-The `camavel` executable is a unified 23-command CLI with consistent `--json` (`schemaVersion: 1`) envelopes on `stdout`, human-readable diagnostics on `stderr`, and documented exit codes `0` through `5`.
+The `camavel` executable is a unified 26-command CLI with consistent `--json` (`schemaVersion: 1`) envelopes on `stdout`, human-readable diagnostics on `stderr`, and documented exit codes `0` through `5`.
 
 ## Local diagnostics (`camavel doctor`)
 
@@ -87,6 +87,18 @@ camavel queue:retry --all --queue mail --json
 ```
 
 When `SIGTERM` or `SIGINT` arrives, `camavel queue:work` forwards the signal to the application worker process, stops claiming new jobs immediately, waits up to `--drain-timeout-s` for active handlers to complete, and releases leases cleanly with decremented `attempts` if a slow handler exceeds the drain budget.
+
+## Task scheduler (`camavel schedule:*`)
+
+Inspect, evaluate, or continuously run cron-scheduled inline tasks and recurring background jobs with compare-and-set overlap leases (`scheduler_leases`) and PostgreSQL advisory-lock fast paths:
+
+```bash
+camavel schedule:list --json
+camavel schedule:run --now 2026-12-06T12:00:00Z --json
+camavel schedule:work --poll-interval-ms 1000 --drain-timeout 30.0
+```
+
+`camavel schedule:work` evaluates each UTC minute slot at most once per process, stops starting new ticks immediately on `SIGTERM` via `Camavel.Shutdown`, and waits up to `--drain-timeout` for active tasks to settle before exiting with code `0`.
 
 ## Bundled agent skills verification (`camavel skills:check`)
 

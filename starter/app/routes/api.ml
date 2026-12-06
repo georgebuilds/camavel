@@ -24,3 +24,9 @@ let bindings =
     R.authenticated A.api_post_attachments_download Att.download;
     R.authenticated A.api_post_attachments_delete Att.delete_api;
   ]
+
+let default_rate_limits ~proxies =
+  [
+    Camavel_http.Rate_limit.Rule.per_minute ~name:"starter.api" ~limit:120
+      ~key_by:(Camavel_http.Rate_limit.Key_by.user_or_ip ~proxies ());
+  ]

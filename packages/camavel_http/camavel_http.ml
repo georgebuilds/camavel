@@ -26,3 +26,4 @@ module Contract_ts = Contract_ts
 module Mime_sniff = Mime_sniff
 module Content_disposition = Content_disposition
 module Multipart = Multipart
+module Rate_limit = Rate_limit

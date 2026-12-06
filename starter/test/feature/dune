@@ -275,3 +275,27 @@
   unix
   yojson
   alcotest))
+
+(test
+ (name test_rate_limit_surfaces)
+ (modules test_rate_limit_surfaces)
+ (deps
+  (package camavel_db)
+  (source_tree ../../database/migrations))
+ (libraries
+  starter_app
+  starter_shared
+  starter_test_support
+  camavel
+  camavel_shared
+  camavel_db
+  camavel_http
+  camavel_html
+  camavel_inertia
+  camavel_test
+  caqti
+  eio
+  eio_main
+  eio.mock
+  yojson
+  alcotest))

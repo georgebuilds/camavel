@@ -384,7 +384,7 @@ let test_clean_drift_and_cleanup () =
                      ~database_url:(Uri.of_string url) ())
               in
               Alcotest.(check int)
-                "SQLite catalog has 9 starter tables" 9
+                "SQLite catalog has 12 starter tables" 12
                 (List.length sq_snap.tables);
               let fp = Drift.catalog_fingerprint sq_snap in
               Alcotest.(check int)

@@ -215,8 +215,8 @@ let default_notify_password_reset (env : Camavel.Env.t) ~user_id ~email
 
 let make_handler ?inertia_assets ?(default_team_slug = "acme")
     ?(posts_per_page = 20) ?password_cost ?throttle_policy
-    ?notify_password_reset ?on_error_log (env : Camavel.Env.t) :
-    Http_lib.Middleware.handler =
+    ?notify_password_reset ?on_error_log ?web_rate_limits ?api_rate_limits
+    (env : Camavel.Env.t) : Http_lib.Middleware.handler =
   let assets = resolve_assets env inertia_assets in
   let inertia =
     Inertia.Config.make
@@ -348,12 +348,32 @@ let make_handler ?inertia_assets ?(default_team_slug = "acme")
     | Some resp409 -> resp409
     | None -> next req
   in
+  let web_rate_limit_rules =
+    match web_rate_limits with
+    | Some rules -> rules
+    | None -> Routes.Web.default_rate_limits ~proxies:env.config.trusted_proxies
+  in
+  let api_rate_limit_rules =
+    match api_rate_limits with
+    | Some rules -> rules
+    | None -> Routes.Api.default_rate_limits ~proxies:env.config.trusted_proxies
+  in
+  let web_rate_limit_mw =
+    Http_lib.Rate_limit.middleware_many ~store:env.rate_limiter
+      web_rate_limit_rules
+  in
+  let api_rate_limit_mw =
+    Http_lib.Rate_limit.middleware_many ~store:env.rate_limiter
+      api_rate_limit_rules
+  in
   let entries =
     [
       Http_lib.Router.scope
-        ~middleware:[ web_csrf_mw; inertia_version_mw ]
+        ~middleware:[ web_rate_limit_mw; web_csrf_mw; inertia_version_mw ]
         Routes.Web.bindings;
-      Http_lib.Router.scope ~middleware:[ api_csrf_mw ] Routes.Api.bindings;
+      Http_lib.Router.scope
+        ~middleware:[ api_rate_limit_mw; api_csrf_mw ]
+        Routes.Api.bindings;
     ]
     @ Routes.Web.dev_entries ~config:env.config ~fs:env.fs
         ~load_session:Http.Context.session_exn ()

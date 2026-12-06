@@ -121,6 +121,59 @@ module Source = struct
   end
 end
 
+type cache_driver = In_memory | Sql_shared
+
+let cache_driver_to_string = function
+  | In_memory -> "memory"
+  | Sql_shared -> "database"
+
+let cache_driver_of_string raw =
+  match String.lowercase_ascii (String.trim raw) with
+  | "database" | "sql" | "sql_shared" -> Ok Sql_shared
+  | "memory" | "in_memory" -> Ok In_memory
+  | other ->
+      Error
+        (Printf.sprintf "CACHE_DRIVER must be database or memory (got %S)" other)
+
+type rate_limit_driver = Rate_limit_memory | Rate_limit_sql
+
+let rate_limit_driver_to_string = function
+  | Rate_limit_memory -> "memory"
+  | Rate_limit_sql -> "database"
+
+let rate_limit_driver_of_string raw =
+  match String.lowercase_ascii (String.trim raw) with
+  | "database" | "sql" -> Ok Rate_limit_sql
+  | "memory" | "in_memory" -> Ok Rate_limit_memory
+  | other ->
+      Error
+        (Printf.sprintf "RATE_LIMIT_DRIVER must be database or memory (got %S)"
+           other)
+
+let slugify_cache_prefix raw =
+  let lower = String.lowercase_ascii (String.trim raw) in
+  let buf = Buffer.create (String.length lower) in
+  let prev_dash = ref true in
+  String.iter
+    (fun c ->
+      match c with
+      | 'a' .. 'z' | '0' .. '9' | '_' ->
+          Buffer.add_char buf c;
+          prev_dash := false
+      | _ ->
+          if not !prev_dash then (
+            Buffer.add_char buf '-';
+            prev_dash := true))
+    lower;
+  let s = Buffer.contents buf in
+  let rec trim_end n =
+    if n > 0 && s.[n - 1] = '-' then trim_end (n - 1) else n
+  in
+  let trimmed = String.sub s 0 (trim_end (String.length s)) in
+  if String.length trimmed = 0 then "camavel"
+  else if String.length trimmed > 64 then String.sub trimmed 0 64
+  else trimmed
+
 type t = {
   app_env : App_env.t;
   app_name : string;
@@ -155,6 +208,12 @@ type t = {
   trusted_proxies : Camavel_http.Trusted_proxy.t;
   hsts_max_age_s : int;
   csp_override : string option;
+  cache_driver : cache_driver;
+  cache_key_prefix : string;
+  cache_l1_max_entries : int;
+  rate_limit_driver : rate_limit_driver;
+  allow_memory_rate_limit_in_production : bool;
+  schedule_timezone : Schedule_cron.Timezone.t;
 }
 
 let issue ~key ~code message = Error [ { Boot_error.key; code; message } ]
@@ -772,6 +831,84 @@ let decode src =
             "CONTENT_SECURITY_POLICY cannot contain CR or LF characters"
         else Ok (Some raw)
   in
+  let default_cache_driver =
+    match eff_app_env with
+    | App_env.Test -> In_memory
+    | App_env.Development | App_env.Production -> Sql_shared
+  in
+  let cache_driver_res =
+    match Source.optional_nonempty src ~key:"CACHE_DRIVER" with
+    | None -> Ok default_cache_driver
+    | Some raw -> (
+        match cache_driver_of_string raw with
+        | Ok d -> Ok d
+        | Error msg ->
+            issue ~key:"CACHE_DRIVER" ~code:"invalid_cache_driver" msg)
+  in
+  let cache_key_prefix_res =
+    let default_prefix = slugify_cache_prefix eff_app_name in
+    match Source.get src "CACHE_KEY_PREFIX" with
+    | None -> Ok default_prefix
+    | Some raw ->
+        let trimmed = String.trim raw in
+        let has_ctl =
+          let found = ref false in
+          String.iter
+            (fun c ->
+              let code = Char.code c in
+              if code <= 0x1F || code = 0x7F then found := true)
+            trimmed;
+          !found
+        in
+        if trimmed = "" then
+          issue ~key:"CACHE_KEY_PREFIX" ~code:"empty"
+            "CACHE_KEY_PREFIX cannot be empty"
+        else if has_ctl || String.length trimmed > 64 then
+          issue ~key:"CACHE_KEY_PREFIX" ~code:"invalid_cache_key_prefix"
+            "CACHE_KEY_PREFIX must be 1..64 bytes free of control characters"
+        else Ok trimmed
+  in
+  let cache_l1_max_entries_res =
+    parse_int_range ~key:"CACHE_L1_MAX_ENTRIES" ~min:16 ~max:1_048_576
+      ~default:4096 src
+  in
+  let allow_memory_rl_res =
+    parse_bool ~key:"ALLOW_MEMORY_RATE_LIMIT_IN_PRODUCTION" ~default:false src
+  in
+  let eff_allow_memory_rl =
+    match allow_memory_rl_res with Ok b -> b | Error _ -> false
+  in
+  let default_rate_limit_driver =
+    match eff_app_env with
+    | App_env.Test -> Rate_limit_memory
+    | App_env.Development | App_env.Production -> Rate_limit_sql
+  in
+  let rate_limit_driver_res =
+    match Source.optional_nonempty src ~key:"RATE_LIMIT_DRIVER" with
+    | None -> Ok default_rate_limit_driver
+    | Some raw -> (
+        match rate_limit_driver_of_string raw with
+        | Error msg ->
+            issue ~key:"RATE_LIMIT_DRIVER" ~code:"invalid_rate_limit_driver" msg
+        | Ok Rate_limit_memory
+          when App_env.equal eff_app_env App_env.Production
+               && not eff_allow_memory_rl ->
+            issue ~key:"RATE_LIMIT_DRIVER"
+              ~code:"memory_rate_limit_disallowed_in_production"
+              "RATE_LIMIT_DRIVER=memory is not allowed in APP_ENV=production \
+               unless ALLOW_MEMORY_RATE_LIMIT_IN_PRODUCTION=true is set"
+        | Ok d -> Ok d)
+  in
+  let schedule_timezone_res =
+    match Source.optional_nonempty src ~key:"SCHEDULE_TIMEZONE" with
+    | None -> Ok Schedule_cron.Timezone.utc
+    | Some raw -> (
+        match Schedule_cron.Timezone.of_string raw with
+        | Ok tz -> Ok tz
+        | Error msg ->
+            issue ~key:"SCHEDULE_TIMEZONE" ~code:"invalid_schedule_timezone" msg
+        )
+  in
   let+ app_env = app_env_res
   and+ app_name = app_name_res
   and+ app_url = app_url_res
@@ -804,7 +941,13 @@ let decode src =
   and+ executor_pool_domains = executor_pool_domains_res
   and+ trusted_proxies = trusted_proxies_res
   and+ hsts_max_age_s = hsts_max_age_res
-  and+ csp_override = csp_override_res in
+  and+ csp_override = csp_override_res
+  and+ cache_driver = cache_driver_res
+  and+ cache_key_prefix = cache_key_prefix_res
+  and+ cache_l1_max_entries = cache_l1_max_entries_res
+  and+ rate_limit_driver = rate_limit_driver_res
+  and+ allow_memory_rate_limit_in_production = allow_memory_rl_res
+  and+ schedule_timezone = schedule_timezone_res in
   {
     app_env;
     app_name;
@@ -839,6 +982,12 @@ let decode src =
     trusted_proxies;
     hsts_max_age_s;
     csp_override;
+    cache_driver;
+    cache_key_prefix;
+    cache_l1_max_entries;
+    rate_limit_driver;
+    allow_memory_rate_limit_in_production;
+    schedule_timezone;
   }
 
 let load_dotenv_posix path =
@@ -946,6 +1095,15 @@ let fingerprint cfg =
         ("hstsMaxAgeSeconds", `Int cfg.hsts_max_age_s);
         ( "cspOverride",
           match cfg.csp_override with Some s -> `String s | None -> `Null );
+        ("cacheDriver", `String (cache_driver_to_string cfg.cache_driver));
+        ("cacheKeyPrefix", `String cfg.cache_key_prefix);
+        ("cacheL1MaxEntries", `Int cfg.cache_l1_max_entries);
+        ( "rateLimitDriver",
+          `String (rate_limit_driver_to_string cfg.rate_limit_driver) );
+        ( "allowMemoryRateLimitInProduction",
+          `Bool cfg.allow_memory_rate_limit_in_production );
+        ( "scheduleTimezone",
+          `String (Schedule_cron.Timezone.name cfg.schedule_timezone) );
       ]
   in
   Digestif.SHA256.(digest_string (Yojson.Safe.to_string canonical) |> to_hex)
@@ -967,7 +1125,10 @@ let make_test ?(app_env = App_env.Test) ?(app_url = "http://127.0.0.1:8000")
     ?(request_deadline_s = 30.0) ?(shutdown_drain_s = 5.0)
     ?(session_driver = Camavel_http.Session_store.Database)
     ?(trusted_proxies = Camavel_http.Trusted_proxy.none) ?hsts_max_age_s
-    ?csp_override () =
+    ?csp_override ?(cache_driver = In_memory) ?(cache_key_prefix = "camavel")
+    ?(cache_l1_max_entries = 4096) ?(rate_limit_driver = Rate_limit_memory)
+    ?(allow_memory_rate_limit_in_production = false)
+    ?(schedule_timezone = Schedule_cron.Timezone.utc) () =
   let hsts_max_age_s =
     match hsts_max_age_s with
     | Some n -> max 0 n
@@ -1023,6 +1184,12 @@ let make_test ?(app_env = App_env.Test) ?(app_url = "http://127.0.0.1:8000")
     trusted_proxies;
     hsts_max_age_s;
     csp_override;
+    cache_driver;
+    cache_key_prefix;
+    cache_l1_max_entries;
+    rate_limit_driver;
+    allow_memory_rate_limit_in_production;
+    schedule_timezone;
   }
 
 let pp fmt cfg =

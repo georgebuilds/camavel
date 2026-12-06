@@ -1,5 +1,6 @@
 (test
  (name test_starter_config)
+ (modules test_starter_config)
  (modes byte exe)
  (deps
   (package camavel_db))
@@ -13,3 +14,17 @@
   eio.mock
   unix
   alcotest))
+
+(test
+ (name test_policies)
+ (modules test_policies)
+ (modes byte exe)
+ (deps
+  (package camavel_db))
+ (libraries
+  starter_app
+  starter_shared
+  camavel
+  camavel_http
+  alcotest
+  qcheck-core))

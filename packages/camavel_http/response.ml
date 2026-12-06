@@ -35,9 +35,64 @@ let content_too_large ?max_bytes () =
   in
   let headers =
     Headers.of_list
-      [ ("Content-Type", "text/plain; charset=utf-8"); ("Connection", "close") ]
+      [
+        ("Content-Type", "text/plain; charset=utf-8");
+        ("Connection", "close");
+        ("Cache-Control", "no-store, private");
+      ]
   in
   { status = Status.content_too_large; headers; body = Body.String msg }
+
+let contains_ci ~sub s =
+  let sub_l = String.lowercase_ascii sub in
+  let s_l = String.lowercase_ascii s in
+  let sub_len = String.length sub_l in
+  let s_len = String.length s_l in
+  if sub_len = 0 then true
+  else if sub_len > s_len then false
+  else
+    let rec loop i =
+      if i + sub_len > s_len then false
+      else if String.sub s_l i sub_len = sub_l then true
+      else loop (i + 1)
+    in
+    loop 0
+
+let request_prefers_json req =
+  let path = Request.path req in
+  let is_api =
+    String.equal path "/api" || String.starts_with ~prefix:"/api/" path
+  in
+  let is_inertia =
+    match Request.header req "X-Inertia" with
+    | Some v -> String.equal (String.lowercase_ascii (String.trim v)) "true"
+    | None -> false
+  in
+  let accepts_json =
+    match Request.header req "Accept" with
+    | Some v -> contains_ci ~sub:"application/json" v
+    | None -> false
+  in
+  is_api || is_inertia || accepts_json
+
+let content_too_large_for_request ?max_bytes req =
+  if request_prefers_json req then
+    let fields =
+      ("error", `String "payload_too_large")
+      ::
+      (match max_bytes with
+      | Some limit -> [ ("maxBytes", `Int limit) ]
+      | None -> [])
+    in
+    json Status.content_too_large (`Assoc fields) |> fun r ->
+    {
+      r with
+      headers =
+        ( r.headers |> fun h ->
+          Headers.set h "Connection" "close" |> fun h ->
+          Headers.set h "Cache-Control" "no-store, private" );
+    }
+  else content_too_large ?max_bytes ()
 
 let status t = t.status
 let headers t = t.headers

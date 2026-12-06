@@ -14,3 +14,8 @@
  (name make_request)
  (deps
   (alias make_request.t)))
+
+(alias
+ (name make_policy)
+ (deps
+  (alias make_policy.t)))

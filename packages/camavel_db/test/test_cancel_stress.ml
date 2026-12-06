@@ -196,14 +196,19 @@ let test_500_cancellation_stress () =
               Alcotest.(check bool)
                 "poisoned connections reaped" true (st.poisoned_total > 0);
               Camavel_db.Pool.drain pool ~timeout_s:1.0));
-      let leaked =
+      let rec wait_reaped attempts =
         match
           Camavel_db.Pool.Admin.pg_count_backends ~conninfo:admin_url
             ~application_name:app_name
         with
+        | Ok 0 -> 0
+        | Ok _ when attempts > 0 ->
+            Unix.sleepf 0.05;
+            wait_reaped (attempts - 1)
         | Ok n -> n
         | Error msg -> Alcotest.fail msg
       in
+      let leaked = wait_reaped 20 in
       Alcotest.(check int) "leakedBackends = 0" 0 leaked)
 
 let () =

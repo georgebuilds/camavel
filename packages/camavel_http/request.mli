@@ -50,11 +50,13 @@ val header : t -> string -> string option
 val cookie : t -> string -> string option
 val content_length : t -> int64 option
 val client_addr : t -> string
+val with_client_addr : string -> t -> t
 val sw : t -> Eio.Switch.t
 val attr : 'a Attr.key -> t -> 'a option
 val with_attr : 'a Attr.key -> 'a -> t -> t
 val max_body_bytes : t -> int option
 val with_max_body_bytes : int -> t -> t
+val override_max_body_bytes : int -> t -> t
 
 val body_stream : max_bytes:int -> t -> Eio.Flow.source_ty Eio.Resource.t
 (** Wraps the request body source in a byte-counting [Eio.Flow.source]. Raises

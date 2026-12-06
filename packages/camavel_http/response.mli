@@ -15,6 +15,7 @@ val stream :
 
 val redirect : ?status:Status.t -> string -> t
 val content_too_large : ?max_bytes:int -> unit -> t
+val content_too_large_for_request : ?max_bytes:int -> Request.t -> t
 val status : t -> Status.t
 val headers : t -> Headers.t
 val header : t -> string -> string option

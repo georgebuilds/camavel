@@ -209,6 +209,43 @@ let count_posts_req =
     Caqti_request.Infix.(
       (Caqti_type.unit ->! Caqti_type.int64) @@ "SELECT COUNT(*) FROM posts")
 
+let publish_post_pg_req =
+  Camavel_db.Query_registry.register ~dialects:`Postgres_only
+    ~name:"Starter_app.Models.Publishing.publish_post_pg"
+    ~module_path:"starter/app/models/publishing.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t3 string string string) ->? post_row_type)
+      @@ "UPDATE posts SET status = 'published', published_at = \
+          COALESCE(published_at, ?::text::timestamptz), version = version + 1, \
+          updated_at = ?::text::timestamptz WHERE id = ?::uuid RETURNING "
+      ^ pg_select_cols)
+
+let publish_post_sqlite_req =
+  Camavel_db.Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Starter_app.Models.Publishing.publish_post_sqlite"
+    ~module_path:"starter/app/models/publishing.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t3 string string string) ->? post_row_type)
+      @@ "UPDATE posts SET status = 'published', published_at = \
+          COALESCE(published_at, ?), version = version + 1, updated_at = ? \
+          WHERE id = ? RETURNING " ^ sqlite_select_cols)
+
+let delete_post_pg_req =
+  Camavel_db.Query_registry.register ~dialects:`Postgres_only
+    ~name:"Starter_app.Models.Publishing.delete_post_pg"
+    ~module_path:"starter/app/models/publishing.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.string ->. Caqti_type.unit)
+      @@ "DELETE FROM posts WHERE id = ?::uuid")
+
+let delete_post_sqlite_req =
+  Camavel_db.Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Starter_app.Models.Publishing.delete_post_sqlite"
+    ~module_path:"starter/app/models/publishing.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.string ->. Caqti_type.unit)
+      @@ "DELETE FROM posts WHERE id = ?")
+
 module Scopes = struct
   let by_team team_slug =
     Camavel_db.Query.Scope.where "posts.team_slug = ?" Caqti_type.string
@@ -476,4 +513,29 @@ let update_post_tx tx ~now_iso ~post_id (patch : Domain.Posts.validated_patch) =
                              latest;
                            }))))
 
-let ensure_registered () = ignore count_posts_req
+let publish_post_tx tx ~now_iso ~post_id =
+  let req =
+    match Camavel_db.Tx.dialect tx with
+    | Camavel_db.Dialect.Postgres -> publish_post_pg_req
+    | Camavel_db.Dialect.Sqlite -> publish_post_sqlite_req
+  in
+  Option.bind
+    (Camavel_db.Query.find_opt ~name:"publishing.publish_post" tx req
+       (now_iso, now_iso, Starter_shared.Ids.Post_id.to_string post_id))
+    decode_post
+
+let delete_post_tx tx ~post_id =
+  let req =
+    match Camavel_db.Tx.dialect tx with
+    | Camavel_db.Dialect.Postgres -> delete_post_pg_req
+    | Camavel_db.Dialect.Sqlite -> delete_post_sqlite_req
+  in
+  Camavel_db.Query.exec ~name:"publishing.delete_post" tx req
+    (Starter_shared.Ids.Post_id.to_string post_id)
+
+let ensure_registered () =
+  ignore count_posts_req;
+  ignore publish_post_pg_req;
+  ignore publish_post_sqlite_req;
+  ignore delete_post_pg_req;
+  ignore delete_post_sqlite_req

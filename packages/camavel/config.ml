@@ -150,6 +150,9 @@ type t = {
   max_body_bytes : int;
   shutdown_drain_s : float;
   executor_pool_domains : int;
+  trusted_proxies : Camavel_http.Trusted_proxy.t;
+  hsts_max_age_s : int;
+  csp_override : string option;
 }
 
 let issue ~key ~code message = Error [ { Boot_error.key; code; message } ]
@@ -175,6 +178,17 @@ let parse_int_range ~key ~min ~max ~default src =
           issue ~key ~code:"invalid_int_range"
             (Printf.sprintf "%s must be an integer between %d and %d (got %S)"
                key min max raw))
+
+let parse_int_non_negative ~key ~default src =
+  match Source.optional_nonempty src ~key with
+  | None -> Ok default
+  | Some raw -> (
+      match int_of_string_opt raw with
+      | Some n when n >= 0 -> Ok n
+      | _ ->
+          issue ~key ~code:"invalid_non_negative_int"
+            (Printf.sprintf "%s must be a non-negative integer (got %S)" key raw)
+      )
 
 let parse_int_positive ~key ~default src =
   match Source.optional_nonempty src ~key with
@@ -656,6 +670,40 @@ let decode src =
       ~default:(default_executor_domains ())
       src
   in
+  let trusted_proxies_res =
+    match Source.get src "TRUSTED_PROXIES" with
+    | None -> Ok Camavel_http.Trusted_proxy.none
+    | Some raw -> (
+        match Camavel_http.Trusted_proxy.parse_csv raw with
+        | Ok tp -> Ok tp
+        | Error errs ->
+            Error
+              (List.map
+                 (fun (e : Camavel_http.Trusted_proxy.parse_error) ->
+                   {
+                     Boot_error.key = "TRUSTED_PROXIES";
+                     code = "invalid_trusted_proxy";
+                     message =
+                       Format.asprintf "Invalid TRUSTED_PROXIES entry %a"
+                         Camavel_http.Trusted_proxy.pp_parse_error e;
+                   })
+                 errs))
+  in
+  let hsts_default =
+    if App_env.equal eff_app_env App_env.Production then 31_536_000 else 0
+  in
+  let hsts_max_age_res =
+    parse_int_non_negative ~key:"HSTS_MAX_AGE_SECONDS" ~default:hsts_default src
+  in
+  let csp_override_res =
+    match Source.optional_nonempty src ~key:"CONTENT_SECURITY_POLICY" with
+    | None -> Ok None
+    | Some raw ->
+        if String.contains raw '\r' || String.contains raw '\n' then
+          issue ~key:"CONTENT_SECURITY_POLICY" ~code:"invalid_csp"
+            "CONTENT_SECURITY_POLICY cannot contain CR or LF characters"
+        else Ok (Some raw)
+  in
   let+ app_env = app_env_res
   and+ app_name = app_name_res
   and+ app_url = app_url_res
@@ -683,7 +731,10 @@ let decode src =
   and+ idle_keepalive_timeout_s = idle_keepalive_timeout_res
   and+ max_body_bytes = max_body_bytes_res
   and+ shutdown_drain_s = shutdown_drain_res
-  and+ executor_pool_domains = executor_pool_domains_res in
+  and+ executor_pool_domains = executor_pool_domains_res
+  and+ trusted_proxies = trusted_proxies_res
+  and+ hsts_max_age_s = hsts_max_age_res
+  and+ csp_override = csp_override_res in
   {
     app_env;
     app_name;
@@ -713,6 +764,9 @@ let decode src =
     max_body_bytes;
     shutdown_drain_s;
     executor_pool_domains;
+    trusted_proxies;
+    hsts_max_age_s;
+    csp_override;
   }
 
 let load_dotenv_posix path =
@@ -809,6 +863,15 @@ let fingerprint cfg =
         ("maxBodyBytes", `Int cfg.max_body_bytes);
         ("shutdownDrainMs", `Int (seconds_to_ms cfg.shutdown_drain_s));
         ("executorPoolDomains", `Int cfg.executor_pool_domains);
+        ( "trustedProxies",
+          `List
+            (List.map
+               (fun s -> `String s)
+               (Camavel_http.Trusted_proxy.to_canonical_strings
+                  cfg.trusted_proxies)) );
+        ("hstsMaxAgeSeconds", `Int cfg.hsts_max_age_s);
+        ( "cspOverride",
+          match cfg.csp_override with Some s -> `String s | None -> `Null );
       ]
   in
   Digestif.SHA256.(digest_string (Yojson.Safe.to_string canonical) |> to_hex)
@@ -826,7 +889,14 @@ let make_test ?(app_env = App_env.Test) ?(database_url = "sqlite3::memory:")
     ?(app_key_raw = "0123456789abcdef0123456789abcdef")
     ?(asset_version = "test") ?(request_deadline_s = 30.0)
     ?(shutdown_drain_s = 5.0)
-    ?(session_driver = Camavel_http.Session_store.Database) () =
+    ?(session_driver = Camavel_http.Session_store.Database)
+    ?(trusted_proxies = Camavel_http.Trusted_proxy.none) ?hsts_max_age_s
+    ?csp_override () =
+  let hsts_max_age_s =
+    match hsts_max_age_s with
+    | Some n -> max 0 n
+    | None -> if App_env.equal app_env App_env.Production then 31_536_000 else 0
+  in
   let app_key =
     match Secret.decode_app_key app_key_raw with
     | Ok k -> k
@@ -872,6 +942,9 @@ let make_test ?(app_env = App_env.Test) ?(database_url = "sqlite3::memory:")
     max_body_bytes = 1048576;
     shutdown_drain_s;
     executor_pool_domains = 1;
+    trusted_proxies;
+    hsts_max_age_s;
+    csp_override;
   }
 
 let pp fmt cfg =

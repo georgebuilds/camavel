@@ -37,15 +37,20 @@ let content_type_for_path path =
   else if String.ends_with ~suffix:".svg" path then "image/svg+xml"
   else "application/octet-stream"
 
-let serve_file_if_exists path =
+let serve_file_if_exists ?cache_control path =
   if Sys.file_exists path && not (Sys.is_directory path) then
     try
       let data = In_channel.with_open_bin path In_channel.input_all in
+      let headers =
+        ("Content-Type", content_type_for_path path)
+        ::
+        (match cache_control with
+        | Some cc -> [ ("Cache-Control", cc) ]
+        | None -> [])
+      in
       Some
         (Http_lib.Response.make Http_lib.Status.ok
-           ~headers:
-             (Http_lib.Headers.of_list
-                [ ("Content-Type", content_type_for_path path) ])
+           ~headers:(Http_lib.Headers.of_list headers)
            (Http_lib.Body.String data))
     with Sys_error _ -> None
   else None
@@ -59,6 +64,7 @@ let try_serve_static ~(public_dir : string) req =
       if has_path_traversal rel then None
       else
         serve_file_if_exists
+          ~cache_control:"public, max-age=31536000, immutable"
           (Filename.concat (Filename.concat public_dir "build") rel)
     else if String.equal path "/assets/htmx.min.js" then
       let candidates =
@@ -98,23 +104,6 @@ let shared_props_resolver _req session =
   in
   [ ("auth", `Assoc [ ("user", user_json) ]) ]
 
-let csrf_error_response req err =
-  let code_str =
-    match err with
-    | `Missing_token -> "missing_csrf_token"
-    | `Invalid_token -> "invalid_csrf_token"
-    | `Origin_mismatch _ -> "origin_mismatch"
-    | `Cross_site_fetch -> "cross_site_fetch"
-  in
-  let msg = Format.asprintf "%a" Http_lib.Csrf.pp_error err in
-  Http_lib.Response.json Http_lib.Status.csrf_mismatch
-    (`Assoc
-       [
-         ("error", `String code_str);
-         ("message", `String msg);
-         ("path", `String (Http_lib.Request.path req));
-       ])
-
 let resolve_assets (env : Camavel.Env.t) = function
   | Some assets -> assets
   | None -> (
@@ -152,9 +141,16 @@ let rebuild_request_with_method ~meth ~body req =
           ~target:(Http_lib.Request.raw_target req)
           ()
   in
-  match Http_lib.Request.attr Http.Context.session_key req with
-  | Some s -> Http_lib.Request.with_attr Http.Context.session_key s base
-  | None -> base
+  let with_session =
+    match Http_lib.Request.attr Http.Context.session_key req with
+    | Some s -> Http_lib.Request.with_attr Http.Context.session_key s base
+    | None -> base
+  in
+  match Http_lib.Request.attr Http_lib.Trusted_proxy.attr_key req with
+  | Some resolved ->
+      Http_lib.Request.with_attr Http_lib.Trusted_proxy.attr_key resolved
+        with_session
+  | None -> with_session
 
 let default_notify_password_reset (env : Camavel.Env.t) ~email ~reset_url =
   let text_body =
@@ -190,8 +186,8 @@ let default_notify_password_reset (env : Camavel.Env.t) ~email ~reset_url =
   ignore (env.mail.send msg)
 
 let make_handler ?inertia_assets ?(default_team_slug = "acme") ?password_cost
-    ?throttle_policy ?notify_password_reset (env : Camavel.Env.t) :
-    Http_lib.Middleware.handler =
+    ?throttle_policy ?notify_password_reset ?on_error_log (env : Camavel.Env.t)
+    : Http_lib.Middleware.handler =
   let assets = resolve_assets env inertia_assets in
   let inertia =
     Inertia.Config.make
@@ -225,39 +221,60 @@ let make_handler ?inertia_assets ?(default_team_slug = "acme") ?password_cost
     match group with
     | Route.Group.Api ->
         Http_lib.Response.json Http_lib.Status.unauthorized
-          (`Assoc [ ("error", `String "unauthenticated") ])
+          (`Assoc
+             [
+               ("error", `String "unauthenticated");
+               ("message", `String "Authentication required.");
+             ])
+        |> Http_lib.Response.with_header "Cache-Control" "no-store, private"
     | Route.Group.Web ->
-        (if Http_lib.Request.meth req = Route.Method.GET then
+        (if
+           Http_lib.Request.meth req = Route.Method.GET
+           && Option.is_none
+                (Http_lib.Request.header req "X-Inertia-Partial-Data")
+         then
            match Http_lib.Request.attr Http.Context.session_key req with
-           | Some session ->
-               let target =
-                 Camavel.Auth.sanitize_intended_path ~default:""
-                   (Some (Http_lib.Request.raw_target req))
-               in
-               if String.length target > 0 then
-                 Http_lib.Session.put session ~key:"intended_url" target
+           | Some session -> (
+               match
+                 Http_lib.Router.Web.sanitize_intended_target
+                   (Http_lib.Request.raw_target req)
+               with
+               | Some target ->
+                   Http_lib.Session.put session
+                     ~key:Http_lib.Router.Web.intended_url_session_key target
+               | None -> ())
            | None -> ());
         if Html.is_htmx req then
           Http_lib.Response.empty Http_lib.Status.ok
           |> Html.Hx.with_redirect
                (Route.url Starter_shared.Web_paths.login_show ())
+          |> Http_lib.Response.with_header "Cache-Control" "no-store, private"
         else
           Inertia.redirect ~req
             ~location:(Route.url Starter_shared.Web_paths.login_show ())
+          |> Http_lib.Response.add_vary "X-Inertia"
+          |> Http_lib.Response.with_header "Cache-Control" "no-store, private"
   in
-  let on_unverified group _req =
+  let on_unverified group req =
     match group with
     | Route.Group.Api ->
         Http_lib.Response.json Http_lib.Status.forbidden
-          (`Assoc [ ("error", `String "email_unverified") ])
-    | Route.Group.Web ->
-        Http_lib.Response.text Http_lib.Status.forbidden "Email not verified"
+          (`Assoc
+             [
+               ("error", `String "email_unverified");
+               ("message", `String "Email address verification is required.");
+             ])
+        |> Http_lib.Response.with_header "Cache-Control" "no-store, private"
+    | Route.Group.Web -> Http_lib.Router.Web.default_unverified_response req
   in
   let web_csrf_mw next req =
     let session = Http.Context.session_exn req in
     if not (Route.Method.is_state_changing (Http_lib.Request.meth req)) then
       next req
     else
+      let policy =
+        Http_lib.Router.csrf_policy_for_request Routes.Web.bindings req
+      in
       let form_token =
         match Http_lib.Request.attr Http.Context.form_fields_key req with
         | Some fields -> (
@@ -268,10 +285,27 @@ let make_handler ?inertia_assets ?(default_team_slug = "acme") ?password_cost
       in
       match
         Http_lib.Csrf.verify ~allowed_origins:env.config.allowed_origins
-          ~session ?form_token req
+          ~session ~policy ?form_token req
       with
       | Ok () -> next req
-      | Error err -> csrf_error_response req err
+      | Error err -> Http_lib.Csrf.error_response req err
+  in
+  let api_csrf_mw next req =
+    let session = Http.Context.session_exn req in
+    if
+      (not (Route.Method.is_state_changing (Http_lib.Request.meth req)))
+      || Option.is_none (Http_lib.Session.principal session)
+    then next req
+    else
+      let policy =
+        Http_lib.Router.csrf_policy_for_request Routes.Api.bindings req
+      in
+      match
+        Http_lib.Csrf.verify ~allowed_origins:env.config.allowed_origins
+          ~session ~policy req
+      with
+      | Ok () -> next req
+      | Error err -> Http_lib.Csrf.error_response req err
   in
   let inertia_version_mw next req =
     match Inertia.check_version inertia req with
@@ -283,7 +317,7 @@ let make_handler ?inertia_assets ?(default_team_slug = "acme") ?password_cost
       Http_lib.Router.scope
         ~middleware:[ web_csrf_mw; inertia_version_mw ]
         Routes.Web.bindings;
-      Http_lib.Router.scope Routes.Api.bindings;
+      Http_lib.Router.scope ~middleware:[ api_csrf_mw ] Routes.Api.bindings;
     ]
   in
   let router_handler =
@@ -291,7 +325,28 @@ let make_handler ?inertia_assets ?(default_team_slug = "acme") ?password_cost
       ~default_max_body_bytes:env.config.max_body_bytes ~load_principal
       ~on_unauthenticated ~on_unverified entries
   in
-  fun req ->
+  let headers_policy =
+    let force_https_assumed =
+      Camavel.Config.App_env.equal env.config.app_env
+        Camavel.Config.App_env.Production
+      && String.starts_with ~prefix:"https://"
+           (String.lowercase_ascii env.config.app_url)
+    in
+    Http_lib.Security.Headers_policy.default
+      ?csp_override:env.config.csp_override
+      ?dev_vite_origin:env.config.dev_vite_origin
+      ~hsts_max_age_s:env.config.hsts_max_age_s ~force_https_assumed ()
+  in
+  let security_cfg : Http_lib.Security.config =
+    {
+      trusted_proxies = env.config.trusted_proxies;
+      headers = headers_policy;
+      default_max_body_bytes = env.config.max_body_bytes;
+      leak_guard = Camavel.Error_boundary.leak_guard_of_config env.config;
+    }
+  in
+  let scrubber = Camavel.Error_boundary.make_scrubber env.config in
+  let core_handler req =
     match try_serve_static ~public_dir:env.config.public_dir req with
     | Some static_resp -> static_resp
     | None -> (
@@ -315,8 +370,8 @@ let make_handler ?inertia_assets ?(default_team_slug = "acme") ?password_cost
             with
             | Error (`Payload_too_large _) ->
                 Error
-                  (Http_lib.Response.content_too_large
-                     ~max_bytes:max_form_body_bytes ())
+                  (Http_lib.Response.content_too_large_for_request
+                     ~max_bytes:max_form_body_bytes req_with_session)
             | Ok body ->
                 let fields = Uri.query_of_encoded body in
                 let req_meth =
@@ -354,6 +409,9 @@ let make_handler ?inertia_assets ?(default_team_slug = "acme") ?password_cost
           && Http_lib.Session.peek_flash session = []
           && Http_lib.Session.peek_errors session = []
         in
+        let is_secure_cookie =
+          env.config.secure_cookies || Http_lib.Trusted_proxy.is_https req
+        in
         match env.sessions.persist ~clock:env.clock session with
         | Error _ ->
             Http_lib.Response.text Http_lib.Status.internal_server_error
@@ -362,8 +420,7 @@ let make_handler ?inertia_assets ?(default_team_slug = "acme") ?password_cost
             let session_cookie =
               if omit || String.length cookie_val = 0 then
                 Http_lib.Session.clear_cookie_header
-                  ~cookie_name:env.sessions.cookie_name
-                  ~secure:env.config.secure_cookies
+                  ~cookie_name:env.sessions.cookie_name ~secure:is_secure_cookie
               else
                 let max_age_s =
                   if Http_lib.Session.remember_me session then
@@ -372,10 +429,19 @@ let make_handler ?inertia_assets ?(default_team_slug = "acme") ?password_cost
                 in
                 Http_lib.Session.cookie_header
                   ~cookie_name:env.sessions.cookie_name ~max_age_s
-                  ~secure:env.config.secure_cookies cookie_val
+                  ~secure:is_secure_cookie cookie_val
             in
             resp
             |> Http_lib.Response.add_set_cookie session_cookie
             |> Http_lib.Response.add_set_cookie
-                 (Http_lib.Csrf.xsrf_cookie_header
-                    ~secure:env.config.secure_cookies session))
+                 (Http_lib.Csrf.xsrf_cookie_header ~secure:is_secure_cookie
+                    session))
+  in
+  let secured_inner = Http_lib.Security.middleware security_cfg core_handler in
+  let bounded =
+    Camavel.Error_boundary.wrap ~app_env:env.config.app_env ~clock:env.clock
+      ~scrubber ?on_log:on_error_log secured_inner
+  in
+  Http_lib.Trusted_proxy.middleware env.config.trusted_proxies (fun req ->
+      let resp = bounded req in
+      Http_lib.Security.Headers_policy.apply headers_policy req resp)

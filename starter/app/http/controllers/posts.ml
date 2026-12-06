@@ -155,46 +155,32 @@ let edit (ctx : Context.t) principal post_id req =
   let session = Context.session_exn req in
   match Models.Publishing.find_post ctx.env.db post_id with
   | None -> Http.Response.text Http.Status.not_found "Post not found"
-  | Some post when not (Policies.Post_policy.can_edit principal post) ->
-      Http.Response.text Http.Status.forbidden "Forbidden"
-  | Some post ->
-      let dto = Domain.Posts.to_dto post in
-      Inertia.render ~config:ctx.inertia ~session ~req
-        ~title:("Edit: " ^ dto.title) posts_edit_page
-        { post = dto; update_url = Route.url Web_paths.posts_update post_id }
+  | Some post -> (
+      match
+        Camavel.Gate.authorize (Policies.Post_policy.update ~principal post)
+      with
+      | Error err -> Camavel.Gate.to_response req err
+      | Ok () ->
+          let dto = Domain.Posts.to_dto post in
+          Inertia.render ~config:ctx.inertia ~session ~req
+            ~title:("Edit: " ^ dto.title) posts_edit_page
+            {
+              post = dto;
+              update_url = Route.url Web_paths.posts_update post_id;
+            })
 
 let perform_update (ctx : Context.t) (principal : Http.Session.Principal.t)
     post_id (patch : Domain.Posts.validated_patch) =
-  let now_iso = Domain.Posts.now_rfc3339_utc (Eio.Time.now ctx.env.clock) in
-  Camavel_db.Tx.transaction ctx.env.db (fun tx ->
-      match Models.Publishing.find_post_tx tx post_id with
-      | None -> Error `Not_found
-      | Some existing
-        when not (Policies.Post_policy.can_edit principal existing) ->
-          Error `Forbidden
-      | Some _ -> (
-          match Models.Publishing.update_post_tx tx ~now_iso ~post_id patch with
-          | Ok updated ->
-              ignore
-                (Camavel_db.Jobs.enqueue tx Jobs.Notify_post_published.spec
-                   {
-                     Jobs.Notify_post_published.post_id = updated.id;
-                     author_id = principal.user_id;
-                     version =
-                       Starter_shared.Ids.Int32_count.to_int32 updated.version;
-                   });
-              Ok updated
-          | Error (`Not_found _) -> Error `Not_found
-          | Error (`Version_conflict c) -> Error (`Version_conflict c)
-          | Error `Duplicate_slug -> Error `Duplicate_slug
-          | Error `Cannot_clear_required -> Error `Cannot_clear_required))
+  Services.Publishing_service.update_post ~clock:ctx.env.clock ~db:ctx.env.db
+    ~principal ~post_id patch
 
 let update (ctx : Context.t) principal post_id req =
   let session = Context.session_exn req in
   let fallback = Route.url Web_paths.posts_edit post_id in
   match Requests.Update_post.decode_request req with
   | Error (`Payload_too_large _) ->
-      Http.Response.content_too_large ~max_bytes:max_post_body_bytes ()
+      Http.Response.content_too_large_for_request ~max_bytes:max_post_body_bytes
+        req
   | Error (`Unsupported_media_type _) ->
       Http.Response.text Http.Status.unsupported_media_type
         "Unsupported media type"
@@ -204,7 +190,7 @@ let update (ctx : Context.t) principal post_id req =
       match perform_update ctx principal post_id patch with
       | Error `Not_found ->
           Http.Response.text Http.Status.not_found "Post not found"
-      | Error `Forbidden -> Http.Response.text Http.Status.forbidden "Forbidden"
+      | Error (`Forbidden err) -> Camavel.Gate.to_response req err
       | Error `Cannot_clear_required ->
           Fr.invalid_response ~session ~fallback_url:fallback req
             (Fe.singleton "_body" "Required fields cannot be cleared.")
@@ -221,6 +207,31 @@ let update (ctx : Context.t) principal post_id req =
       | Ok _updated ->
           Http.Session.put_flash_message session ~level:`Success "Post updated.";
           Inertia.redirect_to ~req Web_paths.posts_edit post_id)
+
+let publish (ctx : Context.t) verified post_id req =
+  let session = Context.session_exn req in
+  match
+    Services.Publishing_service.publish_post ~clock:ctx.env.clock ~db:ctx.env.db
+      ~verified ~post_id
+  with
+  | Error `Not_found ->
+      Http.Response.text Http.Status.not_found "Post not found"
+  | Error (`Forbidden err) -> Camavel.Gate.to_response req err
+  | Ok published ->
+      Http.Session.put_flash_message session ~level:`Success "Post published.";
+      Inertia.redirect_to ~req Web_paths.posts_edit published.id
+
+let delete (ctx : Context.t) principal post_id req =
+  let session = Context.session_exn req in
+  match
+    Services.Publishing_service.delete_post ~db:ctx.env.db ~principal ~post_id
+  with
+  | Error `Not_found ->
+      Http.Response.text Http.Status.not_found "Post not found"
+  | Error (`Forbidden err) -> Camavel.Gate.to_response req err
+  | Ok () ->
+      Http.Session.put_flash_message session ~level:`Success "Post deleted.";
+      Inertia.redirect_to ~req Web_paths.posts_index ()
 
 let make_index_vm (ctx : Context.t) ~principal ~session ?(title_value = "")
     ?(slug_value = "") ?(subtitle_value = "") ?(body_value = "")
@@ -313,32 +324,35 @@ let html_edit (ctx : Context.t) principal post_id req =
   let session = Context.session_exn req in
   match Models.Publishing.find_post ctx.env.db post_id with
   | None -> Http.Response.text Http.Status.not_found "Post not found"
-  | Some post when not (Policies.Post_policy.can_edit principal post) ->
-      Http.Response.text Http.Status.forbidden "Forbidden"
-  | Some post ->
-      let dto = Domain.Posts.to_dto post in
-      let flash_success = pop_flash_string session "success" in
-      let errors = pop_merged_errors session in
-      let vm : Views.Posts_html.edit_vm =
-        {
-          post = dto;
-          principal;
-          csrf_token = Http.Csrf.token session;
-          title_value = dto.title;
-          slug_value = dto.slug;
-          body_value = dto.body;
-          subtitle_state = Html.Forms.Keep dto.subtitle;
-          errors;
-          flash_success;
-          conflict_message = None;
-        }
-      in
-      let body =
-        if Html.is_htmx_fragment req then
-          Views.Posts_html.render_edit_partial vm
-        else Views.Posts_html.render_edit_page vm
-      in
-      Http.Response.html Http.Status.ok body
+  | Some post -> (
+      match
+        Camavel.Gate.authorize (Policies.Post_policy.update ~principal post)
+      with
+      | Error err -> Camavel.Gate.to_response req err
+      | Ok () ->
+          let dto = Domain.Posts.to_dto post in
+          let flash_success = pop_flash_string session "success" in
+          let errors = pop_merged_errors session in
+          let vm : Views.Posts_html.edit_vm =
+            {
+              post = dto;
+              principal;
+              csrf_token = Http.Csrf.token session;
+              title_value = dto.title;
+              slug_value = dto.slug;
+              body_value = dto.body;
+              subtitle_state = Html.Forms.Keep dto.subtitle;
+              errors;
+              flash_success;
+              conflict_message = None;
+            }
+          in
+          let body =
+            if Html.is_htmx_fragment req then
+              Views.Posts_html.render_edit_partial vm
+            else Views.Posts_html.render_edit_page vm
+          in
+          Http.Response.html Http.Status.ok body)
 
 let subtitle_state_of_form ~current fields =
   match
@@ -355,93 +369,95 @@ let html_update (ctx : Context.t) principal post_id req =
   let fallback = Route.url Web_paths.html_posts_edit post_id in
   match Models.Publishing.find_post ctx.env.db post_id with
   | None -> Http.Response.text Http.Status.not_found "Post not found"
-  | Some existing when not (Policies.Post_policy.can_edit principal existing) ->
-      Http.Response.text Http.Status.forbidden "Forbidden"
   | Some existing -> (
-      let existing_dto = Domain.Posts.to_dto existing in
-      let fields = Context.form_fields req in
-      let title_value =
-        Option.value ~default:existing_dto.title (form_field fields "title")
-      in
-      let slug_value =
-        Option.value ~default:existing_dto.slug (form_field fields "slug")
-      in
-      let body_value =
-        Option.value ~default:existing_dto.body (form_field fields "body")
-      in
-      let subtitle_state =
-        subtitle_state_of_form ~current:existing_dto.subtitle fields
-      in
-      let make_edit_vm ?(post = existing_dto) ?(title_v = title_value)
-          ?(slug_v = slug_value) ?(body_v = body_value)
-          ?(sub_st = subtitle_state) ?(errors = Fe.empty) ?flash_success
-          ?conflict_message () : Views.Posts_html.edit_vm =
-        {
-          post;
-          principal;
-          csrf_token = Http.Csrf.token session;
-          title_value = title_v;
-          slug_value = slug_v;
-          body_value = body_v;
-          subtitle_state = sub_st;
-          errors;
-          flash_success;
-          conflict_message;
-        }
-      in
-      let respond_invalid errs =
-        Fr.invalid_response ~session ~fallback_url:fallback
-          ~htmx_render:(fun e ->
-            Views.Posts_html.edit_panel_node (make_edit_vm ~errors:e ()))
-          req errs
-      in
-      match Requests.Update_post.decode_request req with
-      | Error (`Payload_too_large _) ->
-          Http.Response.content_too_large ~max_bytes:max_post_body_bytes ()
-      | Error (`Unsupported_media_type _) ->
-          respond_invalid (Fe.singleton "_body" "Unsupported media type.")
-      | Error (`Invalid errs) -> respond_invalid errs
-      | Ok patch -> (
-          match perform_update ctx principal post_id patch with
-          | Error `Not_found ->
-              Http.Response.text Http.Status.not_found "Post not found"
-          | Error `Forbidden ->
-              Http.Response.text Http.Status.forbidden "Forbidden"
-          | Error `Cannot_clear_required ->
-              respond_invalid
-                (Fe.singleton "_body" "Required fields cannot be cleared.")
-          | Error
-              (`Version_conflict { expected_version; actual_version; latest })
-            ->
-              let conflict =
-                make_version_conflict ~post_id ~expected_version ~actual_version
-                  ~latest
-              in
-              let latest_dto = Domain.Posts.to_dto latest in
-              Fr.conflict_response ~session ~fallback_url:fallback
-                ~htmx_render:(fun c ->
-                  Views.Posts_html.edit_panel_node
-                    (make_edit_vm ~post:latest_dto ~conflict_message:c.message
-                       ()))
-                req conflict
-          | Error `Duplicate_slug ->
-              respond_invalid (Fe.singleton "slug" duplicate_slug_message)
-          | Ok updated ->
-              if Html.is_htmx_fragment req then
-                let updated_dto = Domain.Posts.to_dto updated in
-                let vm =
-                  make_edit_vm ~post:updated_dto ~title_v:updated_dto.title
-                    ~slug_v:updated_dto.slug ~body_v:updated_dto.body
-                    ~sub_st:(Html.Forms.Keep updated_dto.subtitle)
-                    ~flash_success:"Post updated." ()
-                in
-                Http.Response.html Http.Status.ok
-                  (Views.Posts_html.render_edit_partial vm)
-              else (
-                Http.Session.put_flash_message session ~level:`Success
-                  "Post updated.";
-                Http.Response.redirect ~status:Http.Status.see_other
-                  (Route.url Web_paths.html_posts_edit updated.id))))
+      match
+        Camavel.Gate.authorize (Policies.Post_policy.update ~principal existing)
+      with
+      | Error err -> Camavel.Gate.to_response req err
+      | Ok () -> (
+          let existing_dto = Domain.Posts.to_dto existing in
+          let fields = Context.form_fields req in
+          let title_value =
+            Option.value ~default:existing_dto.title (form_field fields "title")
+          in
+          let slug_value =
+            Option.value ~default:existing_dto.slug (form_field fields "slug")
+          in
+          let body_value =
+            Option.value ~default:existing_dto.body (form_field fields "body")
+          in
+          let subtitle_state =
+            subtitle_state_of_form ~current:existing_dto.subtitle fields
+          in
+          let make_edit_vm ?(post = existing_dto) ?(title_v = title_value)
+              ?(slug_v = slug_value) ?(body_v = body_value)
+              ?(sub_st = subtitle_state) ?(errors = Fe.empty) ?flash_success
+              ?conflict_message () : Views.Posts_html.edit_vm =
+            {
+              post;
+              principal;
+              csrf_token = Http.Csrf.token session;
+              title_value = title_v;
+              slug_value = slug_v;
+              body_value = body_v;
+              subtitle_state = sub_st;
+              errors;
+              flash_success;
+              conflict_message;
+            }
+          in
+          let respond_invalid errs =
+            Fr.invalid_response ~session ~fallback_url:fallback
+              ~htmx_render:(fun e ->
+                Views.Posts_html.edit_panel_node (make_edit_vm ~errors:e ()))
+              req errs
+          in
+          match Requests.Update_post.decode_request req with
+          | Error (`Payload_too_large _) ->
+              Http.Response.content_too_large ~max_bytes:max_post_body_bytes ()
+          | Error (`Unsupported_media_type _) ->
+              respond_invalid (Fe.singleton "_body" "Unsupported media type.")
+          | Error (`Invalid errs) -> respond_invalid errs
+          | Ok patch -> (
+              match perform_update ctx principal post_id patch with
+              | Error `Not_found ->
+                  Http.Response.text Http.Status.not_found "Post not found"
+              | Error (`Forbidden err) -> Camavel.Gate.to_response req err
+              | Error `Cannot_clear_required ->
+                  respond_invalid
+                    (Fe.singleton "_body" "Required fields cannot be cleared.")
+              | Error
+                  (`Version_conflict
+                     { expected_version; actual_version; latest }) ->
+                  let conflict =
+                    make_version_conflict ~post_id ~expected_version
+                      ~actual_version ~latest
+                  in
+                  let latest_dto = Domain.Posts.to_dto latest in
+                  Fr.conflict_response ~session ~fallback_url:fallback
+                    ~htmx_render:(fun c ->
+                      Views.Posts_html.edit_panel_node
+                        (make_edit_vm ~post:latest_dto
+                           ~conflict_message:c.message ()))
+                    req conflict
+              | Error `Duplicate_slug ->
+                  respond_invalid (Fe.singleton "slug" duplicate_slug_message)
+              | Ok updated ->
+                  if Html.is_htmx_fragment req then
+                    let updated_dto = Domain.Posts.to_dto updated in
+                    let vm =
+                      make_edit_vm ~post:updated_dto ~title_v:updated_dto.title
+                        ~slug_v:updated_dto.slug ~body_v:updated_dto.body
+                        ~sub_st:(Html.Forms.Keep updated_dto.subtitle)
+                        ~flash_success:"Post updated." ()
+                    in
+                    Http.Response.html Http.Status.ok
+                      (Views.Posts_html.render_edit_partial vm)
+                  else (
+                    Http.Session.put_flash_message session ~level:`Success
+                      "Post updated.";
+                    Http.Response.redirect ~status:Http.Status.see_other
+                      (Route.url Web_paths.html_posts_edit updated.id)))))
 
 let show_api (ctx : Context.t) principal post_id req =
   maybe_dev_work ctx req;
@@ -450,21 +466,23 @@ let show_api (ctx : Context.t) principal post_id req =
       Http.Response.json Http.Status.not_found
         (`Assoc [ ("error", `String "not_found") ])
       |> with_dev_revision
-  | Some post when not (Policies.Post_policy.can_edit principal post) ->
-      Http.Response.json Http.Status.forbidden
-        (`Assoc [ ("error", `String "forbidden") ])
-      |> with_dev_revision
-  | Some post ->
-      let dto = Domain.Posts.to_dto post in
-      Http.Response.json Http.Status.ok
-        (Http.Contract_yojson.encode Posts_contract.post_dto dto)
-      |> with_dev_revision
+  | Some post -> (
+      match
+        Camavel.Gate.authorize (Policies.Post_policy.update ~principal post)
+      with
+      | Error err -> Camavel.Gate.to_response req err |> with_dev_revision
+      | Ok () ->
+          let dto = Domain.Posts.to_dto post in
+          Http.Response.json Http.Status.ok
+            (Http.Contract_yojson.encode Posts_contract.post_dto dto)
+          |> with_dev_revision)
 
 let update_api (ctx : Context.t) principal post_id req =
   maybe_dev_work ctx req;
   match Requests.Update_post.decode_request req with
   | Error (`Payload_too_large _) ->
-      Http.Response.content_too_large ~max_bytes:max_post_body_bytes ()
+      Http.Response.content_too_large_for_request ~max_bytes:max_post_body_bytes
+        req
       |> with_dev_revision
   | Error (`Unsupported_media_type _) ->
       Http.Response.json Http.Status.unsupported_media_type
@@ -477,10 +495,8 @@ let update_api (ctx : Context.t) principal post_id req =
           Http.Response.json Http.Status.not_found
             (`Assoc [ ("error", `String "not_found") ])
           |> with_dev_revision
-      | Error `Forbidden ->
-          Http.Response.json Http.Status.forbidden
-            (`Assoc [ ("error", `String "forbidden") ])
-          |> with_dev_revision
+      | Error (`Forbidden err) ->
+          Camavel.Gate.to_response req err |> with_dev_revision
       | Error `Cannot_clear_required ->
           Fr.invalid_response req
             (Fe.singleton "_body" "Required fields cannot be cleared.")
@@ -500,6 +516,24 @@ let update_api (ctx : Context.t) principal post_id req =
           Http.Response.json Http.Status.ok
             (Http.Contract_yojson.encode Posts_contract.post_dto dto)
           |> with_dev_revision)
+
+let publish_api (ctx : Context.t) verified post_id req =
+  maybe_dev_work ctx req;
+  match
+    Services.Publishing_service.publish_post ~clock:ctx.env.clock ~db:ctx.env.db
+      ~verified ~post_id
+  with
+  | Error `Not_found ->
+      Http.Response.json Http.Status.not_found
+        (`Assoc [ ("error", `String "not_found") ])
+      |> with_dev_revision
+  | Error (`Forbidden err) ->
+      Camavel.Gate.to_response req err |> with_dev_revision
+  | Ok published ->
+      let dto = Domain.Posts.to_dto published in
+      Http.Response.json Http.Status.ok
+        (Http.Contract_yojson.encode Posts_contract.post_dto dto)
+      |> with_dev_revision
 
 let login_show _ctx () _req =
   Http.Response.html Http.Status.ok (Views.Posts_html.render_login_page ())

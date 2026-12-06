@@ -42,6 +42,8 @@ let bindings =
     R.authenticated ~max_body_bytes:max_post_body_bytes W.posts_store C.store;
     R.authenticated W.posts_edit C.edit;
     R.authenticated ~max_body_bytes:max_post_body_bytes W.posts_update C.update;
+    R.authenticated W.posts_delete C.delete;
+    R.verified ~max_body_bytes:max_post_body_bytes W.posts_publish C.publish;
     R.authenticated W.html_posts_index C.html_index;
     R.authenticated ~max_body_bytes:max_post_body_bytes W.html_posts_store
       C.html_store;

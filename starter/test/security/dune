@@ -1,0 +1,36 @@
+(rule
+ (target
+  (dir starter_shared_src))
+ (deps
+  (source_tree ../../shared))
+ (action
+  (run cp -RL ../../shared %{target})))
+
+(rule
+ (target
+  (dir starter_domain_src))
+ (deps
+  (source_tree ../../app/domain))
+ (action
+  (run cp -RL ../../app/domain %{target})))
+
+(rule
+ (target
+  (dir starter_policies_src))
+ (deps
+  (source_tree ../../app/policies))
+ (action
+  (run cp -RL ../../app/policies %{target})))
+
+(cram
+ (deps
+  starter_shared_src
+  starter_domain_src
+  starter_policies_src
+  (package camavel)
+  (package camavel_shared)
+  (package camavel_db)
+  (package camavel_http)
+  (package camavel_migrations)
+  (package camavel_html)
+  (package camavel_inertia)))

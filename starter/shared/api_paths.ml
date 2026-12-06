@@ -17,5 +17,15 @@ let api_posts_update =
     ~access:Auth.Authenticated
     Path.(s "api" / "posts" /: post_id_param)
 
+let api_posts_publish =
+  make ~name:"api.posts.publish" ~group:Group.Api ~meth:Method.POST
+    ~access:Auth.Verified
+    Path.(s "api" / "posts" /: post_id_param / "publish")
+
 let all_meta =
-  [ meta api_posts_index; meta api_posts_show; meta api_posts_update ]
+  [
+    meta api_posts_index;
+    meta api_posts_show;
+    meta api_posts_update;
+    meta api_posts_publish;
+  ]

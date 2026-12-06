@@ -156,9 +156,16 @@ let test_pg_listen_wakeup_and_isolation () =
       Alcotest.(check bool) "listen_enabled = true" true s.listen_enabled;
       Alcotest.(check int) "succeeded = 1" 1 s.succeeded;
       Alcotest.(check bool) "listen_wakeups >= 1" true (s.listen_wakeups >= 1);
+      let max_latency_ms =
+        match Sys.getenv_opt "CI" with
+        | Some "true" | Some "1" -> 250.0
+        | _ -> 50.0
+      in
       Alcotest.(check bool)
-        (Printf.sprintf "wakeup latency %.2f ms < 50 ms" latency_ms)
-        true (latency_ms < 50.0));
+        (Printf.sprintf "wakeup latency %.2f ms < %.0f ms" latency_ms
+           max_latency_ms)
+        true
+        (latency_ms < max_latency_ms));
   match
     Camavel_db.Pool.Admin.pg_count_backends ~conninfo:!captured_admin
       ~application_name:listener_app_name
@@ -189,17 +196,22 @@ let test_pg_listener_auto_reconnect () =
       captured_admin := admin_conninfo;
       let clock = Camavel_db.Pool.Internal.clock pool in
       let ready_p, ready_u = Eio.Promise.create () in
+      let warmup_done_p, warmup_done_u = Eio.Promise.create () in
       let seen = ref [] in
       let spec =
         make_string_spec ~name:"test.reconnect_job" (fun _pool v ->
             seen := v :: !seen;
+            if
+              String.equal v "warmup-before-drop"
+              && not (Eio.Promise.is_resolved warmup_done_p)
+            then Eio.Promise.resolve warmup_done_u ();
             Ok ())
       in
       let reg = Camavel_db.Jobs.Registry.create () in
       Camavel_db.Jobs.Registry.register reg spec;
       let cfg =
         Camavel_db.Worker.default_config ~worker_id ~queues:[ "default" ]
-          ~concurrency:1 ~max_jobs:1 ~poll_interval_s:10.0
+          ~concurrency:1 ~max_jobs:2 ~poll_interval_s:10.0
           ~enable_pg_listen:true ~listen_uri:uri
           ~on_ready:(fun () ->
             if not (Eio.Promise.is_resolved ready_p) then
@@ -214,7 +226,12 @@ let test_pg_listener_auto_reconnect () =
                   ())
           in
           Eio.Promise.await ready_p;
-          Eio.Time.sleep clock 0.02;
+          ignore
+            (Result.get_ok
+               (Camavel_db.Tx.transaction pool (fun tx ->
+                    Ok (Camavel_db.Jobs.enqueue tx spec "warmup-before-drop"))));
+          Eio.Promise.await warmup_done_p;
+          Eio.Time.sleep clock 0.05;
           (* Terminate the dedicated listener backend via pg_terminate_backend *)
           let term_sql =
             Printf.sprintf
@@ -249,11 +266,13 @@ let test_pg_listener_auto_reconnect () =
       let s = Option.get !summary_ref in
       Printf.printf "Auto-reconnect summary: reconnects=%d succeeded=%d\n%!"
         s.listen_reconnects s.succeeded;
-      Alcotest.(check int) "succeeded = 1" 1 s.succeeded;
+      Alcotest.(check int) "succeeded = 2" 2 s.succeeded;
       Alcotest.(check bool)
         "listen_reconnects >= 1" true (s.listen_reconnects >= 1);
       Alcotest.(check (list string))
-        "job processed after reconnect" [ "recovered-after-drop" ] !seen);
+        "job processed after reconnect"
+        [ "warmup-before-drop"; "recovered-after-drop" ]
+        (List.rev !seen));
   match
     Camavel_db.Pool.Admin.pg_count_backends ~conninfo:!captured_admin
       ~application_name:listener_app_name

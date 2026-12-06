@@ -1704,6 +1704,13 @@ def check_installability(
             )
 
         ro_env = {"OPAMREADONLY": "1"}
+        if not os.environ.get("OPAMSWITCH"):
+            if (repo / "_opam").is_dir():
+                ro_env["OPAMSWITCH"] = str(repo)
+            else:
+                sw_res = _run_cmd(["opam", "switch", "show"], cwd=repo, timeout=15)
+                if sw_res.returncode == 0 and sw_res.stdout.strip():
+                    ro_env["OPAMSWITCH"] = sw_res.stdout.strip()
         for plan_name, cmd in plan_specs:
             plans_executed.append(plan_name)
             try:

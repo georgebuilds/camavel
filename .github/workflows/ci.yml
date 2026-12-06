@@ -56,7 +56,7 @@ jobs:
             ~/.opam
             ~/.local/bin/opam
             _opam
-          key: v1-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-${{ matrix.os == 'macos-15' && 'nofmt' || 'fmt' }}-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
+          key: v1-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
 
       - name: Activate cached opam switch
         if: steps.opam-cache.outputs.cache-hit == 'true'
@@ -82,11 +82,7 @@ jobs:
           mkdir -p "${HOME}/.local/bin"
           cp "$(command -v opam)" "${HOME}/.local/bin/opam"
           opam exec -- opam install ./camavel.opam.locked --deps-only --locked --with-test --assume-depexts --yes
-          if [ "${RUNNER_OS}" = "macOS" ]; then
-            opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 --assume-depexts --yes
-          else
-            opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 ocamlformat.0.30.0 --assume-depexts --yes
-          fi
+          opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 ocamlformat.0.30.0 --assume-depexts --yes
           opam exec -- dune --version | grep -q '^3\.25\.'
           opam clean --download-cache --logs --untracked
 
@@ -98,13 +94,8 @@ jobs:
           restore-keys: |
             v1-dune-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Build workspace, Melange shared library, .mli checks, formatting, and test suites (Ubuntu)
-        if: runner.os == 'Linux'
+      - name: Build workspace, Melange shared library, .mli checks, formatting, and test suites
         run: opam exec -- dune build --profile ci @all @melange @check @fmt @runtest
-
-      - name: Build workspace, Melange shared library, .mli checks, and test suites (macOS)
-        if: runner.os == 'macOS'
-        run: opam exec -- dune build --profile ci @all @melange @check @runtest
 
       - name: Audit default runtime closure for MIT compatibility and cloud SDK isolation
         run: opam exec -- python3 scripts/audit-licenses.py --mode minimum --package camavel_cli --dune-dir . --json

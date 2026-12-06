@@ -1,0 +1,10 @@
+(tests
+ (names test_html_escaping test_html_bakeoff)
+ (package spike_app)
+ (modules test_html_escaping test_html_bakeoff)
+ (libraries alcotest qcheck-core app shared html_of_jsx yojson eio eio_main mirage-crypto-rng.unix))
+
+(library
+ (name tyxml_bench)
+ (modules tyxml_bench)
+ (libraries shared tyxml))

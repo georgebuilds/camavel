@@ -1,0 +1,26 @@
+module type BRANDED_ID = sig
+  type t
+
+  val brand : string
+  val of_string : string -> (t, string) result
+  val to_string : t -> string
+  val equal : t -> t -> bool
+  val compare : t -> t -> int
+end
+
+module User_id : BRANDED_ID
+module Post_id : BRANDED_ID
+module Team_slug : BRANDED_ID
+module Job_id : BRANDED_ID
+
+module Int32_count : sig
+  type t
+
+  val zero : t
+  val min_value : int32
+  val max_value : int32
+  val of_int32 : int32 -> (t, string) result
+  val to_int32 : t -> int32
+  val equal : t -> t -> bool
+  val compare : t -> t -> int
+end

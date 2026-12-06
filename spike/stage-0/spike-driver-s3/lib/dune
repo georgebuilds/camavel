@@ -1,0 +1,4 @@
+(library
+ (name spike_driver_s3)
+ (public_name spike_driver_s3)
+ (libraries eio cohttp-eio mirage-crypto digestif ptime uri))

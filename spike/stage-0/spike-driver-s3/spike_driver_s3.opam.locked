@@ -1,0 +1,82 @@
+opam-version: "2.0"
+name: "spike_driver_s3"
+version: "dev"
+synopsis: "Optional isolated S3 SigV4 storage driver overlay"
+license: "MIT"
+depends: [
+  "angstrom" {= "0.16.1"}
+  "base" {= "v0.17.3"}
+  "base-bigarray" {= "base"}
+  "base-domains" {= "base"}
+  "base-effects" {= "base"}
+  "base-nnp" {= "base"}
+  "base-threads" {= "base"}
+  "base-unix" {= "base"}
+  "base64" {= "3.5.2"}
+  "bigstringaf" {= "0.10.0"}
+  "cohttp" {= "6.3.0"}
+  "cohttp-eio" {= "6.3.0"}
+  "compiler-cloning" {= "enabled"}
+  "csexp" {= "1.5.2"}
+  "cstruct" {= "6.3.0"}
+  "digestif" {= "1.4.2"}
+  "domain-local-await" {= "1.0.1"}
+  "domain-name" {= "0.5.0"}
+  "dune" {= "3.25.0"}
+  "dune-configurator" {= "3.25.0"}
+  "eio" {= "1.6"}
+  "eqaf" {= "0.10"}
+  "fmt" {= "0.11.0"}
+  "hmap" {= "0.8.1"}
+  "http" {= "6.3.0"}
+  "ipaddr" {= "5.6.2"}
+  "logs" {= "0.10.0"}
+  "lwt-dllist" {= "1.1.0"}
+  "macaddr" {= "5.6.2"}
+  "mirage-crypto" {= "2.4.1"}
+  "mtime" {= "2.2.0"}
+  "ocaml" {= "5.5.2"}
+  "ocaml-base-compiler" {= "5.5.2"}
+  "ocaml-compiler" {= "5.5.2"}
+  "ocaml-compiler-libs" {= "v0.17.0"}
+  "ocaml-options-vanilla" {= "1"}
+  "ocaml-syntax-shims" {= "1.0.0"}
+  "ocaml_intrinsics_kernel" {= "v0.17.3"}
+  "ocamlbuild" {= "0.16.1"}
+  "ocamlfind" {= "1.9.9~preview"}
+  "optint" {= "0.3.1"}
+  "ppx_derivers" {= "1.2.1"}
+  "ppx_sexp_conv" {= "v0.17.1"}
+  "ppxlib" {= "0.39.0"}
+  "ppxlib_jane" {= "v0.17.4"}
+  "psq" {= "0.2.1"}
+  "ptime" {= "1.2.0"}
+  "re" {= "1.14.0"}
+  "seq" {= "base"}
+  "sexplib0" {= "v0.17.0"}
+  "stringext" {= "1.6.0"}
+  "thread-table" {= "1.0.0"}
+  "topkg" {= "1.1.1"}
+  "uri" {= "4.4.0"}
+  "uri-sexp" {= "4.4.0"}
+]
+build: [
+  ["dune" "subst"] {dev}
+  [
+    "dune"
+    "build"
+    "-p"
+    name
+    "-j"
+    jobs
+    "@install"
+    "@runtest" {with-test}
+    "@doc" {with-doc}
+  ]
+]
+x-maintenance-intent: ["(latest)"]
+maintainer: "maintainers@camavel.local"
+authors: "George Fernandez and contributors"
+homepage: "https://github.com/georgebuilds/camavel"
+bug-reports: "https://github.com/georgebuilds/camavel/issues"
+dev-repo: "git+https://github.com/georgebuilds/camavel.git"

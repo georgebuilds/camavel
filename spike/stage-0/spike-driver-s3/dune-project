@@ -1,0 +1,20 @@
+(lang dune 3.25)
+(name spike_driver_s3)
+(generate_opam_files true)
+(license MIT)
+(authors "George Fernandez and contributors")
+(maintainers "maintainers@camavel.local")
+(source (github georgebuilds/camavel))
+
+(package
+ (name spike_driver_s3)
+ (synopsis "Optional isolated S3 SigV4 storage driver overlay")
+ (depends
+  (ocaml (and (>= 5.5.0) (< 5.6.0)))
+  (dune (>= 3.25))
+  (eio (and (>= 1.6) (< 1.7)))
+  (cohttp-eio (>= 6.3))
+  (mirage-crypto (>= 1.0))
+  (digestif (>= 1.2))
+  (ptime (>= 1.1))
+  (uri (>= 4.4))))

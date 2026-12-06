@@ -1,0 +1,9 @@
+let render_canary ~post_id ~title =
+  let edit_href = Shared.Route.url Shared.Web_paths.posts_edit post_id in
+  let node =
+    <article class_="post-canary" hx_boost=true>
+      <h1>(JSX.string title)</h1>
+      <a href=edit_href>(JSX.string "Edit post")</a>
+    </article>
+  in
+  JSX.render node

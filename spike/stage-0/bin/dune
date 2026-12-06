@@ -1,0 +1,15 @@
+(executables
+ (names main contract_gen_main route_list_main migrate_main worker_main)
+ (public_names spike-app contract-gen route-list spike-migrate spike-worker)
+ (package spike_app)
+ (modules main contract_gen_main route_list_main migrate_main worker_main)
+ (modes byte exe)
+ (libraries app shared cmdliner eio_main))
+
+(executable
+ (name dev_main)
+ (public_name spike-dev)
+ (package spike_app)
+ (modules dev_main)
+ (modes byte exe)
+ (libraries app shared cmdliner eio_main dune-rpc csexp))

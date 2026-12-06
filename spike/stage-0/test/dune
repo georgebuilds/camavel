@@ -1,0 +1,5 @@
+(test
+ (name canary_test)
+ (package spike_app)
+ (modes byte exe)
+ (libraries alcotest qcheck-core app shared yojson eqaf argon2_preload argon2 mirage-crypto-rng.unix))

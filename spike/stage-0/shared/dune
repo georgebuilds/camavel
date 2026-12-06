@@ -1,0 +1,11 @@
+(library
+ (name shared)
+ (public_name spike_app.shared)
+ (modes :standard melange))
+
+(melange.emit
+ (target melange_canary)
+ (alias melange)
+ (modules)
+ (libraries shared)
+ (module_systems esm))

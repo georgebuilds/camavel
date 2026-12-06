@@ -1,0 +1,50 @@
+(include_subdirs qualified)
+
+(rule
+ (target argon2_link_flags.sexp)
+ (action
+  (with-stdout-to %{target}
+   (run ocaml %{dep:gen_argon2_flags.ml}))))
+
+(library
+ (name argon2_preload)
+ (public_name spike_app.argon2_preload)
+ (modules argon2_preload)
+ (library_flags -linkall)
+ (modes byte native)
+ (libraries ctypes-foreign))
+
+(library
+ (name app)
+ (public_name spike_app.app)
+ (modules (:standard \ gen_argon2_flags argon2_preload))
+ (modes byte native)
+ (library_flags (:standard (:include argon2_link_flags.sexp)))
+ (libraries
+  shared
+  unix
+  eio
+  eio_main
+  caqti
+  caqti.classic
+  caqti-eio
+  caqti-eio.unix
+  caqti-driver-postgresql
+  caqti-driver-sqlite3
+  postgresql
+  cohttp-eio
+  httpun-eio
+  routes
+  yojson
+  ptime
+  ptime.clock.os
+  html_of_jsx
+  multipart_form-eio
+  mirage-crypto-rng
+  mirage-crypto-rng.unix
+  argon2_preload
+  argon2
+  eqaf)
+ (preprocess
+  (per_module
+   ((pps html_of_jsx.ppx -htmx) views.posts_jsx))))

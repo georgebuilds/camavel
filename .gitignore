@@ -1,0 +1,19 @@
+# Local planning documents and all future notes.
+/.notes/
+
+# OCaml / Dune / opam local build outputs and switches.
+_build/
+_opam/
+dune.lock/
+*.install
+.merlin
+*.utop-history
+compile_commands.json
+
+# Frontend local dependencies and build artifacts.
+node_modules/
+**/public/build/
+
+# Python bytecode caches.
+__pycache__/
+*.py[cod]

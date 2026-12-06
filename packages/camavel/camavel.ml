@@ -15,6 +15,7 @@ module Error_boundary = Error_boundary
 module Health = Health
 module Dotenv = Dotenv
 module Config = Config
+module Config_check = Config_check
 module Mail = Mail
 module Storage = Storage
 module Cache = Cache

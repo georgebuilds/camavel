@@ -225,6 +225,7 @@ let rewrite_entry ~pkg_slug ~snake ~pascal ~vendored
     || Filename.check_suffix rel ".t"
     || Filename.check_suffix rel ".md"
     || Filename.check_suffix rel ".json"
+    || Filename.check_suffix rel ".yaml"
     || Filename.basename rel = "dune"
   in
   if not is_text_rewrite then entry.contents
@@ -240,6 +241,8 @@ let rewrite_entry ~pkg_slug ~snake ~pascal ~vendored
       |> replace_all ~pattern:"Starter_test_support"
            ~replacement:(pascal ^ "_test_support")
       |> replace_all ~pattern:"camavel-starter" ~replacement:pkg_slug
+      |> replace_all ~pattern:"name: camavel-prod"
+           ~replacement:("name: " ^ pkg_slug ^ "-prod")
     in
     let c =
       if String.equal rel "bin/main.ml" then
@@ -302,7 +305,9 @@ let render_root_dune ~vendored =
     \    +a-4-40-41-42-44-45-48-70)))\n\
     \ (release\n\
     \  (flags\n\
-    \   (:standard -w +a-4-40-41-42-44-45-48-70 -O3))))\n"
+    \   (:standard -w +a-4-40-41-42-44-45-48-70))\n\
+    \  (ocamlopt_flags\n\
+    \   (:standard -O3))))\n"
 
 let render_env ~pkg_slug ~db ~app_key =
   let db_conn, db_url =

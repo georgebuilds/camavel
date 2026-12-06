@@ -46,6 +46,18 @@
   yojson
   alcotest))
 
+(test
+ (name test_app_bin_exec)
+ (modules test_app_bin_exec)
+ (modes exe)
+ (deps
+  (package camavel_db)
+  (package camavel_cli)
+  %{bin:camavel}
+  ../../../starter/bin/main.exe
+  (source_tree ../../../starter/database/migrations))
+ (libraries base64 unix yojson alcotest))
+
 (executable
  (name dev_reload_stress_test)
  (modules dev_reload_stress_test)

@@ -60,12 +60,18 @@ let try_serve_static ~(public_dir : string) req =
   else
     let path = Http_lib.Request.path req in
     if String.starts_with ~prefix:"/build/" path then
-      let rel = String.sub path 7 (String.length path - 7) in
-      if has_path_traversal rel then None
+      if
+        String.starts_with ~prefix:"/build/.vite/" path
+        || String.equal path "/build/.vite"
+        || String.equal path "/build/manifest.json"
+      then Some (Http_lib.Response.empty Http_lib.Status.not_found)
       else
-        serve_file_if_exists
-          ~cache_control:"public, max-age=31536000, immutable"
-          (Filename.concat (Filename.concat public_dir "build") rel)
+        let rel = String.sub path 7 (String.length path - 7) in
+        if has_path_traversal rel then None
+        else
+          serve_file_if_exists
+            ~cache_control:"public, max-age=31536000, immutable"
+            (Filename.concat (Filename.concat public_dir "build") rel)
     else if String.equal path "/assets/htmx.min.js" then
       let candidates =
         [
@@ -440,10 +446,14 @@ let make_handler ?inertia_assets ?(default_team_slug = "acme")
       ~readyz_timeout_s:env.config.readyz_timeout_s
       ?metrics_bearer_token:env.config.metrics_bearer_token ()
   in
+  let chaos_enabled = Chaos_probes.is_enabled Sys.getenv_opt in
   let static_or_sessioned req =
-    match try_serve_static ~public_dir:env.config.public_dir req with
-    | Some static_resp -> static_resp
-    | None -> sessioned_handler req
+    match Chaos_probes.maybe_handle_http ~enabled:chaos_enabled ~env req with
+    | Some chaos_resp -> chaos_resp
+    | None -> (
+        match try_serve_static ~public_dir:env.config.public_dir req with
+        | Some static_resp -> static_resp
+        | None -> sessioned_handler req)
   in
   let probe_handler =
     Camavel.Health.middleware ~pool:env.db ?shutdown:env.shutdown

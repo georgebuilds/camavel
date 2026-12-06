@@ -30,6 +30,12 @@ let canonical_specs : (string * string) list =
     ( "doctor",
       "Verify local toolchain, native library paths, and runtime prerequisites."
     );
+    ( "config:check",
+      "Verify production configuration, key entropy, Vite manifest, and proxy \
+       CIDR invariants." );
+    ( "healthcheck",
+      "Probe local /healthz or /readyz endpoints over HTTP/1.1 without \
+       external tools." );
     ("skills:check", "Compile-check bundled Camavel skill snippets.");
     ( "queue:work",
       "Run durable background queue workers against PostgreSQL 16 or SQLite 3."

@@ -1,0 +1,48 @@
+{
+  admin off
+}
+
+{$CADDY_SITE_ADDRESS:localhost} {
+  tls {$CADDY_TLS_CONFIG:internal}
+
+  encode zstd gzip
+
+  # Block external HTTP access to internal Vite manifest metadata
+  @vite_manifest path /build/.vite/* /build/manifest.json
+  respond @vite_manifest 404
+
+  # Serve content-hashed Vite build artifacts from additive shared volume
+  # with 1-year immutable browser and CDN caching
+  @hashed_assets {
+    path /build/*
+    not path /build/.vite/* /build/manifest.json
+    file {
+      root /srv/public
+    }
+  }
+  handle @hashed_assets {
+    root * /srv/public
+    header Cache-Control "public, max-age=31536000, immutable"
+    header X-Content-Type-Options "nosniff"
+    file_server
+  }
+
+  handle {
+    reverse_proxy {$CAMAVEL_UPSTREAMS:web:8000} {
+      lb_policy round_robin
+      lb_try_duration 5s
+      lb_try_interval 100ms
+
+      health_uri /readyz
+      health_interval 500ms
+      health_timeout 1s
+      health_status 200
+
+      fail_duration 5s
+      max_fails 1
+
+      header_up X-Forwarded-Proto {scheme}
+      header_up X-Forwarded-Host {host}
+    }
+  }
+}

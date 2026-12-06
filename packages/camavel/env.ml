@@ -122,7 +122,7 @@ let with_live ~sw ~stdenv ~(config : Config.t) ?sessions ?mail ?storage
   Printexc.record_backtrace true;
   let clock = Eio.Stdenv.clock stdenv in
   let clock_res = (clock :> float Eio.Time.clock_ty Eio.Resource.t) in
-  let fs = Eio.Stdenv.cwd stdenv in
+  let fs = Eio.Stdenv.fs stdenv in
   let net = Eio.Stdenv.net stdenv in
   let telemetry =
     match telemetry with

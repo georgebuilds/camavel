@@ -20,9 +20,20 @@
   ../../starter/tsconfig.json
   ../../starter/vite.config.ts
   ../../.ocamlformat
-  ../../LICENSE)
+  ../../LICENSE
+  ../../Caddyfile
+  ../../compose.prod.yaml
+  ../../.env.production.example)
  (action
-  (run %{gen} ../../starter ../../.ocamlformat ../../LICENSE %{target})))
+  (run
+   %{gen}
+   ../../starter
+   ../../.ocamlformat
+   ../../LICENSE
+   ../../Caddyfile
+   ../../compose.prod.yaml
+   ../../.env.production.example
+   %{target})))
 
 (library
  (name camavel_cli)

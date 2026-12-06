@@ -1,0 +1,173 @@
+name: camavel-prod
+
+x-app-common: &app-common
+  image: ${CAMAVEL_IMAGE:-camavel-app:release}
+  build:
+    context: .
+    dockerfile: Dockerfile
+  user: "10001:10001"
+  read_only: true
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=64m
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  environment: &app-env
+    APP_ENV: production
+    APP_NAME: ${APP_NAME:-Camavel}
+    APP_URL: ${APP_URL:-https://localhost}
+    APP_KEY: ${APP_KEY:?APP_KEY is required}
+    HOST: 0.0.0.0
+    PORT: "8000"
+    APP_HOST: 0.0.0.0
+    APP_PORT: "8000"
+    DATABASE_URL: postgresql://${POSTGRES_USER:-camavel}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-camavel}
+    DB_POOL_MAX_SIZE: ${DB_POOL_MAX_SIZE:-16}
+    SESSION_DRIVER: ${SESSION_DRIVER:-database}
+    APP_SECURE_COOKIES: "true"
+    SECURE_COOKIES: "true"
+    TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.28.0.0/24}
+    CAMAVEL_ALLOW_LOCAL_HTTPS: ${CAMAVEL_ALLOW_LOCAL_HTTPS:-false}
+    CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION: ${CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION:-false}
+    MAIL_DRIVER: ${MAIL_DRIVER:-smtp}
+    MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-noreply@example.com}
+    MAIL_FROM_NAME: ${MAIL_FROM_NAME:-Camavel}
+    PUBLIC_DIR: /srv/camavel/public
+    STORAGE_LOCAL_ROOT: /srv/camavel/storage/app
+    MAIL_CAPTURE_DIR: /srv/camavel/storage/mail-capture
+    CAMAVEL_APP_BIN: /usr/local/bin/camavel-web
+    SHUTDOWN_READINESS_GRACE_SECONDS: ${CAMAVEL_READINESS_DRAIN_SECONDS:-1.5}
+    CAMAVEL_READINESS_DRAIN_SECONDS: ${CAMAVEL_READINESS_DRAIN_SECONDS:-1.5}
+    SHUTDOWN_DRAIN_SECONDS: ${SHUTDOWN_DRAIN_SECONDS:-15}
+
+services:
+  postgres:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-camavel}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-camavel}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    networks:
+      - camavel_internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER:-camavel}\" -d \"$${POSTGRES_DB:-camavel}\""]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  migrate:
+    <<: *app-common
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        cp -a /srv/camavel/public/. /var/www/public/
+        /usr/local/bin/camavel config:check --env production
+        /usr/local/bin/camavel migrate --lock-timeout-ms 30000
+        /usr/local/bin/camavel migrate:check-drift
+    volumes:
+      - public_assets:/var/www/public
+      - app_storage:/srv/camavel/storage
+    networks:
+      - camavel_internal
+
+  web:
+    <<: *app-common
+    restart: unless-stopped
+    stop_signal: SIGTERM
+    stop_grace_period: 20s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - app_storage:/srv/camavel/storage
+    networks:
+      - camavel_edge
+      - camavel_internal
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/camavel", "healthcheck", "--probe", "readiness"]
+      interval: 2s
+      timeout: 2s
+      start_period: 5s
+      retries: 5
+
+  worker:
+    <<: *app-common
+    restart: unless-stopped
+    stop_signal: SIGTERM
+    stop_grace_period: 20s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    entrypoint: ["/usr/local/bin/camavel"]
+    command: ["queue:work", "--queue", "default,mail", "--concurrency", "4", "--drain-timeout", "15"]
+    volumes:
+      - app_storage:/srv/camavel/storage
+    networks:
+      - camavel_internal
+
+  scheduler:
+    <<: *app-common
+    restart: unless-stopped
+    stop_signal: SIGTERM
+    stop_grace_period: 15s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    entrypoint: ["/usr/local/bin/camavel"]
+    command: ["schedule:work", "--drain-timeout", "10"]
+    volumes:
+      - app_storage:/srv/camavel/storage
+    networks:
+      - camavel_internal
+
+  caddy:
+    image: caddy:2.9-alpine
+    restart: unless-stopped
+    depends_on:
+      web:
+        condition: service_healthy
+    environment:
+      CADDY_SITE_ADDRESS: ${CADDY_SITE_ADDRESS:-localhost}
+      CADDY_TLS_CONFIG: ${CADDY_TLS_CONFIG:-internal}
+      CAMAVEL_UPSTREAMS: ${CAMAVEL_UPSTREAMS:-web:8000}
+    ports:
+      - "${CADDY_HTTP_PORT:-80}:80"
+      - "${CADDY_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - public_assets:/srv/public:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - camavel_edge
+
+volumes:
+  pg_data:
+  app_storage:
+  public_assets:
+  caddy_data:
+  caddy_config:
+
+networks:
+  camavel_edge:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${CAMAVEL_EDGE_SUBNET:-172.28.0.0/24}
+  camavel_internal:
+    driver: bridge
+    internal: true

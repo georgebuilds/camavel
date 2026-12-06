@@ -396,6 +396,8 @@ let test_subcommand_registry () =
       "route:list";
       "contract:generate";
       "doctor";
+      "config:check";
+      "healthcheck";
       "skills:check";
       "queue:work";
       "queue:failed";

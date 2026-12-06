@@ -185,6 +185,22 @@
   alcotest
   qcheck-core))
 
+(test
+ (name test_config_check)
+ (modules test_config_check)
+ (modes byte exe)
+ (deps
+  (package camavel_db))
+ (libraries
+  camavel
+  camavel_db
+  camavel_http
+  base64
+  unix
+  yojson
+  alcotest
+  qcheck-core))
+
 (cram
  (deps
   (package camavel)

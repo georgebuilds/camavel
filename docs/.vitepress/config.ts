@@ -77,6 +77,7 @@ const guides: DefaultTheme.SidebarItem = {
     { text: 'Policies and security', link: '/guide/policies-and-security' },
     { text: 'Uploads and local storage', link: '/guide/uploads-and-storage' },
     { text: 'Typed mail and local capture', link: '/guide/mail-and-capture' },
+    { text: 'Deployment and operations', link: '/guide/deployment-and-operations' },
   ],
 }
 
@@ -88,6 +89,7 @@ const cookbook: DefaultTheme.SidebarItem = {
     { text: 'N+1-free list queries', link: '/cookbook/n-plus-one-free-queries' },
     { text: 'Choose a testing strategy', link: '/cookbook/testing-strategies' },
     { text: 'Package a reusable extension', link: '/cookbook/reusable-extension' },
+    { text: 'Production Caddy and Docker stack', link: '/cookbook/production-caddy-docker' },
   ],
 }
 

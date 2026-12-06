@@ -1,11 +1,11 @@
 ---
 title: camavel CLI
-description: "Complete 26-command camavel CLI reference, queue workers and failed_jobs replay, task scheduler commands, make:* generators, migrations 0001..0008, skills:check --include-docs, deterministic schemaVersion 1 JSON envelopes, and exit codes 0 through 5."
+description: "Complete 28-command camavel CLI reference, production config:check and healthcheck probes, queue workers and failed_jobs replay, task scheduler commands, make:* generators, migrations 0001..0008, skills:check --include-docs, deterministic schemaVersion 1 JSON envelopes, and exit codes 0 through 5."
 ---
 
 # `camavel` CLI
 
-The `camavel` binary exposes 26 subcommands with consistent human-readable output, machine-readable `--json` envelopes on `stdout`, diagnostics on `stderr`, and semantic exit codes `0` through `5`.
+The `camavel` binary exposes 28 subcommands with consistent human-readable output, machine-readable `--json` envelopes on `stdout`, diagnostics on `stderr`, and semantic exit codes `0` through `5`.
 
 ## JSON envelope contract (`--json`)
 
@@ -39,15 +39,17 @@ When a command fails, `ok` is `false` and `errors` contains structured `{ "code"
 | `4` | `Runtime_io_error` | Database connection failure, lock timeout, blocked `failed_nontx`, or filesystem I/O failure |
 | `5` | `Drift_or_query_mismatch` | Schema drift (`migrate:check-drift`), migration checksum tamper, or `db:check` query mismatch |
 
-## All 26 subcommands
+## All 28 subcommands
 
-### Project, diagnostics, and dev loop
+### Project, diagnostics, preflight, and dev loop
 
 | Command | Synopsis | Key flags |
 | --- | --- | --- |
 | `camavel version` | Display framework and OCaml target version | `--json` |
 | `camavel doctor` | Verify OCaml, Dune, `ocamlformat`, Node, and native C libraries | `--require-postgres`, `--json` |
-| `camavel new <dir>` | Scaffold a new Camavel project with migrations `0001..0008` and 6 `.agents/skills/` guides (defaults to SQLite 3) | `--name <slug>`, `--db sqlite\|postgres`, `--framework-path <dir>`, `--force`, `--json` |
+| `camavel config:check` | Verify production `APP_KEY` entropy, HTTPS `APP_URL`, PostgreSQL `DATABASE_URL`, Vite manifest and asset files, bounded `TRUSTED_PROXIES` CIDRs, and driver guards (exits `0`, `2`, or `3`) | `--env <development\|test\|production>`, `--dotenv <path>`, `--public-dir <dir>`, `--allow-chaos-probes`, `--json` |
+| `camavel healthcheck` | Perform bounded HTTP/1.1 `GET /healthz` or `/readyz` probe for container `HEALTHCHECK` without `curl` or `wget` (exits `0` on `200`, `1` on non-`200`, `2` on invalid flags/URL, `4` on I/O or timeout) | `--probe <liveness\|readiness>`, `--url <http-url>`, `--timeout-ms <ms>`, `--json` |
+| `camavel new <dir>` | Scaffold a new Camavel project with migrations `0001..0008`, 6 `.agents/skills/` guides, and standalone Docker/Caddy production templates (defaults to SQLite 3) | `--name <slug>`, `--db sqlite\|postgres`, `--framework-path <dir>`, `--force`, `--json` |
 | `camavel dev` | Run port-holding hot-reload supervisor (`Dev_supervisor`) and Vite 6 (with dev-only `/_dev/mail` inbox) | `--host`, `--port` / `-p`, `--mode proxy-unix-fd\|direct-fd`, `--worker-target`, `--socket-dir`, `--drain-timeout`, `--ready-timeout`, `--swap-park-timeout`, `--no-vite`, `--vite-port`, `--json-events`, `--root`, `--json` |
 | `camavel tinker` | Open `dune utop` preloaded with `Dev.with_env` and `Dev.with_tx`, or evaluate an expression | `--eval <expr>`, `--root <dir>`, `--json` |
 | `camavel skills:check` | Compile-check `.agents/skills/*/SKILL.md` OCaml snippets and optional `docs/` `ocaml check` / `ocaml check compile-fail` snippets | `--root <dir>`, `--include-docs`, `--docs-dir <dir>`, `--min-doc-snippets <n>`, `--min-doc-compile-fail <n>`, `--json` |
@@ -73,7 +75,7 @@ When a command fails, `ok` is `false` and `errors` contains structured `{ "code"
 
 | Command | Synopsis | Key flags |
 | --- | --- | --- |
-| `camavel queue:work` | Run concurrent, lease-fenced background workers with dedicated PostgreSQL `LISTEN` wakeup and graceful `SIGTERM` draining | `--queues <csv>`, `--concurrency <n>`, `--once`, `--max-jobs <n>`, `--poll-interval-ms <ms>`, `--lease-s <sec>`, `--drain-timeout-s <sec>`, `--worker-id <id>`, `--no-listen`, `--ready-file <path>`, `--database-url <uri>`, `--app-bin <path>`, `--json` |
+| `camavel queue:work` | Run concurrent, lease-fenced background workers with dedicated PostgreSQL `LISTEN` wakeup and direct `Unix.execve` `SIGTERM` draining (`CAMAVEL_APP_BIN` supported outside Dune checkouts) | `--queues` / `--queue <csv>`, `--concurrency <n>`, `--once`, `--max-jobs <n>`, `--poll-interval-ms <ms>`, `--lease-s` / `--lease-seconds <sec>`, `--drain-timeout-s` / `--drain-timeout <sec>`, `--worker-id <id>`, `--no-listen`, `--ready-file <path>`, `--database-url <uri>`, `--app-bin <path>`, `--json` |
 | `camavel queue:failed` | Inspect archived dead-letter rows in `failed_jobs` ordered by `failed_at DESC, id DESC` | `--queue <name>`, `--limit <n>`, `--database-url <uri>`, `--json` |
 | `camavel queue:retry (<id> \| --all)` | Replay one failed job by ID or all matching rows back into `jobs` (`attempts = 0`) and emit PostgreSQL `NOTIFY` | `--all`, `--queue <name>`, `--max-attempts <n>`, `--database-url <uri>`, `--json` |
 

@@ -1,0 +1,82 @@
+---
+title: Deployment and operations
+description: "Package Camavel into a stripped three-phase native ocamlopt 5.5.2 release container on non-root debian:bookworm-slim (UID 10001), run camavel config:check and camavel healthcheck, coordinate two-phase SIGTERM draining behind Caddy, and execute automated chaos drills."
+---
+
+# Deployment and operations
+
+Local development with `camavel new` and `camavel dev` runs natively without Docker. When you ship to production, Camavel ships a three-phase native `ocamlopt` `Dockerfile`, a hardened `compose.prod.yaml` and `Caddyfile` stack, preflight configuration checks (`camavel config:check`), container-native HTTP probes (`camavel healthcheck`), and an automated chaos verification suite (`scripts/chaos-drill.py`).
+
+## Three-phase native `ocamlopt` container (`Dockerfile`)
+
+The production `Dockerfile` separates build-time toolchains from the runtime container across three isolated build phases:
+
+1. **OCaml native builder (`ocaml/opam:debian-12-ocaml-5.5`):** Installs C header packages (`libpq-dev`, `libargon2-dev`, `libsqlite3-dev`, `libffi-dev`, `libgmp-dev`), pins `ocamlopt 5.5.2`, runs `dune build --profile=release` (`-O3`), and strips the resulting native ELF binaries (`/usr/local/bin/camavel-web` and `/usr/local/bin/camavel`). Linking preserves `camavel.argon2_preload` (`-Wl,--no-as-needed -largon2`) so `libargon2.so.1` remains loaded under GNU `ld`.
+2. **Vite asset builder (`node:22-bookworm-slim`):** Runs `npm ci`, `npm run typecheck` (`vue-tsc --noEmit`), and `npm run build` (`vite build`) to produce content-hashed bundles and `public/build/.vite/manifest.json`.
+3. **Minimal non-root runtime (`debian:bookworm-slim`, UID `10001:10001`):** Installs only `ca-certificates`, `libargon2-1`, `libffi8`, `libpq5`, and `libsqlite3-0`. It does not contain `opam`, `ocaml`, `ocamlc`, `ocamlopt`, `ocamlrun`, `dune`, `node`, `npm`, `gcc`, `curl`, `wget`, or any `.cmi`/`.cmx`/`.ml`/`.mli` compiler files.
+
+Build the release image from the repository root (or from a scaffolded standalone app root):
+
+```bash
+docker build -t camavel-app:release .
+```
+
+Optional S3 and SMTP driver overlays remain excluded by default via the root `dune-workspace` (`(dirs :standard \ drivers)`). Pass `--build-arg DUNE_WORKSPACE=dune-workspace.drivers` only when your application opts into those packages.
+
+## Pre-cutover verification (`camavel config:check` and `Config_check`)
+
+Run `camavel config:check --env production --json` before container replacement and as the first step of the one-shot `migrate` init container. Backed by `Camavel.Config_check`, it evaluates `Camavel.Config.decode` alongside six production readiness checks and exits with code `3` on any failure without echoing raw secret bytes or database passwords:
+
+1. **`app_key_entropy` (`APP_KEY`):** Decodes at least 32 bytes via `Camavel.Secret.decode_app_key`, rejects known documentation and starter placeholders via SHA-256 + `Eqaf.equal`, and requires at least `16` distinct bytes and Shannon entropy `>= 3.5` bits/byte.
+2. **`app_url_https` (`APP_URL`, `APP_SECURE_COOKIES` / `SECURE_COOKIES`):** Requires an `https://` origin free of userinfo, query, or fragment, rejects loopback hosts (`localhost`, `127.0.0.1`, `0.0.0.0`, `::1`) unless `CAMAVEL_ALLOW_LOCAL_HTTPS=true`, and requires secure session cookies.
+3. **`database_url_postgres` (`DATABASE_URL`):** Requires PostgreSQL (`postgresql://...`) unless `CAMAVEL_ALLOW_SQLITE_IN_PRODUCTION=true` (which emits a warning).
+4. **`vite_manifest_present` (`PUBLIC_DIR`):** Rejects `CAMAVEL_VITE_ORIGIN` in production, resolves `build/.vite/manifest.json` (or `build/manifest.json`), and confirms every referenced JS and CSS file exists with size `> 0`.
+5. **`trusted_proxies_cidr` (`TRUSTED_PROXIES`):** Requires bounded reverse-proxy CIDRs on TCP listeners (unless `CAMAVEL_DIRECT_HTTP_EDGE=true`) and rejects `0.0.0.0/0`, `::/0`, IPv4 prefixes `< /8`, and IPv6 prefixes `< /16`.
+6. **`production_drivers_and_probes` (`SESSION_DRIVER`, `MAIL_DRIVER`, `CAMAVEL_ENABLE_CHAOS_PROBES`):** Rejects `SESSION_DRIVER=memory`, rejects `MAIL_DRIVER=capture` unless `CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION=true`, validates credentials for opted-in HTTP mail or S3 drivers, and fails if `CAMAVEL_ENABLE_CHAOS_PROBES=true` without `--allow-chaos-probes`.
+
+```ocaml check
+let verify_key_quality (raw_key : string) =
+  let item =
+    Camavel.Config_check.check_app_key_entropy ~raw_app_key:(Some raw_key)
+  in
+  let bits = Camavel.Config_check.shannon_entropy_bits_per_byte raw_key in
+  (item.status = Camavel.Config_check.Pass, item.code, bits)
+```
+
+## Container-native probes and `CAMAVEL_APP_BIN` `Unix.execve`
+
+Slim runtime images do not install `curl` or `wget`, and they do not carry `dune` or `_build/`:
+
+- **Built-in HTTP probes (`camavel healthcheck`):** Container `HEALTHCHECK` definitions call `/usr/local/bin/camavel healthcheck --probe liveness` (`/healthz`) or `--probe readiness` (`/readyz`). Exit codes are `0` on HTTP `200`, `1` on non-`200` (such as `503` while draining), `2` on malformed flags or URLs, and `4` on connection refusal or timeout.
+- **Direct PID 1 signal delivery (`CAMAVEL_APP_BIN`):** When `camavel queue:work` or `camavel schedule:work` runs inside a container, `Camavel_cli.App_introspect` resolves `CAMAVEL_APP_BIN` (falling back to `./bin/main.exe` and `/usr/local/bin/camavel-web`) and replaces the CLI process image via `Unix.execve`. Container `SIGTERM` and `SIGKILL` signals therefore reach the Eio runtime directly without an intermediate wrapper process.
+
+## Two-phase `SIGTERM` drain and Caddy routing
+
+`Camavel_http.Server` decouples readiness withdrawal from socket closure:
+
+1. When `SIGTERM` arrives, `Camavel.Shutdown.is_draining` flips to `true` immediately, causing `GET /readyz` to return `503 Service Unavailable` with `{"status":"draining","draining":true}` and `Connection: close`.
+2. Socket accept remains open for `SHUTDOWN_READINESS_GRACE_SECONDS` (also configurable via `CAMAVEL_READINESS_DRAIN_SECONDS`, set to `1.5` seconds in `compose.prod.yaml` against Caddy's `500 ms` active `/readyz` health check), and every HTTP response emitted during that grace window carries `Connection: close` so Caddy retires pooled HTTP/1.1 keep-alive connections without reset errors.
+3. After the grace window ends, `Eio.Net.run_server` stops accepting new sockets, drains active handlers for up to `SHUTDOWN_DRAIN_SECONDS`, and drains `Camavel_db.Pool`.
+
+When a client disconnects mid-request on a bodyless HTTP request, `Camavel_http.Server` cancels the request fiber promptly so `Camavel_db.Tx.transaction` marks the slot poisoned, disconnects the backend socket, and prevents `idle in transaction` leaks in PostgreSQL.
+
+## Automated chaos and cutover drills (`scripts/chaos-drill.py`)
+
+`scripts/chaos-drill.py` uses only the Python 3.11+ standard library and allocates isolated Docker Compose project names, subnets, and ephemeral localhost ports, tearing down all resources in a `finally` block:
+
+```bash
+# Offline unit selftest (no Docker required)
+python3 scripts/chaos-drill.py --selftest
+
+# Full live container drill suite against camavel-app:release
+python3 scripts/chaos-drill.py --scenario all --image camavel-app:release --skip-build --json
+```
+
+The four scenarios verify:
+
+- **`rolling-drain`:** Drives `>= 1,000` concurrent HTTP/1.1 keep-alive HTTPS requests across 16 clients through Caddy while sequentially draining `web_blue` and `web_green` with `SIGTERM`, asserting zero dropped or non-2xx responses, `/readyz` `503` transition in `<= 200 ms`, and exit code `0`.
+- **`worker-sigkill`:** Sends `SIGKILL` to an active `camavel queue:work` container mid-job (with opt-in `CAMAVEL_ENABLE_CHAOS_PROBES=true`), confirms lease protection prior to expiry, and proves a surviving worker claims the expired lease and completes the post transition once (`status = 'published'`, `version = 2`, `0` remaining or failed jobs).
+- **`migrate-race`:** Races two concurrent `camavel migrate --json` containers against a fresh PostgreSQL 16 database while holding advisory lock `1819436652`, confirms lock contention in `pg_locks`, verifies all eight migrations apply cleanly once, and passes `camavel migrate:check-drift --json`.
+- **`mid-query-cancel`:** Aborts 8 concurrent slow transactional `GET /_chaos/pg-sleep?ms=3000` HTTPS connections at `150 ms`, confirming `pg_stat_activity` returns to `0` `idle in transaction` sessions within `1.5 s` and subsequent `/readyz` and `GET /api/posts` calls return `200`.
+
+Every new project scaffolded with `camavel new` includes standalone `Dockerfile`, `.dockerignore`, `compose.prod.yaml`, `Caddyfile`, and `.env.production.example` templates. For a complete step-by-step stack walkthrough, see the [Production Caddy and Docker cookbook](/cookbook/production-caddy-docker).

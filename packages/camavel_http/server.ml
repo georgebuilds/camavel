@@ -5,6 +5,7 @@ module Config = struct
     request_deadline_s : float;
     default_max_body_bytes : int;
     max_connections : int;
+    readiness_grace_s : float;
     shutdown_drain_s : float;
   }
 
@@ -15,6 +16,7 @@ module Config = struct
       request_deadline_s = 30.0;
       default_max_body_bytes = 1_048_576;
       max_connections = 256;
+      readiness_grace_s = 0.0;
       shutdown_drain_s = 5.0;
     }
 end
@@ -260,12 +262,14 @@ let write_response ~output ~keep_alive (resp : Response.t) =
   Eio.Buf_write.flush output
 
 let serve_socket ~sw:_ ~clock ~(config : Config.t) ~socket ~stop
-    ?(is_draining = fun () -> false) ?(readiness_grace_s = 0.0) ?on_ready
-    handler =
+    ?(is_draining = fun () -> false) ?readiness_grace_s ?on_ready handler =
   let draining () = Eio.Promise.is_resolved stop || is_draining () in
+  let eff_grace =
+    Option.value readiness_grace_s ~default:config.readiness_grace_s
+  in
   let grace_s =
-    if Float.is_finite readiness_grace_s && readiness_grace_s > 0.0 then
-      Float.min readiness_grace_s config.shutdown_drain_s
+    if Float.is_finite eff_grace && eff_grace > 0.0 then
+      Float.min eff_grace config.shutdown_drain_s
     else 0.0
   in
   Eio.Switch.run @@ fun server_sw ->
@@ -372,25 +376,37 @@ let serve_socket ~sw:_ ~clock ~(config : Config.t) ~socket ~stop
                             ~headers ~content_length ~client_addr ~sw:req_sw
                             ~body_source
                         in
-                        try
-                          let resp =
-                            Deadline.with_deadline ~clock
-                              ~timeout_s:config.request_deadline_s
-                              (fun r ->
-                                try handler r
-                                with
-                                | Request.Payload_too_large { max_bytes; _ } ->
-                                  Response.content_too_large_for_request
-                                    ~max_bytes r)
-                              req
-                          in
-                          Some resp
-                        with
-                        | Eio.Io (Eio.Net.E (Connection_reset _), _) -> None
-                        | End_of_file -> None
-                        | Eio.Cancel.Cancelled _ as exn -> raise exn
-                        | _ ->
-                            Some (Response.empty Status.internal_server_error)
+                        let run_handler () =
+                          try
+                            let resp =
+                              Deadline.with_deadline ~clock
+                                ~timeout_s:config.request_deadline_s
+                                (fun r ->
+                                  try handler r
+                                  with
+                                  | Request.Payload_too_large { max_bytes; _ }
+                                  ->
+                                    Response.content_too_large_for_request
+                                      ~max_bytes r)
+                                req
+                            in
+                            Some resp
+                          with
+                          | Eio.Io (Eio.Net.E (Connection_reset _), _) -> None
+                          | End_of_file -> None
+                          | Eio.Cancel.Cancelled _ as exn -> raise exn
+                          | _ ->
+                              Some (Response.empty Status.internal_server_error)
+                        in
+                        if req_has_body then run_handler ()
+                        else
+                          Eio.Fiber.first run_handler (fun () ->
+                              match Eio.Buf_read.ensure input 1 with
+                              | () -> Eio.Fiber.await_cancel ()
+                              | exception End_of_file -> None
+                              | exception
+                                  Eio.Io (Eio.Net.E (Connection_reset _), _) ->
+                                  None)
                       in
                       match resp_opt with
                       | None -> ()

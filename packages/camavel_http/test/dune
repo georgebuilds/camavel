@@ -57,6 +57,14 @@
   qcheck-core))
 
 (test
+ (name test_graceful_drain)
+ (modules test_graceful_drain)
+ (modes byte exe)
+ (deps
+  (package camavel_db))
+ (libraries camavel_http eio eio_main unix yojson alcotest))
+
+(test
  (name test_rate_limit)
  (modules test_rate_limit)
  (modes byte exe)

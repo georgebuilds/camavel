@@ -1,4 +1,5 @@
 val list_posts : Framework.Db.Pool.t -> Domain.Posts.post list
+val count_posts : Framework.Db.Tx.t -> int
 val find_post : Framework.Db.Pool.t -> Shared.Ids.Post_id.t -> Domain.Posts.post option
 val find_post_tx : Framework.Db.Tx.t -> Shared.Ids.Post_id.t -> Domain.Posts.post option
 

@@ -19,17 +19,40 @@ type pool_config = {
   backend : pool_backend;
 }
 
-let default_config ?(max_size = 10) ?(backend = Owned_eio)
-    ?(dev_nested_check = true) ?(application_name = "camavel") uri =
+let env_positive_int name default =
+  match Sys.getenv_opt name with
+  | Some raw -> (
+      match int_of_string_opt (String.trim raw) with
+      | Some n when n > 0 -> n
+      | _ -> default)
+  | None -> default
+
+let env_nonempty_string name default =
+  match Sys.getenv_opt name with
+  | Some raw when String.length (String.trim raw) > 0 -> String.trim raw
+  | _ -> default
+
+let default_config ?max_size ?(backend = Owned_eio)
+    ?(dev_nested_check = true) ?application_name uri =
+  let resolved_max_size =
+    match max_size with
+    | Some n -> n
+    | None -> env_positive_int "DB_POOL_MAX_SIZE" 10
+  in
+  let resolved_app_name =
+    match application_name with
+    | Some s -> s
+    | None -> env_nonempty_string "DB_APPLICATION_NAME" "camavel"
+  in
   {
     uri;
-    max_size = max 1 max_size;
+    max_size = max 1 resolved_max_size;
     acquire_timeout_s = 5.0;
     rollback_timeout_s = 2.0;
     disconnect_timeout_s = 2.0;
     statement_timeout_ms = None;
     sqlite_busy_timeout_ms = 5000;
-    application_name;
+    application_name = resolved_app_name;
     dev_nested_check;
     backend;
   }

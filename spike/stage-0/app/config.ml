@@ -74,9 +74,12 @@ let from_env () =
   in
   let asset_version = getenv_default "ASSET_VERSION" "v1" in
   let dev_vite_origin =
-    match Sys.getenv_opt "VITE_DEV_ORIGIN" with
+    match Sys.getenv_opt "LARAVEL_ML_VITE_ORIGIN" with
     | Some s when String.length (String.trim s) > 0 -> Some (String.trim s)
-    | _ -> None
+    | _ -> (
+        match Sys.getenv_opt "VITE_DEV_ORIGIN" with
+        | Some s when String.length (String.trim s) > 0 -> Some (String.trim s)
+        | _ -> None)
   in
   let public_dir = getenv_default "PUBLIC_DIR" "public" in
   {

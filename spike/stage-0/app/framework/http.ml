@@ -263,11 +263,11 @@ type bind =
 
 let bind_from_env ?(fd_env = "LARAVEL_ML_LISTEN_FD")
     ?(unix_env = "LARAVEL_ML_UNIX_SOCKET") ~default_host ~default_port () =
-  match Sys.getenv_opt fd_env with
-  | Some raw_fd ->
-      let fd_int = int_of_string (String.trim raw_fd) in
-      `Inherited_fd (Obj.magic fd_int : Unix.file_descr)
-  | None -> (
+  match Fd_import.listening_socket_from_env fd_env with
+  | Ok (Some fd) -> `Inherited_fd fd
+  | Error err ->
+      invalid_arg (Format.asprintf "Http.bind_from_env: %a" Fd_import.pp_error err)
+  | Ok None -> (
       match Sys.getenv_opt unix_env with
       | Some sock_path when String.length (String.trim sock_path) > 0 ->
           `Unix_domain (String.trim sock_path)

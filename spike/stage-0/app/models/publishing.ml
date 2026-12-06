@@ -146,6 +146,15 @@ let update_post_sqlite_req =
           RETURNING id, team_slug, author_id, slug, title, subtitle, \
                     body, status, version, published_at, updated_at")
 
+let count_posts_req =
+  Db.Query_registry.register
+    ~dialects:`Both
+    ~name:"App.Models.Publishing.count_posts"
+    ~module_path:"app/models/publishing.ml"
+    Caqti_request.Infix.(
+      Caqti_type.unit ->! Caqti_type.int64
+      @@ "SELECT COUNT(*) FROM posts")
+
 let list_posts pool =
   let req =
     match Db.Pool.dialect pool with
@@ -154,6 +163,9 @@ let list_posts pool =
   in
   Db.query_collect_list ~name:"publishing.list_posts" pool req ()
   |> List.filter_map decode_post
+
+let count_posts tx =
+  Int64.to_int (Db.find ~name:"publishing.count_posts" tx count_posts_req ())
 
 let find_post pool post_id =
   let req =

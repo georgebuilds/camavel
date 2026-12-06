@@ -7,6 +7,16 @@
    (run ocaml %{dep:gen_argon2_flags.ml}))))
 
 (library
+ (name pg_bytecode_shim)
+ (public_name spike_app.pg_bytecode_shim)
+ (modules pg_bytecode_shim)
+ (library_flags -linkall)
+ (modes byte native)
+ (foreign_stubs
+  (language c)
+  (names pg_bytecode_shim_stubs)))
+
+(library
  (name argon2_preload)
  (public_name spike_app.argon2_preload)
  (modules argon2_preload)
@@ -17,10 +27,11 @@
 (library
  (name app)
  (public_name spike_app.app)
- (modules (:standard \ gen_argon2_flags argon2_preload))
+ (modules (:standard \ gen_argon2_flags argon2_preload pg_bytecode_shim))
  (modes byte native)
  (library_flags (:standard (:include argon2_link_flags.sexp)))
  (libraries
+  pg_bytecode_shim
   shared
   unix
   eio
@@ -50,7 +61,10 @@
   mirage-crypto-rng.unix
   argon2_preload
   argon2
-  eqaf)
+  eqaf
+  dune-rpc
+  csexp
+  pp)
  (preprocess
   (per_module
    ((pps html_of_jsx.ppx -htmx) views.posts_jsx))))

@@ -1,0 +1,10 @@
+(test
+ (name test_dev_unit)
+ (modules test_dev_unit)
+ (deps (source_tree ../../database/migrations))
+ (libraries app shared alcotest unix yojson))
+
+(executable
+ (name dev_stress_test)
+ (modules dev_stress_test)
+ (libraries app shared cmdliner eio eio_main unix uri yojson))

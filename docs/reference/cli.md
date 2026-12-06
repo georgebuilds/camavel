@@ -46,13 +46,13 @@ When a command fails, `ok` is `false` and `errors` contains structured `{ "code"
 | Command | Synopsis | Key flags |
 | --- | --- | --- |
 | `camavel version` | Display framework and OCaml target version | `--json` |
-| `camavel doctor` | Verify OCaml, Dune, `ocamlformat`, Node, and native C libraries | `--require-postgres`, `--json` |
+| `camavel doctor` | Verify OCaml, Dune, `ocamlformat`, Node, Melange (`melc`, `mlx-pp`), and native C libraries | `--require-postgres`, `--json` |
 | `camavel config:check` | Verify production `APP_KEY` entropy, HTTPS `APP_URL`, PostgreSQL `DATABASE_URL`, Vite manifest and asset files, bounded `TRUSTED_PROXIES` CIDRs, and driver guards (exits `0`, `2`, or `3`) | `--env <development\|test\|production>`, `--dotenv <path>`, `--public-dir <dir>`, `--allow-chaos-probes`, `--json` |
 | `camavel healthcheck` | Perform bounded HTTP/1.1 `GET /healthz` or `/readyz` probe for container `HEALTHCHECK` without `curl` or `wget` (exits `0` on `200`, `1` on non-`200`, `2` on invalid flags/URL, `4` on I/O or timeout) | `--probe <liveness\|readiness>`, `--url <http-url>`, `--timeout-ms <ms>`, `--json` |
-| `camavel new <dir>` | Scaffold a new Camavel project with migrations `0001..0008`, 6 `.agents/skills/` guides, and standalone Docker/Caddy production templates (defaults to SQLite 3) | `--name <slug>`, `--db sqlite\|postgres`, `--framework-path <dir>`, `--force`, `--json` |
-| `camavel dev` | Run port-holding hot-reload supervisor (`Dev_supervisor`) and Vite 6 (with dev-only `/_dev/mail` inbox) | `--host`, `--port` / `-p`, `--mode proxy-unix-fd\|direct-fd`, `--worker-target`, `--socket-dir`, `--drain-timeout`, `--ready-timeout`, `--swap-park-timeout`, `--no-vite`, `--vite-port`, `--json-events`, `--root`, `--json` |
+| `camavel new <dir>` | Scaffold a new Camavel project (Vue 3 + TypeScript by default, or Melange + `reason-react` `.mlx` with `--melange`) with migrations `0001..0008`, 6 `.agents/skills/` guides, and standalone Docker/Caddy production templates (defaults to SQLite 3) | `--name <slug>`, `--melange`, `--db sqlite\|postgres`, `--framework-path <dir>`, `--force`, `--json` |
+| `camavel dev` | Run port-holding hot-reload supervisor (`Dev_supervisor`) and Vite 6, watching both `bin/main.bc` and `@melange` in one Dune RPC daemon on Melange apps (with dev-only `/_dev/mail` inbox) | `--host`, `--port` / `-p`, `--mode proxy-unix-fd\|direct-fd`, `--worker-target`, `--socket-dir`, `--drain-timeout`, `--ready-timeout`, `--swap-park-timeout`, `--no-vite`, `--vite-port`, `--json-events`, `--root`, `--json` |
 | `camavel tinker` | Open `dune utop` preloaded with `Dev.with_env` and `Dev.with_tx`, or evaluate an expression | `--eval <expr>`, `--root <dir>`, `--json` |
-| `camavel skills:check` | Compile-check `.agents/skills/*/SKILL.md` OCaml snippets and optional `docs/` `ocaml check` / `ocaml check compile-fail` snippets | `--root <dir>`, `--include-docs`, `--docs-dir <dir>`, `--min-doc-snippets <n>`, `--min-doc-compile-fail <n>`, `--json` |
+| `camavel skills:check` | Compile-check `.agents/skills/*/SKILL.md` OCaml and `mlx` snippets and optional `docs/` `ocaml check`, `ocaml check compile-fail`, and `mlx check` snippets | `--root <dir>`, `--include-docs`, `--docs-dir <dir>`, `--min-doc-snippets <n>`, `--min-doc-compile-fail <n>`, `--json` |
 
 ### Database and migrations (`0001..0008`)
 
@@ -69,7 +69,7 @@ When a command fails, `ok` is `false` and `errors` contains structured `{ "code"
 | Command | Synopsis | Key flags |
 | --- | --- | --- |
 | `camavel route:list` | List registered HTTP routes, methods, groups (`web`, `api`), access tiers (`public`, `authenticated`, `verified`), and params (dev-only `/_dev/mail` mounts outside production) | `--group web\|api`, `--app-bin <path>`, `--json` |
-| `camavel contract:generate` | Generate or check TypeScript contracts (`scalars.ts`, `patch.ts`, `types.ts`, `routes.ts`, `manifest.json`) and custom fixtures | `--out` / `-o <dir>`, `--fixtures-dir <dir>`, `--check`, `--app-bin <path>`, `--json` |
+| `camavel contract:generate` | Generate or check TypeScript contracts (`scalars.ts`, `patch.ts`, `types.ts`, `routes.ts`, `manifest.json`) and custom fixtures on Vue 3 apps, or report `status: "melange_direct"` on Melange apps | `--out` / `-o <dir>`, `--fixtures-dir <dir>`, `--check`, `--app-bin <path>`, `--json` |
 
 ### Queue workers and dead letters
 
@@ -101,9 +101,9 @@ When a command fails, `ok` is `false` and `errors` contains structured `{ "code"
 
 ## Unified skill and documentation snippet checking
 
-Run `camavel skills:check --json` inside any scaffolded project to validate all six `.agents/skills/*/SKILL.md` guides (YAML frontmatter, `<= 160` line cap, editorial hygiene, and `ocamlc.opt -stop-after typing` compilation).
+Run `camavel skills:check --json` inside any scaffolded project to validate all six `.agents/skills/*/SKILL.md` guides (YAML frontmatter, `<= 160` line cap, editorial hygiene, `ocamlc.opt -stop-after typing` compilation for OCaml fences, and `mlx-pp` + `reason-react-ppx` + `melc` typechecking for `mlx` fences).
 
-Inside the Camavel repository, pass `--include-docs` to also verify every `ocaml check` and `ocaml check compile-fail` fence (including `(* expect-error: ... *)` diagnostic assertions) across `docs/`:
+Inside the Camavel repository, pass `--include-docs` to also verify every `ocaml check`, `ocaml check compile-fail` (including `(* expect-error: ... *)` diagnostic assertions), and `mlx check` fence across `docs/` (reporting both `snippetsChecked` and `mlxSnippetsChecked`):
 
 ```bash
 dune exec camavel -- skills:check --include-docs --json

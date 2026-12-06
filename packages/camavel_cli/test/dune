@@ -10,7 +10,8 @@
  (modes exe)
  (deps
   (package camavel_db)
-  (source_tree ../../../starter/database/migrations))
+  (source_tree ../../../starter/database/migrations)
+  (source_tree ../../../starter/test/fixtures/contracts))
  (libraries
   camavel
   camavel_cli
@@ -78,6 +79,12 @@
   uri
   yojson))
 
+(executable
+ (name test_melange_dev_watch)
+ (modules test_melange_dev_watch)
+ (modes exe)
+ (libraries camavel_cli unix yojson))
+
 (rule
  (target starter_migrations)
  (deps
@@ -96,7 +103,9 @@
   (package camavel_migrations)
   (package camavel_html)
   (package camavel_inertia)
+  (package camavel_inertia_melange)
   (package camavel_test)
   (package camavel_cli)
+  ../../../starter-melange/bin/main.exe
   %{bin:camavel}
   starter_migrations))

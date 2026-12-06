@@ -1,0 +1,7 @@
+(library
+ (name camavel_inertia_melange)
+ (public_name camavel_inertia_melange)
+ (modes melange)
+ (libraries camavel_shared melange.js melange.dom reason-react)
+ (preprocess
+  (pps melange.ppx reason-react-ppx)))

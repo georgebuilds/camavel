@@ -1,0 +1,32 @@
+(include_subdirs qualified)
+
+(library
+ (name starter_melange_ui)
+ (modes melange)
+ (modules
+  (:standard \ app))
+ (libraries
+  camavel.shared
+  camavel_inertia_melange
+  starter_shared
+  reason-react
+  melange.js
+  melange.dom)
+ (preprocess
+  (pps melange.ppx reason-react-ppx)))
+
+(melange.emit
+ (target output)
+ (alias melange)
+ (modules app)
+ (libraries
+  camavel.shared
+  camavel_inertia_melange
+  starter_shared
+  starter_melange_ui
+  reason-react
+  melange.js
+  melange.dom)
+ (preprocess
+  (pps melange.ppx reason-react-ppx))
+ (module_systems esm))

@@ -4,6 +4,7 @@ type options = {
   target_dir : string;
   package_name : string option;
   db : db_profile;
+  melange : bool;
   framework_path : string option;
   force : bool;
   json : bool;
@@ -216,30 +217,35 @@ let strip_monorepo_package_deps_in_dune content =
   in
   String.concat "\n" (drop_empty_deps stripped)
 
-let rewrite_entry ~pkg_slug ~snake ~pascal ~vendored
-    (entry : Starter_bundle.file_entry) =
-  let rel = entry.rel_path in
+let rewrite_entry ~pkg_slug ~snake ~pascal ~vendored ~melange ~rel_path
+    ~contents =
+  let rel = rel_path in
   let is_text_rewrite =
     Filename.check_suffix rel ".ml"
     || Filename.check_suffix rel ".mli"
+    || Filename.check_suffix rel ".mlx"
     || Filename.check_suffix rel ".t"
     || Filename.check_suffix rel ".md"
     || Filename.check_suffix rel ".json"
+    || Filename.check_suffix rel ".js"
     || Filename.check_suffix rel ".yaml"
     || Filename.basename rel = "dune"
   in
-  if not is_text_rewrite then entry.contents
+  if not is_text_rewrite then contents
   else
     let c =
-      entry.contents
+      contents
       |> replace_all ~pattern:"starter_shared" ~replacement:(snake ^ "_shared")
       |> replace_all ~pattern:"Starter_shared" ~replacement:(pascal ^ "_shared")
       |> replace_all ~pattern:"starter_app" ~replacement:(snake ^ "_app")
       |> replace_all ~pattern:"Starter_app" ~replacement:(pascal ^ "_app")
+      |> replace_all ~pattern:"starter_melange_ui" ~replacement:(snake ^ "_ui")
+      |> replace_all ~pattern:"Starter_melange_ui" ~replacement:(pascal ^ "_ui")
       |> replace_all ~pattern:"starter_test_support"
            ~replacement:(snake ^ "_test_support")
       |> replace_all ~pattern:"Starter_test_support"
            ~replacement:(pascal ^ "_test_support")
+      |> replace_all ~pattern:"camavel-starter-melange" ~replacement:pkg_slug
       |> replace_all ~pattern:"camavel-starter" ~replacement:pkg_slug
       |> replace_all ~pattern:"name: camavel-prod"
            ~replacement:("name: " ^ pkg_slug ^ "-prod")
@@ -254,35 +260,91 @@ let rewrite_entry ~pkg_slug ~snake ~pascal ~vendored
       else c
     in
     let c =
+      if melange && String.equal rel "resources/js/app.js" then
+        replace_all
+          ~pattern:
+            "../../../_build/default/starter-melange/frontend/output/starter-melange/frontend/app.js"
+          ~replacement:"../../_build/default/frontend/output/frontend/app.js" c
+      else if melange && String.equal rel "vite.config.js" then
+        replace_all
+          ~pattern:"\"../_build/default/starter-melange/frontend/output\""
+          ~replacement:"\"_build/default/frontend/output\"" c
+      else if melange && String.equal rel "app/application.ml" then
+        c
+        |> replace_all ~pattern:"?(react_refresh = false)"
+             ~replacement:"?(react_refresh = true)"
+        |> replace_all ~pattern:"Inertia.Vite.resolve ?entry_key"
+             ~replacement:
+               "Inertia.Vite.resolve ~entry_key:(Option.value \
+                ~default:\"resources/js/app.js\" entry_key)"
+      else c
+    in
+    let c =
       if (not vendored) && String.equal (Filename.basename rel) "dune" then
         strip_monorepo_package_deps_in_dune c
       else c
     in
     c
 
-let render_dune_project ~pkg_slug =
-  Printf.sprintf
-    "(lang dune 3.25)\n\
-     (using melange 1.0)\n\n\
-     (name %s)\n\
-     (version 0.1.0)\n\
-     (license MIT)\n\n\
-     (package\n\
-    \ (name %s)\n\
-    \ (allow_empty)\n\
-    \ (synopsis \"Camavel web application\")\n\
-    \ (depends\n\
-    \  (ocaml (and (>= 5.5.0) (< 5.6.0)))\n\
-    \  (dune (>= 3.25))\n\
-    \  camavel\n\
-    \  camavel_shared\n\
-    \  camavel_db\n\
-    \  camavel_migrations\n\
-    \  camavel_http\n\
-    \  camavel_html\n\
-    \  camavel_inertia\n\
-    \  (camavel_test :with-test)))\n"
-    pkg_slug pkg_slug
+let render_dune_project ~pkg_slug ~melange =
+  if melange then
+    Printf.sprintf
+      "(lang dune 3.25)\n\
+       (using melange 1.0)\n\
+       (name %s)\n\
+       (version 0.1.0)\n\
+       (license MIT)\n\n\
+       (dialect\n\
+      \ (name mlx)\n\
+      \ (implementation\n\
+      \  (extension mlx)\n\
+      \  (merlin_reader mlx)\n\
+      \  (preprocess\n\
+      \   (run mlx-pp %%{input-file}))))\n\n\
+       (package\n\
+      \ (name %s)\n\
+      \ (allow_empty)\n\
+      \ (synopsis \"Camavel Melange + reason-react web application\")\n\
+      \ (depends\n\
+      \  (ocaml (and (>= 5.5.0) (< 5.6.0)))\n\
+      \  (dune (>= 3.25))\n\
+      \  camavel\n\
+      \  camavel_shared\n\
+      \  camavel_db\n\
+      \  camavel_migrations\n\
+      \  camavel_http\n\
+      \  camavel_html\n\
+      \  camavel_inertia\n\
+      \  camavel_inertia_melange\n\
+      \  (melange (= 7.0.1-55))\n\
+      \  (reason-react (>= 0.17.0))\n\
+      \  (reason-react-ppx (>= 0.17.0))\n\
+      \  (mlx (>= 0.12))\n\
+      \  (camavel_test :with-test)))\n"
+      pkg_slug pkg_slug
+  else
+    Printf.sprintf
+      "(lang dune 3.25)\n\
+       (using melange 1.0)\n\n\
+       (name %s)\n\
+       (version 0.1.0)\n\
+       (license MIT)\n\n\
+       (package\n\
+      \ (name %s)\n\
+      \ (allow_empty)\n\
+      \ (synopsis \"Camavel web application\")\n\
+      \ (depends\n\
+      \  (ocaml (and (>= 5.5.0) (< 5.6.0)))\n\
+      \  (dune (>= 3.25))\n\
+      \  camavel\n\
+      \  camavel_shared\n\
+      \  camavel_db\n\
+      \  camavel_migrations\n\
+      \  camavel_http\n\
+      \  camavel_html\n\
+      \  camavel_inertia\n\
+      \  (camavel_test :with-test)))\n"
+      pkg_slug pkg_slug
 
 let render_root_dune ~vendored =
   let dirs_line =
@@ -418,14 +480,28 @@ let run_new (opts : options) =
             write_file full contents;
             created := rel :: !created
           in
+          let bundle_entries =
+            if opts.melange then
+              List.map
+                (fun (e : Starter_melange_bundle.file_entry) ->
+                  (e.rel_path, e.contents))
+                Starter_melange_bundle.files
+            else
+              List.map
+                (fun (e : Starter_bundle.file_entry) ->
+                  (e.rel_path, e.contents))
+                Starter_bundle.files
+          in
           List.iter
-            (fun (entry : Starter_bundle.file_entry) ->
+            (fun (rel_path, contents) ->
               let rewritten =
-                rewrite_entry ~pkg_slug ~snake ~pascal ~vendored entry
+                rewrite_entry ~pkg_slug ~snake ~pascal ~vendored
+                  ~melange:opts.melange ~rel_path ~contents
               in
-              record_and_write entry.rel_path rewritten)
-            Starter_bundle.files;
-          record_and_write "dune-project" (render_dune_project ~pkg_slug);
+              record_and_write rel_path rewritten)
+            bundle_entries;
+          record_and_write "dune-project"
+            (render_dune_project ~pkg_slug ~melange:opts.melange);
           record_and_write "dune" (render_root_dune ~vendored);
           record_and_write ".gitignore" (render_root_gitignore ());
           record_and_write "storage/.gitignore" (render_storage_gitignore ());
@@ -521,32 +597,51 @@ let run_new (opts : options) =
               with _ -> ())
             dune_files;
           let next_steps =
-            [
-              Printf.sprintf "cd %s" target_dir;
-              "camavel migrate";
-              "camavel dev";
-            ]
+            if opts.melange then
+              [
+                Printf.sprintf "cd %s" target_dir;
+                "npm install";
+                "camavel migrate";
+                "camavel dev";
+              ]
+            else
+              [
+                Printf.sprintf "cd %s" target_dir;
+                "camavel migrate";
+                "camavel dev";
+              ]
+          in
+          let frontend_str =
+            if opts.melange then "melange-react" else "vue-ts"
+          in
+          let ui_lib_fields =
+            if opts.melange then [ ("uiLibrary", `String (snake ^ "_ui")) ]
+            else []
           in
           let data =
             `Assoc
-              [
-                ("targetDir", `String target_dir);
-                ("packageName", `String pkg_slug);
-                ("sharedLibrary", `String (snake ^ "_shared"));
-                ("appLibrary", `String (snake ^ "_app"));
-                ("database", `String (db_to_string opts.db));
-                ("createdCount", `Int (List.length created_files));
-                ( "createdFiles",
-                  `List (List.map (fun s -> `String s) created_files) );
-                ("nextSteps", `List (List.map (fun s -> `String s) next_steps));
-              ]
+              ([
+                 ("targetDir", `String target_dir);
+                 ("packageName", `String pkg_slug);
+                 ("frontend", `String frontend_str);
+                 ("sharedLibrary", `String (snake ^ "_shared"));
+                 ("appLibrary", `String (snake ^ "_app"));
+               ]
+              @ ui_lib_fields
+              @ [
+                  ("database", `String (db_to_string opts.db));
+                  ("createdCount", `Int (List.length created_files));
+                  ( "createdFiles",
+                    `List (List.map (fun s -> `String s) created_files) );
+                  ("nextSteps", `List (List.map (fun s -> `String s) next_steps));
+                ])
           in
           let envelope = Cli_json.ok_envelope ~command ~data in
           let human =
             [
               Printf.sprintf
-                "Created Camavel application '%s' (%s) at %s (%d files)."
-                pkg_slug (db_to_string opts.db) target_dir
+                "Created Camavel application '%s' (%s, %s) at %s (%d files)."
+                pkg_slug frontend_str (db_to_string opts.db) target_dir
                 (List.length created_files);
               "Next steps:";
             ]
@@ -585,6 +680,14 @@ let subcommand : Subcommand_registry.entry =
       & info [ "db" ] ~docv:"DB"
           ~doc:"Default database profile: sqlite (default) or postgres.")
   in
+  let melange_flag =
+    Cmdliner.Arg.(
+      value & flag
+      & info [ "melange" ]
+          ~doc:
+            "Scaffold a Melange + reason-react Inertia v3 frontend instead of \
+             the default Vue 3 + TypeScript frontend.")
+  in
   let framework_path_arg =
     Cmdliner.Arg.(
       value
@@ -600,14 +703,15 @@ let subcommand : Subcommand_registry.entry =
       & info [ "force" ]
           ~doc:"Allow scaffolding into an existing non-empty directory.")
   in
-  let action json target_dir package_name db framework_path force =
-    run_new { target_dir; package_name; db; framework_path; force; json }
+  let action json target_dir package_name db melange framework_path force =
+    run_new
+      { target_dir; package_name; db; melange; framework_path; force; json }
   in
   let info = Cmdliner.Cmd.info name ~doc:synopsis in
   let cmd =
     Cmdliner.Cmd.v info
       Cmdliner.Term.(
         const action $ json_flag $ target_dir_arg $ name_arg $ db_arg
-        $ framework_path_arg $ force_flag)
+        $ melange_flag $ framework_path_arg $ force_flag)
   in
   { Subcommand_registry.name; synopsis; implemented = true; cmd }

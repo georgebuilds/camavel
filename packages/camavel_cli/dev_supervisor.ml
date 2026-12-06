@@ -91,10 +91,12 @@ type rpc_backend = Dune_rpc_v1 | Direct_csexp_fallback
 type config = {
   dune_root : string;
   app_root : string;
+  frontend : Project_context.frontend;
   host : string;
   port : int;
   mode : transport_mode;
   worker_target : string;
+  extra_watch_targets : string list;
   socket_dir : string;
   drain_timeout_s : float;
   ready_timeout_s : float;
@@ -1155,6 +1157,9 @@ let run ~sw:_ ~env ~(config : config) : unit =
     [
       ("event", `String "supervisor_started");
       ("mode", `String (mode_to_string config.mode));
+      ("frontend", `String (Project_context.frontend_to_string config.frontend));
+      ( "extraWatchTargets",
+        `List (List.map (fun s -> `String s) config.extra_watch_targets) );
       ("rpcBackend", `String (rpc_backend_to_string rpc_backend));
       ("host", `String config.host);
       ("port", `Int config.port);
@@ -1437,7 +1442,8 @@ let run ~sw:_ ~env ~(config : config) : unit =
             in
             let dune_args =
               [ "dune"; "build"; "--watch"; "--terminal-persistence=preserve" ]
-              @ exclusion_flags @ [ config.worker_target ]
+              @ exclusion_flags
+              @ (config.worker_target :: config.extra_watch_targets)
             in
             let dune_cwd = Eio.Path.(fs / dune_root) in
             let dune_env =
@@ -1704,7 +1710,23 @@ let run ~sw:_ ~env ~(config : config) : unit =
       Eio.Fiber.fork ~sw:sup_sw (fun () ->
           let last_handled_seq = ref 0 in
           let last_handled_failed = ref false in
+          let last_worker_digest : string option ref = ref None in
+          let sha256_file_opt path =
+            if not (Sys.file_exists path && not (Sys.is_directory path)) then
+              None
+            else
+              try
+                let data = In_channel.with_open_bin path In_channel.input_all in
+                Some Digestif.SHA256.(digest_string data |> to_hex)
+              with _ -> None
+          in
+          let worker_exe_path =
+            Filename.concat
+              (Filename.concat dune_root "_build/default")
+              config.worker_target
+          in
           let spawn_generation ~gen ~build_ms =
+            last_worker_digest := sha256_file_opt worker_exe_path;
             stop_direct_overlay ();
             let prev_worker =
               Eio.Mutex.use_rw ~protect:true state_mutex (fun () ->
@@ -2111,9 +2133,30 @@ let run ~sw:_ ~env ~(config : config) : unit =
                   if config.mode = Direct_fd then start_direct_overlay ~sup_sw;
                   swap_loop ()
               | `Spawn build_ms ->
-                  incr next_worker_gen;
-                  spawn_generation ~gen:!next_worker_gen ~build_ms;
-                  swap_loop ()
+                  let has_live_worker =
+                    Eio.Mutex.use_ro state_mutex (fun () ->
+                        Option.is_some !active_worker)
+                  in
+                  let current_digest = sha256_file_opt worker_exe_path in
+                  let worker_unchanged =
+                    has_live_worker
+                    && config.extra_watch_targets <> []
+                    &&
+                    match (!last_worker_digest, current_digest) with
+                    | Some a, Some b -> String.equal a b
+                    | _ -> false
+                  in
+                  if worker_unchanged then (
+                    emit_json_event ~enabled:config.json_events
+                      [
+                        ("event", `String "melange_rebuilt");
+                        ("buildMs", `Float build_ms);
+                      ];
+                    swap_loop ())
+                  else (
+                    incr next_worker_gen;
+                    spawn_generation ~gen:!next_worker_gen ~build_ms;
+                    swap_loop ())
           in
           swap_loop ());
 

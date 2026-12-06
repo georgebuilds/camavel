@@ -26,4 +26,10 @@ val evaluate :
   require_postgres:bool ->
   Exit_code.t * Cli_json.envelope * string list
 
+val evaluate_for_project :
+  require_melange:bool ->
+  runner:probe_runner ->
+  require_postgres:bool ->
+  Exit_code.t * Cli_json.envelope * string list
+
 val subcommand : Subcommand_registry.entry

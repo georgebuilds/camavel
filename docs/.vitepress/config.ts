@@ -187,7 +187,10 @@ export default defineConfig({
       ],
     },
   },
-  markdown: { theme: { light: 'github-light-high-contrast', dark: 'github-dark' } },
+  markdown: {
+    theme: { light: 'github-light-high-contrast', dark: 'github-dark' },
+    languageAlias: { mlx: 'ocaml' },
+  },
   sitemap: { hostname: siteUrl.href },
   buildEnd(siteConfig) {
     generateLlmsFiles({ outDir: siteConfig.outDir, siteUrl })

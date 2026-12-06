@@ -1,0 +1,152 @@
+(* MIT License. Streaming multipart post attachments panel in Melange + reason-react. *)
+
+open Camavel_inertia_melange
+module Posts_contract = Starter_shared.Posts_contract
+module Ids = Starter_shared.Ids
+
+let clear_file_input : Dom.element -> unit =
+  [%mel.raw {| function(el) { if (el) el.value = ""; } |}]
+
+let visibility_label = function
+  | Posts_contract.Team -> "team"
+  | Posts_contract.Private -> "private"
+
+let[@react.component] make ~(post_id : Ids.Post_id.t)
+    ~(attachments : Posts_contract.attachment_dto list) ~(upload_url : string)
+    ~(page : _ Page.t) () =
+  ignore post_id;
+  let selected_file, set_selected_file =
+    React.useState (fun () -> (None : Form_data.file option))
+  in
+  let visibility, set_visibility = React.useState (fun () -> "team") in
+  let uploading, set_uploading = React.useState (fun () -> false) in
+  let file_input_ref = React.useRef Js.Nullable.null in
+  let first_err field =
+    match Page.field_error ~bag:"attachmentUpload" page field with
+    | Some _ as e -> e
+    | None -> Page.field_error page field
+  in
+  let file_err = first_err "file" in
+  let vis_err = first_err "visibility" in
+  let on_file_change ev =
+    let files = Form_data.files_from_change_event ev in
+    let picked = if Array.length files > 0 then Some files.(0) else None in
+    set_selected_file (fun _ -> picked)
+  in
+  let on_submit ev =
+    React.Event.Form.preventDefault ev;
+    let fd = Form_data.create () in
+    Option.iter (fun f -> Form_data.append_file fd "file" f) selected_file;
+    Form_data.append_string fd "visibility" visibility;
+    set_uploading (fun _ -> true);
+    Router.post_multipart ~error_bag:"attachmentUpload" ~preserve_scroll:true
+      ~on_success:(fun _ ->
+        set_selected_file (fun _ -> None);
+        Option.iter clear_file_input
+          (Js.Nullable.toOption file_input_ref.current))
+      ~on_finish:(fun () -> set_uploading (fun _ -> false))
+      fd upload_url
+  in
+  let on_delete (att : Posts_contract.attachment_dto) _ev =
+    Router.delete ~preserve_scroll:true att.delete_url
+  in
+  Dom_attrs.with_testid "attachments-panel"
+    <section className="cm-card">
+      <h2>(React.string "Attachments")</h2>
+      (Dom_attrs.with_testid "attachment-upload-form"
+         <form onSubmit=on_submit noValidate=true>
+           <div className="cm-field">
+             <label htmlFor="attachment-file" className="cm-label">
+               (React.string "Upload file (PDF, PNG, JPEG, WebP, or UTF-8 text)")
+             </label>
+             (Dom_attrs.with_testid "input-attachment-file"
+                <input
+                  ref=(ReactDOM.Ref.domRef file_input_ref)
+                  id="attachment-file"
+                  type_="file"
+                  className="cm-input"
+                  onChange=on_file_change
+                />)
+             (match file_err with
+             | Some err ->
+                 Dom_attrs.with_testid "error-attachment-file"
+                   <p role="alert" className="cm-field-errors">
+                     (React.string err)
+                   </p>
+             | None -> React.null)
+           </div>
+           <div className="cm-field">
+             <label htmlFor="attachment-visibility" className="cm-label">
+               (React.string "Visibility")
+             </label>
+             (Dom_attrs.with_testid "input-attachment-visibility"
+                <select
+                  id="attachment-visibility"
+                  className="cm-input"
+                  value=visibility
+                  onChange=(fun ev ->
+                    let v = (React.Event.Form.target ev)##value in
+                    set_visibility (fun _ -> v))>
+                  <option value="team">(React.string "Team")</option>
+                  <option value="private">(React.string "Private")</option>
+                </select>)
+             (match vis_err with
+             | Some err ->
+                 Dom_attrs.with_testid "error-attachment-visibility"
+                   <p role="alert" className="cm-field-errors">
+                     (React.string err)
+                   </p>
+             | None -> React.null)
+           </div>
+           <div className="cm-actions">
+             (Dom_attrs.with_testid "submit-attachment"
+                <button
+                  type_="submit"
+                  className="cm-btn cm-btn-primary"
+                  disabled=uploading>
+                  (React.string "Upload attachment")
+                </button>)
+           </div>
+         </form>)
+      (match attachments with
+      | [] ->
+          Dom_attrs.with_testid "attachments-empty"
+            <p className="cm-post-meta">(React.string "No attachments yet.")</p>
+      | items ->
+          Dom_attrs.with_testid "attachments-list"
+            <ul className="cm-post-list">
+              (items
+              |> List.map (fun (att : Posts_contract.attachment_dto) ->
+                     let id_str = Ids.Attachment_id.to_string att.id in
+                     let meta =
+                       Printf.sprintf "%s | %s bytes | %s" att.mime_type
+                         (Int64.to_string att.byte_size)
+                         (visibility_label att.visibility)
+                     in
+                     Dom_attrs.with_data [ ("data-attachment-id", id_str) ]
+                       <li key=id_str className="cm-post-item">
+                         <div>
+                           <strong>(React.string att.original_filename)</strong>
+                           <div className="cm-post-meta">
+                             (React.string meta)
+                           </div>
+                         </div>
+                         <div className="cm-actions">
+                           (Dom_attrs.with_testid "attachment-download"
+                              <a
+                                href=att.download_url
+                                className="cm-btn cm-btn-secondary">
+                                (React.string "Download")
+                              </a>)
+                           (Dom_attrs.with_testid "attachment-delete"
+                              <button
+                                type_="button"
+                                className="cm-btn cm-btn-secondary"
+                                onClick=(on_delete att)>
+                                (React.string "Delete")
+                              </button>)
+                         </div>
+                       </li>)
+              |> Array.of_list |> React.array)
+            </ul>)
+    </section>

@@ -1,0 +1,23 @@
+(test
+ (name test_starter_melange)
+ (modules test_starter_melange)
+ (modes byte exe)
+ (deps
+  (package camavel_db)
+  (source_tree ../../starter/database/migrations))
+ (libraries
+  starter_app
+  starter_shared
+  starter_test_support
+  camavel
+  camavel_db
+  camavel_http
+  camavel_inertia
+  camavel_shared
+  camavel_test
+  caqti
+  yojson
+  alcotest
+  unix
+  eio
+  eio_main))

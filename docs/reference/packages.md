@@ -1,6 +1,6 @@
 ---
 title: Package map
-description: "Live workspace inventory of Camavel's nine default MIT packages and isolated S3 and SMTP/HTTP mail overlays, generated directly from dune-project and .mli interfaces."
+description: "Live workspace inventory of Camavel's ten default MIT packages (including camavel_inertia_melange) and isolated S3 and SMTP/HTTP mail overlays, generated directly from dune-project and .mli interfaces."
 ---
 
 <script setup lang="ts">

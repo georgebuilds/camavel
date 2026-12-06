@@ -1,30 +1,33 @@
 ---
 title: Inertia v3 and Camavel_html parity
-description: "How Vue 3 + Inertia v3 and zero-PPX Camavel_html + HTMX share one domain layer, CSRF pipeline, validation bag format, and 3-state Patch semantics."
+description: "How Vue 3 + Inertia v3, Melange + reason-react + Inertia v3, and zero-PPX Camavel_html + HTMX share one domain layer, CSRF pipeline, validation bag format, and 3-state Patch semantics."
 ---
 
 # Inertia v3 and `Camavel_html` parity
 
-Teams choosing between a client-rendered SPA and server-rendered hypermedia often end up maintaining two incompatible web frameworks. Camavel ships both `Camavel_inertia` (Inertia v3 + Vue 3 + Vite 6) and `Camavel_html` (zero-PPX HTML5 + HTMX 2) over the exact same backend architecture.
+Teams choosing between a TypeScript SPA, an OCaml/Melange SPA, and server-rendered hypermedia often end up maintaining incompatible web stacks. Camavel ships three first-class frontend paths over the exact same backend architecture:
+
+1. **Inertia v3 + Vue 3 + Vite 6 (`Camavel_inertia` + `Contract_ts`):** Standard TypeScript SFCs consuming generated contracts and route helpers.
+2. **Inertia v3 + Melange + `reason-react` + Vite 6 (`Camavel_inertia` + `Camavel_inertia_melange`):** End-to-end OCaml `.mlx` components that interpret `Camavel_shared.Contract.t` directly via `Contract_melange` with zero TypeScript code generation.
+3. **Zero-PPX server HTML + HTMX 2 (`Camavel_html`):** Pure OCaml HTML5 combinators with automatic escaping and typed route and form helpers.
 
 ## Shared server invariants
 
-Both frontend paths flow through identical backend modules:
+All three frontend paths flow through identical backend modules:
 
-- **Domain and models:** `starter/app/domain/posts.ml` and `starter/app/models/publishing.ml` do not know whether the caller renders JSON, Inertia props, or HTML fragments.
-- **Access-indexed routes:** Both `/posts` (Inertia) and `/html/posts` (HTMX) live in `starter/shared/web_paths.ml` with identical `Auth.Authenticated` guarantees.
-- **CSRF and Origin checks:** `Camavel_http.Csrf` validates both Inertia's `X-XSRF-TOKEN` header and `Camavel_html`'s `_csrf` hidden field / `Hx.csrf_header`.
-- **3-state `Patch.t` updates:** `Edit.vue` uses `usePatchForm` (`keepField`, `clearField`, `setField`), while `Posts_html` uses `Camavel_html.Forms.patch_text_fieldset` and `Forms.parse_patch_mode` to produce the exact same `Keep | Clear | Set` value.
+- **Domain and models:** `starter/app/domain/posts.ml` and `starter/app/models/publishing.ml` do not know whether the caller renders JSON, Vue 3 Inertia props, Melange + `reason-react` Inertia props, or HTMX fragments.
+- **Access-indexed routes:** `/posts` (Inertia) and `/html/posts` (HTMX) live in `starter/shared/web_paths.ml` with identical `Auth.Authenticated` guarantees. Vue 3 imports generated `routes.ts`; Melange calls `Camavel_shared.Route.url` directly in OCaml.
+- **CSRF and Origin checks:** `Camavel_http.Csrf` validates Inertia's `X-XSRF-TOKEN` header on both Vue 3 and Melange clients as well as `Camavel_html`'s `_csrf` hidden field and `Hx.csrf_header`.
+- **3-state `Patch.t` updates:** `Edit.vue` uses `usePatchForm` (`keepField`, `clearField`, `setField`), `Edit.mlx` uses `Camavel_inertia_melange.use_form` with `Camavel_shared.Patch.t` (`Keep | Clear | Set`), and `Posts_html` uses `Camavel_html.Forms.patch_text_fieldset` and `Forms.parse_patch_mode` to produce the exact same wire semantics.
 - **Optimistic `version` conflict handling:** Stale saves return structured field errors (`version`) in Inertia (`303` redirect with error bag) and HTMX (`409` partial swap or `303` redirect).
 
-## Why `Camavel_html` avoids PPX preprocessors
+## Strict PPX isolation across server and frontend
 
-During design benchmarks comparing zero-PPX combinators against JSX PPX syntax and `TyXML`:
+Camavel keeps every native server package (`packages/camavel*`, `app/`) completely free of PPX preprocessors:
 
-- Zero-PPX `Camavel_html` adds **0** external opam packages (`Stdlib` + `Camavel_shared` + `Camavel_http` only).
-- Warm compile latency is `80.9 ms` median with crisp 5-line `ocamlc` type errors instead of 64-line polymorphic-variant walls.
-- Stock `ocaml-lsp-server` and `ocamlformat` work on every view file with full completion on `Camavel_html.Hx.*` and `Web_paths.*`.
+- Zero-PPX `Camavel_html` adds **0** external opam packages (`Stdlib` + `Camavel_shared` + `Camavel_http` only), maintains fast warm compile times (`80.9 ms` median) with concise `ocamlc` diagnostics, and works with stock `ocaml-lsp-server` and `ocamlformat`.
+- `Camavel_inertia_melange` and `starter-melange/frontend` compile strictly under `(modes melange)`, isolating `mlx` and `reason-react-ppx` inside browser compilation units so neither preprocessor can ever link into native server binaries.
 
 ## Single JSON script-escaper across surfaces
 
-`Camavel_html.escape_json_for_script` is reused by `Camavel_inertia` to render `<script type="application/json" data-page="app">`, by `Camavel_html` for `hx-headers`, and by transactional HTML mailers, ensuring one audited escaping routine protects every surface.
+`Camavel_html.escape_json_for_script` is reused by `Camavel_inertia` to render `<script type="application/json" data-page="app">` for both Vue 3 and Melange + `reason-react` apps, by `Camavel_html` for `hx-headers`, and by transactional HTML mailers, ensuring one audited escaping routine protects every surface.

@@ -82,6 +82,8 @@ const REQUIRED_SEARCH_TERMS = [
   'Csrf',
   'Camavel_html',
   'Camavel_inertia',
+  'Camavel_inertia_melange',
+  'Contract_melange',
   'camavel_driver_s3',
   'Auth_harness',
   'Reset_token',

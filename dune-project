@@ -1,6 +1,5 @@
 (lang dune 3.25)
 (using melange 1.0)
-
 (name camavel)
 (version 0.1.0)
 (generate_opam_files true)
@@ -10,6 +9,14 @@
 (homepage "https://georgebuilds.github.io/camavel/")
 (bug_reports "https://github.com/georgebuilds/camavel/issues")
 (source (github georgebuilds/camavel))
+
+(dialect
+ (name mlx)
+ (implementation
+  (extension mlx)
+  (merlin_reader mlx)
+  (preprocess
+   (run mlx-pp %{input-file}))))
 
 (package
  (name camavel_shared)
@@ -111,6 +118,18 @@
   (digestif (>= 1.2))))
 
 (package
+ (name camavel_inertia_melange)
+ (synopsis "Melange Contract.t JSON interpreter and @inertiajs/react v3 bindings for Camavel")
+ (description "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (Melange + reason-react Inertia v3 client adapter and Js.Json contract codecs).")
+ (depends
+  (ocaml (and (>= 5.5.0) (< 5.6.0)))
+  (dune (>= 3.25))
+  (camavel_shared (= :version))
+  (melange (= 7.0.1-55))
+  (reason-react (>= 0.17.0))
+  (reason-react-ppx (>= 0.17.0))))
+
+(package
  (name camavel)
  (synopsis "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml")
  (description "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml.")
@@ -143,6 +162,8 @@
   (qcheck-core (and :with-test (>= 0.21)))
   (melange (and :with-dev-setup (= 7.0.1-55)))
   (reason-react (and :with-dev-setup (>= 0.17)))
+  (reason-react-ppx (and :with-dev-setup (>= 0.17)))
+  (mlx (and :with-dev-setup (>= 0.12)))
   (ocaml-lsp-server :with-dev-setup)
   (ocamlformat (and :with-dev-setup (= 0.30.0)))
   (utop :with-dev-setup)))

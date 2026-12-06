@@ -6,7 +6,10 @@ type finding = {
   detail : string;
 }
 
+type snippet_lang = Ocaml | Mlx
+
 type snippet = {
+  lang : snippet_lang;
   skill : string;
   source : string;
   start_line : int;
@@ -140,12 +143,15 @@ let extract_ocaml_snippets ?source ?(require_check_tag = false) ~skill content =
               |> List.filter (fun s -> String.length s > 0)
             in
             match tokens with
-            | "ocaml" :: rest ->
+            | ("ocaml" | "mlx") :: rest ->
+                let lang =
+                  match List.hd tokens with "mlx" -> Mlx | _ -> Ocaml
+                in
                 if require_check_tag then
                   if List.mem "check" rest then (
                     let expect_cf = List.mem "compile-fail" rest in
                     buf := [];
-                    in_block := Some (`Ocaml expect_cf, line_no + 1))
+                    in_block := Some (`Code (lang, expect_cf), line_no + 1))
                   else in_block := Some (`Other, line_no)
                 else if List.mem "ignore" rest then (
                   findings :=
@@ -155,26 +161,27 @@ let extract_ocaml_snippets ?source ?(require_check_tag = false) ~skill content =
                       line = line_no;
                       rule = "disallowed_ignore_tag";
                       detail =
-                        "Fenced 'ocaml ignore' blocks are disallowed; every \
-                         OCaml snippet must compile or be tagged 'ocaml \
-                         compile-fail'.";
+                        "Fenced 'ocaml ignore' or 'mlx ignore' blocks are \
+                         disallowed; every snippet must compile or be tagged \
+                         'compile-fail'.";
                     }
                     :: !findings;
                   in_block := Some (`Skip, line_no))
                 else
                   let expect_cf = List.mem "compile-fail" rest in
                   buf := [];
-                  in_block := Some (`Ocaml expect_cf, line_no + 1)
+                  in_block := Some (`Code (lang, expect_cf), line_no + 1)
             | _ -> in_block := Some (`Other, line_no))
       | Some (kind, start_line) -> (
           if String.equal trimmed "```" then (
             (match kind with
-            | `Ocaml expect_compile_fail ->
+            | `Code (lang, expect_compile_fail) ->
                 let code_lines = List.rev !buf in
                 let code = String.concat "\n" code_lines in
                 let expect_error = extract_expect_error code_lines in
                 snippets :=
                   {
+                    lang;
                     skill;
                     source = src;
                     start_line;
@@ -188,11 +195,11 @@ let extract_ocaml_snippets ?source ?(require_check_tag = false) ~skill content =
             in_block := None)
           else
             match kind with
-            | `Ocaml _ -> buf := line :: !buf
+            | `Code _ -> buf := line :: !buf
             | `Skip | `Other -> ()))
     lines;
   (match !in_block with
-  | Some (`Ocaml _, start_line) ->
+  | Some (`Code _, start_line) ->
       findings :=
         {
           skill;
@@ -365,7 +372,7 @@ let run_process_capture ~env prog argv =
     Ok (code, out_s, err_s)
   with exn -> Error (Printexc.to_string exn)
 
-let rec collect_objs_byte_dirs ~root acc =
+let rec collect_objs_mode_dirs ~mode_dir ~root acc =
   if not (Sys.file_exists root && Sys.is_directory root) then acc
   else
     match Sys.readdir root with
@@ -376,17 +383,22 @@ let rec collect_objs_byte_dirs ~root acc =
             let full = Filename.concat root name in
             if String.ends_with ~suffix:".objs" name && Sys.is_directory full
             then
-              let byte_dir = Filename.concat full "byte" in
-              if Sys.file_exists byte_dir && Sys.is_directory byte_dir then
-                byte_dir :: a
+              let sub = Filename.concat full mode_dir in
+              if Sys.file_exists sub && Sys.is_directory sub then sub :: a
               else a
             else if
               name <> "test" && name <> "camavel_cli" && name <> "bin"
               && name <> "node_modules" && name <> ".ppx"
               && try Sys.is_directory full with _ -> false
-            then collect_objs_byte_dirs ~root:full a
+            then collect_objs_mode_dirs ~mode_dir ~root:full a
             else a)
           acc entries
+
+let collect_objs_byte_dirs ~root acc =
+  collect_objs_mode_dirs ~mode_dir:"byte" ~root acc
+
+let collect_objs_melange_dirs ~root acc =
+  collect_objs_mode_dirs ~mode_dir:"melange" ~root acc
 
 let rec collect_markdown_files ~root acc =
   if not (Sys.file_exists root && Sys.is_directory root) then acc
@@ -549,96 +561,237 @@ let rec rm_rf path =
         Unix.rmdir path
     | _ -> Unix.unlink path
 
-let compile_snippet ~env ~include_args ~tmp_dir ~idx (snip : snippet) =
+let query_ocamlfind_dir ~env pkg =
+  match run_process_capture ~env "ocamlfind" [ "query"; pkg ] with
+  | Ok (0, out_s, _) ->
+      let trimmed = String.trim out_s in
+      if trimmed = "" then None else Some trimmed
+  | _ -> None
+
+type melange_env = {
+  melange_include_args : string list;
+  ppx_args : string list;
+}
+
+let resolve_melange_env ~env (ctx : Project_context.t) : melange_env =
+  let build_root = Filename.concat ctx.dune_root "_build/default" in
+  let local_roots =
+    match ctx.layout with
+    | Project_context.Monorepo_starter ->
+        [
+          Filename.concat build_root "packages";
+          Filename.concat build_root "starter/shared";
+          Filename.concat build_root "starter-melange/frontend";
+        ]
+    | Project_context.Standalone_app ->
+        [
+          Filename.concat build_root "shared";
+          Filename.concat build_root "frontend";
+          Filename.concat build_root "vendor/camavel/packages";
+        ]
+  in
+  let local_dirs =
+    List.fold_left
+      (fun acc r -> collect_objs_melange_dirs ~root:r acc)
+      [] local_roots
+  in
+  let melange_pkgs =
+    [ "melange.js"; "melange.dom"; "reason-react" ]
+    @
+    match ctx.layout with
+    | Project_context.Monorepo_starter -> []
+    | Project_context.Standalone_app ->
+        let vendor_pkgs =
+          Filename.concat build_root "vendor/camavel/packages"
+        in
+        if Sys.file_exists vendor_pkgs then []
+        else [ "camavel_shared"; "camavel_inertia_melange" ]
+  in
+  let pkg_melange_dirs =
+    List.filter_map
+      (fun pkg ->
+        match query_ocamlfind_dir ~env pkg with
+        | None -> None
+        | Some dir ->
+            let mel_sub = Filename.concat dir "melange" in
+            if Sys.file_exists mel_sub && Sys.is_directory mel_sub then
+              Some mel_sub
+            else Some dir)
+      melange_pkgs
+  in
+  let all_dirs = dedup_list (local_dirs @ pkg_melange_dirs) in
+  let melange_include_args = List.concat_map (fun d -> [ "-I"; d ]) all_dirs in
+  let ppx_args =
+    let mel_ppx =
+      Option.map
+        (fun d -> Filename.concat d "ppx.exe --as-ppx")
+        (query_ocamlfind_dir ~env "melange.ppx")
+    in
+    let rr_ppx =
+      Option.map
+        (fun d -> Filename.concat d "ppx.exe --as-ppx")
+        (query_ocamlfind_dir ~env "reason-react-ppx")
+    in
+    (match mel_ppx with Some p -> [ "-ppx"; p ] | None -> [])
+    @ match rr_ppx with Some p -> [ "-ppx"; p ] | None -> []
+  in
+  { melange_include_args; ppx_args }
+
+let evaluate_compiler_result ~(rule_on_fail : string) ~(snip : snippet) rc err_s
+    =
+  match (snip.expect_compile_fail, rc = 0) with
+  | false, true -> None
+  | true, false -> (
+      let normalized_err = collapse_whitespace err_s in
+      match snip.expect_error with
+      | Some expected ->
+          let norm_expected = collapse_whitespace expected in
+          if contains_sub normalized_err norm_expected then None
+          else
+            Some
+              {
+                skill = snip.skill;
+                source = snip.source;
+                line = snip.start_line;
+                rule = "compile_fail_error_mismatch";
+                detail =
+                  Printf.sprintf
+                    "Snippet marked 'compile-fail' did not emit expected error \
+                     %S (got: %s)."
+                    expected (first_error_detail err_s);
+              }
+      | None ->
+          if contains_sub normalized_err "Unbound module" then
+            Some
+              {
+                skill = snip.skill;
+                source = snip.source;
+                line = snip.start_line;
+                rule = "compile_fail_unbound_module";
+                detail =
+                  Printf.sprintf
+                    "Snippet marked 'compile-fail' failed with an unbound \
+                     module instead of an API boundary error (%s)."
+                    (first_error_detail err_s);
+              }
+          else None)
+  | true, true ->
+      Some
+        {
+          skill = snip.skill;
+          source = snip.source;
+          line = snip.start_line;
+          rule = "compile_fail_unexpected_pass";
+          detail =
+            "Snippet marked 'compile-fail' unexpectedly typechecked without \
+             error.";
+        }
+  | false, false ->
+      let err_line =
+        parse_ocamlc_line_number ~source:snip.source err_s snip.start_line
+      in
+      Some
+        {
+          skill = snip.skill;
+          source = snip.source;
+          line = err_line;
+          rule = rule_on_fail;
+          detail = first_error_detail err_s;
+        }
+
+let compile_mlx_snippet ~env ~(mel_env : melange_env) ~tmp_dir ~idx
+    (snip : snippet) =
+  let mlx_path =
+    Filename.concat tmp_dir (Printf.sprintf "snippet_%d.mlx" idx)
+  in
   let ml_path = Filename.concat tmp_dir (Printf.sprintf "snippet_%d.ml" idx) in
+  let cmj_path =
+    Filename.concat tmp_dir (Printf.sprintf "snippet_%d.cmj" idx)
+  in
   let content =
     Printf.sprintf "module Snippet_%d = struct\n# %d \"%s\"\n%s\nend\n" idx
       snip.start_line snip.source snip.code
   in
-  let oc = open_out_bin ml_path in
+  let oc = open_out_bin mlx_path in
   Fun.protect
     ~finally:(fun () -> close_out_noerr oc)
     (fun () -> output_string oc content);
-  let args =
-    [
-      "-c";
-      "-stop-after";
-      "typing";
-      "-w";
-      "+a-4-27-32-34-37-40-41-42-44-45-48-70";
-    ]
-    @ include_args @ [ ml_path ]
-  in
-  match run_process_capture ~env "ocamlc.opt" args with
+  match run_process_capture ~env "mlx-pp" [ "-print-ml"; mlx_path ] with
   | Error msg ->
       Some
         {
           skill = snip.skill;
           source = snip.source;
           line = snip.start_line;
-          rule = "compiler_exec_failed";
+          rule = "mlx_preprocessor_exec_failed";
           detail = msg;
         }
-  | Ok (rc, _out_s, err_s) -> (
-      match (snip.expect_compile_fail, rc = 0) with
-      | false, true -> None
-      | true, false -> (
-          let normalized_err = collapse_whitespace err_s in
-          match snip.expect_error with
-          | Some expected ->
-              let norm_expected = collapse_whitespace expected in
-              if contains_sub normalized_err norm_expected then None
-              else
-                Some
-                  {
-                    skill = snip.skill;
-                    source = snip.source;
-                    line = snip.start_line;
-                    rule = "compile_fail_error_mismatch";
-                    detail =
-                      Printf.sprintf
-                        "Snippet marked 'compile-fail' did not emit expected \
-                         error %S (got: %s)."
-                        expected (first_error_detail err_s);
-                  }
-          | None ->
-              if contains_sub normalized_err "Unbound module" then
-                Some
-                  {
-                    skill = snip.skill;
-                    source = snip.source;
-                    line = snip.start_line;
-                    rule = "compile_fail_unbound_module";
-                    detail =
-                      Printf.sprintf
-                        "Snippet marked 'compile-fail' failed with an unbound \
-                         module instead of an API boundary error (%s)."
-                        (first_error_detail err_s);
-                  }
-              else None)
-      | true, true ->
+  | Ok (rc, _out_s, err_s) when rc <> 0 ->
+      evaluate_compiler_result ~rule_on_fail:"mlx_syntax_failed" ~snip rc err_s
+  | Ok (_, out_ml, _) -> (
+      let oc_ml = open_out_bin ml_path in
+      Fun.protect
+        ~finally:(fun () -> close_out_noerr oc_ml)
+        (fun () -> output_string oc_ml out_ml);
+      let args =
+        [
+          "--mel-stop-after-cmj"; "-w"; "+a-4-27-32-34-37-40-41-42-44-45-48-70";
+        ]
+        @ mel_env.ppx_args @ mel_env.melange_include_args
+        @ [ "-o"; cmj_path; ml_path ]
+      in
+      match run_process_capture ~env "melc" args with
+      | Error msg ->
           Some
             {
               skill = snip.skill;
               source = snip.source;
               line = snip.start_line;
-              rule = "compile_fail_unexpected_pass";
-              detail =
-                "Snippet marked 'compile-fail' unexpectedly typechecked \
-                 without error.";
+              rule = "melc_exec_failed";
+              detail = msg;
             }
-      | false, false ->
-          let err_line =
-            parse_ocamlc_line_number ~source:snip.source err_s snip.start_line
-          in
+      | Ok (rc, _out_s, err_s) ->
+          evaluate_compiler_result ~rule_on_fail:"mlx_typecheck_failed" ~snip rc
+            err_s)
+
+let compile_snippet ~env ~include_args ~mel_env ~tmp_dir ~idx (snip : snippet) =
+  match snip.lang with
+  | Mlx -> compile_mlx_snippet ~env ~mel_env ~tmp_dir ~idx snip
+  | Ocaml -> (
+      let ml_path =
+        Filename.concat tmp_dir (Printf.sprintf "snippet_%d.ml" idx)
+      in
+      let content =
+        Printf.sprintf "module Snippet_%d = struct\n# %d \"%s\"\n%s\nend\n" idx
+          snip.start_line snip.source snip.code
+      in
+      let oc = open_out_bin ml_path in
+      Fun.protect
+        ~finally:(fun () -> close_out_noerr oc)
+        (fun () -> output_string oc content);
+      let args =
+        [
+          "-c";
+          "-stop-after";
+          "typing";
+          "-w";
+          "+a-4-27-32-34-37-40-41-42-44-45-48-70";
+        ]
+        @ include_args @ [ ml_path ]
+      in
+      match run_process_capture ~env "ocamlc.opt" args with
+      | Error msg ->
           Some
             {
               skill = snip.skill;
               source = snip.source;
-              line = err_line;
-              rule = "ocaml_typecheck_failed";
-              detail = first_error_detail err_s;
-            })
+              line = snip.start_line;
+              rule = "compiler_exec_failed";
+              detail = msg;
+            }
+      | Ok (rc, _out_s, err_s) ->
+          evaluate_compiler_result ~rule_on_fail:"ocaml_typecheck_failed" ~snip
+            rc err_s)
 
 let finding_to_yojson (f : finding) : Yojson.Safe.t =
   `Assoc
@@ -819,8 +972,15 @@ let run_skills_check ?root_override ?(include_docs = false) ?docs_dir
             }
             :: !all_findings);
       let all_snippets = skill_snippets_list @ doc_snippets_list in
+      let mlx_snippets_count =
+        List.length (List.filter (fun s -> s.lang = Mlx) all_snippets)
+      in
       let include_dirs = resolve_include_dirs ~env ctx in
       let include_args = List.concat_map (fun d -> [ "-I"; d ]) include_dirs in
+      let mel_env =
+        if mlx_snippets_count > 0 then resolve_melange_env ~env ctx
+        else { melange_include_args = []; ppx_args = [] }
+      in
       let tmp_dir =
         Filename.concat
           (Filename.get_temp_dir_name ())
@@ -834,7 +994,9 @@ let run_skills_check ?root_override ?(include_docs = false) ?docs_dir
         (fun () ->
           List.iteri
             (fun idx snip ->
-              match compile_snippet ~env ~include_args ~tmp_dir ~idx snip with
+              match
+                compile_snippet ~env ~include_args ~mel_env ~tmp_dir ~idx snip
+              with
               | None ->
                   if snip.expect_compile_fail then incr compile_fail_verified
               | Some f -> all_findings := f :: !all_findings)
@@ -846,7 +1008,9 @@ let run_skills_check ?root_override ?(include_docs = false) ?docs_dir
         [
           ("skillsRoot", `String display_root);
           ("checkedSkills", `Int !checked_skills);
+          ("snippetsChecked", `Int (List.length all_snippets));
           ("compiledSnippets", `Int (List.length all_snippets));
+          ("mlxSnippetsChecked", `Int mlx_snippets_count);
           ("compiledSkillSnippets", `Int (List.length skill_snippets_list));
           ("compileFailVerified", `Int !compile_fail_verified);
         ]

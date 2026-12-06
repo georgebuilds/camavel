@@ -81,9 +81,12 @@ let subcommand : Subcommand_registry.entry =
   in
   let vite_port_arg =
     Arg.(
-      value & opt int 18350
+      value
+      & opt (some int) None
       & info [ "vite-port" ] ~docv:"PORT"
-          ~doc:"Port for the companion Vite dev server.")
+          ~doc:
+            "Port for the companion Vite dev server (defaults to 18350 for Vue \
+             3 or 18351 for Melange).")
   in
   let json_events_arg =
     Arg.(
@@ -120,6 +123,15 @@ let subcommand : Subcommand_registry.entry =
         let worker_target =
           Option.value ~default:ctx.worker_target worker_target_opt
         in
+        let extra_watch_targets = Option.to_list ctx.melange_watch_target in
+        let vite_port =
+          match vite_port with
+          | Some p -> p
+          | None -> (
+              match ctx.frontend with
+              | Project_context.Melange_react -> 18351
+              | Project_context.Vue_ts -> 18350)
+        in
         let socket_dir =
           match socket_dir_opt with
           | Some d -> d
@@ -129,10 +141,12 @@ let subcommand : Subcommand_registry.entry =
           {
             dune_root = ctx.dune_root;
             app_root = ctx.app_root;
+            frontend = ctx.frontend;
             host;
             port;
             mode;
             worker_target;
+            extra_watch_targets;
             socket_dir;
             drain_timeout_s;
             ready_timeout_s;

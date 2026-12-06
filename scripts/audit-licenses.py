@@ -150,12 +150,42 @@ SERVER_RUNTIME_SOURCE_PREFIXES: Tuple[str, ...] = (
     "packages/camavel_inertia",
     "packages/camavel",
     "starter/",
+    "starter-melange/bin",
+)
+
+# Melange and React frontend packages permitted strictly in (modes melange) / melange.emit
+# browser targets, never in native/bytecode server packages or executables.
+MELANGE_FRONTEND_ONLY_PACKAGES: Set[str] = {
+    "melange",
+    "reason-react",
+    "reason-react-ppx",
+    "mlx",
+}
+
+MELANGE_FRONTEND_SOURCE_PREFIXES: Tuple[str, ...] = (
+    "packages/camavel_inertia_melange",
+    "starter-melange/frontend",
+    "frontend",
+)
+
+SERVER_ZERO_PPX_DIRS: Tuple[str, ...] = (
+    "packages/camavel_shared",
+    "packages/camavel_db",
+    "packages/camavel_migrations",
+    "packages/camavel_http",
+    "packages/camavel_html",
+    "packages/camavel_inertia",
+    "packages/camavel",
+    "packages/camavel_test",
+    "packages/camavel_cli",
 )
 
 # Explicit, audited non-linked build-time and with-dev-setup tools permitted in
 # Tier 2 ONLY when proven absent from dune describe external-lib-deps.
 NON_LINKED_TOOL_ALLOWLIST: Dict[str, str] = {
     "melange": "Build-time OCaml-to-JS compiler (LGPL-2.1-or-later); not linked into native server.",
+    "mlx": "Build-time JSX dialect preprocessor for Melange frontend stanzas; not linked into native server.",
+    "ocamlmerlin-mlx": "Editor-only Merlin reader for mlx; not linked into native server.",
     "menhir": "Build-time parser generator for melange (GPL-2.0-only); not linked into binaries.",
     "menhirLib": "Build-time parser library for menhir/melange; not linked into server binaries.",
     "menhirSdk": "Build-time parser SDK for menhir/melange; not linked into server binaries.",
@@ -252,7 +282,90 @@ def is_spdx_allowed(pkg_name: str, pkg_version: str, license_raw: str) -> Tuple[
     return True, "Allowed SPDX license"
 
 
-def _is_server_runtime_stanza(stanza: DuneStanzaDeps, forbid_targets: Set[str]) -> bool:
+def _dune_file_is_melange_only(dune_file: Path) -> bool:
+    if not dune_file.exists() or not dune_file.is_file():
+        return False
+    try:
+        parsed = _parse_sexp(dune_file.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    saw_stanza = False
+    for node in parsed:
+        if not isinstance(node, list) or not node:
+            continue
+        head = node[0]
+        if head == "melange.emit":
+            saw_stanza = True
+            continue
+        if head in {"library", "executable", "executables", "test", "tests"}:
+            saw_stanza = True
+            modes_found = None
+            for field in node[1:]:
+                if isinstance(field, list) and field and field[0] == "modes":
+                    modes_found = [m for m in field[1:] if isinstance(m, str)]
+            if modes_found != ["melange"]:
+                return False
+    return saw_stanza
+
+
+def _is_melange_frontend_stanza(stanza: DuneStanzaDeps, dune_dir: Optional[Path] = None) -> bool:
+    if stanza.kind == "melange.emit":
+        return True
+    src = stanza.source_dir.rstrip("/")
+    for prefix in MELANGE_FRONTEND_SOURCE_PREFIXES:
+        norm_p = prefix.rstrip("/")
+        if src == norm_p or src.startswith(norm_p + "/"):
+            return True
+    if dune_dir is not None and src:
+        if _dune_file_is_melange_only(dune_dir / src / "dune"):
+            return True
+    return False
+
+
+def _sexp_contains_preprocess(node: Any) -> bool:
+    if isinstance(node, list):
+        if node and node[0] == "preprocess":
+            return True
+        return any(_sexp_contains_preprocess(child) for child in node)
+    return False
+
+
+def audit_server_zero_ppx(dune_dir: Path) -> List[AuditFinding]:
+    """Ensure zero (preprocess ...) PPX stanzas exist across server packages/camavel*."""
+    findings: List[AuditFinding] = []
+    for rel_pkg_dir in SERVER_ZERO_PPX_DIRS:
+        pkg_dir = dune_dir / rel_pkg_dir
+        if not pkg_dir.exists() or not pkg_dir.is_dir():
+            continue
+        pkg_name = Path(rel_pkg_dir).name
+        for dune_file in sorted(pkg_dir.rglob("dune")):
+            if "_build" in dune_file.parts:
+                continue
+            try:
+                text = dune_file.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            parsed = _parse_sexp(text)
+            if any(_sexp_contains_preprocess(node) for node in parsed):
+                rel = str(dune_file.relative_to(dune_dir))
+                findings.append(
+                    AuditFinding(
+                        "FAIL",
+                        "Server-PPX-Forbidden",
+                        pkg_name,
+                        "0.1.0",
+                        '"MIT"',
+                        f"Forbidden (preprocess ...) PPX stanza found in server dune file '{rel}'.",
+                    )
+                )
+    return findings
+
+
+def _is_server_runtime_stanza(
+    stanza: DuneStanzaDeps, forbid_targets: Set[str], dune_dir: Optional[Path] = None
+) -> bool:
+    if _is_melange_frontend_stanza(stanza, dune_dir):
+        return False
     src = stanza.source_dir.rstrip("/")
     if src == "packages/camavel_cli" or src.startswith("packages/camavel_cli/"):
         return False
@@ -309,13 +422,15 @@ def audit_packages(
     mode: str,
     stanzas: Optional[List[DuneStanzaDeps]] = None,
     forbid_dev_rpc_targets: Optional[List[str]] = None,
+    melange_frontend_libs: Optional[Set[str]] = None,
+    dune_dir: Optional[Path] = None,
 ) -> List[AuditFinding]:
     findings: List[AuditFinding] = []
     forbidden_tier1 = set(FORBIDDEN_RUNTIME_MINIMUM)
     if mode == "minimum":
         forbidden_tier1 |= FORBIDDEN_S3_MINIMUM | FORBIDDEN_SMTP_MINIMUM
 
-    # 1. Cross-check that no Tier 2 dev-only tool or forbidden library leaked into Dune linking.
+    # 1. Cross-check that no Tier 2 dev-only tool or forbidden library leaked into native Dune linking.
     for lib in sorted(linked_libs):
         root_pkg = lib.split(".")[0]
         if root_pkg in forbidden_tier1:
@@ -330,7 +445,7 @@ def audit_packages(
                     f"Forbidden package '{root_pkg}' (library '{lib}') is linked by Dune targets.",
                 )
             )
-        if root_pkg in NON_LINKED_TOOL_ALLOWLIST:
+        if root_pkg in NON_LINKED_TOOL_ALLOWLIST or root_pkg in MELANGE_FRONTEND_ONLY_PACKAGES:
             rec = all_packages.get(root_pkg, PackageRecord(root_pkg, "unknown", ""))
             findings.append(
                 AuditFinding(
@@ -339,36 +454,89 @@ def audit_packages(
                     root_pkg,
                     rec.version,
                     rec.license_raw,
-                    f"Non-linked build/dev tool '{root_pkg}' leaked into Dune linked library '{lib}'.",
+                    f"Non-linked build/dev or Melange frontend tool '{root_pkg}' leaked into native Dune linked library '{lib}'.",
                 )
             )
 
-    # 2. Enforce stanza-level dev-RPC isolation (dune-rpc / csexp forbidden in server runtime & starter/).
+    # 1b. Audit libraries used exclusively in Melange frontend stanzas against SPDX allowlist.
+    for lib in sorted(melange_frontend_libs or set()):
+        root_pkg = lib.split(".")[0]
+        if root_pkg in forbidden_tier1:
+            rec = all_packages.get(root_pkg, PackageRecord(root_pkg, "unknown", ""))
+            findings.append(
+                AuditFinding(
+                    "FAIL",
+                    "Melange-Frontend",
+                    root_pkg,
+                    rec.version,
+                    rec.license_raw,
+                    f"Forbidden package '{root_pkg}' (library '{lib}') referenced in Melange frontend stanza.",
+                )
+            )
+            continue
+        if root_pkg == "melange":
+            continue
+        rec = all_packages.get(root_pkg)
+        if rec is not None:
+            ok, reason = is_spdx_allowed(rec.name, rec.version, rec.license_raw)
+            if not ok:
+                findings.append(
+                    AuditFinding(
+                        "FAIL",
+                        "Melange-Frontend",
+                        rec.name,
+                        rec.version,
+                        rec.license_raw,
+                        f"Unapproved license in Melange frontend library '{lib}': {reason}",
+                    )
+                )
+
+    # 2. Enforce stanza-level dev-RPC and Melange/PPX isolation in native server stanzas.
     if stanzas:
         forbid_set = set(forbid_dev_rpc_targets or ["starter/bin/main.exe"])
         transitive_ext = _compute_stanza_transitive_external_libs(stanzas)
         reported_rpc: Set[Tuple[str, str]] = set()
+        reported_melange_leak: Set[Tuple[str, str]] = set()
         for idx, st in enumerate(stanzas):
-            if not _is_server_runtime_stanza(st, forbid_set):
+            if _is_melange_frontend_stanza(st, dune_dir):
                 continue
+            is_server = _is_server_runtime_stanza(st, forbid_set, dune_dir)
             for lib in sorted(transitive_ext.get(idx, set())):
                 root_pkg = lib.split(".")[0]
-                if root_pkg in DEV_RPC_PACKAGES:
+                if is_server and root_pkg in DEV_RPC_PACKAGES:
                     key = (st.source_dir, root_pkg)
-                    if key in reported_rpc:
-                        continue
-                    reported_rpc.add(key)
-                    rec = all_packages.get(root_pkg, PackageRecord(root_pkg, "unknown", ""))
-                    findings.append(
-                        AuditFinding(
-                            "FAIL",
-                            "Dev-RPC-Leak",
-                            root_pkg,
-                            rec.version,
-                            rec.license_raw,
-                            f"CLI-only library '{lib}' leaked into server runtime stanza '{st.source_dir}' ({','.join(st.names)}).",
+                    if key not in reported_rpc:
+                        reported_rpc.add(key)
+                        rec = all_packages.get(root_pkg, PackageRecord(root_pkg, "unknown", ""))
+                        findings.append(
+                            AuditFinding(
+                                "FAIL",
+                                "Dev-RPC-Leak",
+                                root_pkg,
+                                rec.version,
+                                rec.license_raw,
+                                f"CLI-only library '{lib}' leaked into server runtime stanza '{st.source_dir}' ({','.join(st.names)}).",
+                            )
                         )
-                    )
+                if root_pkg in MELANGE_FRONTEND_ONLY_PACKAGES:
+                    key = (st.source_dir, root_pkg)
+                    if key not in reported_melange_leak:
+                        reported_melange_leak.add(key)
+                        rec = all_packages.get(root_pkg, PackageRecord(root_pkg, "unknown", ""))
+                        findings.append(
+                            AuditFinding(
+                                "FAIL",
+                                "Tier-2-Leak",
+                                root_pkg,
+                                rec.version,
+                                rec.license_raw,
+                                f"Melange frontend library '{lib}' leaked into native stanza '{st.source_dir}' ({','.join(st.names)}).",
+                            )
+                        )
+
+    # 2b. Verify zero (preprocess ...) PPX stanzas across server packages/camavel*.
+    if dune_dir is not None and mode == "minimum":
+        findings.extend(audit_server_zero_ppx(dune_dir))
 
     # 3. Audit Tier 1 (strict runtime and test transitive closure).
     for name in sorted(runtime_closure):
@@ -751,9 +919,22 @@ def parse_dune_external_lib_deps(raw: str) -> Tuple[Set[str], List[DuneStanzaDep
     return all_libs, stanzas
 
 
+def partition_stanza_libs(
+    stanzas: List[DuneStanzaDeps], dune_dir: Optional[Path] = None
+) -> Tuple[Set[str], Set[str]]:
+    native_libs: Set[str] = set()
+    melange_libs: Set[str] = set()
+    for st in stanzas:
+        if _is_melange_frontend_stanza(st, dune_dir):
+            melange_libs.update(st.external_deps)
+        else:
+            native_libs.update(st.external_deps)
+    return native_libs, melange_libs
+
+
 def query_dune_linked_libs(
     dune_dir: Path, workspace_file: Optional[Path] = None, mode: str = "minimum"
-) -> Tuple[Set[str], List[DuneStanzaDeps]]:
+) -> Tuple[Set[str], Set[str], List[DuneStanzaDeps]]:
     cmd = ["dune", "describe", "external-lib-deps", "--root", str(dune_dir)]
     if workspace_file is not None:
         ws_resolved = workspace_file.resolve()
@@ -772,7 +953,9 @@ def query_dune_linked_libs(
             if lib_str not in parts:
                 env["OCAMLPATH"] = ":".join([lib_str] + parts)
     out = run_cmd(cmd, env=env)
-    return parse_dune_external_lib_deps(out)
+    _all_libs, stanzas = parse_dune_external_lib_deps(out)
+    native_libs, melange_libs = partition_stanza_libs(stanzas, dune_dir=dune_dir)
+    return native_libs, melange_libs, stanzas
 
 
 def parse_lockfile_packages(
@@ -1167,7 +1350,103 @@ def run_selftest() -> int:
         "F10 failed: expected GPL-3.0 rejection in drivers-overlay"
     )
 
-    print("audit-licenses.py selftest: PASS (10/10 fixtures F1..F10 verified)")
+    # Melange frontend isolation & zero-PPX server stanza checks
+    import tempfile
+
+    melange_pkgs = dict(
+        baseline_pkgs,
+        **{
+            "reason-react": PackageRecord("reason-react", "0.17.0", '"MIT"'),
+            "reason-react-ppx": PackageRecord("reason-react-ppx", "0.17.0", '"MIT"'),
+            "mlx": PackageRecord(
+                "mlx", "0.12", '"LGPL-2.1-or-later WITH OCaml-LGPL-linking-exception"'
+            ),
+        },
+    )
+    melange_stanzas = list(baseline_stanzas) + [
+        DuneStanzaDeps(
+            kind="library",
+            names=("camavel_inertia_melange",),
+            extensions=(),
+            package="camavel_inertia_melange",
+            source_dir="packages/camavel_inertia_melange",
+            external_deps=("melange.js", "melange.dom", "reason-react", "reason-react-ppx", "melange.ppx"),
+            internal_deps=("camavel_shared",),
+        ),
+        DuneStanzaDeps(
+            kind="library",
+            names=("starter_melange_ui",),
+            extensions=(),
+            package=None,
+            source_dir="starter-melange/frontend",
+            external_deps=("melange.js", "reason-react", "reason-react-ppx", "melange.ppx"),
+            internal_deps=("camavel_inertia_melange",),
+        ),
+        DuneStanzaDeps(
+            kind="executables",
+            names=("main",),
+            extensions=(".bc", ".exe"),
+            package=None,
+            source_dir="starter-melange/bin",
+            external_deps=("eio_main",),
+            internal_deps=("starter_app", "camavel"),
+        ),
+    ]
+    native_l, melange_l = partition_stanza_libs(melange_stanzas)
+    res_mel_clean = [
+        f
+        for f in audit_packages(
+            melange_pkgs,
+            baseline_runtime,
+            native_l,
+            "minimum",
+            stanzas=melange_stanzas,
+            melange_frontend_libs=melange_l,
+        )
+        if f.severity == "FAIL"
+    ]
+    assert not res_mel_clean, f"Melange frontend partition failed: {res_mel_clean}"
+
+    leaked_mel_server = list(melange_stanzas)
+    leaked_mel_server[-1] = DuneStanzaDeps(
+        kind="executables",
+        names=("main",),
+        extensions=(".bc", ".exe"),
+        package=None,
+        source_dir="starter-melange/bin",
+        external_deps=("eio_main", "reason-react-ppx"),
+        internal_deps=("starter_app", "camavel"),
+    )
+    res_mel_leak = [
+        f
+        for f in audit_packages(
+            melange_pkgs,
+            baseline_runtime,
+            native_l,
+            "minimum",
+            stanzas=leaked_mel_server,
+            melange_frontend_libs=melange_l,
+        )
+        if f.severity == "FAIL"
+    ]
+    assert any(f.package == "reason-react-ppx" and f.tier == "Tier-2-Leak" for f in res_mel_leak), (
+        "Expected Tier-2-Leak when reason-react-ppx leaks into starter-melange/bin"
+    )
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_path = Path(tmpdir)
+        bad_pkg = tmp_path / "packages" / "camavel_http"
+        bad_pkg.mkdir(parents=True)
+        (bad_pkg / "dune").write_text(
+            "(library (name camavel_http) (preprocess (pps ppx_deriving.show)))\n",
+            encoding="utf-8",
+        )
+        ppx_findings = audit_server_zero_ppx(tmp_path)
+        assert any(f.tier == "Server-PPX-Forbidden" and f.package == "camavel_http" for f in ppx_findings), (
+            f"Expected Server-PPX-Forbidden finding, got: {ppx_findings}"
+        )
+
+    print("audit-licenses.py selftest: PASS (all fixtures F1..F10 + Melange/PPX isolation verified)")
     return 0
 
 
@@ -1225,9 +1504,11 @@ def main() -> int:
         all_pkgs, runtime_closure = query_opam_switch(package, args.dune_dir, args.mode)
 
     if args.dune_dir is not None:
-        linked_libs, stanzas = query_dune_linked_libs(args.dune_dir, args.workspace, mode=args.mode)
+        linked_libs, melange_frontend_libs, stanzas = query_dune_linked_libs(
+            args.dune_dir, args.workspace, mode=args.mode
+        )
     else:
-        linked_libs, stanzas = set(), []
+        linked_libs, melange_frontend_libs, stanzas = set(), set(), []
 
     findings = audit_packages(
         all_pkgs,
@@ -1236,6 +1517,8 @@ def main() -> int:
         args.mode,
         stanzas=stanzas,
         forbid_dev_rpc_targets=forbid_targets,
+        melange_frontend_libs=melange_frontend_libs,
+        dune_dir=args.dune_dir,
     )
     failures = [f for f in findings if f.severity == "FAIL"]
     infos = [f for f in findings if f.severity == "INFO"]
@@ -1250,6 +1533,8 @@ def main() -> int:
             "switchPackageCount": len(all_pkgs),
             "linkedLibCount": len(linked_libs),
             "linkedLibs": sorted(linked_libs),
+            "melangeFrontendLibCount": len(melange_frontend_libs),
+            "melangeFrontendLibs": sorted(melange_frontend_libs),
             "forbidDevRpcTargets": forbid_targets,
             "failures": [f.__dict__ for f in failures],
             "auditedDevTools": [f.__dict__ for f in infos],

@@ -25,12 +25,14 @@ module Config : sig
     entry_js : string;
     entry_css : string list;
     dev_vite_origin : string option;
+    react_refresh : bool;
     shared_props : shared_resolver;
     render_root : Root_view.props -> string;
   }
 
   val make :
     ?app_id:string ->
+    ?react_refresh:bool ->
     ?shared_props:shared_resolver ->
     ?render_root:(Root_view.props -> string) ->
     asset_version:(unit -> string) ->

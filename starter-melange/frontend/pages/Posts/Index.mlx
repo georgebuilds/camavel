@@ -1,0 +1,108 @@
+(* MIT License. Posts index page in Melange + reason-react. *)
+
+open Camavel_inertia_melange
+module Ids = Starter_shared.Ids
+module Route = Camavel_shared.Route
+module Web_paths = Starter_shared.Web_paths
+module Posts_contract = Starter_shared.Posts_contract
+
+let status_text = function
+  | Posts_contract.Draft -> "Draft"
+  | Posts_contract.Published { published_at } -> "Published " ^ published_at
+
+let render ~(props : Posts_contract.posts_index_props)
+    ~(page : Posts_contract.posts_index_props Page.t) =
+  let total_str =
+    Int32.to_string (Ids.Int32_count.to_int32 props.total_count)
+  in
+  let nav_links =
+    <nav className="cm-nav" ariaLabel="Primary">
+      <Link
+        href=(Route.url Web_paths.posts_index ())
+        class_name="cm-nav-link is-active">
+        (React.string "Posts")
+      </Link>
+      (Dom_attrs.with_testid "html-companion-link"
+         <a href=props.html_companion_url className="cm-nav-link">
+           (React.string "HTMX Companion")
+         </a>)
+    </nav>
+  in
+  Dom_attrs.with_data [ ("data-page-component", "Posts/Index") ]
+    <div>
+      <Head title="Posts" />
+      <Components.Layout_shell
+        badge="Inertia v3 + Melange" nav_links page>
+        <div className="cm-header-row">
+          <h1>(React.string ("Posts (" ^ total_str ^ ")"))</h1>
+          <div className="cm-actions">
+            <Link
+              href=props.create_url
+              class_name="cm-btn cm-btn-primary"
+              testid="create-post-link">
+              (React.string "New post")
+            </Link>
+          </div>
+        </div>
+        (match Page.flash_string page "success" with
+        | Some msg ->
+            Dom_attrs.with_testid "flash-success"
+              <div role="status" className="cm-flash cm-flash-success">
+                (React.string msg)
+              </div>
+        | None -> React.null)
+        (match props.posts with
+        | [] ->
+            Dom_attrs.with_testid "empty-posts"
+              <div className="cm-card">
+                <p>
+                  (React.string
+                     "No posts have been published yet. Create your first post \
+                      to begin.")
+                </p>
+              </div>
+        | posts ->
+            Dom_attrs.with_testid "posts-list"
+              <ul className="cm-post-list">
+                (posts
+                |> List.map (fun (post : Posts_contract.post_dto) ->
+                       let id_str = Ids.Post_id.to_string post.id in
+                       let ver_str =
+                         Int32.to_string (Ids.Int32_count.to_int32 post.version)
+                       in
+                       let rev_str = Int64.to_string post.revision_seq in
+                       Dom_attrs.with_data [ ("data-post-id", id_str) ]
+                         <li key=id_str className="cm-post-item">
+                           <div>
+                             <div>
+                               (Dom_attrs.with_testid "post-title"
+                                  <strong>(React.string post.title)</strong>)
+                               (match post.subtitle with
+                               | Some sub ->
+                                   Dom_attrs.with_testid "post-subtitle"
+                                     <span>(React.string (" (" ^ sub ^ ")"))</span>
+                               | None -> React.null)
+                             </div>
+                             <div className="cm-post-meta">
+                               (Dom_attrs.with_testid "post-slug"
+                                  <span>(React.string post.slug)</span>)
+                               <span>(React.string " | ")</span>
+                               (Dom_attrs.with_testid "post-status"
+                                  <span>
+                                    (React.string (status_text post.status))
+                                  </span>)
+                               <span>(React.string (" | v" ^ ver_str))</span>
+                               <span>(React.string (" | rev " ^ rev_str))</span>
+                             </div>
+                           </div>
+                           <Link
+                             href=(Route.url Web_paths.posts_edit post.id)
+                             class_name="cm-btn cm-btn-secondary"
+                             testid="edit-link">
+                             (React.string "Edit")
+                           </Link>
+                         </li>)
+                |> Array.of_list |> React.array)
+              </ul>)
+      </Components.Layout_shell>
+    </div>

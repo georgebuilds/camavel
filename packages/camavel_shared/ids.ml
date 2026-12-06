@@ -61,6 +61,58 @@ end) : BRANDED_ID = Make_string_id (struct
   let max_length = 128
 end)
 
+let is_canonical_int64_string s =
+  let len = String.length s in
+  if len = 0 then false
+  else if String.equal s "0" then true
+  else
+    let start = if s.[0] = '-' then if len >= 2 then 1 else -1 else 0 in
+    if start < 0 then false
+    else
+      let first = s.[start] in
+      if first < '1' || first > '9' then false
+      else
+        let ok = ref true in
+        for i = start + 1 to len - 1 do
+          let ch = String.unsafe_get s i in
+          if ch < '0' || ch > '9' then ok := false
+        done;
+        !ok
+
+module Make_int64_id (Spec : sig
+  val brand : string
+  val allow_non_positive : bool
+end) =
+struct
+  type t = int64
+
+  let brand = Spec.brand
+
+  let of_int64 n =
+    if (not Spec.allow_non_positive) && Int64.compare n 0L <= 0 then
+      Error
+        (Printf.sprintf "Invalid %s: expected positive 64-bit integer" brand)
+    else Ok n
+
+  let of_string raw =
+    if not (is_canonical_int64_string raw) then
+      Error
+        (Printf.sprintf "Invalid %s: expected canonical base-10 64-bit integer"
+           brand)
+    else
+      match Int64.of_string_opt raw with
+      | Some n when String.equal (Int64.to_string n) raw -> of_int64 n
+      | _ ->
+          Error
+            (Printf.sprintf "Invalid %s: 64-bit integer out of signed range"
+               brand)
+
+  let to_int64 t = t
+  let to_string t = Int64.to_string t
+  let equal = Int64.equal
+  let compare = Int64.compare
+end
+
 module User_id = Make (struct
   let brand = "UserId"
 end)

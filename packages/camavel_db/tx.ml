@@ -64,33 +64,48 @@ let run_call ?(emit_observer = true) (tx : t) ~op ?name
   enter_tx_op tx ~op;
   let (module C : Caqti_eio.CONNECTION) = tx.conn in
   let t0 = if emit_observer then Unix.gettimeofday () else 0.0 in
-  let emit () =
-    if emit_observer then
-      let duration_ms = (Unix.gettimeofday () -. t0) *. 1000.0 in
-      Observer.emit
+  let query_name = Option.value name ~default:op in
+  let dialect = Pool.dialect tx.pool in
+  let emit ~outcome =
+    if emit_observer then (
+      let duration_ms =
+        Float.max 0.0 ((Unix.gettimeofday () -. t0) *. 1000.0)
+      in
+      (match outcome with
+      | Observer.Succeeded | Observer.Failed _ ->
+          Observer.emit
+            { Observer.query_name; dialect; duration_ms; in_transaction = true }
+      | Observer.Cancelled -> ());
+      Observer.emit_telemetry
         {
-          Observer.query_name = Option.value name ~default:op;
-          dialect = Pool.dialect tx.pool;
+          Observer.query_name;
+          op;
+          dialect;
           duration_ms;
           in_transaction = true;
-        }
+          tx_id = Some tx.id;
+          outcome;
+          trace_context = Trace_context.current ();
+        })
   in
   match call (module C) with
   | Ok v ->
       tx.state <- Open_idle;
-      emit ();
+      emit ~outcome:Observer.Succeeded;
       v
   | Error err ->
       tx.state <- Open_idle;
-      emit ();
+      emit ~outcome:(Observer.Failed (Caqti_error.show err));
       Error.raise_caqti ?query_name:name err
   | exception (Eio.Cancel.Cancelled _ as exn) ->
       tx.state <- Poisoned "cancelled_in_flight";
       tx.poison_slot := true;
+      emit ~outcome:Observer.Cancelled;
       raise exn
   | exception exn ->
       tx.state <- Poisoned "unexpected_exception_in_flight";
       tx.poison_slot := true;
+      emit ~outcome:(Observer.Failed (Printexc.to_string exn));
       raise exn
 
 let rollback_tx_protected (tx : t) =

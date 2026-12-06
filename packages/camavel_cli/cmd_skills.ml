@@ -478,6 +478,7 @@ let resolve_include_dirs ~env (ctx : Project_context.t) =
       "multipart_form-eio";
       "mirage-crypto";
       "qcheck-core";
+      "logs";
     ]
   in
   let fw_pkgs =

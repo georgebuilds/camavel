@@ -48,25 +48,48 @@ module On_pool = struct
     Pool.Internal.with_slot pool (fun conn poison_slot ->
         let (module C : Caqti_eio.CONNECTION) = conn in
         let t0 = Unix.gettimeofday () in
-        let emit () =
-          let duration_ms = (Unix.gettimeofday () -. t0) *. 1000.0 in
-          Observer.emit
+        let query_name = Option.value name ~default:attempted_op in
+        let dialect = Pool.dialect pool in
+        let emit ~outcome =
+          let duration_ms =
+            Float.max 0.0 ((Unix.gettimeofday () -. t0) *. 1000.0)
+          in
+          (match outcome with
+          | Observer.Succeeded | Observer.Failed _ ->
+              Observer.emit
+                {
+                  Observer.query_name;
+                  dialect;
+                  duration_ms;
+                  in_transaction = false;
+                }
+          | Observer.Cancelled -> ());
+          Observer.emit_telemetry
             {
-              Observer.query_name = Option.value name ~default:attempted_op;
-              dialect = Pool.dialect pool;
+              Observer.query_name;
+              op = attempted_op;
+              dialect;
               duration_ms;
               in_transaction = false;
+              tx_id = None;
+              outcome;
+              trace_context = Trace_context.current ();
             }
         in
         match call (module C) with
         | Ok v ->
-            emit ();
+            emit ~outcome:Observer.Succeeded;
             v
         | Error err ->
-            emit ();
+            emit ~outcome:(Observer.Failed (Caqti_error.show err));
             Error.raise_caqti ?query_name:name err
+        | exception (Eio.Cancel.Cancelled _ as exn) ->
+            poison_slot := true;
+            emit ~outcome:Observer.Cancelled;
+            raise exn
         | exception exn ->
             poison_slot := true;
+            emit ~outcome:(Observer.Failed (Printexc.to_string exn));
             raise exn)
 
   let exec ?name pool req param =

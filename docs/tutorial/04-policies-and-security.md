@@ -23,7 +23,7 @@ In this chapter you lock down every route, resource action, proxy hop, and HTTP 
 
 Routes in `starter/shared/web_paths.ml` and `starter/shared/api_paths.ml` encode their access tier directly in the type system:
 
-- `Web_paths.healthz`, `login_show`, and `register_show` use `Route.Auth.Public` -> bound via `Router.public`.
+- `Api_paths.healthz`, `Api_paths.readyz`, `Web_paths.login_show`, and `Web_paths.register_show` use `Route.Auth.Public` -> bound via `Router.public`.
 - `Web_paths.posts_edit`, `posts_update`, and `Api_paths.api_posts_update` use `Route.Auth.Authenticated` -> bound via `Router.authenticated`, injecting `Session.Principal.t`.
 - `Web_paths.posts_publish` (`POST /posts/:post_id/publish`) and `Api_paths.api_posts_publish` use `Route.Auth.Verified` -> bound via `Router.verified`, injecting `Session.Verified_principal.t`.
 

@@ -138,6 +138,7 @@
   (uri (>= 4.4))
   (ptime (>= 1.1))
   (yojson (>= 2.1))
+  (logs (>= 0.7))
   (alcotest (and :with-test (>= 1.7)))
   (qcheck-core (and :with-test (>= 0.21)))
   (melange (and :with-dev-setup (= 7.0.1-55)))

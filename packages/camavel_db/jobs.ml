@@ -145,7 +145,8 @@ let make_spec ~name ?(queue = "default") ?(payload_version = 1)
 let decode_payload (spec : 'a spec) ~stored_version ~payload_json =
   match Yojson.Safe.from_string payload_json with
   | exception Yojson.Json_error msg -> Error (Invalid_json msg)
-  | initial_json -> (
+  | raw_json -> (
+      let _meta_opt, initial_json = Trace_context.unwrap_job_payload raw_json in
       if stored_version < 1 then
         Error
           (Missing_upcaster
@@ -500,9 +501,55 @@ let reschedule_sqlite_req =
       @@ "UPDATE jobs SET available_at = ?, leased_until = NULL, leased_by = \
           NULL WHERE id = ?")
 
+let queue_lag_pg_req =
+  Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel_db.Jobs.queue_lag_pg"
+    ~module_path:"packages/camavel_db/jobs.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t2 string string) ->! Caqti_type.(t2 int64 float))
+      @@ "SELECT COUNT(*)::bigint, COALESCE(EXTRACT(EPOCH FROM (now() - \
+          MIN(available_at))), 0.0)::float8 FROM jobs WHERE (? = '' OR queue = \
+          ?) AND available_at <= now() AND (leased_until IS NULL OR \
+          leased_until <= now())")
+
+let queue_lag_sqlite_req =
+  Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Camavel_db.Jobs.queue_lag_sqlite"
+    ~module_path:"packages/camavel_db/jobs.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t2 string string) ->! Caqti_type.(t2 int64 (option string)))
+      @@ "SELECT COUNT(*), MIN(available_at) FROM jobs WHERE (? = '' OR queue \
+          = ?) AND available_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now') AND \
+          (leased_until IS NULL OR leased_until <= \
+          strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))")
+
+type enqueue_event = {
+  job_id : int64;
+  queue : string;
+  job_name : string;
+  payload_version : int;
+  trace_context : Trace_context.t option;
+}
+
+type queue_lag = { ready_depth : int; oldest_lag_s : float }
+
+let enqueue_hook : (enqueue_event -> unit) option Atomic.t = Atomic.make None
+let set_enqueue_hook hook = Atomic.set enqueue_hook hook
+
+let emit_enqueue ev =
+  match Atomic.get enqueue_hook with
+  | None -> ()
+  | Some fn -> (
+      try fn ev with Eio.Cancel.Cancelled _ as exn -> raise exn | _ -> ())
+
 let enqueue ?available_at tx (spec : 'a spec) payload =
   validate_queue_name spec.queue;
-  let payload_json = spec.encode_json payload |> Yojson.Safe.to_string in
+  let trace_context = Trace_context.current () in
+  let payload_json =
+    spec.encode_json payload
+    |> Trace_context.embed_in_job_payload trace_context
+    |> Yojson.Safe.to_string
+  in
   let raw_id =
     match Tx.dialect tx with
     | Dialect.Postgres ->
@@ -524,6 +571,14 @@ let enqueue ?available_at tx (spec : 'a spec) payload =
             Option.map rfc3339_ms available_at )
   in
   Query.notify tx ~channel:"camavel_jobs" ~payload:spec.queue;
+  emit_enqueue
+    {
+      job_id = raw_id;
+      queue = spec.queue;
+      job_name = spec.name;
+      payload_version = spec.payload_version;
+      trace_context;
+    };
   raw_id
 
 let record_of_pg_row
@@ -804,6 +859,59 @@ let run_record pool (registry : Registry.t) (record : job_record) =
             (fail_or_retry pool ~record ~backoff:spec.backoff ~error_msg:err);
           Error err)
 
+let queue_lag_stats ?(timeout_s = 1.0) ?queue pool =
+  let queue_filter =
+    match queue with
+    | None -> Ok ""
+    | Some q -> (
+        try
+          validate_queue_name q;
+          Ok q
+        with Invalid_argument msg -> Error msg)
+  in
+  match queue_filter with
+  | Error msg -> Error msg
+  | Ok q -> (
+      match
+        Pool.Internal.with_timeout_slot ~timeout_s pool (fun conn poisoned ->
+            let (module C : Caqti_eio.CONNECTION) = conn in
+            match Pool.dialect pool with
+            | Dialect.Postgres -> (
+                match C.find queue_lag_pg_req (q, q) with
+                | Ok (cnt, lag_s) ->
+                    let ready_depth = max 0 (Int64.to_int cnt) in
+                    let oldest_lag_s =
+                      if Float.is_finite lag_s then Float.max 0.0 lag_s else 0.0
+                    in
+                    Ok { ready_depth; oldest_lag_s }
+                | Error err ->
+                    poisoned := true;
+                    Error (Caqti_error.show err))
+            | Dialect.Sqlite -> (
+                match C.find queue_lag_sqlite_req (q, q) with
+                | Ok (cnt, oldest_opt) ->
+                    let ready_depth = max 0 (Int64.to_int cnt) in
+                    let oldest_lag_s =
+                      match oldest_opt with
+                      | None -> 0.0
+                      | Some ts_str ->
+                          let oldest = parse_sqlite_ts ts_str in
+                          let diff_s =
+                            Ptime.diff (Ptime_clock.now ()) oldest
+                            |> Ptime.Span.to_float_s
+                          in
+                          if Float.is_finite diff_s then Float.max 0.0 diff_s
+                          else 0.0
+                    in
+                    Ok { ready_depth; oldest_lag_s }
+                | Error err ->
+                    poisoned := true;
+                    Error (Caqti_error.show err)))
+      with
+      | Ok (Ok lag) -> Ok lag
+      | Ok (Error msg) -> Error msg
+      | Error msg -> Error msg)
+
 let ensure_registered () =
   ignore
     ( insert_job_pg_req,
@@ -827,4 +935,6 @@ let ensure_registered () =
       archive_upsert_failed_pg_req,
       archive_upsert_failed_sqlite_req,
       reschedule_pg_req,
-      reschedule_sqlite_req )
+      reschedule_sqlite_req,
+      queue_lag_pg_req,
+      queue_lag_sqlite_req )

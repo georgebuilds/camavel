@@ -259,8 +259,27 @@ let write_response ~output ~keep_alive (resp : Response.t) =
     cohttp_resp output;
   Eio.Buf_write.flush output
 
-let serve_socket ~sw:_ ~clock ~(config : Config.t) ~socket ~stop ?on_ready
+let serve_socket ~sw:_ ~clock ~(config : Config.t) ~socket ~stop
+    ?(is_draining = fun () -> false) ?(readiness_grace_s = 0.0) ?on_ready
     handler =
+  let draining () = Eio.Promise.is_resolved stop || is_draining () in
+  let grace_s =
+    if Float.is_finite readiness_grace_s && readiness_grace_s > 0.0 then
+      Float.min readiness_grace_s config.shutdown_drain_s
+    else 0.0
+  in
+  Eio.Switch.run @@ fun server_sw ->
+  let accept_stop =
+    if grace_s <= 0.0 then stop
+    else
+      let p, u = Eio.Promise.create () in
+      Eio.Fiber.fork_daemon ~sw:server_sw (fun () ->
+          Eio.Promise.await stop;
+          Eio.Time.sleep clock grace_s;
+          Eio.Promise.resolve u ();
+          `Stop_daemon);
+      p
+  in
   let handle_connection client_sock peer_addr =
     let client_addr = Format.asprintf "%a" Eio.Net.Sockaddr.pp peer_addr in
     let input =
@@ -272,12 +291,12 @@ let serve_socket ~sw:_ ~clock ~(config : Config.t) ~socket ~stop ?on_ready
       let rec loop ~is_first =
         let proceed =
           if is_first then true
-          else if Eio.Promise.is_resolved stop then false
+          else if Eio.Promise.is_resolved accept_stop then false
           else
             match
               Eio.Fiber.first
                 (fun () ->
-                  Eio.Promise.await stop;
+                  Eio.Promise.await accept_stop;
                   `Stop)
                 (fun () ->
                   match
@@ -385,7 +404,7 @@ let serve_socket ~sw:_ ~clock ~(config : Config.t) ~socket ~stop ?on_ready
                             | None -> false
                           in
                           let force_close =
-                            Eio.Promise.is_resolved stop
+                            draining ()
                             || resp.status = Status.content_too_large
                             || resp.status = Status.request_timeout
                             || (req_has_body && not !body_eof)
@@ -409,7 +428,8 @@ let serve_socket ~sw:_ ~clock ~(config : Config.t) ~socket ~stop ?on_ready
   Eio.Fiber.first
     (fun () ->
       Option.iter (fun f -> f ()) on_ready;
-      Eio.Net.run_server ~max_connections:config.max_connections ~stop
+      Eio.Net.run_server ~max_connections:config.max_connections
+        ~stop:accept_stop
         ~on_error:(fun _ -> ())
         socket handle_connection)
     (fun () ->
@@ -437,7 +457,8 @@ let ip_of_host host =
           (Printf.sprintf "Camavel_http.Server.ip_of_host: invalid bind host %S"
              host)
 
-let serve ~sw ~env ~config ~bind ~stop ?on_ready handler =
+let serve ~sw ~env ~config ~bind ~stop ?is_draining ?readiness_grace_s ?on_ready
+    handler =
   let net = (env#net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t) in
   let clock = (env#clock : float Eio.Time.clock_ty Eio.Resource.t) in
   let listen_sock :
@@ -453,4 +474,5 @@ let serve ~sw ~env ~config ~bind ~stop ?on_ready handler =
         let ip = ip_of_host host in
         Eio.Net.listen net ~sw ~backlog:128 ~reuse_addr:true (`Tcp (ip, port))
   in
-  serve_socket ~sw ~clock ~config ~socket:listen_sock ~stop ?on_ready handler
+  serve_socket ~sw ~clock ~config ~socket:listen_sock ~stop ?is_draining
+    ?readiness_grace_s ?on_ready handler

@@ -12,6 +12,8 @@ type t = {
   cache : Cache.t;
   rate_limiter : Camavel_http.Rate_limit.Store.t;
   asset_version : string Atomic.t;
+  telemetry : Telemetry.t;
+  shutdown : Shutdown.t option;
 }
 
 let ensure_rng = Rng_init.ensure
@@ -58,7 +60,7 @@ let default_rate_limiter ~clock ~db (config : Config.t) =
       Camavel_http.Rate_limit.Store.sql ~clock ~hmac_subkey db
 
 let make ~config ~clock ~fs ~net ~executor_pool ~db ?sessions ?mail ?storage
-    ?local_cache ?cache ?rate_limiter () =
+    ?local_cache ?cache ?rate_limiter ?telemetry ?shutdown () =
   let clock = (clock :> float Eio.Time.clock_ty Eio.Resource.t) in
   let fs = (fs :> Eio.Fs.dir_ty Eio.Path.t) in
   let net = (net :> [ `Generic ] Eio.Net.ty Eio.Resource.t) in
@@ -90,6 +92,11 @@ let make ~config ~clock ~fs ~net ~executor_pool ~db ?sessions ?mail ?storage
     | Some rl -> rl
     | None -> default_rate_limiter ~clock ~db config
   in
+  let telemetry =
+    match telemetry with
+    | Some t -> t
+    | None -> Telemetry.create ~clock ~config ()
+  in
   let asset_version = Atomic.make config.asset_version in
   {
     config;
@@ -105,14 +112,27 @@ let make ~config ~clock ~fs ~net ~executor_pool ~db ?sessions ?mail ?storage
     cache;
     rate_limiter;
     asset_version;
+    telemetry;
+    shutdown;
   }
 
 let with_live ~sw ~stdenv ~(config : Config.t) ?sessions ?mail ?storage
-    ?local_cache ?cache ?rate_limiter fn =
+    ?local_cache ?cache ?rate_limiter ?telemetry ?shutdown fn =
   ensure_rng ();
+  Printexc.record_backtrace true;
   let clock = Eio.Stdenv.clock stdenv in
+  let clock_res = (clock :> float Eio.Time.clock_ty Eio.Resource.t) in
   let fs = Eio.Stdenv.cwd stdenv in
   let net = Eio.Stdenv.net stdenv in
+  let telemetry =
+    match telemetry with
+    | Some t -> t
+    | None -> Telemetry.create ~clock:clock_res ~config ()
+  in
+  Telemetry.Log.install ~clock:clock_res
+    ~redactor:(Telemetry.redactor telemetry)
+    ~format:config.log_format ~level:config.log_level ();
+  Telemetry.install_process_hooks telemetry;
   let executor_pool =
     Eio.Executor_pool.create ~sw ~domain_count:config.executor_pool_domains
       (Eio.Stdenv.domain_mgr stdenv)
@@ -124,7 +144,7 @@ let with_live ~sw ~stdenv ~(config : Config.t) ?sessions ?mail ?storage
   Camavel_db.Pool.with_pool ~sw ~clock ~stdenv ~config:pool_cfg (fun db ->
       let env =
         make ~config ~clock ~fs ~net ~executor_pool ~db ?sessions ?mail ?storage
-          ?local_cache ?cache ?rate_limiter ()
+          ?local_cache ?cache ?rate_limiter ~telemetry ?shutdown ()
       in
       fn env)
 

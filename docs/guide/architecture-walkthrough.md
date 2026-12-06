@@ -11,11 +11,11 @@ This walkthrough traces five core runtime paths across `packages/camavel*/` and 
 
 Follow a `PATCH /posts/:post_id` request from the browser to the database and back:
 
-1. **Dual-mode route (`starter/shared/web_paths.ml`):** `posts_update` is declared as an `Auth.Authenticated` `PATCH` route carrying `Ids.Post_id.t`.
-2. **Router and middleware (`starter/app/routes/web.ml`, `packages/camavel_http/`):** `Camavel_http.Router.authenticated` matches the path, parses `Post_id.t`, verifies the session cookie and CSRF token (`X-CSRF-Token` or `X-XSRF-TOKEN` via constant-time `Eqaf.equal`), and injects `Session.Principal.t`.
+1. **Dual-mode route (`starter/shared/web_paths.ml`):** `posts_update` is declared as an `Auth.Authenticated` `PATCH` route carrying `Ids.Post_id.t` (while `starter/shared/api_paths.ml` exports public `healthz` and `readyz` probe routes).
+2. **Telemetry, error boundary, and router (`starter/app/application.ml`, `packages/camavel/telemetry.ml`, `packages/camavel_http/`):** `Camavel.Telemetry.http_middleware` validates `X-Request-Id` / `traceparent` into `Eio.Fiber.key` outside `Camavel.Error_boundary.wrap` and stateless `Camavel.Health.middleware`; `Camavel_http.Router.authenticated` matches the path, parses `Post_id.t`, verifies the session cookie and CSRF token (`X-CSRF-Token` or `X-XSRF-TOKEN` via constant-time `Eqaf.equal`), and injects `Session.Principal.t`.
 3. **Controller and request decoding (`starter/app/http/controllers/posts.ml`, `starter/app/http/requests/update_post.ml`):** Reads the bounded JSON body (`max_bytes: 65_536`) and decodes `Update_post.t` with 3-state `Patch.t` fields (`Keep | Clear | Set`).
-4. **Transaction and job enqueue (`packages/camavel_db/tx.ml`, `starter/app/models/publishing.ml`):** `Camavel_db.Tx.transaction` checks out one connection, updates `posts` guarded by optimistic `WHERE id = $1 AND version = $2`, and enqueues `Jobs.Notify_post_published.spec` atomically on the same `tx`.
-5. **Inertia v3 redirect (`packages/camavel_inertia/camavel_inertia.ml`):** `Inertia.redirect_to` coerces the redirect on `PATCH` to `303 See Other` pointing to `Route.url Web_paths.posts_edit post_id`, while storing `"Post updated."` in top-level session flash.
+4. **Transaction and job enqueue (`packages/camavel_db/tx.ml`, `starter/app/models/publishing.ml`):** `Camavel_db.Tx.transaction` checks out one connection, updates `posts` guarded by optimistic `WHERE id = $1 AND version = $2`, emits correlated `Observer` telemetry spans, and enqueues `Jobs.Notify_post_published.spec` atomically on the same `tx` with `"_camavel_meta"` trace metadata.
+5. **Inertia v3 redirect (`packages/camavel_inertia/camavel_inertia.ml`):** `Inertia.redirect_to` coerces the redirect on `PATCH` to `303 See Other` pointing to `Route.url Web_paths.posts_edit post_id`, while storing `"Post updated."` in top-level session flash and echoing `X-Request-Id`.
 
 ## 2. Reproduce a hot reload and compile-error overlay
 

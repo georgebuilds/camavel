@@ -1,6 +1,7 @@
 module Dialect = Dialect
 module Database_url = Database_url
 module Error = Error
+module Trace_context = Trace_context
 module Observer = Observer
 module Query_registry = Query_registry
 module Pool = Pool

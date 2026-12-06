@@ -182,13 +182,15 @@ let disconnect_bounded_status (st : owned_state) (config : config)
 let disconnect_bounded st config conn =
   ignore (disconnect_bounded_status st config conn)
 
-let validate_bounded (st : owned_state) (config : config)
+let validate_bounded ?timeout_s (st : owned_state) (config : config)
     (conn : Caqti_eio.connection) =
   let (module C : Caqti_eio.CONNECTION) = conn in
+  let eff_timeout =
+    Option.value timeout_s ~default:config.disconnect_timeout_s
+  in
   try
     match
-      Eio.Time.with_timeout st.clock config.disconnect_timeout_s (fun () ->
-          Ok (C.validate ()))
+      Eio.Time.with_timeout st.clock eff_timeout (fun () -> Ok (C.validate ()))
     with
     | Ok is_ok -> is_ok
     | Error `Timeout -> false
@@ -198,20 +200,21 @@ let validate_bounded (st : owned_state) (config : config)
       raise exn
   | _ -> false
 
-let connect_fresh (pool : t) (st : owned_state) : Caqti_eio.connection =
+let connect_fresh ?acquire_timeout_s (pool : t) (st : owned_state) :
+    Caqti_eio.connection =
   let uri = effective_uri pool.config pool.dialect in
+  let eff_timeout =
+    Option.value acquire_timeout_s ~default:pool.config.acquire_timeout_s
+  in
   Eio.Cancel.protect (fun () ->
       let connect_res =
         try
-          Eio.Time.with_timeout_exn st.clock pool.config.acquire_timeout_s
-            (fun () -> Caqti_eio_unix.connect ~sw:st.sw ~stdenv:st.stdenv uri)
+          Eio.Time.with_timeout_exn st.clock eff_timeout (fun () ->
+              Caqti_eio_unix.connect ~sw:st.sw ~stdenv:st.stdenv uri)
         with Eio.Time.Timeout ->
           raise
             (Error.Pool_acquire_timeout
-               {
-                 max_size = pool.config.max_size;
-                 timeout_s = pool.config.acquire_timeout_s;
-               })
+               { max_size = pool.config.max_size; timeout_s = eff_timeout })
       in
       match connect_res with
       | Error err -> Error.raise_caqti ~query_name:"Pool.connect" err
@@ -245,10 +248,13 @@ let release_owned_handle (pool : t) (st : owned_state)
       if !to_disconnect then disconnect_bounded_status st pool.config conn
       else false
 
-let with_owned_slot (pool : t) (st : owned_state)
+let with_owned_slot ?acquire_timeout_s (pool : t) (st : owned_state)
     (f : Caqti_eio.connection -> bool ref -> 'a) : 'a =
   if Atomic.get pool.draining || Atomic.get pool.closed then
     raise Error.Pool_draining;
+  let eff_timeout =
+    Option.value acquire_timeout_s ~default:pool.config.acquire_timeout_s
+  in
   let acquired_slot = ref false in
   let acquired_in_use = ref false in
   let handle_ref : Caqti_eio.connection option ref = ref None in
@@ -256,17 +262,13 @@ let with_owned_slot (pool : t) (st : owned_state)
   Fun.protect
     (fun () ->
       (try
-         Eio.Time.with_timeout_exn st.clock pool.config.acquire_timeout_s
-           (fun () ->
+         Eio.Time.with_timeout_exn st.clock eff_timeout (fun () ->
              Eio.Semaphore.acquire st.slots;
              acquired_slot := true)
        with Eio.Time.Timeout ->
          raise
            (Error.Pool_acquire_timeout
-              {
-                max_size = pool.config.max_size;
-                timeout_s = pool.config.acquire_timeout_s;
-              }));
+              { max_size = pool.config.max_size; timeout_s = eff_timeout }));
       if Atomic.get pool.draining || Atomic.get pool.closed then
         raise Error.Pool_draining;
       let popped =
@@ -283,12 +285,16 @@ let with_owned_slot (pool : t) (st : owned_state)
       let conn =
         match popped with
         | Some candidate ->
-            if validate_bounded st pool.config candidate then candidate
+            let val_timeout =
+              Float.min eff_timeout pool.config.disconnect_timeout_s
+            in
+            if validate_bounded ~timeout_s:val_timeout st pool.config candidate
+            then candidate
             else (
               if disconnect_bounded_status st pool.config candidate then
                 Gc.full_major ();
-              connect_fresh pool st)
-        | None -> connect_fresh pool st
+              connect_fresh ~acquire_timeout_s:eff_timeout pool st)
+        | None -> connect_fresh ~acquire_timeout_s:eff_timeout pool st
       in
       handle_ref := Some conn;
       Eio.Fiber.check ();
@@ -311,6 +317,79 @@ let with_slot (pool : t) f =
   | Live st -> with_owned_slot pool st f
   | Mock ->
       invalid_arg "Camavel_db.Pool: cannot execute queries against a mock pool"
+
+let with_timeout_slot ~timeout_s (pool : t)
+    (f : Caqti_eio.connection -> bool ref -> 'a) : ('a, string) result =
+  if (not (Float.is_finite timeout_s)) || timeout_s <= 0.0 then
+    Error "invalid_timeout"
+  else if Atomic.get pool.draining || Atomic.get pool.closed then
+    Error "pool_draining"
+  else
+    match pool.impl with
+    | Mock -> Error "mock_pool"
+    | Live st -> (
+        try
+          match
+            Eio.Time.with_timeout st.clock timeout_s (fun () ->
+                with_owned_slot
+                  ~acquire_timeout_s:
+                    (Float.min timeout_s pool.config.acquire_timeout_s) pool st
+                  (fun conn poisoned ->
+                    try Ok (Ok (f conn poisoned)) with
+                    | Eio.Cancel.Cancelled _ as exn ->
+                        poisoned := true;
+                        raise exn
+                    | exn ->
+                        poisoned := true;
+                        Ok (Error (Printexc.to_string exn))))
+          with
+          | Ok (Ok v) -> Ok v
+          | Ok (Error msg) -> Error msg
+          | Error `Timeout -> Error "timeout"
+        with
+        | Eio.Cancel.Cancelled _ as exn -> raise exn
+        | Error.Pool_draining -> Error "pool_draining"
+        | Error.Pool_acquire_timeout _ -> Error "timeout"
+        | Error.Db_error { caqti_error; _ } ->
+            Error (Caqti_error.show caqti_error)
+        | exn -> Error (Printexc.to_string exn))
+
+let ping_req =
+  Query_registry.register ~dialects:`Both ~name:"Camavel_db.Pool.ping"
+    ~module_path:"packages/camavel_db/pool.ml"
+    Caqti_request.Infix.((Caqti_type.unit ->! Caqti_type.int) @@ "SELECT 1")
+
+let ensure_registered () = ignore ping_req
+
+let ping ?(timeout_s = 1.0) pool =
+  if (not (Float.is_finite timeout_s)) || timeout_s <= 0.0 then
+    Error "invalid_timeout"
+  else if Atomic.get pool.draining || Atomic.get pool.closed then
+    Error "pool_draining"
+  else
+    match pool.impl with
+    | Mock -> Error "mock_pool"
+    | Live st -> (
+        let t0 = Eio.Time.now st.clock in
+        match
+          with_timeout_slot ~timeout_s pool (fun conn poisoned ->
+              let (module C : Caqti_eio.CONNECTION) = conn in
+              match C.find ping_req () with
+              | Ok 1 ->
+                  let ms =
+                    Float.max 0.0 ((Eio.Time.now st.clock -. t0) *. 1000.0)
+                  in
+                  Ok ms
+              | Ok other ->
+                  poisoned := true;
+                  Error (Printf.sprintf "unexpected ping result: %d" other)
+              | Error err ->
+                  poisoned := true;
+                  Error (Caqti_error.show err))
+        with
+        | Ok (Ok ms) -> Ok ms
+        | Ok (Error msg) -> Error msg
+        | Error msg -> Error msg)
 
 let make_mock ~dialect ?(max_size = 4) () =
   let uri =
@@ -434,6 +513,7 @@ module Internal = struct
   let active_tx_key = active_tx_key
   let check_nested_guard = check_nested_guard
   let with_slot = with_slot
+  let with_timeout_slot = with_timeout_slot
 
   let clock pool =
     match pool.impl with

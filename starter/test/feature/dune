@@ -299,3 +299,34 @@
   eio.mock
   yojson
   alcotest))
+
+(test
+ (name test_observability_and_health)
+ (modules test_observability_and_health)
+ (deps
+  (package camavel_db)
+  %{exe:../../bin/main.exe}
+  (source_tree ../../database/migrations))
+ (libraries
+  starter_app
+  starter_shared
+  starter_test_support
+  camavel
+  camavel_shared
+  camavel_db
+  camavel_migrations
+  camavel_http
+  camavel_html
+  camavel_inertia
+  camavel_test
+  caqti
+  caqti.classic
+  caqti-eio
+  eio
+  eio_main
+  eio.mock
+  logs
+  uri
+  unix
+  yojson
+  alcotest))

@@ -34,6 +34,7 @@ depends: [
   "uri" {>= "4.4"}
   "ptime" {>= "1.1"}
   "yojson" {>= "2.1"}
+  "logs" {>= "0.7"}
   "alcotest" {with-test & >= "1.7"}
   "qcheck-core" {with-test & >= "0.21"}
   "melange" {with-dev-setup & = "7.0.1-55"}

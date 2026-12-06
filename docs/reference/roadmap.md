@@ -18,13 +18,12 @@ Camavel has completed its **Pre-1.0 Alpha** feature set under the MIT License. T
 - **Policies & browser security:** Compile-time `Router.{public,authenticated,verified}` guards, pure zero-I/O `Camavel.Gate` (`Post_policy`, `Attachment_policy`), inside-transaction `Publishing_service` rechecks, CIDR `Camavel_http.Trusted_proxy`, `Sec-Fetch-Site` + `Origin` + `Eqaf.equal` CSRF (`419`), strict CSP and conditional HSTS, and `Camavel.Error_boundary` production `500` scrubbing + dev/test `Response_leak_guard`.
 - **Streaming uploads & local storage:** Constant-memory `Camavel_http.Multipart` over `multipart_form-eio` with early `413` caps, 512-byte magic-byte `Mime_sniff`, opaque traversal-proof `Camavel.Storage.Key.t` and atomic `Storage.Local` staging, compensating cleanup outside `Tx.t`, RFC 5987 hardened downloads (migration `0006`), and fault-injecting `Storage.Fake`.
 - **Typed mail & dev capture:** Dual-body `'a Camavel.Mail.Mailable.t` with CRLF header-injection guards, atomic `storage/mail-capture/` `.json`/`.eml` capture, dev-only sandboxed `/_dev/mail` inspector (`404` in production), transactional `Camavel.Mail.queue tx` + `mail_outbox_audit` (migration `0007`), host-header-safe starter mailables, and `Camavel_test.Mail_assertions`.
-- **Dual frontend paths, CLI, and compiler-verified docs:** Inertia v3 + Vue 3 alongside zero-PPX `Camavel_html` + HTMX 2, 20-command `camavel` CLI (`dev`, `tinker`, `make:*`, `skills:check --include-docs`), six updated `.agents/skills/` manuals, GitHub Actions CI, and the complete 7-chapter VitePress manual with `/llms.txt` and `/llms-full.txt`.
+- **Structured observability, correlation IDs, and health probes:** Acyclic `Camavel_db.Trace_context` `Eio.Fiber.key` carrier, `X-Request-Id` and W3C `traceparent` propagation across HTTP, `Db.Tx`, and `_camavel_meta` background jobs, recursively redacted single-line NDJSON `Logs` (`Camavel.Telemetry.Redactor`), zero-lock W3C span hooks, Prometheus `0.0.4` and `schemaVersion: 1` JSON metrics (with optional `Secret.equal` bearer auth), correlated `errorRef` production `500` boundaries, and stateless `/healthz` plus bounded `/readyz` probes with two-phase `SIGTERM` drain.
+- **Dual frontend paths, CLI, and compiler-verified docs:** Inertia v3 + Vue 3 alongside zero-PPX `Camavel_html` + HTMX 2, `camavel` CLI (`dev`, `tinker`, `make:*`, `queue:*`, `schedule:*`, `skills:check --include-docs`), six updated `.agents/skills/` manuals, GitHub Actions CI, and the complete 7-chapter VitePress manual with `/llms.txt` and `/llms-full.txt`.
 
 ## Upcoming: Production Operations
 
-- Durable multi-worker PostgreSQL 16 `FOR UPDATE SKIP LOCKED` + `LISTEN` background queue daemon and `failed_jobs` operational CLI.
-- Advisory-lock-coordinated POSIX cron task scheduler, typed `Cache.t` store adapters, and shared distributed rate limiting.
-- Structured OpenTelemetry tracing, `/healthz` + `/readyz` readiness probes, and native `ocamlopt` container deployment guides with Caddy.
+- Native `ocamlopt` container deployment guides with Caddy and production chaos release drills.
 
 ## Upcoming: Public Beta
 

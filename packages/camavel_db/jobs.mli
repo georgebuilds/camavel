@@ -179,4 +179,25 @@ val run_record : Pool.t -> Registry.t -> job_record -> (unit, string) result
     [current_job_id () = Some record.id], and calls [complete] or
     [fail_or_retry]. *)
 
+type enqueue_event = {
+  job_id : int64;
+  queue : string;
+  job_name : string;
+  payload_version : int;
+  trace_context : Trace_context.t option;
+}
+
+type queue_lag = { ready_depth : int; oldest_lag_s : float }
+
+val set_enqueue_hook : (enqueue_event -> unit) option -> unit
+(** Installs or clears the lock-free [Atomic.t] callback invoked after each
+    [Jobs.enqueue] row insert. *)
+
+val queue_lag_stats :
+  ?timeout_s:float -> ?queue:string -> Pool.t -> (queue_lag, string) result
+(** Queries ready, unleased [jobs] rows ([available_at <= now] and
+    [leased_until IS NULL OR leased_until <= now]), returning [ready_depth] and
+    [max 0.0 (now -. oldest_available_at)] bounded by [timeout_s] (default
+    [1.0s]). Registered in [Query_registry] for both PostgreSQL and SQLite. *)
+
 val ensure_registered : unit -> unit

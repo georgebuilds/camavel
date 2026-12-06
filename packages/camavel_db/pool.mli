@@ -47,6 +47,17 @@ val max_size : t -> int
 val is_draining : t -> bool
 val stats : t -> stats
 
+val ping : ?timeout_s:float -> t -> (float, string) result
+(** Readiness connectivity check (default [timeout_s = 1.0]): 1. Returns
+    [Error "pool_draining"] immediately if [is_draining t] is [true]. 2.
+    Acquires a pool slot and executes registered [SELECT 1] inside a single
+    [Eio.Time.with_timeout] budget of [timeout_s] seconds (poisoning and
+    discarding the checked-out connection if [SELECT 1] errors or times out). 3.
+    Returns [Ok latency_ms] when [SELECT 1] yields [1], or [Error reason] on
+    timeout, checkout exhaustion, or driver failure. *)
+
+val ensure_registered : unit -> unit
+
 val drain : t -> timeout_s:float -> unit
 (** Marks the pool as draining so new checkouts raise [Error.Pool_draining],
     disconnects all currently idle connections, waits up to [timeout_s] for
@@ -64,6 +75,13 @@ module Internal : sig
   val active_tx_key : int64 Eio.Fiber.key
   val check_nested_guard : t -> attempted_op:string -> unit
   val with_slot : t -> (Caqti_eio.connection -> bool ref -> 'a) -> 'a
+
+  val with_timeout_slot :
+    timeout_s:float ->
+    t ->
+    (Caqti_eio.connection -> bool ref -> 'a) ->
+    ('a, string) result
+
   val clock : t -> float Eio.Time.clock_ty Eio.Resource.t
   val config : t -> config
   val incr_active_txs : t -> unit

@@ -1,0 +1,50 @@
+(test
+ (name test_migrations)
+ (package spike_app)
+ (modules test_migrations)
+ (modes exe)
+ (deps
+  (source_tree ../../database/migrations)
+  (source_tree migrations_nontx)
+  ../../bin/migrate_main.exe
+  ../../bin/main.ml)
+ (libraries
+  alcotest
+  app
+  shared
+  unix
+  eio
+  eio_main
+  caqti
+  caqti.classic
+  caqti-eio
+  caqti-eio.unix
+  postgresql
+  uri
+  yojson))
+
+(test
+ (name test_db_check)
+ (package spike_app)
+ (modules test_db_check)
+ (modes exe)
+ (deps
+  (source_tree ../../database/migrations))
+ (libraries
+  alcotest
+  app
+  shared
+  unix
+  eio
+  eio_main
+  caqti
+  caqti.classic
+  postgresql
+  uri
+  yojson))
+
+(cram
+ (deps
+  ../../bin/migrate_main.exe
+  (source_tree ../../database/migrations)
+  (source_tree migrations_nontx)))

@@ -18,10 +18,7 @@ let xsrf_cookie_header ~secure session =
   let sec = if secure then "; Secure" else "" in
   Printf.sprintf "%s=%s; Path=/; SameSite=Lax%s" xsrf_cookie_name tok sec
 
-let is_safe_method (m : Method.t) =
-  match m with
-  | GET | HEAD | OPTIONS -> true
-  | POST | PUT | PATCH | DELETE -> false
+let is_safe_method (m : Method.t) = not (Method.is_state_changing m)
 
 let normalize_origin raw =
   let trimmed = String.trim raw in

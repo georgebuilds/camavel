@@ -9,6 +9,8 @@ let equal eq a b =
   | Set x, Set y -> eq x y
   | _ -> false
 
+let is_keep = function Keep -> true | Clear | Set _ -> false
+
 let apply ~current = function
   | Keep -> current
   | Clear -> None

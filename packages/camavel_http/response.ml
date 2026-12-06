@@ -19,9 +19,25 @@ let json ?(headers = Headers.empty) status payload =
   in
   { status; headers; body = Body.String (Yojson.Safe.to_string payload) }
 
+let stream ?(headers = Headers.empty) ?length status write =
+  { status; headers; body = Body.Stream { length; write } }
+
 let redirect ?(status = Status.found) location =
   let headers = Headers.set Headers.empty "Location" location in
   { status; headers; body = Body.Empty }
+
+let content_too_large ?max_bytes () =
+  let msg =
+    match max_bytes with
+    | Some limit ->
+        Printf.sprintf "413 Content Too Large (limit %d bytes)" limit
+    | None -> "413 Content Too Large"
+  in
+  let headers =
+    Headers.of_list
+      [ ("Content-Type", "text/plain; charset=utf-8"); ("Connection", "close") ]
+  in
+  { status = Status.content_too_large; headers; body = Body.String msg }
 
 let status t = t.status
 let headers t = t.headers
@@ -31,3 +47,6 @@ let body_string t = Body.to_string t.body
 let with_header k v t = { t with headers = Headers.set t.headers k v }
 let add_header k v t = { t with headers = Headers.add t.headers k v }
 let add_vary v t = { t with headers = Headers.add_vary t.headers v }
+
+let add_set_cookie v t =
+  { t with headers = Headers.add t.headers "Set-Cookie" v }

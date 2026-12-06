@@ -1,0 +1,5 @@
+(melange.emit
+ (target melange_canary_smoke)
+ (alias melange)
+ (libraries camavel.shared starter_shared)
+ (module_systems esm))

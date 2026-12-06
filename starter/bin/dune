@@ -1,4 +1,4 @@
 (executable
  (name main)
  (modes byte exe)
- (libraries starter_app starter_shared camavel eio_main))
+ (libraries starter_app starter_shared camavel camavel_http yojson eio_main))

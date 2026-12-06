@@ -1,3 +1,12 @@
+exception Payload_too_large of { max_bytes : int; observed_bytes : int }
+
+module Attr : sig
+  type 'a key
+
+  val create_key : name:string -> unit -> 'a key
+  val name : _ key -> string
+end
+
 type t
 
 val make :
@@ -7,6 +16,16 @@ val make :
   meth:Method.t ->
   target:string ->
   unit ->
+  t
+
+val make_stream :
+  meth:Method.t ->
+  raw_target:string ->
+  headers:Headers.t ->
+  content_length:int64 option ->
+  client_addr:string ->
+  sw:Eio.Switch.t ->
+  body_source:(unit -> Eio.Flow.source_ty Eio.Resource.t) ->
   t
 
 val make_test :
@@ -22,6 +41,8 @@ val meth : t -> Method.t
 val target : t -> string
 val raw_target : t -> string
 val path : t -> string
+val mount_prefix : t -> string
+val with_mounted_path : prefix:string -> path:string -> t -> t
 val query : t -> (string * string list) list
 val query_param : t -> string -> string option
 val headers : t -> Headers.t
@@ -29,4 +50,18 @@ val header : t -> string -> string option
 val cookie : t -> string -> string option
 val content_length : t -> int64 option
 val client_addr : t -> string
+val sw : t -> Eio.Switch.t
+val attr : 'a Attr.key -> t -> 'a option
+val with_attr : 'a Attr.key -> 'a -> t -> t
+val max_body_bytes : t -> int option
+val with_max_body_bytes : int -> t -> t
+
+val body_stream : max_bytes:int -> t -> Eio.Flow.source_ty Eio.Resource.t
+(** Wraps the request body source in a byte-counting [Eio.Flow.source]. Raises
+    [Payload_too_large] immediately when [Content-Length] exceeds the effective
+    body cap or as soon as streamed chunk bytes exceed it without buffering. *)
+
+val read_body :
+  max_bytes:int -> t -> (string, [ `Payload_too_large of int ]) result
+
 val body : t -> string

@@ -1,9 +1,415 @@
+module Config = struct
+  type t = {
+    header_read_timeout_s : float;
+    idle_keepalive_timeout_s : float;
+    request_deadline_s : float;
+    default_max_body_bytes : int;
+    max_connections : int;
+    shutdown_drain_s : float;
+  }
+
+  let default =
+    {
+      header_read_timeout_s = 5.0;
+      idle_keepalive_timeout_s = 30.0;
+      request_deadline_s = 30.0;
+      default_max_body_bytes = 1_048_576;
+      max_connections = 256;
+      shutdown_drain_s = 5.0;
+    }
+end
+
 type bind =
-  | Tcp of { host : string; port : int }
-  | Unix_domain of string
-  | Inherited_fd of { listen_fd : int; ready_fd : int option }
+  [ `Tcp of string * int
+  | `Unix_domain of string
+  | `Inherited_fd of Unix.file_descr ]
 
-type config = { max_body_bytes : int; read_header_timeout_s : float }
+let default_unix_socket_var = "CAMAVEL_UNIX_SOCKET"
 
-let default_config =
-  { max_body_bytes = 10 * 1024 * 1024; read_header_timeout_s = 15.0 }
+let bind_from_env ?(fd_env = Fd_import.default_listen_fd_var)
+    ?(unix_env = default_unix_socket_var) ~default_host ~default_port () =
+  match Fd_import.listening_socket_from_env ~var:fd_env () with
+  | Error _ as err -> err
+  | Ok (Some fd) -> Ok (`Inherited_fd fd)
+  | Ok None -> (
+      match Sys.getenv_opt unix_env with
+      | Some sock_path when String.length (String.trim sock_path) > 0 ->
+          Ok (`Unix_domain (String.trim sock_path))
+      | _ -> Ok (`Tcp (default_host, default_port)))
+
+let install_signal_stop ~sw ~clock () =
+  let stop_p, stop_u = Eio.Promise.create () in
+  let resolved = Atomic.make false in
+  let triggered = Atomic.make false in
+  let pipe_r, pipe_w = Unix.pipe ~cloexec:true () in
+  let pipe_closed = Atomic.make false in
+  Unix.set_nonblock pipe_r;
+  Unix.set_nonblock pipe_w;
+  let resolve_once () =
+    if Atomic.compare_and_set resolved false true then
+      Eio.Promise.resolve stop_u ()
+  in
+  let on_signal _signum =
+    Atomic.set triggered true;
+    if not (Atomic.get pipe_closed) then
+      try ignore (Unix.single_write_substring pipe_w "s" 0 1) with _ -> ()
+  in
+  let prev_sigpipe = Sys.signal Sys.sigpipe Sys.Signal_ignore in
+  let prev_sigterm = Sys.signal Sys.sigterm (Sys.Signal_handle on_signal) in
+  let prev_sigint = Sys.signal Sys.sigint (Sys.Signal_handle on_signal) in
+  Eio.Switch.on_release sw (fun () ->
+      Atomic.set pipe_closed true;
+      Sys.set_signal Sys.sigterm prev_sigterm;
+      Sys.set_signal Sys.sigint prev_sigint;
+      Sys.set_signal Sys.sigpipe prev_sigpipe;
+      (try Unix.close pipe_r with Unix.Unix_error _ -> ());
+      try Unix.close pipe_w with Unix.Unix_error _ -> ());
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+      let rec wait_loop () =
+        if Atomic.get triggered then ()
+        else
+          match
+            Eio.Time.with_timeout clock 0.05 (fun () ->
+                Eio_unix.await_readable pipe_r;
+                Ok ())
+          with
+          | Ok () -> ()
+          | Error `Timeout -> wait_loop ()
+      in
+      wait_loop ();
+      (try
+         let b = Bytes.create 16 in
+         ignore (Unix.read pipe_r b 0 16)
+       with _ -> ());
+      resolve_once ();
+      `Stop_daemon);
+  stop_p
+
+module Req_io = Cohttp.Request.Private.Make (Cohttp_eio.Private.IO)
+module Resp_io = Cohttp.Response.Private.Make (Cohttp_eio.Private.IO)
+
+let method_of_cohttp (m : Cohttp.Code.meth) : Method.t option =
+  Method.of_string (Cohttp.Code.string_of_method m)
+
+let parse_content_length headers =
+  match Headers.get headers "Content-Length" with
+  | None -> None
+  | Some raw -> Int64.of_string_opt (String.trim raw)
+
+let has_request_body cohttp_req headers =
+  match Headers.get headers "Transfer-Encoding" with
+  | Some te when String.length (String.trim te) > 0 -> true
+  | _ -> (
+      match parse_content_length headers with
+      | Some n when n > 0L -> true
+      | Some _ -> false
+      | None -> Cohttp.Request.has_body cohttp_req = `Yes)
+
+module Chunk_source = struct
+  type t = {
+    read_chunk : unit -> Cohttp.Transfer.chunk;
+    on_eof : unit -> unit;
+    mutable buffered : (string * int) option;
+    mutable reached_eof : bool;
+  }
+
+  let read_methods = []
+
+  let rec single_read t dst =
+    let dst_len = Cstruct.length dst in
+    match t.buffered with
+    | Some (buf, pos) ->
+        let avail = String.length buf - pos in
+        if dst_len >= avail then (
+          Cstruct.blit_from_string buf pos dst 0 avail;
+          t.buffered <- None;
+          avail)
+        else (
+          Cstruct.blit_from_string buf pos dst 0 dst_len;
+          t.buffered <- Some (buf, pos + dst_len);
+          dst_len)
+    | None -> (
+        if t.reached_eof then raise End_of_file
+        else
+          match t.read_chunk () with
+          | Cohttp.Transfer.Done ->
+              t.reached_eof <- true;
+              t.on_eof ();
+              raise End_of_file
+          | Cohttp.Transfer.Chunk "" -> single_read t dst
+          | Cohttp.Transfer.Chunk data ->
+              t.buffered <- Some (data, 0);
+              single_read t dst
+          | Cohttp.Transfer.Final_chunk "" ->
+              t.reached_eof <- true;
+              t.on_eof ();
+              raise End_of_file
+          | Cohttp.Transfer.Final_chunk data ->
+              t.reached_eof <- true;
+              t.on_eof ();
+              t.buffered <- Some (data, 0);
+              single_read t dst)
+end
+
+let chunk_source_ops = Eio.Flow.Pi.source (module Chunk_source)
+
+let make_body_source ~read_chunk ~on_eof : Eio.Flow.source_ty Eio.Resource.t =
+  Eio.Resource.T
+    ( { Chunk_source.read_chunk; on_eof; buffered = None; reached_eof = false },
+      chunk_source_ops )
+
+module Writer_sink = struct
+  type t = { write_str : string -> unit }
+
+  let single_write t bufs =
+    let total = ref 0 in
+    List.iter
+      (fun cs ->
+        let len = Cstruct.length cs in
+        if len > 0 then (
+          t.write_str (Cstruct.to_string cs);
+          total := !total + len))
+      bufs;
+    !total
+
+  let copy t ~src =
+    let buf = Cstruct.create 16384 in
+    let rec loop () =
+      match Eio.Flow.single_read src buf with
+      | n ->
+          if n > 0 then t.write_str (Cstruct.to_string (Cstruct.sub buf 0 n));
+          loop ()
+      | exception End_of_file -> ()
+    in
+    loop ()
+end
+
+let writer_sink_ops = Eio.Flow.Pi.sink (module Writer_sink)
+
+let make_writer_sink write_str : Eio.Flow.sink_ty Eio.Resource.t =
+  Eio.Resource.T ({ Writer_sink.write_str }, writer_sink_ops)
+
+let write_response ~output ~keep_alive (resp : Response.t) =
+  let resp_headers_list = Headers.to_list resp.headers in
+  let base_headers =
+    List.fold_left
+      (fun acc (k, v) -> Cohttp.Header.add acc k v)
+      (Cohttp.Header.init ())
+      (List.rev resp_headers_list)
+  in
+  let has_header name = Option.is_some (Headers.get resp.headers name) in
+  let headers =
+    let hs =
+      if not keep_alive then
+        Cohttp.Header.replace base_headers "Connection" "close"
+      else if has_header "Connection" then base_headers
+      else Cohttp.Header.add base_headers "Connection" "keep-alive"
+    in
+    match resp.body with
+    | Body.Empty ->
+        if
+          resp.status = Status.no_content
+          || resp.status = Status.not_modified
+          || has_header "Content-Length"
+        then hs
+        else Cohttp.Header.add hs "Content-Length" "0"
+    | Body.String s ->
+        if has_header "Content-Length" then hs
+        else
+          Cohttp.Header.add hs "Content-Length"
+            (string_of_int (String.length s))
+    | Body.Stream { length = Some len; _ } ->
+        if has_header "Content-Length" then hs
+        else Cohttp.Header.add hs "Content-Length" (Int64.to_string len)
+    | Body.Stream { length = None; _ } ->
+        if has_header "Transfer-Encoding" then hs
+        else Cohttp.Header.add hs "Transfer-Encoding" "chunked"
+  in
+  let status = Cohttp.Code.status_of_code resp.status in
+  let cohttp_resp = Cohttp.Response.make ~headers ~status () in
+  Resp_io.write ~flush:false
+    (fun writer ->
+      match resp.body with
+      | Body.Empty -> ()
+      | Body.String "" -> ()
+      | Body.String s -> Resp_io.write_body writer s
+      | Body.Stream { write; _ } ->
+          let sink =
+            make_writer_sink (fun chunk -> Resp_io.write_body writer chunk)
+          in
+          write sink)
+    cohttp_resp output;
+  Eio.Buf_write.flush output
+
+let serve_socket ~sw:_ ~clock ~(config : Config.t) ~socket ~stop ?on_ready
+    handler =
+  let handle_connection client_sock peer_addr =
+    let client_addr = Format.asprintf "%a" Eio.Net.Sockaddr.pp peer_addr in
+    let input =
+      Eio.Buf_read.of_flow ~initial_size:16384 ~max_size:(256 * 1024)
+        client_sock
+    in
+    try
+      Eio.Buf_write.with_flow client_sock @@ fun output ->
+      let rec loop ~is_first =
+        let proceed =
+          if is_first then true
+          else if Eio.Promise.is_resolved stop then false
+          else
+            match
+              Eio.Fiber.first
+                (fun () ->
+                  Eio.Promise.await stop;
+                  `Stop)
+                (fun () ->
+                  match
+                    Eio.Time.with_timeout clock config.idle_keepalive_timeout_s
+                      (fun () ->
+                        Eio.Buf_read.ensure input 1;
+                        Ok ())
+                  with
+                  | Ok () -> `Ready
+                  | Error `Timeout -> `Timeout
+                  | exception End_of_file -> `Eof
+                  | exception Eio.Io (Eio.Net.E (Connection_reset _), _) -> `Eof)
+            with
+            | `Ready -> true
+            | `Stop | `Timeout | `Eof -> false
+        in
+        if not proceed then ()
+        else
+          match
+            Eio.Time.with_timeout clock config.header_read_timeout_s (fun () ->
+                Ok (Req_io.read input))
+          with
+          | Error `Timeout -> (
+              try
+                write_response ~output ~keep_alive:false
+                  (Response.text Status.request_timeout "408 Request Timeout")
+              with _ -> ())
+          | Ok `Eof -> ()
+          | Ok (`Invalid _) -> (
+              try
+                write_response ~output ~keep_alive:false
+                  (Response.empty Status.bad_request)
+              with _ -> ())
+          | Ok (`Ok cohttp_req) -> (
+              let headers =
+                Headers.of_list
+                  (Cohttp.Header.to_list (Cohttp.Request.headers cohttp_req))
+              in
+              match method_of_cohttp (Cohttp.Request.meth cohttp_req) with
+              | None ->
+                  write_response ~output ~keep_alive:false
+                    (Response.empty Status.method_not_allowed)
+              | Some meth -> (
+                  let content_length = parse_content_length headers in
+                  let req_has_body = has_request_body cohttp_req headers in
+                  let body_eof = ref (not req_has_body) in
+                  let body_source () =
+                    if not req_has_body then
+                      (Eio.Flow.string_source ""
+                        :> Eio.Flow.source_ty Eio.Resource.t)
+                    else
+                      let reader = Req_io.make_body_reader cohttp_req input in
+                      make_body_source
+                        ~read_chunk:(fun () -> Req_io.read_body_chunk reader)
+                        ~on_eof:(fun () -> body_eof := true)
+                  in
+                  let resp_opt =
+                    Eio.Switch.run @@ fun req_sw ->
+                    let req =
+                      Request.make_stream ~meth
+                        ~raw_target:(Cohttp.Request.resource cohttp_req)
+                        ~headers ~content_length ~client_addr ~sw:req_sw
+                        ~body_source
+                    in
+                    try
+                      let resp =
+                        Deadline.with_deadline ~clock
+                          ~timeout_s:config.request_deadline_s
+                          (fun r ->
+                            try handler r
+                            with Request.Payload_too_large { max_bytes; _ } ->
+                              Response.content_too_large ~max_bytes ())
+                          req
+                      in
+                      Some resp
+                    with
+                    | Eio.Io (Eio.Net.E (Connection_reset _), _) -> None
+                    | End_of_file -> None
+                    | Eio.Cancel.Cancelled _ as exn -> raise exn
+                    | _ -> Some (Response.empty Status.internal_server_error)
+                  in
+                  match resp_opt with
+                  | None -> ()
+                  | Some resp ->
+                      let resp_wants_close =
+                        match Response.header resp "Connection" with
+                        | Some v ->
+                            String.equal
+                              (String.lowercase_ascii (String.trim v))
+                              "close"
+                        | None -> false
+                      in
+                      let force_close =
+                        Eio.Promise.is_resolved stop
+                        || resp.status = Status.content_too_large
+                        || resp.status = Status.request_timeout
+                        || (req_has_body && not !body_eof)
+                        || resp_wants_close
+                      in
+                      let keep_alive =
+                        (not force_close)
+                        && Cohttp.Request.is_keep_alive cohttp_req
+                      in
+                      write_response ~output ~keep_alive resp;
+                      if keep_alive then loop ~is_first:false))
+      in
+      loop ~is_first:true
+    with
+    | Eio.Io (Eio.Net.E (Connection_reset _), _) -> ()
+    | End_of_file -> ()
+    | Eio.Buf_read.Buffer_limit_exceeded -> ()
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
+    | _ -> ()
+  in
+  Eio.Fiber.first
+    (fun () ->
+      Option.iter (fun f -> f ()) on_ready;
+      Eio.Net.run_server ~max_connections:config.max_connections ~stop
+        ~on_error:(fun _ -> ())
+        socket handle_connection)
+    (fun () ->
+      Eio.Promise.await stop;
+      Eio.Time.sleep clock config.shutdown_drain_s)
+
+let ip_of_host host =
+  let trimmed = String.trim host in
+  if
+    String.equal trimmed "127.0.0.1"
+    || String.equal (String.lowercase_ascii trimmed) "localhost"
+  then Eio.Net.Ipaddr.V4.loopback
+  else if String.equal trimmed "" || String.equal trimmed "0.0.0.0" then
+    Eio.Net.Ipaddr.V4.any
+  else
+    try Eio_unix.Net.Ipaddr.of_unix (Unix.inet_addr_of_string trimmed)
+    with Failure _ -> Eio.Net.Ipaddr.V4.loopback
+
+let serve ~sw ~env ~config ~bind ~stop ?on_ready handler =
+  let net = (env#net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t) in
+  let clock = (env#clock : float Eio.Time.clock_ty Eio.Resource.t) in
+  let listen_sock :
+      [ `Generic | `Unix ] Eio.Net.listening_socket_ty Eio.Resource.t =
+    match bind with
+    | `Inherited_fd fd ->
+        (Eio_unix.Net.import_socket_listening ~sw ~close_unix:false fd
+          :> [ `Generic | `Unix ] Eio.Net.listening_socket_ty Eio.Resource.t)
+    | `Unix_domain path ->
+        (try Unix.unlink path with Unix.Unix_error _ -> ());
+        Eio.Net.listen net ~sw ~backlog:128 ~reuse_addr:true (`Unix path)
+    | `Tcp (host, port) ->
+        let ip = ip_of_host host in
+        Eio.Net.listen net ~sw ~backlog:128 ~reuse_addr:true (`Tcp (ip, port))
+  in
+  serve_socket ~sw ~clock ~config ~socket:listen_sock ~stop ?on_ready handler

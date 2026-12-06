@@ -1,0 +1,4 @@
+(test
+ (name test_cli_http_commands)
+ (modes exe)
+ (libraries camavel_cli camavel_shared camavel_http unix yojson alcotest))

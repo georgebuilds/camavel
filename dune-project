@@ -75,6 +75,7 @@
   (camavel_shared (= :version))
   (eio (and (>= 1.6) (< 1.7)))
   (eio_main (and (>= 1.6) (< 1.7)))
+  (cstruct (>= 6.0))
   (cohttp (>= 6.3))
   (cohttp-eio (>= 6.3))
   (http (>= 6.0))

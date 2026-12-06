@@ -35,12 +35,14 @@ let version_envelope () =
   in
   Cli_json.ok_envelope ~command:"version" ~data
 
+let default_registry () =
+  let reg = Subcommand_registry.create_default () in
+  Subcommand_registry.register_or_replace reg (Cmd_route_list.entry ());
+  Subcommand_registry.register_or_replace reg (Cmd_contract_generate.entry ());
+  reg
+
 let run ?registry ~argv () =
-  let reg =
-    match registry with
-    | Some r -> r
-    | None -> Subcommand_registry.create_default ()
-  in
+  let reg = match registry with Some r -> r | None -> default_registry () in
   let json_requested = argv_requests_json argv in
   ignore (Native_env.detect ());
   let root_info =

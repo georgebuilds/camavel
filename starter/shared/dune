@@ -4,7 +4,7 @@
  (libraries camavel.shared))
 
 (melange.emit
- (target melange_canary)
+ (target melange_starter_shared)
  (alias melange)
  (modules)
  (libraries starter_shared)

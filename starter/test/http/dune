@@ -1,0 +1,45 @@
+(tests
+ (names http_engine_test router_test contract_qcheck_test)
+ (modes exe)
+ (deps
+  (source_tree ../fixtures/contracts))
+ (libraries
+  camavel
+  camavel_shared
+  camavel_http
+  starter_shared
+  eio
+  eio.unix
+  eio_main
+  cstruct
+  unix
+  threads.posix
+  yojson
+  ptime
+  digestif.c
+  alcotest
+  qcheck-core))
+
+(rule
+ (target
+  (dir starter_shared_src))
+ (deps
+  (source_tree ../../shared))
+ (action
+  (run cp -R ../../shared %{target})))
+
+(cram
+ (deps
+  starter_shared_src
+  (package camavel)
+  (package camavel_shared)
+  (package camavel_db)
+  (package camavel_http)
+  (package camavel_migrations)
+  (package camavel_html)
+  (package camavel_inertia)))
+
+(alias
+ (name compile_fail)
+ (deps
+  (alias compile_fail.t)))

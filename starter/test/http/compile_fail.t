@@ -1,0 +1,140 @@
+Negative compile-fail proofs for typed links, contracts, auth routes, and Melange purity:
+
+Set up isolated project workspace containing the real starter_shared sources:
+
+  $ mv starter_shared_src shared
+  $ cat > dune-project <<'EOF'
+  > (lang dune 3.25)
+  > (using melange 1.0)
+  > EOF
+
+1. Stale link parameter mismatch fails both native ocamlc and Melange melc:
+
+  $ cat > dune <<'EOF'
+  > (library
+  >  (name bad_link)
+  >  (modes :standard melange)
+  >  (modules bad_link)
+  >  (libraries camavel.shared starter_shared))
+  > (melange.emit
+  >  (target bad_link_out)
+  >  (alias melange)
+  >  (modules)
+  >  (libraries bad_link)
+  >  (module_systems esm))
+  > EOF
+
+  $ cat > bad_link.ml <<'EOF'
+  > let _ = Camavel_shared.Route.url Starter_shared.Web_paths.posts_edit ()
+  > EOF
+
+  $ dune build bad_link.cma > native_link.out 2>&1; echo "native_rc=$?"; grep -E "Error:|Post_id\.t" native_link.out
+  native_rc=1
+  Error: The constructor () has type unit
+         but an expression was expected of type Starter_shared.Ids.Post_id.t
+
+  $ dune build @melange > melange_link.out 2>&1; echo "melange_rc=$?"; grep -E "Error:|Post_id\.t" melange_link.out
+  melange_rc=1
+  Error: The constructor () has type unit
+         but an expression was expected of type Starter_shared.Ids.Post_id.t
+
+2. Bare int prop mismatch and Camavel.Secret.t contract serialization fail ocamlc:
+
+  $ rm -f bad_link.ml
+  $ cat > dune <<'EOF'
+  > (executable
+  >  (name bad_bare_int)
+  >  (modules bad_bare_int)
+  >  (libraries camavel.shared starter_shared))
+  > (executable
+  >  (name bad_secret_contract)
+  >  (modules bad_secret_contract)
+  >  (libraries camavel camavel_shared))
+  > EOF
+
+  $ cat > bad_bare_int.ml <<'EOF'
+  > let _props : Starter_shared.Posts_contract.posts_index_props =
+  >   { posts = []; total_count = 42 }
+  > EOF
+
+  $ cat > bad_secret_contract.ml <<'EOF'
+  > let (_ : Camavel.Secret.t Camavel_shared.Contract.t) =
+  >   Camavel_shared.Contract.string
+  > EOF
+
+  $ dune build bad_bare_int.exe > bare_int.out 2>&1; echo "bare_int_rc=$?"; grep -E "Error:|Int32_count\.t" bare_int.out
+  bare_int_rc=1
+  Error: The constant 42 has type int but an expression was expected of type
+           Camavel_shared.Ids.Int32_count.t
+
+  $ dune build bad_secret_contract.exe > secret.out 2>&1; echo "secret_rc=$?"; grep -E "Error:|Secret\.t" secret.out
+  secret_rc=1
+  Error: The value Camavel_shared.Contract.string has type
+           Camavel.Secret.t Camavel_shared.Contract.t
+         Type string is not compatible with type Camavel.Secret.t
+
+3. Auth level downgrade rejection (authenticated -> public, verified -> authenticated):
+
+  $ rm -f bad_bare_int.ml bad_secret_contract.ml
+  $ cat > dune <<'EOF'
+  > (executable
+  >  (name bad_auth_public)
+  >  (modules bad_auth_public)
+  >  (libraries camavel_http starter_shared))
+  > (executable
+  >  (name bad_verified_auth)
+  >  (modules bad_verified_auth)
+  >  (libraries camavel_http starter_shared))
+  > EOF
+
+  $ cat > bad_auth_public.ml <<'EOF'
+  > let _ =
+  >   Camavel_http.Router.public Starter_shared.Web_paths.posts_edit
+  >     (fun _env _post_id _req -> Camavel_http.Response.empty 200)
+  > EOF
+
+  $ cat > bad_verified_auth.ml <<'EOF'
+  > let _ =
+  >   Camavel_http.Router.authenticated Starter_shared.Web_paths.posts_publish
+  >     (fun _env _principal _post_id _req -> Camavel_http.Response.empty 200)
+  > EOF
+
+  $ dune build bad_auth_public.exe > auth_pub.out 2>&1; echo "auth_pub_rc=$?"; grep -E "Error:|Auth\.authenticated|Auth\.public" auth_pub.out
+  auth_pub_rc=1
+  Error: The value Starter_shared.Web_paths.posts_edit has type
+            Camavel_shared.Route.Auth.authenticated)
+           (Starter_shared.Ids.Post_id.t, Camavel_shared.Route.Auth.public)
+         Type Camavel_shared.Route.Auth.authenticated
+         is not compatible with type Camavel_shared.Route.Auth.public
+
+  $ dune build bad_verified_auth.exe > ver_auth.out 2>&1; echo "ver_auth_rc=$?"; grep -E "Error:|Auth\.verified|Auth\.authenticated" ver_auth.out
+  ver_auth_rc=1
+  Error: The value Starter_shared.Web_paths.posts_publish has type
+           (Starter_shared.Ids.Post_id.t, Camavel_shared.Route.Auth.verified)
+            Camavel_shared.Route.Auth.authenticated)
+         Type Camavel_shared.Route.Auth.verified is not compatible with type
+           Camavel_shared.Route.Auth.authenticated
+
+4. Importing Eio inside a Melange shared library fails dune build @melange:
+
+  $ rm -f bad_auth_public.ml bad_verified_auth.ml
+  $ cat > dune <<'EOF'
+  > (library
+  >  (name bad_eio_shared)
+  >  (modes :standard melange)
+  >  (modules bad_eio_shared))
+  > (melange.emit
+  >  (target bad_eio_out)
+  >  (alias melange)
+  >  (modules)
+  >  (libraries bad_eio_shared)
+  >  (module_systems esm))
+  > EOF
+
+  $ cat > bad_eio_shared.ml <<'EOF'
+  > let _ = Eio.Switch.run
+  > EOF
+
+  $ dune build @melange > eio_mel.out 2>&1; echo "eio_mel_rc=$?"; grep -E "Error:|Unbound module Eio" eio_mel.out
+  eio_mel_rc=1
+  Error: Unbound module Eio

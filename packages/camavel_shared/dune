@@ -4,3 +4,10 @@
  (name camavel_shared)
  (public_name camavel_shared)
  (modes :standard melange))
+
+(melange.emit
+ (target melange_camavel_shared_check)
+ (alias melange)
+ (modules)
+ (libraries camavel_shared)
+ (module_systems esm))

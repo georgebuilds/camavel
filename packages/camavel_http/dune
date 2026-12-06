@@ -8,6 +8,7 @@
   eio
   eio.unix
   eio_main
+  cstruct
   http
   cohttp
   cohttp-eio

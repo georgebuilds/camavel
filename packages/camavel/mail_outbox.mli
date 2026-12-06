@@ -1,4 +1,7 @@
-(* MIT License. Transactional mail outbox enqueueing and worker dispatcher. *)
+(** Transactional mail outbox enqueueing and durable background worker dispatch.
+*)
+
+(** {1 Types and operations} *)
 
 type status = Queued | Sent | Failed
 

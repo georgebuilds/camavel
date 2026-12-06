@@ -1,3 +1,8 @@
+(** Direct-style Cohttp-eio HTTP/1.1 server binding TCP ports, Unix sockets, or
+    inherited file descriptors with graceful drain. *)
+
+(** {1 Modules and types} *)
+
 module Config : sig
   type t = {
     header_read_timeout_s : float;

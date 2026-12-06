@@ -1,6 +1,8 @@
 (** Pure reified contract descriptor primitives for shared native, bytecode, and
     Melange schemas. Width-ambiguous bare [int] is excluded by construction. *)
 
+(** {1 Modules and types} *)
+
 module Wire : sig
   type t =
     | Null

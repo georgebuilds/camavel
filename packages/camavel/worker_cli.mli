@@ -1,3 +1,7 @@
+(** Application entry point for [queue:work] worker process invocations. *)
+
+(** {1 API} *)
+
 val run_from_argv :
   argv:string array ->
   build_registry:(Env.t -> Camavel_db.Jobs.Registry.t) ->

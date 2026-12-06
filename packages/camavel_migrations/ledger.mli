@@ -1,6 +1,8 @@
 (** Persistent [schema_migrations] ledger operations across PostgreSQL 16 and
     SQLite 3. *)
 
+(** {1 Types and operations} *)
+
 type state = Applied | Failed_nontx
 
 type row = {

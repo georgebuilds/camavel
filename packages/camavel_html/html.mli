@@ -1,4 +1,7 @@
-(* MIT License. Core zero-PPX HTML5 DOM, escaping, route, and CSRF primitives. *)
+(** Core zero-PPX HTML5 DOM nodes, automatic HTML/attribute escaping,
+    route-typed URL attributes, and CSRF hidden inputs. *)
+
+(** {1 Types and operations} *)
 
 type node
 type attr

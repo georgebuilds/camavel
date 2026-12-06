@@ -1,4 +1,7 @@
-(* MIT License. Inertia v3 HTML5 root shell view rendered via Camavel_html. *)
+(** Inertia v3 HTML5 root shell view rendered via [Camavel_html] with escaped
+    page JSON and Vite asset tags. *)
+
+(** {1 Types and operations} *)
 
 type props = {
   app_id : string;

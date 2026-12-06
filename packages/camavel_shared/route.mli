@@ -1,3 +1,8 @@
+(** Bidirectional access-indexed GADT routes encoding URL parameters, HTTP
+    methods, and authentication levels at compile time. *)
+
+(** {1 Modules and types} *)
+
 module Auth : sig
   type public = Public
   type authenticated = Authenticated

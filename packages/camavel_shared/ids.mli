@@ -1,3 +1,8 @@
+(** Branded opaque identifier functors preventing accidental mixing of entity
+    IDs across server handlers, SQL queries, and Melange components. *)
+
+(** {1 Modules and types} *)
+
 module type BRANDED_ID = sig
   type t
 

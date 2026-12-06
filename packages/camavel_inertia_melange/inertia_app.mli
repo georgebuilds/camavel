@@ -1,4 +1,6 @@
-(* MIT License. Typed Inertia v3 page registry and React 19 createRoot mount. *)
+(** Typed Inertia v3 page registry and React 19 [createRoot] mount helper. *)
+
+(** {1 Types and operations} *)
 
 type page_entry
 

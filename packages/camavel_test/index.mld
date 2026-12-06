@@ -1,0 +1,16 @@
+{0 camavel_test: In-process HTTP client, Eio mocks, and dual-dialect database harnesses}
+
+[camavel_test] supplies deterministic testing utilities for Camavel applications:
+in-process HTTP requests without sockets, Eio mock clocks and environments,
+dual-dialect SQLite 3 and PostgreSQL 16 database harnesses, authentication
+helpers, query ceilings for N+1 regression checks, and mail assertions.
+
+{1 Core entry points}
+
+{!modules: Camavel_test}
+
+{1 Key subsystems}
+
+- {!Camavel_test.Test_client} and {!Camavel_test.Auth_harness}: In-process HTTP and authenticated feature tests.
+- {!Camavel_test.Db_harness} and {!Camavel_test.Query_counter}: Transactional database isolation and SQL query budgets.
+- {!Camavel_test.Env_mock}, {!Camavel_test.Harness}, and {!Camavel_test.Mail_assertions}: Isolated {!Camavel.Env} fixtures and mail delivery assertions.

@@ -1,4 +1,7 @@
-(* MIT License. Production HTTP error boundary, exception translator, and secret/SQL log scrubber. *)
+(** Production HTTP error boundary, exception translator, correlation reference
+    generator, and secret/SQL log scrubber. *)
+
+(** {1 Types and operations} *)
 
 type scrubbed_log_entry = {
   error_ref : string;

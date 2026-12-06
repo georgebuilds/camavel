@@ -30,3 +30,7 @@
   ptime.clock.os
   yojson
   logs))
+
+(documentation
+ (package camavel)
+ (mld_files index))

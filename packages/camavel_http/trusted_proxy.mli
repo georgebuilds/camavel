@@ -1,4 +1,7 @@
-(* MIT License. CIDR reverse-proxy trust ruleset and right-to-left X-Forwarded-* resolution. *)
+(** CIDR reverse-proxy trust ruleset and right-to-left [X-Forwarded-*] client IP
+    and scheme resolution. *)
+
+(** {1 Types and operations} *)
 
 type scheme = Http | Https
 

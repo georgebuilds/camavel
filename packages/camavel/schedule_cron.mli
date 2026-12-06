@@ -1,3 +1,8 @@
+(** Five-field cron expression parser, next-run evaluator, and IANA timezone
+    offset helpers. *)
+
+(** {1 Modules and types} *)
+
 module Timezone : sig
   type t = private
     | Utc

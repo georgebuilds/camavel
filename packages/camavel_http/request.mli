@@ -1,3 +1,8 @@
+(** Immutable HTTP request abstraction with typed fiber-safe attribute bags,
+    body caps, query parsing, and cookie accessors. *)
+
+(** {1 Types and operations} *)
+
 exception Payload_too_large of { max_bytes : int; observed_bytes : int }
 
 module Attr : sig

@@ -1,3 +1,8 @@
+(** Application entry points for [schedule:list], [schedule:run], and
+    [schedule:work] CLI invocations. *)
+
+(** {1 API} *)
+
 val run_list_from_argv :
   argv:string array ->
   build_registry:(unit -> Schedule.Registry.t) ->

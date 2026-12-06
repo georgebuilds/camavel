@@ -1,3 +1,6 @@
+(** Single-pass applicative validation combinators accumulating all field errors
+    into [Camavel_http.Field_errors.t]. *)
+
 module Field_errors = Camavel_http.Field_errors
 
 type 'a t = ('a, Field_errors.t) result

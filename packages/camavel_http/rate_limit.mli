@@ -1,3 +1,8 @@
+(** Request rate limiting rules, key extractors, and in-memory or SQL-backed
+    sliding-window stores. *)
+
+(** {1 Types and operations} *)
+
 type key_decision = [ `Key of string | `Bypass ]
 type key_extractor = Request.t -> key_decision
 

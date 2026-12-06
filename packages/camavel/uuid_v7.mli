@@ -1,4 +1,7 @@
-(* MIT License. RFC 9562 CSPRNG UUIDv7 generator using Mirage_crypto_rng and Eio.Time.clock. *)
+(** RFC 9562 CSPRNG UUIDv7 generator backed by [Mirage_crypto_rng] and
+    [Eio.Time.clock]. *)
+
+(** {1 API} *)
 
 val generate_string :
   clock:float Eio.Time.clock_ty Eio.Resource.t -> unit -> string

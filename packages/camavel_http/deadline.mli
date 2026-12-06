@@ -1,3 +1,8 @@
+(** Per-request Eio timeout enforcement producing [408 Request Timeout]
+    responses and cancelling stalled handlers cleanly. *)
+
+(** {1 API} *)
+
 val default_timeout_response : timeout_s:float -> Request.t -> Response.t
 (** Returns HTTP [408 Request Timeout] with header ["Connection: close"],
     emitting JSON [{"error": "request_timeout", "deadlineSeconds": ...}] for

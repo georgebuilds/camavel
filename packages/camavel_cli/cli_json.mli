@@ -1,3 +1,8 @@
+(** Deterministic [schemaVersion: 1] JSON envelope types and emitters shared
+    across all [camavel] CLI subcommands. *)
+
+(** {1 API} *)
+
 val schema_version : int
 
 type error_item = {

@@ -16,7 +16,7 @@ const link = (path: string) => withBase(path)
 <main class="fw-home">
   <section class="fw-hero">
     <div class="fw-hero-copy">
-      <p class="fw-stage">Pre-1.0 Alpha</p>
+      <p class="fw-stage">Pre-1.0 Beta</p>
       <h1>Cam<span>avel</span></h1>
       <p class="fw-lede">An MIT-licensed, Laravel-inspired full-stack web framework for OCaml.</p>
       <p class="fw-intro">Direct-style Eio concurrency, access-indexed GADT routes, dual-mode <code>camavel.shared</code> contracts for Yojson, TypeScript, and Melange, cancellation-safe SQLite 3 and PostgreSQL 16 transactions, SQL-first migrations with drift checks, Inertia v3 + Vue 3 alongside zero-PPX <code>Camavel_html</code> + HTMX, and a hot-reloading <code>camavel dev</code> supervisor.</p>
@@ -25,6 +25,7 @@ const link = (path: string) => withBase(path)
         <a class="fw-button fw-button-secondary" :href="link('/tutorial/')">7-Chapter Tutorial</a>
         <a class="fw-button fw-button-secondary" :href="link('/reference/from-laravel-to-ocaml.html')">Laravel to Camavel Glossary</a>
         <a class="fw-button fw-button-secondary" :href="link('/reference/packages.html')">Package Map</a>
+        <a class="fw-button fw-button-secondary" :href="link('/api/index.html')" target="_self">API Reference</a>
       </div>
     </div>
     <div class="fw-example">
@@ -143,6 +144,7 @@ const link = (path: string) => withBase(path)
         <ul>
           <li><a :href="link('/reference/from-laravel-to-ocaml.html')">Laravel to Camavel glossary</a></li>
           <li><a :href="link('/reference/packages.html')">Package map</a></li>
+          <li><a :href="link('/api/index.html')" target="_self">Unified API reference (odoc)</a></li>
           <li><a :href="link('/reference/cli.html')">camavel CLI reference</a></li>
           <li><a :href="link('/reference/configuration.html')">Environment variables</a></li>
           <li><a :href="link('/reference/roadmap.html')">Roadmap and status</a></li>

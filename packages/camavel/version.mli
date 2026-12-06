@@ -1,3 +1,8 @@
+(** Framework SemVer string, release tag, VCS watermark metadata, and public
+    tagline constants. *)
+
+(** {1 API} *)
+
 val current : string
 (** Canonical SemVer string (["0.1.0"] in working-tree builds when
     ["%%VERSION_NUM%%"] has not been substituted, or the stripped tag version

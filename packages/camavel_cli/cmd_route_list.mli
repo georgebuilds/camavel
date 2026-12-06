@@ -1,3 +1,8 @@
+(** Cmdliner subcommand implementing [camavel route:list] route table
+    introspection. *)
+
+(** {1 API} *)
+
 val route_meta_to_yojson : Camavel_shared.Route.Meta.t -> Yojson.Safe.t
 
 val route_meta_of_yojson :

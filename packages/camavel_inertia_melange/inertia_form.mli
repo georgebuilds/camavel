@@ -1,4 +1,7 @@
-(* MIT License. Contract-backed typed React form hook over Inertia v3. *)
+(** Contract-backed typed React form hook over Inertia v3 with three-state
+    [Patch] draft helpers. *)
+
+(** {1 Modules and types} *)
 
 module Form : sig
   type 'input t = {

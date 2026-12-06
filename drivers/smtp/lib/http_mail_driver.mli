@@ -1,4 +1,6 @@
-(* MIT License. HTTPS JSON transactional mail driver for Resend and Postmark. *)
+(** HTTPS JSON transactional mail driver supporting Resend and Postmark. *)
+
+(** {1 Types and operations} *)
 
 type provider =
   | Resend

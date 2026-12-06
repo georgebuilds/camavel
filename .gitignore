@@ -23,6 +23,7 @@ node_modules/
 **/storage/dev/
 docs/.vitepress/dist/
 docs/.vitepress/cache/
+/docs/public/api/
 
 # Python bytecode caches and macOS metadata.
 __pycache__/

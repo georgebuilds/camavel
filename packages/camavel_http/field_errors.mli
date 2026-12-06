@@ -1,3 +1,8 @@
+(** Map-backed validation error bag utilities bridged with
+    [Camavel_shared.Field_errors.t]. *)
+
+(** {1 Modules and types} *)
+
 module String_map : Map.S with type key = string
 
 type t = string list String_map.t

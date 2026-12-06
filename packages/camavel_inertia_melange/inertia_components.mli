@@ -1,4 +1,6 @@
-(* MIT License. Typed Inertia v3 Head and Link reason-react components. *)
+(** Typed Inertia v3 [Head] and [Link] [reason-react] components. *)
+
+(** {1 Modules and types} *)
 
 module Head : sig
   val make : ?title:string -> ?children:React.element -> unit -> React.element

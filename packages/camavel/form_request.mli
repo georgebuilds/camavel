@@ -1,3 +1,8 @@
+(** Content-negotiated JSON and form-encoded request decoding and applicative
+    validation helpers. *)
+
+(** {1 Modules and types} *)
+
 module Raw_input : sig
   type format = Json_object | Form_urlencoded
   type t

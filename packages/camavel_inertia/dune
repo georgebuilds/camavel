@@ -3,3 +3,7 @@
  (public_name camavel_inertia)
  (modes byte native)
  (libraries camavel_shared camavel_http camavel_html yojson digestif.c uri))
+
+(documentation
+ (package camavel_inertia)
+ (mld_files index))

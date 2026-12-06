@@ -1,4 +1,7 @@
-(* MIT License. Pure-OCaml AWS Signature Version 4 signing, presigning, and chunk signing. *)
+(** Pure-OCaml AWS Signature Version 4 request signing, presigned URLs, and
+    streaming chunk signing. *)
+
+(** {1 Types and operations} *)
 
 type credentials = {
   access_key_id : string;

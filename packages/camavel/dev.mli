@@ -2,6 +2,8 @@
     this module does not perform any top-level I/O, environment parsing, or
     socket/database connection setup. *)
 
+(** {1 API} *)
+
 val with_env :
   ?dotenv_path:string -> ?database_url:string -> (Env.t -> 'a) -> 'a
 (** Enters an [Eio_main.run] + [Eio.Switch.run] scope, loads [Config.load]

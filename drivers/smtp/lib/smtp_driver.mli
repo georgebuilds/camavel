@@ -1,4 +1,7 @@
-(* MIT License. Eio RFC 5321/5322 SMTP mail driver with STARTTLS, implicit TLS, and AUTH PLAIN. *)
+(** Eio RFC 5321/5322 SMTP mail driver with STARTTLS, implicit TLS, and AUTH
+    PLAIN authentication. *)
+
+(** {1 Types and operations} *)
 
 type tls_mode =
   | Starttls_required

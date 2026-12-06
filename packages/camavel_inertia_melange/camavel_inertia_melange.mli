@@ -1,4 +1,7 @@
-(* MIT License. Public umbrella interface for camavel_inertia_melange. *)
+(** Public umbrella interface for Melange Inertia v3 [@inertiajs/react] bindings
+    and direct [Js.Json.t] contract codecs. *)
+
+(** {1 Modules and types} *)
 
 module Contract_melange = Contract_melange
 

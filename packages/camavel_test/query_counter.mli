@@ -1,3 +1,8 @@
+(** SQL query counter and upper-bound assertion helpers preventing N+1 query
+    regressions in test suites. *)
+
+(** {1 Types and operations} *)
+
 type recorded_query = {
   index : int;
   query_name : string;

@@ -82,6 +82,14 @@ camavel new ./my-melange-app --melange --db sqlite
 cd my-melange-app
 ```
 
+Both `--melange` and Vue 3 apps share the exact same `Starter_shared` routes and contracts:
+
+```ocaml melange-check
+open Camavel_shared
+
+let posts_index_href () = Route.url Starter_shared.Web_paths.posts_index ()
+```
+
 When working against a local Camavel monorepo checkout without installing packages globally, pass `--framework-path /path/to/camavel` so `camavel new` symlinks `vendor/camavel` automatically.
 
 Pass `--db postgres` if you want `.env` preconfigured for PostgreSQL 16 from the start:

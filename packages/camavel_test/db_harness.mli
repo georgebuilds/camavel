@@ -1,3 +1,8 @@
+(** Dual-dialect SQLite 3 and PostgreSQL 16 test database harnesses with
+    disposable schemas, disposable databases, and migration helpers. *)
+
+(** {1 Types and operations} *)
+
 type pg_isolation = Disposable_schema | Disposable_database
 
 val apply_migrations_dir :

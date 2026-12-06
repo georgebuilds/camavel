@@ -1,6 +1,8 @@
 (** Cmdliner subcommand implementations for [migrate], [migrate:status],
     [migrate:pretend], [migrate:check-drift], and [make:migration]. *)
 
+(** {1 API} *)
+
 val exit_code_of_runner_error : Camavel_migrations.Runner.error -> Exit_code.t
 (** Maps:
     - [Invalid_migration_dir] -> [Exit_code.Usage_error] (2)

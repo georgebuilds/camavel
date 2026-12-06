@@ -1,4 +1,7 @@
-(* MIT License. CRLF-proof email header and subject validation. *)
+(** CRLF-proof email header and subject validation preventing header injection.
+*)
+
+(** {1 API} *)
 
 val contains_forbidden_ctl : ?allow_htab:bool -> string -> bool
 (** Returns [true] if the string contains ['\r'] (0x0D), ['\n'] (0x0A), ['\x00']

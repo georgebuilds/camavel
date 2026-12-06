@@ -1,0 +1,17 @@
+{0 camavel_db: Cancellation-safe Eio database pool, transactions, and queues}
+
+[camavel_db] provides bounded SQLite 3 and PostgreSQL 16 connection pooling,
+opaque single-connection {!Camavel_db.Tx} transactions with savepoint helpers,
+structured query scopes and batch loaders, live query verification via
+{!Camavel_db.Db_check}, and durable transactional job queues.
+
+{1 Core entry points}
+
+{!modules: Camavel_db Camavel_db_pg_bytecode_shim}
+
+{1 Key subsystems}
+
+- {!Camavel_db.Pool} and {!Camavel_db.Tx}: Bounded Eio pooling and atomic read-write units of work.
+- {!Camavel_db.Query}, {!Camavel_db.Patch_sql}, and {!Camavel_db.Query_registry}: Composable queries, three-state SQL patches, and PPX-free query checks.
+- {!Camavel_db.Jobs}, {!Camavel_db.Failed_jobs}, {!Camavel_db.Pg_listener}, and {!Camavel_db.Worker}: Transactional durable queues and background workers.
+- {!Camavel_shared}: Dual-mode shared contract types used across SQL projections.

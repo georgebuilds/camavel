@@ -1,3 +1,8 @@
+(** Database dialect enumeration ([Postgres] and [Sqlite]) and URI detection
+    helpers. *)
+
+(** {1 Types and operations} *)
+
 type t = Postgres | Sqlite
 
 val to_string : t -> string

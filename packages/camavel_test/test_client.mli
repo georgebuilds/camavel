@@ -1,4 +1,5 @@
-(* MIT License. In-process stateful HTTP, Inertia v3, and HTMX 2 test client. *)
+(** In-process stateful HTTP, Inertia v3, and HTMX 2 test client exercising
+    routers and middleware without binding TCP sockets. *)
 
 type t
 

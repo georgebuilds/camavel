@@ -1,3 +1,8 @@
+(** Pluggable session storage backends supporting AEAD cookies,
+    SQLite/PostgreSQL database tables, and in-memory test stores. *)
+
+(** {1 Types and operations} *)
+
 type driver_kind = Cookie_aead | Database | In_memory
 
 val driver_kind_to_string : driver_kind -> string

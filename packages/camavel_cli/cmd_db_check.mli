@@ -1,3 +1,8 @@
+(** Cmdliner subcommand implementing [camavel db:check] live query verification.
+*)
+
+(** {1 API} *)
+
 val run_in_process :
   database_url:string ->
   ?sqlite_url:string ->

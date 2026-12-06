@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type DefaultTheme, type HeadConfig } from 'vitepress'
 import { generateLlmsFiles } from '../scripts/generate-llms.mjs'
@@ -8,8 +9,35 @@ interface MatomoConfig {
   siteId: string | number | null
 }
 
+interface SnapshotEntry {
+  version: string
+  label: string
+  pathPrefix: string
+  status: string
+  ocaml: string
+  dune: string
+  melange: string
+}
+
+interface VersionsRegistry {
+  schemaVersion: number
+  current: string
+  latestLabel: string
+  snapshots: SnapshotEntry[]
+}
+
+const docsRoot = fileURLToPath(new URL('../', import.meta.url))
 const matomoPath = fileURLToPath(new URL('./matomo.json', import.meta.url))
+const versionsPath = fileURLToPath(new URL('./versions.json', import.meta.url))
 const matomoConfig = JSON.parse(readFileSync(matomoPath, 'utf8')) as MatomoConfig
+const versionsConfig: VersionsRegistry = existsSync(versionsPath)
+  ? (JSON.parse(readFileSync(versionsPath, 'utf8')) as VersionsRegistry)
+  : {
+      schemaVersion: 1,
+      current: 'v0.1',
+      latestLabel: 'v0.1 (latest)',
+      snapshots: [],
+    }
 const resolvedMatomoSiteId =
   process.env.CAMAVEL_MATOMO_SITE_ID?.trim() ||
   (matomoConfig.siteId !== null && matomoConfig.siteId !== undefined
@@ -101,6 +129,7 @@ const reference: DefaultTheme.SidebarItem = {
     { text: 'Laravel to Camavel glossary', link: '/reference/from-laravel-to-ocaml' },
     { text: 'A-to-Z framework glossary', link: '/reference/glossary' },
     { text: 'Package map', link: '/reference/packages' },
+    { text: 'API Reference', link: '/api/', target: '_self' },
     { text: 'Compatibility and upgrade policy', link: '/reference/compatibility' },
     { text: 'Environment variables', link: '/reference/configuration' },
     { text: 'camavel CLI', link: '/reference/cli' },
@@ -118,6 +147,52 @@ const mainSidebar: DefaultTheme.SidebarItem[] = [
   guides,
   cookbook,
   reference,
+]
+
+function prefixSidebarItems(
+  items: DefaultTheme.SidebarItem[],
+  versionPrefix: string,
+): DefaultTheme.SidebarItem[] {
+  return items.map((item) => {
+    const next: DefaultTheme.SidebarItem = { ...item }
+    if (
+      typeof next.link === 'string' &&
+      next.link.startsWith('/') &&
+      !next.link.startsWith('/api/')
+    ) {
+      next.link = `${versionPrefix}${next.link}`
+    }
+    if (Array.isArray(next.items)) {
+      next.items = prefixSidebarItems(next.items, versionPrefix)
+    }
+    return next
+  })
+}
+
+const sidebarConfig: DefaultTheme.SidebarMulti = {
+  '/guide/': mainSidebar,
+  '/tutorial/': mainSidebar,
+  '/concepts/': mainSidebar,
+  '/cookbook/': mainSidebar,
+  '/reference/': mainSidebar,
+}
+
+for (const snap of versionsConfig.snapshots) {
+  const versionPrefix = `/${snap.version}`
+  const versionSidebar = prefixSidebarItems(mainSidebar, versionPrefix)
+  sidebarConfig[`${versionPrefix}/guide/`] = versionSidebar
+  sidebarConfig[`${versionPrefix}/tutorial/`] = versionSidebar
+  sidebarConfig[`${versionPrefix}/concepts/`] = versionSidebar
+  sidebarConfig[`${versionPrefix}/cookbook/`] = versionSidebar
+  sidebarConfig[`${versionPrefix}/reference/`] = versionSidebar
+}
+
+const versionNavItems: DefaultTheme.NavItemWithLink[] = [
+  { text: versionsConfig.latestLabel, link: '/' },
+  ...versionsConfig.snapshots.map((snap) => ({
+    text: `${snap.label} (snapshot)`,
+    link: snap.pathPrefix,
+  })),
 ]
 
 const head: HeadConfig[] = [
@@ -193,7 +268,11 @@ export default defineConfig({
     theme: { light: 'github-light-high-contrast', dark: 'github-dark' },
     languageAlias: { mlx: 'ocaml' },
   },
-  sitemap: { hostname: siteUrl.href },
+  sitemap: {
+    hostname: siteUrl.href,
+    transformItems: (items) =>
+      items.filter((item) => !/^v\d+\.\d+\//.test(item.url.replace(/^\/?camavel\//, ''))),
+  },
   buildEnd(siteConfig) {
     generateLlmsFiles({ outDir: siteConfig.outDir, siteUrl })
   },
@@ -203,29 +282,35 @@ export default defineConfig({
       return [['meta', { name: 'robots', content: 'noindex' }]]
     }
 
-    const path = pageData.relativePath.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '.html')
-    const canonicalUrl = new URL(path, siteUrl).href
+    const snapMatch = pageData.relativePath.match(/^(v\d+\.\d+)\/(.*)$/)
+    const snapshotVersion = snapMatch ? snapMatch[1] : null
+    const unversionedRelMd = snapMatch ? snapMatch[2] : pageData.relativePath
+    const canonicalPath = existsSync(join(docsRoot, unversionedRelMd))
+      ? unversionedRelMd.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '.html')
+      : ''
+    const canonicalUrl = new URL(canonicalPath, siteUrl).href
 
-    return [
+    const extraHead: HeadConfig[] = [
       ['link', { rel: 'canonical', href: canonicalUrl }],
       ['meta', { property: 'og:url', content: canonicalUrl }],
       ['meta', { property: 'og:title', content: title }],
       ['meta', { property: 'og:description', content: description }],
     ]
+    if (snapshotVersion && snapshotVersion !== versionsConfig.current) {
+      extraHead.push(['meta', { name: 'robots', content: 'noindex,follow' }])
+    }
+    return extraHead
   },
   themeConfig: {
     nav: [
       { text: 'Quickstart', link: '/guide/getting-started', activeMatch: '^/guide/' },
       { text: 'Tutorial', link: '/tutorial/', activeMatch: '^/tutorial/' },
       { text: 'Core Concepts', link: '/concepts/', activeMatch: '^/concepts/' },
-      {
-        text: 'Glossary',
-        link: '/reference/from-laravel-to-ocaml',
-        activeMatch: '^/reference/from-laravel-to-ocaml',
-      },
+      { text: 'API Reference', link: '/api/', target: '_self' },
       {
         text: 'More',
         items: [
+          { text: 'Laravel to Camavel glossary', link: '/reference/from-laravel-to-ocaml' },
           { text: 'Cookbook', link: '/cookbook/typed-endpoint' },
           { text: 'Package map', link: '/reference/packages' },
           { text: 'Compatibility and upgrade policy', link: '/reference/compatibility' },
@@ -236,6 +321,10 @@ export default defineConfig({
         ],
       },
       {
+        text: versionsConfig.latestLabel,
+        items: versionNavItems,
+      },
+      {
         text: 'Siblings',
         items: [
           { text: 'Haskavel (Haskell)', link: 'https://georgebuilds.github.io/haskavel/' },
@@ -244,13 +333,7 @@ export default defineConfig({
         ],
       },
     ],
-    sidebar: {
-      '/guide/': mainSidebar,
-      '/tutorial/': mainSidebar,
-      '/concepts/': mainSidebar,
-      '/cookbook/': mainSidebar,
-      '/reference/': mainSidebar,
-    },
+    sidebar: sidebarConfig,
     outline: { level: [2, 3], label: 'On this page' },
     docFooter: { prev: 'Previous page', next: 'Next page' },
     search: { provider: 'local' },
@@ -258,7 +341,7 @@ export default defineConfig({
     footer: {
       message:
         'Released under the MIT License. Laravel is a registered trademark of Laravel Holdings Inc. Camavel is an independent open-source project and is not affiliated with or endorsed by Laravel.',
-      copyright: 'Pre-1.0 Alpha · Independent OCaml web framework by georgebuilds.',
+      copyright: 'Pre-1.0 Beta · Independent OCaml web framework by georgebuilds.',
     },
   },
 })

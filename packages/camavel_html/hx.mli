@@ -1,4 +1,7 @@
-(* MIT License. HTMX 2 attribute helpers, request detectors, and response headers. *)
+(** Typed HTMX 2 attribute builders, request detectors, and response trigger
+    headers. *)
+
+(** {1 Types and operations} *)
 
 type swap =
   [ `Inner_html

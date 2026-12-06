@@ -1,3 +1,8 @@
+(** Low-latency Argon2id cost profile and authenticated session helpers for fast
+    feature test suites. *)
+
+(** {1 API} *)
+
 val fast_password_cost : Camavel.Auth.Password.cost
 (** Deterministic low-latency Argon2id cost profile for feature suites:
     [{ m_cost_kib = 1_024; t_cost = 1; parallelism = 1; hash_len = 32; salt_len

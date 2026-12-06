@@ -1,3 +1,8 @@
+(** Fiber-scoped SQL query observation hooks used for telemetry and N+1 query
+    ceiling assertions. *)
+
+(** {1 Types and operations} *)
+
 type query_event = {
   query_name : string;
   dialect : Dialect.t;

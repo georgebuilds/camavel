@@ -79,3 +79,28 @@ camavel contract:generate --check --json
 ```
 
 `contract:generate --check` exits `0` when disk files match the compiled OCaml contracts and custom JSON fixtures, and exits `1` listing every drifted file otherwise.
+
+### Generated TypeScript route helpers
+
+Because generated route builders take branded scalar types from `resources/js/generated/scalars.ts`, TypeScript rejects plain unvalidated strings or swapped IDs:
+
+```ts check
+import type { PostId } from '@/generated/scalars'
+import { routes } from '@/generated/routes'
+
+export function buildPostUrls(postId: PostId): { edit: string; apiUpdate: string } {
+  return {
+    edit: routes.postsEdit(postId),
+    apiUpdate: routes.apiPostsUpdate(postId),
+  }
+}
+```
+
+Passing an unbranded `string` where `PostId` is required does not compile:
+
+```ts check compile-fail
+// expect-error: is not assignable to parameter of type 'PostId'
+import { routes } from '@/generated/routes'
+
+export const broken = routes.postsEdit('raw-unbranded-string')
+```

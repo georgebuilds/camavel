@@ -1,4 +1,7 @@
-(* MIT License. Vite production manifest and dev server asset resolution. *)
+(** Vite 6 development server hot-reload and hashed production manifest asset
+    resolver. *)
+
+(** {1 Types and operations} *)
 
 type resolved_assets = {
   asset_version : string;

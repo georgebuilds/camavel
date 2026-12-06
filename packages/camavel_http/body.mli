@@ -1,3 +1,8 @@
+(** HTTP request and response body representations supporting buffered strings
+    and streaming Eio flows. *)
+
+(** {1 Types and operations} *)
+
 type t =
   | Empty
   | String of string

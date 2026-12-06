@@ -1,3 +1,8 @@
+(** Composable SQL execution helpers, reusable query scopes, pagination, and
+    explicit N+1-free batch loaders. *)
+
+(** {1 API} *)
+
 val exec :
   ?name:string -> Tx.t -> ('a, unit, [< `Zero ]) Caqti_request.t -> 'a -> unit
 

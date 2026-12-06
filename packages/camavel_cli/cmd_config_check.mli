@@ -1,5 +1,7 @@
-(* MIT License. Cmdliner subcommand [camavel config:check [--env ENV]
-   [--dotenv PATH] [--public-dir DIR] [--allow-chaos-probes] [--json]]. *)
+(** Cmdliner subcommand implementing [camavel config:check] production preflight
+    validation. *)
+
+(** {1 API} *)
 
 val evaluate_from_env :
   ?env_override:string ->

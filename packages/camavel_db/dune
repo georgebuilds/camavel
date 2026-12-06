@@ -24,3 +24,7 @@
   ptime
   ptime.clock.os
   yojson))
+
+(documentation
+ (package camavel_db)
+ (mld_files index))

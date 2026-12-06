@@ -1,4 +1,6 @@
-(* MIT License. Typed Inertia v3 page object and usePage bindings. *)
+(** Typed Inertia v3 page object accessors and [usePage] bindings. *)
+
+(** {1 Types and operations} *)
 
 type raw
 (** Raw Inertia v3 page object returned by [@inertiajs/react]'s [usePage()]. *)

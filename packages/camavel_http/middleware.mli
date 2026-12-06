@@ -1,3 +1,7 @@
+(** Direct-style HTTP handler and middleware composition combinators. *)
+
+(** {1 Types and operations} *)
+
 type handler = Request.t -> Response.t
 type t = handler -> handler
 

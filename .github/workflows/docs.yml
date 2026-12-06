@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+env:
+  OCAML_COLOR: never
+  DUNE_CACHE: enabled
+  DUNE_CACHE_STORAGE_MODE: hardlink
+
 concurrency:
   group: docs-${{ github.ref }}
   cancel-in-progress: true
@@ -17,10 +22,63 @@ jobs:
   build:
     name: Build and verify docs
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v7
+
+      - name: Install native C libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bubblewrap pkg-config libpq-dev libsqlite3-dev sqlite3 libargon2-dev libffi-dev
+
+      - name: Restore populated opam switch
+        id: opam-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.opam
+            ~/.local/bin/opam
+            _opam
+          key: v3-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-odoc-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
+
+      - name: Activate cached opam switch
+        if: steps.opam-cache.outputs.cache-hit == 'true'
+        run: |
+          echo "${HOME}/.local/bin" >> "$GITHUB_PATH"
+          echo "${GITHUB_WORKSPACE}/_opam/bin" >> "$GITHUB_PATH"
+          echo "OPAMROOT=${HOME}/.opam" >> "$GITHUB_ENV"
+          echo "OPAMSWITCH=${GITHUB_WORKSPACE}" >> "$GITHUB_ENV"
+
+      - name: Setup OCaml 5.5.2 (on cache miss)
+        if: steps.opam-cache.outputs.cache-hit != 'true'
+        uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.5.2"
+          cache: false
+          opam-pin: false
+
+      - name: Populate locked opam switch with odoc (on cache miss)
+        if: steps.opam-cache.outputs.cache-hit != 'true'
+        env:
+          OPAMJOBS: "4"
+        run: |
+          mkdir -p "${HOME}/.local/bin"
+          cp "$(command -v opam)" "${HOME}/.local/bin/opam"
+          opam exec -- opam install ./camavel.opam.locked --deps-only --locked --with-test --with-doc --assume-depexts --yes
+          opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 mlx.0.12 reason-react.0.17.0 reason-react-ppx.0.17.0 ocamlformat.0.30.0 odoc.3.2.2 --assume-depexts --yes
+          opam exec -- dune --version | grep -q '^3\.25\.'
+          opam clean --download-cache --logs --untracked
+
+      - name: Restore Dune build cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/dune
+          key: v1-dune-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: |
+            v1-dune-${{ runner.os }}-${{ runner.arch }}-
 
       - uses: actions/setup-node@v7
         with:
@@ -28,15 +86,27 @@ jobs:
           cache: "npm"
           cache-dependency-path: docs/package-lock.json
 
+      - name: Build unified odoc HTML reference across core and driver packages
+        env:
+          ODOC_WARN_ERROR: "true"
+        run: |
+          set -euo pipefail
+          opam exec -- dune build @install @doc
+          OCAMLPATH="$PWD/_build/install/default/lib" opam exec -- dune build --workspace "$PWD/dune-workspace.drivers" --root drivers @doc
+
       - name: Install documentation dependencies
         run: npm --prefix docs ci
 
-      - name: Build VitePress site and LLM indexes
+      - name: Sync odoc into docs/public/api, verify v0.1 snapshot, and build VitePress site
         env:
           DOCS_ORIGIN: https://georgebuilds.github.io
-        run: npm --prefix docs run build
+        run: |
+          set -euo pipefail
+          node docs/scripts/sync-odoc.mjs --json > /dev/null
+          node docs/scripts/snapshot-version.mjs --version v0.1 --check --json
+          npm --prefix docs run build
 
-      - name: Verify base-path links, fragments, assets, banner, llms.txt, and search index
+      - name: Verify base-path links, /camavel/api/ odoc graph, /camavel/v0.1/ canonicals, llms.txt, and search index
         run: npm --prefix docs run verify:dist
 
       - name: Configure GitHub Pages

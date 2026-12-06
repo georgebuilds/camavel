@@ -1,3 +1,8 @@
+(** Cmdliner subcommand implementing [camavel doctor] local toolchain and native
+    library diagnostics. *)
+
+(** {1 Types and operations} *)
+
 type check_status = Pass | Warn | Fail
 
 type check_result = {

@@ -1,3 +1,8 @@
+(** Typed session state, authenticated and verified principal markers, flash
+    messages, and session fixation rotation. *)
+
+(** {1 Modules and types} *)
+
 module Principal : sig
   type t = {
     user_id : Camavel_shared.Ids.User_id.t;

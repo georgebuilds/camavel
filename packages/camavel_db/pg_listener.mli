@@ -1,3 +1,8 @@
+(** Resilient PostgreSQL [LISTEN]/[NOTIFY] wake-up listener used by durable
+    queue workers with automatic reconnect backoff. *)
+
+(** {1 Types and operations} *)
+
 type stats = {
   connected : bool;
   listen_wakeups : int;

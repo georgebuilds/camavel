@@ -1,0 +1,15 @@
+{0 camavel_inertia: Inertia v3 server wire adapter and Vite asset resolver}
+
+[camavel_inertia] implements the Inertia v3 server response protocol (partial
+reloads, version mismatch 409 conflicts, 303 redirects, shared props, and error
+bags) together with Vite 6 development server and production manifest resolution.
+
+{1 Core entry points}
+
+{!modules: Camavel_inertia}
+
+{1 Key subsystems}
+
+- {!Camavel_inertia.Vite}: Vite 6 dev server and hashed production manifest resolver.
+- {!Camavel_inertia.Root_view}: Escaped root HTML shell powered by {!Camavel_html}.
+- {!Camavel_http}: Underlying HTTP request, response, and session primitives.

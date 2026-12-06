@@ -1,3 +1,7 @@
+(** Interactive REPL launcher implementing [camavel tinker]. *)
+
+(** {1 Types and operations} *)
+
 type options = {
   root_override : string option;
   eval_expr : string option;

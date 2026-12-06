@@ -1,3 +1,8 @@
+(** Redacted cryptographic secret wrapper enforcing minimum byte length for
+    [APP_KEY] and preventing accidental string serialization. *)
+
+(** {1 Types and operations} *)
+
 type t
 type too_short_detail = { decoded_bytes : int; min_bytes : int }
 

@@ -1,3 +1,8 @@
+(** Platform native C-library environment detection ([libpq], [sqlite3],
+    [libargon2], [libffi]) for child processes. *)
+
+(** {1 Types and operations} *)
+
 type resolution = {
   library_dirs : string list;
   pkgconfig_dirs : string list;

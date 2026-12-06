@@ -1,5 +1,7 @@
-(* MIT License. Production configuration and asset preflight verifier backing
-   [camavel config:check]. *)
+(** Production configuration, secret entropy, and asset preflight verifier
+    backing [camavel config:check]. *)
+
+(** {1 Types and operations} *)
 
 type severity = Pass | Warn | Fail
 

@@ -1,3 +1,7 @@
+(** Named HTTP status code constants and classification helpers. *)
+
+(** {1 Types and operations} *)
+
 type t = int
 
 val ok : t

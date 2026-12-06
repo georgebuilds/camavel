@@ -1,6 +1,8 @@
 (** Live database catalog introspection, fresh-vs-incremental drift checking,
     and PostgreSQL 16 vs. SQLite 3 structural schema parity verification. *)
 
+(** {1 Types and operations} *)
+
 type sort_dir = Asc | Desc
 type fk_action = No_action | Restrict | Cascade | Set_null | Set_default
 

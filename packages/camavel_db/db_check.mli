@@ -1,3 +1,8 @@
+(** Live SQL query verifier inspecting registered Caqti queries against
+    PostgreSQL 16 and SQLite 3 schemas without PPX syntax extensions. *)
+
+(** {1 Types and operations} *)
+
 type issue_kind =
   | Prepare_failed
   | Param_count_mismatch

@@ -1,4 +1,7 @@
-(* MIT License. Bounded-memory streaming multipart/form-data parser over multipart_form-eio. *)
+(** Bounded-memory streaming [multipart/form-data] parser backed by
+    [multipart_form-eio] with early 413 payload limits. *)
+
+(** {1 Types and operations} *)
 
 type limits = {
   max_files : int;  (** Default: 5 files per request *)

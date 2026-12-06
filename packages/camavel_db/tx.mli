@@ -1,3 +1,8 @@
+(** Opaque single-connection transaction handle guaranteeing atomic rollback on
+    exceptions, Eio fiber cancellation, and savepoint recovery. *)
+
+(** {1 Types and operations} *)
+
 type t
 
 val dialect : t -> Dialect.t

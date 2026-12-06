@@ -4,12 +4,13 @@ description: "Live workspace inventory of Camavel's ten default MIT packages (in
 ---
 
 <script setup lang="ts">
+import { withBase } from 'vitepress'
 import { data as workspace } from '../.vitepress/workspace.data'
 </script>
 
 # Package map
 
-This page is generated at build time from root `dune-project`, `drivers/s3/dune-project`, `drivers/smtp/dune-project`, `camavel.opam.locked`, and public `.mli` interfaces under `packages/`, `drivers/s3/`, and `drivers/smtp/`.
+This page is generated at build time from root `dune-project`, `drivers/s3/dune-project`, `drivers/smtp/dune-project`, `camavel.opam.locked`, and public `.mli` interfaces under `packages/`, `drivers/s3/`, and `drivers/smtp/`. Browse the full hyperlinked signatures in the <a :href="withBase('/api/index.html')" target="_self">Unified OCaml and Melange API Reference</a>.
 
 ## Workspace packages
 
@@ -26,7 +27,7 @@ This page is generated at build time from root `dune-project`, `drivers/s3/dune-
   </thead>
   <tbody>
     <tr v-for="pkg in workspace.packages" :key="pkg.name">
-      <td><code>{{ pkg.name }}</code></td>
+      <td><a :href="withBase(pkg.apiHref)" target="_self"><code>{{ pkg.name }}</code></a></td>
       <td><code>{{ pkg.path }}</code></td>
       <td><code>{{ pkg.version }}</code></td>
       <td>{{ pkg.license }}</td>
@@ -44,9 +45,9 @@ The default workspace targets Dune language `{{ workspace.duneLang }}` under the
 ## Public `.mli` interfaces by package
 
 <div v-for="pkg in workspace.packages" :key="pkg.name">
-  <h3><code>{{ pkg.name }}</code></h3>
+  <h3><a :href="withBase(pkg.apiHref)" target="_self"><code>{{ pkg.name }}</code></a></h3>
   <p>{{ pkg.synopsis }}</p>
   <ul class="fw-module-list">
-    <li v-for="mod in pkg.modules" :key="mod"><code>{{ mod }}</code></li>
+    <li v-for="mod in pkg.moduleLinks" :key="mod.name"><a :href="withBase(mod.apiHref)" target="_self"><code>{{ mod.name }}</code></a></li>
   </ul>
 </div>

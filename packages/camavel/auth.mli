@@ -1,3 +1,8 @@
+(** Authentication facade combining Argon2id password hashing, SHA-256 reset
+    tokens, persistent auth throttling, and normalized emails. *)
+
+(** {1 Modules and types} *)
+
 module Password = Auth_password
 module Reset_token = Auth_reset_token
 module Throttle = Auth_throttle

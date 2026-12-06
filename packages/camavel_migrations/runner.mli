@@ -1,6 +1,8 @@
 (** Migration file discovery, lock coordination, execution, status, pretend, and
     non-transactional operator recovery. *)
 
+(** {1 API} *)
+
 val pg_advisory_lock_class_id : int32
 (** Registered two-key PostgreSQL advisory lock class ID for Camavel_migrations.
     Equal to [1819436652l]. Paired with [hashtext(schema_name)] as key 2. *)

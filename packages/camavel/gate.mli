@@ -1,4 +1,7 @@
-(* MIT License. Pure synchronous authorization gate combinators and HTTP 403 translator. *)
+(** Pure synchronous authorization gate combinators and HTTP 403 forbidden
+    exception translators. *)
+
+(** {1 Types and operations} *)
 
 type decision = Allow | Deny of string
 

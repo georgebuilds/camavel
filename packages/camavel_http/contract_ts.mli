@@ -1,3 +1,8 @@
+(** Deterministic TypeScript contract and route helper generator reading reified
+    [Camavel_shared.Contract.t] and [Camavel_shared.Route.t] values. *)
+
+(** {1 Types and operations} *)
+
 type manifest = {
   schema_version : int;
   files : (string * string) list;

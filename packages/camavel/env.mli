@@ -1,3 +1,8 @@
+(** Explicit runtime capability record threaded through direct-style Eio
+    handlers, queue workers, and scheduled tasks without global state. *)
+
+(** {1 Types and operations} *)
+
 type t = {
   config : Config.t;
   clock : float Eio.Time.clock_ty Eio.Resource.t;

@@ -1,0 +1,189 @@
+---
+title: Frontend, Inertia, and views
+description: "Inertia v3 wire protocol with Vue 3 or Melange + reason-react (.mlx) and Vite 6 alongside zero-PPX Camavel_html and Hx.* HTMX server-rendered views."
+---
+
+# Frontend, Inertia, and views
+
+Camavel supports three first-class frontend paths that share the exact same domain layer, GADT routes, CSRF guards, and validation error bags:
+
+1. **Inertia v3 + Vue 3 + Vite 6 (`Camavel_inertia` + `Contract_ts`):** SPA navigation with typed TypeScript contracts generated from OCaml.
+2. **Inertia v3 + Melange + `reason-react` + Vite 6 (`Camavel_inertia` + `Camavel_inertia_melange`):** End-to-end OCaml `.mlx` components that decode `Camavel_shared.Contract.t` directly in the browser without TypeScript code generation.
+3. **Zero-PPX server HTML + HTMX 2 (`Camavel_html`):** Pure OCaml HTML5 combinators with automatic escaping and typed route and form helpers.
+
+## Inertia v3 wire protocol (`Camavel_inertia`)
+
+`Camavel_inertia` implements the Inertia v3 specification without coupling to a specific JavaScript framework:
+
+- **Initial HTML payload:** Emits `<script type="application/json" data-page="app">` escaped via `Camavel_html.escape_json_for_script` (rewriting `</`, `<!--`, `U+2028`, and `U+2029` while keeping valid RFC 8259 JSON).
+- **XHR visits:** Responds with `application/json`, `X-Inertia: true`, and `Vary: X-Inertia` when the request carries `X-Inertia: true`.
+- **Redirect coercion:** `Inertia.redirect` and `Inertia.redirect_to` emit `303 See Other` for `PUT`, `PATCH`, `DELETE`, and `QUERY` requests so browsers follow redirects with `GET`, and `302 Found` for `GET` and `POST`.
+- **Asset version conflicts:** `Inertia.check_version` returns `409 Conflict` with `X-Inertia-Location` when `X-Inertia-Version` does not match the current Vite manifest digest, triggering a clean full-page reload.
+- **Top-level `flash` and error bags:** Flash messages live on top-level `flash` (kept out of browser history state on Back navigation), while validation errors honor `X-Inertia-Error-Bag`.
+- **Opt-in `BigInt` revival:** Whenever `Contract.uses_bigint spec.props` is `true`, `Camavel_inertia.render` emits `"bigIntegers": true` and `"preserveBigIntegers": true` so `@inertiajs/vue3` and `@inertiajs/react` revive `{"$bigint": "..."}` into native JavaScript `BigInt`.
+
+## Inertia v3 + Melange + `reason-react` (`Camavel_inertia_melange`)
+
+Scaffold an OCaml frontend with `camavel new ./my-app --melange`. `Camavel_inertia_melange` compiles strictly under `(modes melange)` and binds `@inertiajs/react` with zero untyped record punning:
+
+- **Direct `Contract.t` decoding (`Contract_melange`):** Interprets `Camavel_shared.Contract.t` directly against browser `Js.Json.t` values, accepting native JS `BigInt`, `{"$bigint": "..."}`, and canonical base-10 strings while rejecting bare IEEE-754 numbers for `int64_bigint` and preserving 3-state `Patch.t` (`Keep` omits the key, `Clear` sends `null`, `Set v` sends encoded `v`).
+- **Typed `Int64` IDs (`Camavel_shared.Ids.Make_int64_id`):** Represents 64-bit integer identifiers losslessly as branded base-10 strings on the wire with signed 64-bit overflow rejection on both native OCaml and Melange.
+- **Typed components and forms:** Mount pages with `Camavel_inertia_melange.App.mount`, render navigation links using `Camavel_shared.Route.url` directly in OCaml, attach `data-*` attributes via `Dom_attrs`, and drive validated `PATCH` and `POST` forms with `use_form`.
+- **Vite React Fast Refresh:** Set `~react_refresh:true` in `Camavel_inertia.Config.make` (enabled automatically in `starter-melange` and `camavel new --melange`). The server emits the `/@react-refresh` preamble only in development when `dev_vite_origin = Some _`, leaving production HTML and Vue 3 output untouched.
+- **Unified dev watch:** `camavel dev` watches both `bin/main.bc` and `@melange` inside a single Dune RPC daemon so frontend `.mlx` edits emit JS into `_build/default/.../frontend/output/` for Vite HMR without restarting the backend worker. `vite.config.js` includes `melangeNpmResolver` so Rollup and Vite resolve Melange runtime modules cleanly in both dev and production builds.
+
+### Direct `Contract.t` decoding with `Contract_melange`
+
+Because `shared/` compiles under `(modes :standard melange)`, `Contract_melange` interprets the same `Camavel_shared.Contract.t` value directly in the browser without a TypeScript generation step:
+
+```mlx check
+let render_post_card ~(title : string) ~(edit_href : string)
+    ~(revision_seq : Int64.t) () =
+  let open Camavel_inertia_melange in
+  Dom_attrs.with_testid "post-card"
+    <article className="post-card">
+      <Head title />
+      <h2>(React.string title)</h2>
+      <span className="revision">
+        (React.string (Int64.to_string revision_seq))
+      </span>
+      <Link href=edit_href testid="edit-post-link">
+        (React.string "Edit")
+      </Link>
+    </article>
+```
+
+Encode and decode contracts directly with `Contract_melange`, and register typed page components with `App.page`:
+
+```ocaml melange-check
+open Camavel_shared
+open Camavel_inertia_melange
+
+let encode_subtitle_clear ~(version : Starter_shared.Ids.Int32_count.t) :
+    Js.Json.t =
+  let payload : Starter_shared.Posts_contract.update_post_input =
+    {
+      title = Patch.Keep;
+      slug = Patch.Keep;
+      subtitle = Patch.Clear;
+      body = Patch.Keep;
+      version;
+    }
+  in
+  Contract_melange.encode Starter_shared.Posts_contract.update_post_input
+    payload
+```
+
+```mlx check
+open Camavel_inertia_melange
+
+let make_index_entry () : App.page_entry =
+  App.page ~name:"Posts/Index"
+    ~contract:Starter_shared.Posts_contract.posts_index_props
+    (fun ~(props : Starter_shared.Posts_contract.posts_index_props) ~page:_ ->
+      <section className="posts-summary">
+        <Head title="Posts" />
+        <Link href=props.create_url testid="new-post">
+          (React.string "New post")
+        </Link>
+      </section>)
+```
+
+## Inertia v3 + Vue 3 SFCs (`@inertiajs/vue3`)
+
+Vue 3 single-file components consume the generated TypeScript contracts directly with `@inertiajs/vue3` `useForm`, `Link`, and `usePatchForm`:
+
+```vue check
+<script setup lang="ts">
+import { Link, useForm } from '@inertiajs/vue3'
+import type { CreatePostInput, PostsCreateProps } from '@/generated/types'
+import { routes } from '@/generated/routes'
+
+const props = defineProps<PostsCreateProps>()
+
+const form = useForm<CreatePostInput>({
+  title: '',
+  slug: '',
+  subtitle: null,
+  body: '',
+  publish_now: false,
+})
+
+const submit = () => form.post(props.store_url)
+</script>
+
+<template>
+  <form @submit.prevent="submit">
+    <Link :href="routes.postsIndex()">Back to posts</Link>
+    <button type="submit" :disabled="form.processing">Create</button>
+  </form>
+</template>
+```
+
+For partial updates on existing posts, `usePatchForm` tracks 3-state `Patch<T>` changes (`keep`, `set`, `clear`) alongside optimistic `version` metadata:
+
+```vue check
+<script setup lang="ts">
+import type { PostsEditProps, UpdatePostInput } from '@/generated/types'
+import { usePatchForm } from '@/generated/patch'
+import { routes } from '@/generated/routes'
+
+const props = defineProps<PostsEditProps>()
+
+const patchForm = usePatchForm<
+  Pick<UpdatePostInput, 'title' | 'subtitle' | 'body'>,
+  { version: number }
+>(['title', 'subtitle', 'body'], { version: props.post.version })
+
+const save = () =>
+  patchForm.submit('patch', routes.postsUpdate(props.post.id), {
+    errorBag: 'postEdit',
+  })
+</script>
+
+<template>
+  <button type="button" :disabled="patchForm.processing.value" @click="save">
+    Save changes
+  </button>
+</template>
+```
+
+## Vite 6 dev and production assets
+
+`Camavel_inertia.Vite` resolves assets automatically:
+
+- When `CAMAVEL_VITE_ORIGIN` is set (automatically injected by `camavel dev`), root shells load `@vite/client` and the configured entry (`resources/js/app.ts` on Vue 3 or `resources/js/app.js` on Melange) directly from Vite HMR.
+- In production, `Camavel_inertia.Vite` reads `public/build/.vite/manifest.json`, emits hashed CSS `<link>` and deferred `<script type="module">` tags, and hashes the manifest into `asset_version`.
+
+## Zero-PPX server HTML and HTMX (`Camavel_html`)
+
+`Camavel_html` depends only on `Stdlib`, `Camavel_shared`, and `Camavel_http`, does not use PPX preprocessors, and works out of the box with `ocaml-lsp-server` and `ocamlformat`:
+
+- All `text` content and `attr` values are escaped automatically into a streaming `Buffer.t`.
+- `a_route` and `form_route` accept typed `Camavel_shared.Route.t` descriptors; `form_route` inserts hidden `_csrf` and `_method` inputs automatically for `PUT`, `PATCH`, and `DELETE` routes.
+- `unsafe_external_href` blocks `javascript:`, `data:`, and `vbscript:` URI schemes.
+- `Camavel_html.Hx` provides typed `hx_get`, `hx_post`, `hx_patch`, `hx_delete`, `hx_target`, `hx_swap`, `csrf_header`, and `is_htmx_fragment` helpers.
+
+```ocaml check
+let render_post_row (post_id : Starter_shared.Ids.Post_id.t)
+    (csrf : Camavel_http.Csrf.token) (post_title : string) =
+  let open Camavel_html in
+  article
+    [ class_ "post-row" ]
+    [
+      h3 [] [ text post_title ];
+      a_route
+        ~attrs:
+          [
+            hx_get Starter_shared.Web_paths.html_posts_edit post_id;
+            hx_target "#post-editor";
+            Hx.csrf_header csrf;
+          ]
+        Starter_shared.Web_paths.html_posts_edit post_id
+        [ text "Edit post" ];
+    ]
+```
+
+## Choosing a frontend path
+
+Use `starter/` for Inertia v3 + Vue 3 + TypeScript alongside `/html/posts` (`Camavel_html` + HTMX), or `starter-melange/` (`camavel new <dir> --melange`) for end-to-end OCaml Inertia v3 + Melange + `reason-react` pages sharing the exact same server backend and `/html/posts` companion views.

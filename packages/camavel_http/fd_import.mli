@@ -1,3 +1,8 @@
+(** Inherited socket file-descriptor import and readiness signaling for
+    zero-drop reloads under [camavel dev]. *)
+
+(** {1 Types and operations} *)
+
 type error =
   | Unsupported_platform
   | Invalid_env_value of { var : string; raw : string }

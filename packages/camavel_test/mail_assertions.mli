@@ -1,4 +1,6 @@
-(* MIT License. In-memory Alcotest assertions over Camavel.Mail.Fake deliveries. *)
+(** In-memory Alcotest assertions over [Camavel.Mail.Fake] deliveries. *)
+
+(** {1 API} *)
 
 val assert_nothing_sent : Camavel.Mail.Fake.handle -> unit
 val assert_sent_count : int -> Camavel.Mail.Fake.handle -> unit

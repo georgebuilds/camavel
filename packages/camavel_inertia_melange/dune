@@ -5,3 +5,7 @@
  (libraries camavel_shared melange.js melange.dom reason-react)
  (preprocess
   (pps melange.ppx reason-react-ppx)))
+
+(documentation
+ (package camavel_inertia_melange)
+ (mld_files index))

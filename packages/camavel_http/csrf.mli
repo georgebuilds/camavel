@@ -1,4 +1,7 @@
-(* MIT License. Defense-in-depth CSRF verification (Sec-Fetch-Site, Origin/Referer, SHA-256 Eqaf). *)
+(** Defense-in-depth CSRF verification combining [Sec-Fetch-Site],
+    [Origin]/[Referer] checks, and constant-time session token validation. *)
+
+(** {1 Types and operations} *)
 
 type token
 

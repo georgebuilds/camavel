@@ -1,3 +1,8 @@
+(** Workspace layout and frontend profile detection distinguishing the monorepo
+    starter from standalone scaffolded applications. *)
+
+(** {1 Types and operations} *)
+
 type layout = Monorepo_starter | Standalone_app
 type frontend = Vue_ts | Melange_react
 

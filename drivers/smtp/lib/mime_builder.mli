@@ -1,4 +1,7 @@
-(* MIT License. RFC 5322, RFC 2045/2046/2047 MIME builder with RFC 5321 dot-stuffing. *)
+(** RFC 5322 and RFC 2045/2046/2047 MIME builder with RFC 5321 dot-stuffing and
+    CRLF normalization. *)
+
+(** {1 Types and operations} *)
 
 type rendered_mime = {
   message_id : string;

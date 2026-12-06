@@ -1,4 +1,5 @@
-(* MIT License. Zero-PPX HTML5, route, CSRF, and HTMX substrate for Camavel. *)
+(** Zero-PPX escaped HTML5, route-linked anchor, CSRF input, and HTMX view
+    combinators. *)
 
 type node
 type attr

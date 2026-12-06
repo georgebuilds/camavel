@@ -365,9 +365,11 @@ let test_exit_codes_and_json_separation () =
   Alcotest.(check bool)
     "parse error stderr non-empty" true
     (String.length (String.trim err_s) > 0);
-  (* Skeleton slot returns exit 2 with not_implemented *)
+  (* Skeleton slot in create_default () returns exit 2 with not_implemented *)
+  let skeleton_reg = Camavel_cli.Subcommand_registry.create_default () in
   let rc_m, out_m, err_m =
-    capture_run ~registry:None [| "camavel"; "migrate"; "--json" |]
+    capture_run ~registry:(Some skeleton_reg)
+      [| "camavel"; "migrate"; "--json" |]
   in
   Alcotest.(check int) "skeleton migrate exit 2" 2 rc_m;
   let parsed_m = Yojson.Safe.from_string (String.trim out_m) in

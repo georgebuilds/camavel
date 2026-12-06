@@ -1,16 +1,25 @@
+;; CRITICAL: camavel_db.pg_bytecode_shim MUST remain first in (libraries ...) so
+;; ocamlrun resolves the 6-argument PQsendQueryParams_stub_bc(value *argv, int argn)
+;; wrapper ahead of upstream postgresql <= 5.4.0's broken bytecode stub.
+
 (library
  (name camavel_migrations)
  (public_name camavel_migrations)
  (modes byte native)
  (libraries
+  camavel_db.pg_bytecode_shim
   camavel_shared
   camavel_db
   unix
   eio
   caqti
+  caqti.classic
   caqti-eio
   caqti-eio.unix
+  caqti-driver-postgresql
+  caqti-driver-sqlite3
   digestif.c
   uri
   ptime
+  ptime.clock.os
   yojson))

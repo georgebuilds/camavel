@@ -3,6 +3,7 @@
  (public_name camavel_cli)
  (modes byte native)
  (libraries
+  camavel_db.pg_bytecode_shim
   camavel
   camavel_shared
   camavel_db
@@ -10,8 +11,10 @@
   camavel_http
   camavel_inertia
   unix
+  uri
   eio
   eio_main
+  caqti-eio
   cmdliner
   yojson
   dune-rpc

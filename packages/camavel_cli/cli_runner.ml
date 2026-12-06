@@ -38,6 +38,7 @@ let version_envelope () =
 let default_registry () =
   let reg = Subcommand_registry.create_default () in
   Subcommand_registry.register_or_replace reg (Cmd_db_check.entry ());
+  Cmd_migrations.register_all reg;
   Subcommand_registry.register_or_replace reg (Cmd_route_list.entry ());
   Subcommand_registry.register_or_replace reg (Cmd_contract_generate.entry ());
   reg

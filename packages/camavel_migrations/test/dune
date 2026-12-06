@@ -1,0 +1,65 @@
+(test
+ (name test_splitter)
+ (modules test_splitter)
+ (modes exe)
+ (libraries camavel_migrations alcotest qcheck-core))
+
+(test
+ (name test_discovery)
+ (modules test_discovery)
+ (modes exe)
+ (libraries camavel_migrations camavel_db unix alcotest))
+
+(test
+ (name test_generator)
+ (modules test_generator)
+ (modes exe)
+ (libraries camavel_migrations ptime unix yojson alcotest))
+
+(test
+ (name test_migrations)
+ (modules test_migrations)
+ (modes byte exe)
+ (deps
+  (package camavel_db)
+  (package camavel_cli)
+  %{exe:../../camavel_cli/bin/main.exe}
+  (source_tree ../../../starter/database/migrations))
+ (libraries
+  camavel_db.pg_bytecode_shim
+  camavel_migrations
+  camavel_db
+  caqti
+  caqti.classic
+  caqti-eio
+  caqti-eio.unix
+  eio
+  eio_main
+  unix
+  uri
+  yojson
+  alcotest))
+
+(test
+ (name test_drift)
+ (modules test_drift)
+ (modes exe)
+ (deps
+  (package camavel_db)
+  (package camavel_cli)
+  %{exe:../../camavel_cli/bin/main.exe}
+  (source_tree ../../../starter/database/migrations))
+ (libraries
+  camavel_db.pg_bytecode_shim
+  camavel_migrations
+  camavel_db
+  caqti
+  caqti.classic
+  caqti-eio
+  caqti-eio.unix
+  eio
+  eio_main
+  unix
+  uri
+  yojson
+  alcotest))

@@ -4,6 +4,7 @@ module Native_env = Native_env
 module Subcommand_registry = Subcommand_registry
 module App_introspect = App_introspect
 module Cmd_db_check = Cmd_db_check
+module Cmd_migrations = Cmd_migrations
 module Cmd_route_list = Cmd_route_list
 module Cmd_contract_generate = Cmd_contract_generate
 module Cli_runner = Cli_runner

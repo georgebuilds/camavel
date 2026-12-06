@@ -11,199 +11,23 @@ let next_unique_suffix () =
     (int_of_float (Unix.gettimeofday () *. 1000.0) mod 1_000_000)
     n
 
-let read_file path =
-  let ic = open_in_bin path in
-  Fun.protect
-    ~finally:(fun () -> close_in_noerr ic)
-    (fun () ->
-      let len = in_channel_length ic in
-      really_input_string ic len)
-
-let split_sql_statements sql =
-  let len = String.length sql in
-  let buf = Buffer.create 256 in
-  let stmts = ref [] in
-  let flush () =
-    let s = String.trim (Buffer.contents buf) in
-    Buffer.clear buf;
-    if s <> "" then stmts := s :: !stmts
+let apply_migrations_dir ~sw ~(stdenv : Eio_unix.Stdenv.base) ~migrations_dir
+    ~uri =
+  let config =
+    { Camavel_migrations.Runner.default_config with migrations_dir }
   in
-  let starts_dollar_tag i =
-    if i >= len || sql.[i] <> '$' then None
-    else
-      let rec scan j =
-        if j >= len then None
-        else if sql.[j] = '$' then Some (String.sub sql i (j - i + 1))
-        else
-          match sql.[j] with
-          | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_' -> scan (j + 1)
-          | _ -> None
-      in
-      scan (i + 1)
+  let env =
+    (stdenv
+      :> < clock : float Eio.Time.clock_ty Eio.Resource.t
+         ; mono_clock : Eio.Time.Mono.ty Eio.Resource.t
+         ; net : [ `Generic ] Eio.Net.ty Eio.Resource.t >)
   in
-  let rec loop i =
-    if i >= len then flush ()
-    else
-      let c = sql.[i] in
-      if c = '-' && i + 1 < len && sql.[i + 1] = '-' then
-        let rec skip_line j =
-          if j >= len then j
-          else if sql.[j] = '\n' then j + 1
-          else skip_line (j + 1)
-        in
-        loop (skip_line (i + 2))
-      else if c = '/' && i + 1 < len && sql.[i + 1] = '*' then
-        let rec skip_block j =
-          if j + 1 >= len then len
-          else if sql.[j] = '*' && sql.[j + 1] = '/' then j + 2
-          else skip_block (j + 1)
-        in
-        loop (skip_block (i + 2))
-      else if c = '\'' then (
-        Buffer.add_char buf c;
-        let rec in_sq j =
-          if j >= len then j
-          else if sql.[j] = '\'' then (
-            Buffer.add_char buf '\'';
-            if j + 1 < len && sql.[j + 1] = '\'' then (
-              Buffer.add_char buf '\'';
-              in_sq (j + 2))
-            else j + 1)
-          else (
-            Buffer.add_char buf sql.[j];
-            in_sq (j + 1))
-        in
-        loop (in_sq (i + 1)))
-      else if c = '"' then (
-        Buffer.add_char buf c;
-        let rec in_dq j =
-          if j >= len then j
-          else if sql.[j] = '"' then (
-            Buffer.add_char buf '"';
-            if j + 1 < len && sql.[j + 1] = '"' then (
-              Buffer.add_char buf '"';
-              in_dq (j + 2))
-            else j + 1)
-          else (
-            Buffer.add_char buf sql.[j];
-            in_dq (j + 1))
-        in
-        loop (in_dq (i + 1)))
-      else if c = '$' then (
-        match starts_dollar_tag i with
-        | None ->
-            Buffer.add_char buf c;
-            loop (i + 1)
-        | Some tag ->
-            let tlen = String.length tag in
-            Buffer.add_string buf tag;
-            let rec in_dollar j =
-              if j >= len then j
-              else if j + tlen <= len && String.sub sql j tlen = tag then (
-                Buffer.add_string buf tag;
-                j + tlen)
-              else (
-                Buffer.add_char buf sql.[j];
-                in_dollar (j + 1))
-            in
-            loop (in_dollar (i + tlen)))
-      else if c = ';' then (
-        flush ();
-        loop (i + 1))
-      else (
-        Buffer.add_char buf c;
-        loop (i + 1))
-  in
-  loop 0;
-  List.rev !stmts
-
-let is_four_digits s =
-  String.length s >= 5
-  && s.[4] = '_'
-  &&
-  let ok = ref true in
-  for i = 0 to 3 do
-    if s.[i] < '0' || s.[i] > '9' then ok := false
-  done;
-  !ok
-
-let ends_with ~suffix s =
-  let sl = String.length s in
-  let sufl = String.length suffix in
-  sl >= sufl && String.sub s (sl - sufl) sufl = suffix
-
-let strip_suffix ~suffix s =
-  String.sub s 0 (String.length s - String.length suffix)
-
-let migration_files_for_dialect ~migrations_dir (dialect : Camavel_db.Dialect.t)
-    =
-  if not (Sys.file_exists migrations_dir && Sys.is_directory migrations_dir)
-  then
-    invalid_arg
-      (Printf.sprintf
-         "Camavel_test.Db_harness: migrations_dir %S does not exist"
-         migrations_dir);
-  let entries = Sys.readdir migrations_dir |> Array.to_list in
-  let base_files =
-    entries
-    |> List.filter (fun name ->
-        is_four_digits name
-        && ends_with ~suffix:".sql" name
-        && (not (ends_with ~suffix:".sqlite.sql" name))
-        && not (ends_with ~suffix:".postgres.sql" name))
-    |> List.sort String.compare
-  in
-  List.map
-    (fun base ->
-      let stem = strip_suffix ~suffix:".sql" base in
-      let override =
-        match dialect with
-        | Camavel_db.Dialect.Sqlite -> stem ^ ".sqlite.sql"
-        | Camavel_db.Dialect.Postgres -> stem ^ ".postgres.sql"
-      in
-      let override_path = Filename.concat migrations_dir override in
-      if Sys.file_exists override_path then override_path
-      else Filename.concat migrations_dir base)
-    base_files
-
-let apply_migrations_dir ~sw:_ ~stdenv:_ ~migrations_dir ~uri =
-  let dialect =
-    match Camavel_db.Dialect.of_uri uri with
-    | Ok d -> d
-    | Error msg -> invalid_arg ("Camavel_test.Db_harness: " ^ msg)
-  in
-  let files = migration_files_for_dialect ~migrations_dir dialect in
-  match dialect with
-  | Camavel_db.Dialect.Sqlite -> (
-      let file_path = Camavel_db.Pool.Admin.sqlite_file_path_of_uri uri in
-      let all_stmts =
-        List.concat_map (fun p -> split_sql_statements (read_file p)) files
-      in
-      match
-        Camavel_db.Pool.Admin.sqlite_exec_statements ~file_path all_stmts
-      with
-      | Ok () -> ()
-      | Error msg ->
-          failwith
-            (Printf.sprintf
-               "Camavel_test.Db_harness: SQLite migration failed: %s" msg))
-  | Camavel_db.Dialect.Postgres ->
-      let conninfo = Camavel_db.Pool.Admin.pg_conninfo_of_uri uri in
-      List.iter
-        (fun path ->
-          let stmts = split_sql_statements (read_file path) in
-          List.iter
-            (fun stmt ->
-              match Camavel_db.Pool.Admin.pg_exec ~conninfo stmt with
-              | Ok () -> ()
-              | Error msg ->
-                  failwith
-                    (Printf.sprintf
-                       "Camavel_test.Db_harness: PostgreSQL migration %s \
-                        failed: %s"
-                       (Filename.basename path) msg))
-            stmts)
-        files
+  match Camavel_migrations.Runner.up ~sw ~env ~database_url:uri ~config with
+  | Ok _ -> ()
+  | Error err ->
+      failwith
+        (Printf.sprintf "Camavel_test.Db_harness: migration error: %s"
+           (Camavel_migrations.Runner.error_to_string err))
 
 let remove_if_exists path =
   if Sys.file_exists path then try Sys.remove path with _ -> ()
@@ -221,7 +45,8 @@ let with_sqlite_pool ?(max_size = 4) ?migrations_dir fn =
         ~finally:(fun () ->
           remove_if_exists db_path;
           remove_if_exists (db_path ^ "-wal");
-          remove_if_exists (db_path ^ "-shm"))
+          remove_if_exists (db_path ^ "-shm");
+          remove_if_exists (db_path ^ ".migrate.lock"))
         (fun () ->
           Eio.Switch.run (fun sw ->
               (match migrations_dir with

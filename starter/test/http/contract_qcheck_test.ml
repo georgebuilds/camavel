@@ -118,10 +118,11 @@ let test_qcheck_patch_field_roundtrip () =
   let gen_input =
     QCheck2.Gen.(
       let* title = gen_patch (gen_ascii_word 1 20) in
+      let* slug = gen_patch (gen_ascii_word 1 20) in
       let* subtitle = gen_patch (gen_ascii_word 0 20) in
       let* body = gen_patch (gen_ascii_word 1 40) in
       let+ version = gen_int32_count in
-      { Posts_contract.title; subtitle; body; version })
+      { Posts_contract.title; slug; subtitle; body; version })
   in
   let prop =
     QCheck2.Test.make ~count:500 ~name:"Patch_field round-trip (500 cases)"
@@ -141,6 +142,7 @@ let test_qcheck_patch_field_roundtrip () =
         in
         let wire_ok =
           check_key "title" input.title
+          && check_key "slug" input.slug
           && check_key "subtitle" input.subtitle
           && check_key "body" input.body
         in
@@ -151,6 +153,7 @@ let test_qcheck_patch_field_roundtrip () =
         | Ok decoded ->
             wire_ok
             && Patch.equal String.equal input.title decoded.title
+            && Patch.equal String.equal input.slug decoded.slug
             && Patch.equal String.equal input.subtitle decoded.subtitle
             && Patch.equal String.equal input.body decoded.body
             && Ids.Int32_count.equal input.version decoded.version

@@ -35,7 +35,10 @@ let rec walk ~root ~rel acc =
       match st.st_kind with
       | Unix.S_DIR ->
           if List.mem name excluded_dirs then acc
-          else if String.equal child_rel "public/build" then acc
+          else if
+            String.equal child_rel "public/build"
+            || String.equal child_rel "test/cli"
+          then acc
           else walk ~root ~rel:child_rel acc
       | Unix.S_REG ->
           if is_excluded_file name || String.equal child_rel "dune" then acc

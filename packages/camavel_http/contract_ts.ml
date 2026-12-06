@@ -105,7 +105,7 @@ let patch_ts =
   banner
   ^ {|
 
-import { reactive, ref, type Ref } from "vue";
+import { computed, reactive, ref, type ComputedRef, type Ref } from "vue";
 import { router } from "@inertiajs/vue3";
 
 export type PatchState<T> =
@@ -113,15 +113,34 @@ export type PatchState<T> =
   | { readonly kind: "clear" }
   | { readonly kind: "set"; readonly value: T };
 
-export function keep<T>(): PatchState<T> {
+export type Patch<T> = PatchState<T>;
+
+export interface VersionConflictFlash {
+  readonly resource: string;
+  readonly id: string;
+  readonly expectedVersion: number;
+  readonly actualVersion: number;
+}
+
+export interface VersionConflictPayload<T = unknown> {
+  readonly error: "version_conflict";
+  readonly message: string;
+  readonly resource: string;
+  readonly id: string;
+  readonly expectedVersion: number;
+  readonly actualVersion: number;
+  readonly latest: T;
+}
+
+export function keep<T>(): Patch<T> {
   return { kind: "keep" };
 }
 
-export function clear<T>(): PatchState<T> {
+export function clear<T>(): Patch<T> {
   return { kind: "clear" };
 }
 
-export function set<T>(value: T): PatchState<T> {
+export function set<T>(value: T): Patch<T> {
   return { kind: "set", value };
 }
 
@@ -139,13 +158,17 @@ export interface PatchForm<
   TPatch extends Record<string, unknown>,
   TFixed extends Record<string, unknown>,
 > {
-  readonly states: { [K in keyof TPatch]: PatchState<PatchFieldValue<TPatch[K]>> };
+  readonly states: { [K in keyof TPatch]: Patch<PatchFieldValue<TPatch[K]>> };
   readonly fixed: TFixed;
+  readonly hasChanges: ComputedRef<boolean>;
   readonly processing: Ref<boolean>;
   readonly errors: Ref<Record<string, string>>;
   setField<K extends keyof TPatch>(key: K, value: PatchFieldValue<TPatch[K]>): void;
   clearField<K extends keyof TPatch>(key: K): void;
   keepField<K extends keyof TPatch>(key: K): void;
+  keepAll(): void;
+  rebaseVersion(nextVersion: number): void;
+  reloadFromServer(nextVersion: number): void;
   toPayload(): Partial<{ [K in keyof TPatch]: PatchFieldValue<TPatch[K]> | null }> & TFixed;
   submit(method: "patch" | "put" | "post" | "delete", url: string, options?: PatchSubmitOptions): void;
 }
@@ -157,16 +180,19 @@ export function usePatchForm<
   patchKeys: readonly (keyof TPatch)[],
   initialFixed: TFixed,
 ): PatchForm<TPatch, TFixed> {
-  const initialStates = {} as { [K in keyof TPatch]: PatchState<PatchFieldValue<TPatch[K]>> };
+  const initialStates = {} as { [K in keyof TPatch]: Patch<PatchFieldValue<TPatch[K]>> };
   for (const key of patchKeys) {
     initialStates[key] = keep();
   }
   const states = reactive(initialStates) as {
-    [K in keyof TPatch]: PatchState<PatchFieldValue<TPatch[K]>>;
+    [K in keyof TPatch]: Patch<PatchFieldValue<TPatch[K]>>;
   };
   const fixed = reactive({ ...initialFixed }) as TFixed;
   const processing = ref(false);
   const errors = ref<Record<string, string>>({});
+  const hasChanges = computed(() =>
+    patchKeys.some((key) => states[key].kind !== "keep"),
+  );
 
   function setField<K extends keyof TPatch>(key: K, value: PatchFieldValue<TPatch[K]>): void {
     states[key] = set(value);
@@ -178,6 +204,21 @@ export function usePatchForm<
 
   function keepField<K extends keyof TPatch>(key: K): void {
     states[key] = keep();
+  }
+
+  function keepAll(): void {
+    for (const key of patchKeys) {
+      states[key] = keep();
+    }
+  }
+
+  function rebaseVersion(nextVersion: number): void {
+    (fixed as Record<string, unknown>).version = nextVersion;
+  }
+
+  function reloadFromServer(nextVersion: number): void {
+    (fixed as Record<string, unknown>).version = nextVersion;
+    keepAll();
   }
 
   function toPayload(): Partial<{ [K in keyof TPatch]: PatchFieldValue<TPatch[K]> | null }> & TFixed {
@@ -222,11 +263,15 @@ export function usePatchForm<
   return {
     states,
     fixed,
+    hasChanges,
     processing,
     errors,
     setField,
     clearField,
     keepField,
+    keepAll,
+    rebaseVersion,
+    reloadFromServer,
     toPayload,
     submit,
   };

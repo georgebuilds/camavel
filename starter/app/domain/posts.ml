@@ -1,74 +1,186 @@
-(* MIT License. Domain smart constructors and DTO mapping for starter Posts. *)
+(* MIT License. Abstract domain smart constructors, Patch application, and DTO mapping for starter Posts. *)
+
+module V = Camavel.Validation
+module Patch = Camavel_shared.Patch
+
+let first_err ~field ~default errs =
+  match V.Field_errors.first field errs with Some msg -> msg | None -> default
 
 module Post_title = struct
   type t = string
 
-  let of_string raw =
-    let trimmed = String.trim raw in
-    let len = String.length trimmed in
-    if len = 0 then Error "Title is required."
-    else if len > 200 then Error "Title must be at most 200 characters."
-    else Ok trimmed
+  let max_chars = 200
+
+  let parse raw =
+    match
+      V.and_then
+        (V.trimmed_non_empty ~field:"title" ~message:"Title is required."
+           (Some raw))
+        (V.max_chars ~field:"title" ~max:max_chars
+           ~message:"Title must be at most 200 characters.")
+    with
+    | Ok v -> Ok v
+    | Error errs ->
+        Error (first_err ~field:"title" ~default:"Invalid title." errs)
+
+  let of_string = parse
+
+  let validate ?(field = "title") raw_opt =
+    V.and_then
+      (V.trimmed_non_empty ~field ~message:"Title is required." raw_opt)
+      (fun s -> V.of_result ~field (parse s))
 
   let to_string t = t
-end
-
-module Post_slug = struct
-  type t = string
-
-  let is_slug_char = function 'a' .. 'z' | '0' .. '9' -> true | _ -> false
-
-  let is_valid_slug s =
-    let len = String.length s in
-    if len < 1 || len > 80 then false
-    else if s.[0] = '-' || s.[len - 1] = '-' then false
-    else
-      let ok = ref true in
-      let prev_hyphen = ref false in
-      for i = 0 to len - 1 do
-        let c = s.[i] in
-        if c = '-' then (
-          if !prev_hyphen then ok := false;
-          prev_hyphen := true)
-        else if is_slug_char c then prev_hyphen := false
-        else ok := false
-      done;
-      !ok
-
-  let of_string raw =
-    let trimmed = String.trim raw in
-    if is_valid_slug trimmed then Ok trimmed
-    else Error "Slug must use lowercase letters, digits, and single hyphens."
-
-  let to_string t = t
+  let equal = String.equal
+  let pp fmt t = Format.pp_print_string fmt t
 end
 
 module Post_subtitle = struct
   type t = string
 
-  let of_string raw =
-    let trimmed = String.trim raw in
-    let len = String.length trimmed in
-    if len = 0 then
-      Error "Subtitle cannot be empty when set; use Clear to remove it."
-    else if len > 180 then Error "Subtitle must be at most 180 characters."
-    else Ok trimmed
+  let max_chars = 180
+
+  let parse raw =
+    match
+      V.and_then
+        (V.trimmed_non_empty ~field:"subtitle"
+           ~message:"Subtitle cannot be empty when set; use Clear to remove it."
+           (Some raw))
+        (V.max_chars ~field:"subtitle" ~max:max_chars
+           ~message:"Subtitle must be at most 180 characters.")
+    with
+    | Ok v -> Ok v
+    | Error errs ->
+        Error (first_err ~field:"subtitle" ~default:"Invalid subtitle." errs)
+
+  let of_string = parse
+
+  let validate_optional ?(field = "subtitle") raw_opt =
+    V.optional_trimmed ~field
+      (fun ~field s -> V.of_result ~field (parse s))
+      raw_opt
+
+  let validate_patch ?(field = "subtitle") p = V.patch_field ~field ~parse p
+  let to_string t = t
+  let equal = String.equal
+  let pp fmt t = Format.pp_print_string fmt t
+end
+
+module Post_slug = struct
+  type t = string
+
+  let max_chars = 80
+
+  let parse raw =
+    match
+      V.slug ~field:"slug" ~max_len:max_chars
+        ~message:"Slug must use lowercase letters, digits, and single hyphens."
+        raw
+    with
+    | Ok v -> Ok v
+    | Error errs ->
+        Error
+          (first_err ~field:"slug"
+             ~default:
+               "Slug must use lowercase letters, digits, and single hyphens."
+             errs)
+
+  let of_string = parse
+
+  let validate ?(field = "slug") raw_opt =
+    V.and_then (V.trimmed_non_empty ~field ~message:"Slug is required." raw_opt)
+      (fun s -> V.of_result ~field (parse s))
 
   let to_string t = t
+  let equal = String.equal
+  let pp fmt t = Format.pp_print_string fmt t
 end
 
 module Post_body = struct
   type t = string
 
-  let of_string raw =
-    let trimmed = String.trim raw in
-    if String.length trimmed = 0 then Error "Body is required." else Ok trimmed
+  let max_bytes = 65_536
+
+  let parse raw =
+    match
+      V.and_then
+        (V.trimmed_non_empty ~field:"body" ~message:"Body is required."
+           (Some raw))
+        (V.byte_bounds ~field:"body" ~min_bytes:1 ~max_bytes
+           ~message:(Printf.sprintf "Body must be at most %d bytes." max_bytes))
+    with
+    | Ok v -> Ok v
+    | Error errs ->
+        Error (first_err ~field:"body" ~default:"Invalid body." errs)
+
+  let of_string = parse
+
+  let validate ?(field = "body") raw_opt =
+    V.and_then (V.trimmed_non_empty ~field ~message:"Body is required." raw_opt)
+      (fun s -> V.of_result ~field (parse s))
 
   let to_string t = t
+  let equal = String.equal
+  let pp fmt t = Format.pp_print_string fmt t
 end
 
-let revision_seq_of_version (v : int32) : int64 =
-  Int64.add 9_007_199_254_740_992L (Int64.of_int32 v)
+let normalize_rfc3339_utc raw =
+  let trimmed = String.trim raw in
+  match Ptime.of_rfc3339 trimmed with
+  | Ok (pt, _, _) -> Ptime.to_rfc3339 ~tz_offset_s:0 ~frac_s:0 pt
+  | Error _ ->
+      if String.ends_with ~suffix:"Z" trimmed then trimmed
+      else "2026-12-05T00:00:00Z"
+
+module Post_status = struct
+  type t = Draft | Published of string
+
+  let of_db ~status ~published_at =
+    match (status, published_at) with
+    | "draft", _ -> Ok Draft
+    | "published", Some ts -> Ok (Published (normalize_rfc3339_utc ts))
+    | "published", None -> Error "Published post is missing published_at."
+    | other, _ -> Error ("Unknown post status: " ^ other)
+
+  let to_dto = function
+    | Draft -> Starter_shared.Posts_contract.Draft
+    | Published ts ->
+        Starter_shared.Posts_contract.Published
+          { published_at = normalize_rfc3339_utc ts }
+end
+
+type post = {
+  id : Starter_shared.Ids.Post_id.t;
+  team_slug : Team_slug.t;
+  author_id : Starter_shared.Ids.User_id.t;
+  slug : Post_slug.t;
+  title : Post_title.t;
+  subtitle : Post_subtitle.t option;
+  body : Post_body.t;
+  status : Post_status.t;
+  version : Starter_shared.Ids.Int32_count.t;
+  updated_at : string;
+}
+
+type create_input = {
+  title : Post_title.t;
+  slug : Post_slug.t;
+  subtitle : Post_subtitle.t option;
+  body : Post_body.t;
+  publish_now : bool;
+}
+
+type validated_patch = {
+  title : Post_title.t Patch.t;
+  slug : Post_slug.t Patch.t;
+  subtitle : Post_subtitle.t Patch.t;
+  body : Post_body.t Patch.t;
+  expected_version : Starter_shared.Ids.Int32_count.t;
+}
+
+let revision_seq_of_version (v : Starter_shared.Ids.Int32_count.t) : int64 =
+  Int64.add 9_007_199_254_740_992L
+    (Int64.of_int32 (Starter_shared.Ids.Int32_count.to_int32 v))
 
 let uuid_counter = Atomic.make 1
 
@@ -100,37 +212,39 @@ let now_rfc3339_utc (epoch_s : float) : string =
   | Some pt -> Ptime.to_rfc3339 ~tz_offset_s:0 ~frac_s:0 pt
   | None -> "2026-12-05T00:00:00Z"
 
-let normalize_rfc3339_utc raw =
-  let trimmed = String.trim raw in
-  match Ptime.of_rfc3339 trimmed with
-  | Ok (pt, _, _) -> Ptime.to_rfc3339 ~tz_offset_s:0 ~frac_s:0 pt
-  | Error _ ->
-      if String.ends_with ~suffix:"Z" trimmed then trimmed
-      else "2026-12-05T00:00:00Z"
-
-let to_dto (p : Models.Publishing.post) : Starter_shared.Posts_contract.post_dto
-    =
-  let status =
-    match p.status with
-    | `Draft -> Starter_shared.Posts_contract.Draft
-    | `Published ts ->
-        Starter_shared.Posts_contract.Published
-          { published_at = normalize_rfc3339_utc ts }
-  in
-  let version =
-    match Starter_shared.Ids.Int32_count.of_int32 p.version with
-    | Ok v -> v
-    | Error _ -> Starter_shared.Ids.Int32_count.one
-  in
+let to_dto (p : post) : Starter_shared.Posts_contract.post_dto =
   {
     id = p.id;
-    team_slug = p.team_slug;
-    slug = p.slug;
-    title = p.title;
-    subtitle = p.subtitle;
-    body = p.body;
-    status;
-    version;
+    team_slug = Team_slug.to_shared_id p.team_slug;
+    slug = Post_slug.to_string p.slug;
+    title = Post_title.to_string p.title;
+    subtitle = Option.map Post_subtitle.to_string p.subtitle;
+    body = Post_body.to_string p.body;
+    status = Post_status.to_dto p.status;
+    version = p.version;
     revision_seq = revision_seq_of_version p.version;
     updated_at = normalize_rfc3339_utc p.updated_at;
   }
+
+let apply_patch (p : post) (patch : validated_patch) =
+  if not (Starter_shared.Ids.Int32_count.equal p.version patch.expected_version)
+  then Error `Version_conflict
+  else
+    let req_apply ~current pat =
+      (Patch.apply_required ~current pat
+        :> (_, [ `Cannot_clear_required | `Version_conflict ]) result)
+    in
+    let ( let* ) = Result.bind in
+    let* title = req_apply ~current:p.title patch.title in
+    let* slug = req_apply ~current:p.slug patch.slug in
+    let* body = req_apply ~current:p.body patch.body in
+    let subtitle = Patch.apply ~current:p.subtitle patch.subtitle in
+    let next_v =
+      Int32.add (Starter_shared.Ids.Int32_count.to_int32 p.version) 1l
+    in
+    let version =
+      match Starter_shared.Ids.Int32_count.of_int32 next_v with
+      | Ok v -> v
+      | Error _ -> p.version
+    in
+    Ok { p with title; slug; subtitle; body; version }

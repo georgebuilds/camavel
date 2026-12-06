@@ -39,6 +39,13 @@ val savepoint_on_unique :
   (t -> ('a, 'e) result) ->
   ('a, 'e) result
 
+val matches_unique :
+  ?sqlite_columns:string list ->
+  constraint_:string ->
+  cause:Caqti_error.cause option ->
+  Caqti_error.t ->
+  bool
+
 (**/**)
 
 module Internal : sig

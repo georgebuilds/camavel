@@ -72,6 +72,13 @@ val show_api :
   Camavel_http.Request.t ->
   Camavel_http.Response.t
 
+val update_api :
+  Context.t ->
+  Camavel_http.Session.Principal.t ->
+  Starter_shared.Ids.Post_id.t ->
+  Camavel_http.Request.t ->
+  Camavel_http.Response.t
+
 val login_show :
   Context.t -> unit -> Camavel_http.Request.t -> Camavel_http.Response.t
 

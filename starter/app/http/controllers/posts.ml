@@ -3,14 +3,18 @@
 module Http = Camavel_http
 module Html = Camavel_html
 module Inertia = Camavel_inertia
+module Fr = Camavel.Form_request
 module Route = Camavel_shared.Route
 module Patch = Camavel_shared.Patch
 module Fe = Camavel_http.Field_errors
 module Web_paths = Starter_shared.Web_paths
 module Posts_contract = Starter_shared.Posts_contract
 
-let max_post_body_bytes = 65_536
+let max_post_body_bytes = Requests.Store_post.max_body_bytes
 let dev_revision = "1"
+
+let duplicate_slug_message =
+  "A post with this slug is already taken in this workspace."
 
 let with_dev_revision resp =
   Http.Response.with_header "X-Camavel-Gen" dev_revision resp
@@ -38,14 +42,6 @@ let posts_edit_page =
   Inertia.Page.make ~component:"Posts/Edit"
     ~props:Posts_contract.posts_edit_props
 
-let read_json_body req =
-  match Http.Request.read_body ~max_bytes:max_post_body_bytes req with
-  | Error (`Payload_too_large _) -> Error `Payload_too_large
-  | Ok raw -> (
-      match Yojson.Safe.from_string raw with
-      | json -> Ok json
-      | exception Yojson.Json_error msg -> Error (`Invalid_json msg))
-
 let form_field fields name =
   match List.assoc_opt name fields with Some (v :: _) -> Some v | _ -> None
 
@@ -56,6 +52,32 @@ let pop_flash_string session key =
 let pop_merged_errors session =
   Http.Session.pop_errors session
   |> List.fold_left (fun acc (_bag, fe) -> Fe.merge acc fe) Fe.empty
+
+let default_team_domain (ctx : Context.t) =
+  match Domain.Team_slug.of_shared_id ctx.default_team_slug with
+  | Ok s -> s
+  | Error msg -> failwith ("Starter_app.Http.Controllers.Posts: " ^ msg)
+
+let make_version_conflict ~post_id ~expected_version ~actual_version ~latest :
+    Fr.version_conflict =
+  let exp_i32 = Starter_shared.Ids.Int32_count.to_int32 expected_version in
+  let act_i32 = Starter_shared.Ids.Int32_count.to_int32 actual_version in
+  let latest_dto = Domain.Posts.to_dto latest in
+  let latest_json =
+    Http.Contract_yojson.encode Posts_contract.post_dto latest_dto
+  in
+  {
+    resource = "post";
+    id = Starter_shared.Ids.Post_id.to_string post_id;
+    expected_version;
+    actual_version;
+    latest_json;
+    message =
+      Printf.sprintf
+        "This post was updated elsewhere (expected version %ld, current \
+         version %ld). Reload or rebase to apply your changes."
+        exp_i32 act_i32;
+  }
 
 let index (ctx : Context.t) _principal () req =
   let session = Context.session_exn req in
@@ -88,25 +110,16 @@ let create (ctx : Context.t) _principal () req =
     }
 
 let perform_create (ctx : Context.t) (principal : Http.Session.Principal.t)
-    (input : Requests.Store_post.t) =
+    (input : Domain.Posts.create_input) =
   let post_id = Domain.Posts.new_post_id () in
-  let status =
-    if input.publish_now then
-      `Published (Domain.Posts.now_rfc3339_utc (Eio.Time.now ctx.env.clock))
-    else `Draft
-  in
+  let now_iso = Domain.Posts.now_rfc3339_utc (Eio.Time.now ctx.env.clock) in
+  let team_slug = default_team_domain ctx in
   Camavel_db.Tx.transaction ctx.env.db (fun tx ->
       match
-        Models.Publishing.create_post_tx tx ~id:post_id
-          ~team_slug:ctx.default_team_slug ~author_id:principal.user_id
-          ~slug:(Domain.Posts.Post_slug.to_string input.slug)
-          ~title:(Domain.Posts.Post_title.to_string input.title)
-          ~subtitle:
-            (Option.map Domain.Posts.Post_subtitle.to_string input.subtitle)
-          ~body:(Domain.Posts.Post_body.to_string input.body)
-          ~status
+        Models.Publishing.create_post_tx tx ~now_iso ~id:post_id ~team_slug
+          ~author_id:principal.user_id input
       with
-      | Error `Duplicate_slug -> Error `Duplicate_slug
+      | Error errs -> Error errs
       | Ok created ->
           if input.publish_now then
             ignore
@@ -114,33 +127,29 @@ let perform_create (ctx : Context.t) (principal : Http.Session.Principal.t)
                  {
                    Jobs.Notify_post_published.post_id = created.id;
                    author_id = principal.user_id;
-                   version = created.version;
+                   version =
+                     Starter_shared.Ids.Int32_count.to_int32 created.version;
                  });
           Ok created)
 
 let store (ctx : Context.t) principal () req =
   let session = Context.session_exn req in
   let fallback = Route.url Web_paths.posts_create () in
-  match read_json_body req with
-  | Error `Payload_too_large ->
+  match Requests.Store_post.decode_request req with
+  | Error (`Payload_too_large _) ->
       Http.Response.content_too_large ~max_bytes:max_post_body_bytes ()
-  | Error (`Invalid_json msg) ->
-      Inertia.redirect_with_errors ~session ~req ~fallback
-        [ ("_root", [ "Invalid JSON payload: " ^ msg ]) ]
-  | Ok json -> (
-      match Requests.Store_post.decode_json json with
+  | Error (`Unsupported_media_type _) ->
+      Http.Response.text Http.Status.unsupported_media_type
+        "Unsupported media type"
+  | Error (`Invalid errs) ->
+      Fr.invalid_response ~session ~fallback_url:fallback req errs
+  | Ok input -> (
+      match perform_create ctx principal input with
       | Error errs ->
-          Inertia.redirect_with_errors ~session ~req ~fallback
-            (Fe.to_assoc errs)
-      | Ok input -> (
-          match perform_create ctx principal input with
-          | Error `Duplicate_slug ->
-              Inertia.redirect_with_errors ~session ~req ~fallback
-                [ ("slug", [ "Slug is already taken for this team." ]) ]
-          | Ok created ->
-              Http.Session.put_flash_message session ~level:`Success
-                "Post created.";
-              Inertia.redirect_to ~req Web_paths.posts_edit created.id))
+          Fr.invalid_response ~session ~fallback_url:fallback req errs
+      | Ok created ->
+          Http.Session.put_flash_message session ~level:`Success "Post created.";
+          Inertia.redirect_to ~req Web_paths.posts_edit created.id)
 
 let edit (ctx : Context.t) principal post_id req =
   let session = Context.session_exn req in
@@ -155,82 +164,63 @@ let edit (ctx : Context.t) principal post_id req =
         { post = dto; update_url = Route.url Web_paths.posts_update post_id }
 
 let perform_update (ctx : Context.t) (principal : Http.Session.Principal.t)
-    post_id (input : Requests.Update_post.t) =
+    post_id (patch : Domain.Posts.validated_patch) =
+  let now_iso = Domain.Posts.now_rfc3339_utc (Eio.Time.now ctx.env.clock) in
   Camavel_db.Tx.transaction ctx.env.db (fun tx ->
       match Models.Publishing.find_post_tx tx post_id with
       | None -> Error `Not_found
       | Some existing
         when not (Policies.Post_policy.can_edit principal existing) ->
           Error `Forbidden
-      | Some existing -> (
-          let next_title =
-            match input.title with
-            | Patch.Keep -> existing.title
-            | Patch.Set t -> Domain.Posts.Post_title.to_string t
-            | Patch.Clear -> existing.title
-          in
-          let next_subtitle =
-            Patch.apply ~current:existing.subtitle
-              (Patch.map Domain.Posts.Post_subtitle.to_string input.subtitle)
-          in
-          let next_body =
-            match input.body with
-            | Patch.Keep -> existing.body
-            | Patch.Set b -> Domain.Posts.Post_body.to_string b
-            | Patch.Clear -> existing.body
-          in
-          match
-            Models.Publishing.update_post_tx tx ~post_id
-              ~expected_version:input.version ~slug:existing.slug
-              ~title:next_title ~subtitle:next_subtitle ~body:next_body
-          with
+      | Some _ -> (
+          match Models.Publishing.update_post_tx tx ~now_iso ~post_id patch with
           | Ok updated ->
               ignore
                 (Camavel_db.Jobs.enqueue tx Jobs.Notify_post_published.spec
                    {
                      Jobs.Notify_post_published.post_id = updated.id;
                      author_id = principal.user_id;
-                     version = updated.version;
+                     version =
+                       Starter_shared.Ids.Int32_count.to_int32 updated.version;
                    });
               Ok updated
           | Error (`Not_found _) -> Error `Not_found
-          | Error `Version_conflict -> Error `Version_conflict
-          | Error `Duplicate_slug -> Error `Duplicate_slug))
+          | Error (`Version_conflict c) -> Error (`Version_conflict c)
+          | Error `Duplicate_slug -> Error `Duplicate_slug
+          | Error `Cannot_clear_required -> Error `Cannot_clear_required))
 
 let update (ctx : Context.t) principal post_id req =
   let session = Context.session_exn req in
   let fallback = Route.url Web_paths.posts_edit post_id in
-  match read_json_body req with
-  | Error `Payload_too_large ->
+  match Requests.Update_post.decode_request req with
+  | Error (`Payload_too_large _) ->
       Http.Response.content_too_large ~max_bytes:max_post_body_bytes ()
-  | Error (`Invalid_json msg) ->
-      Inertia.redirect_with_errors ~session ~req ~fallback
-        [ ("_root", [ "Invalid JSON payload: " ^ msg ]) ]
-  | Ok json -> (
-      match Requests.Update_post.decode_json json with
-      | Error errs ->
-          Inertia.redirect_with_errors ~session ~req ~fallback
-            (Fe.to_assoc errs)
-      | Ok input -> (
-          match perform_update ctx principal post_id input with
-          | Error `Not_found ->
-              Http.Response.text Http.Status.not_found "Post not found"
-          | Error `Forbidden ->
-              Http.Response.text Http.Status.forbidden "Forbidden"
-          | Error `Version_conflict ->
-              Inertia.redirect_with_errors ~session ~req ~fallback
-                [
-                  ( "version",
-                    [ "This post was updated elsewhere. Reload and try again." ]
-                  );
-                ]
-          | Error `Duplicate_slug ->
-              Inertia.redirect_with_errors ~session ~req ~fallback
-                [ ("slug", [ "Slug is already taken for this team." ]) ]
-          | Ok _updated ->
-              Http.Session.put_flash_message session ~level:`Success
-                "Post updated.";
-              Inertia.redirect_to ~req Web_paths.posts_edit post_id))
+  | Error (`Unsupported_media_type _) ->
+      Http.Response.text Http.Status.unsupported_media_type
+        "Unsupported media type"
+  | Error (`Invalid errs) ->
+      Fr.invalid_response ~session ~fallback_url:fallback req errs
+  | Ok patch -> (
+      match perform_update ctx principal post_id patch with
+      | Error `Not_found ->
+          Http.Response.text Http.Status.not_found "Post not found"
+      | Error `Forbidden -> Http.Response.text Http.Status.forbidden "Forbidden"
+      | Error `Cannot_clear_required ->
+          Fr.invalid_response ~session ~fallback_url:fallback req
+            (Fe.singleton "_body" "Required fields cannot be cleared.")
+      | Error (`Version_conflict { expected_version; actual_version; latest })
+        ->
+          let conflict =
+            make_version_conflict ~post_id ~expected_version ~actual_version
+              ~latest
+          in
+          Fr.conflict_response ~session ~fallback_url:fallback req conflict
+      | Error `Duplicate_slug ->
+          Fr.invalid_response ~session ~fallback_url:fallback req
+            (Fe.singleton "slug" duplicate_slug_message)
+      | Ok _updated ->
+          Http.Session.put_flash_message session ~level:`Success "Post updated.";
+          Inertia.redirect_to ~req Web_paths.posts_edit post_id)
 
 let make_index_vm (ctx : Context.t) ~principal ~session ?(title_value = "")
     ?(slug_value = "") ?(subtitle_value = "") ?(body_value = "")
@@ -288,19 +278,23 @@ let html_store (ctx : Context.t) principal () req =
       make_index_vm ctx ~principal ~session ~title_value ~slug_value
         ~subtitle_value ~body_value ~publish_now ~errors:errs ()
     in
-    let html =
-      if Html.is_htmx_fragment req then Views.Posts_html.render_index_partial vm
-      else Views.Posts_html.render_index_page vm
-    in
-    Http.Response.html Http.Status.unprocessable html
+    if Html.is_htmx_fragment req then
+      Fr.invalid_response
+        ~htmx_render:(fun _ -> Views.Posts_html.index_workspace_node vm)
+        req errs
+    else
+      Http.Response.html Http.Status.unprocessable
+        (Views.Posts_html.render_index_page vm)
   in
-  match Requests.Store_post.decode_form fields with
-  | Error errs -> render_invalid errs
+  match Requests.Store_post.decode_request req with
+  | Error (`Payload_too_large _) ->
+      Http.Response.content_too_large ~max_bytes:max_post_body_bytes ()
+  | Error (`Unsupported_media_type _) ->
+      render_invalid (Fe.singleton "_body" "Unsupported media type.")
+  | Error (`Invalid errs) -> render_invalid errs
   | Ok input -> (
       match perform_create ctx principal input with
-      | Error `Duplicate_slug ->
-          render_invalid
-            (Fe.singleton "slug" "Slug is already taken for this team.")
+      | Error errs -> render_invalid errs
       | Ok created ->
           if Html.is_htmx_fragment req then
             let vm =
@@ -331,6 +325,7 @@ let html_edit (ctx : Context.t) principal post_id req =
           principal;
           csrf_token = Http.Csrf.token session;
           title_value = dto.title;
+          slug_value = dto.slug;
           body_value = dto.body;
           subtitle_state = Html.Forms.Keep dto.subtitle;
           errors;
@@ -357,6 +352,7 @@ let subtitle_state_of_form ~current fields =
 
 let html_update (ctx : Context.t) principal post_id req =
   let session = Context.session_exn req in
+  let fallback = Route.url Web_paths.html_posts_edit post_id in
   match Models.Publishing.find_post ctx.env.db post_id with
   | None -> Http.Response.text Http.Status.not_found "Post not found"
   | Some existing when not (Policies.Post_policy.can_edit principal existing) ->
@@ -365,22 +361,27 @@ let html_update (ctx : Context.t) principal post_id req =
       let existing_dto = Domain.Posts.to_dto existing in
       let fields = Context.form_fields req in
       let title_value =
-        Option.value ~default:existing.title (form_field fields "title")
+        Option.value ~default:existing_dto.title (form_field fields "title")
+      in
+      let slug_value =
+        Option.value ~default:existing_dto.slug (form_field fields "slug")
       in
       let body_value =
-        Option.value ~default:existing.body (form_field fields "body")
+        Option.value ~default:existing_dto.body (form_field fields "body")
       in
       let subtitle_state =
-        subtitle_state_of_form ~current:existing.subtitle fields
+        subtitle_state_of_form ~current:existing_dto.subtitle fields
       in
       let make_edit_vm ?(post = existing_dto) ?(title_v = title_value)
-          ?(body_v = body_value) ?(sub_st = subtitle_state) ?(errors = Fe.empty)
-          ?flash_success ?conflict_message () : Views.Posts_html.edit_vm =
+          ?(slug_v = slug_value) ?(body_v = body_value)
+          ?(sub_st = subtitle_state) ?(errors = Fe.empty) ?flash_success
+          ?conflict_message () : Views.Posts_html.edit_vm =
         {
           post;
           principal;
           csrf_token = Http.Csrf.token session;
           title_value = title_v;
+          slug_value = slug_v;
           body_value = body_v;
           subtitle_state = sub_st;
           errors;
@@ -388,53 +389,49 @@ let html_update (ctx : Context.t) principal post_id req =
           conflict_message;
         }
       in
-      match Requests.Update_post.decode_form fields with
-      | Error errs ->
-          if Html.is_htmx_fragment req then
-            let vm = make_edit_vm ~errors:errs () in
-            Http.Response.html Http.Status.unprocessable
-              (Views.Posts_html.render_edit_partial vm)
-          else (
-            Http.Session.put_errors session errs;
-            Http.Response.redirect ~status:Http.Status.see_other
-              (Route.url Web_paths.html_posts_edit post_id))
-      | Ok input -> (
-          match perform_update ctx principal post_id input with
+      let respond_invalid errs =
+        Fr.invalid_response ~session ~fallback_url:fallback
+          ~htmx_render:(fun e ->
+            Views.Posts_html.edit_panel_node (make_edit_vm ~errors:e ()))
+          req errs
+      in
+      match Requests.Update_post.decode_request req with
+      | Error (`Payload_too_large _) ->
+          Http.Response.content_too_large ~max_bytes:max_post_body_bytes ()
+      | Error (`Unsupported_media_type _) ->
+          respond_invalid (Fe.singleton "_body" "Unsupported media type.")
+      | Error (`Invalid errs) -> respond_invalid errs
+      | Ok patch -> (
+          match perform_update ctx principal post_id patch with
           | Error `Not_found ->
               Http.Response.text Http.Status.not_found "Post not found"
           | Error `Forbidden ->
               Http.Response.text Http.Status.forbidden "Forbidden"
-          | Error `Version_conflict ->
-              let msg =
-                "This post was updated elsewhere. Reload the latest version \
-                 before saving."
+          | Error `Cannot_clear_required ->
+              respond_invalid
+                (Fe.singleton "_body" "Required fields cannot be cleared.")
+          | Error
+              (`Version_conflict { expected_version; actual_version; latest })
+            ->
+              let conflict =
+                make_version_conflict ~post_id ~expected_version ~actual_version
+                  ~latest
               in
-              if Html.is_htmx_fragment req then
-                let vm = make_edit_vm ~conflict_message:msg () in
-                Http.Response.html Http.Status.conflict
-                  (Views.Posts_html.render_edit_partial vm)
-              else (
-                Http.Session.put_errors session (Fe.singleton "version" msg);
-                Http.Response.redirect ~status:Http.Status.see_other
-                  (Route.url Web_paths.html_posts_edit post_id))
+              let latest_dto = Domain.Posts.to_dto latest in
+              Fr.conflict_response ~session ~fallback_url:fallback
+                ~htmx_render:(fun c ->
+                  Views.Posts_html.edit_panel_node
+                    (make_edit_vm ~post:latest_dto ~conflict_message:c.message
+                       ()))
+                req conflict
           | Error `Duplicate_slug ->
-              let errs =
-                Fe.singleton "slug" "Slug is already taken for this team."
-              in
-              if Html.is_htmx_fragment req then
-                let vm = make_edit_vm ~errors:errs () in
-                Http.Response.html Http.Status.unprocessable
-                  (Views.Posts_html.render_edit_partial vm)
-              else (
-                Http.Session.put_errors session errs;
-                Http.Response.redirect ~status:Http.Status.see_other
-                  (Route.url Web_paths.html_posts_edit post_id))
+              respond_invalid (Fe.singleton "slug" duplicate_slug_message)
           | Ok updated ->
               if Html.is_htmx_fragment req then
                 let updated_dto = Domain.Posts.to_dto updated in
                 let vm =
                   make_edit_vm ~post:updated_dto ~title_v:updated_dto.title
-                    ~body_v:updated_dto.body
+                    ~slug_v:updated_dto.slug ~body_v:updated_dto.body
                     ~sub_st:(Html.Forms.Keep updated_dto.subtitle)
                     ~flash_success:"Post updated." ()
                 in
@@ -462,6 +459,47 @@ let show_api (ctx : Context.t) principal post_id req =
       Http.Response.json Http.Status.ok
         (Http.Contract_yojson.encode Posts_contract.post_dto dto)
       |> with_dev_revision
+
+let update_api (ctx : Context.t) principal post_id req =
+  maybe_dev_work ctx req;
+  match Requests.Update_post.decode_request req with
+  | Error (`Payload_too_large _) ->
+      Http.Response.content_too_large ~max_bytes:max_post_body_bytes ()
+      |> with_dev_revision
+  | Error (`Unsupported_media_type _) ->
+      Http.Response.json Http.Status.unsupported_media_type
+        (`Assoc [ ("error", `String "unsupported_media_type") ])
+      |> with_dev_revision
+  | Error (`Invalid errs) -> Fr.invalid_response req errs |> with_dev_revision
+  | Ok patch -> (
+      match perform_update ctx principal post_id patch with
+      | Error `Not_found ->
+          Http.Response.json Http.Status.not_found
+            (`Assoc [ ("error", `String "not_found") ])
+          |> with_dev_revision
+      | Error `Forbidden ->
+          Http.Response.json Http.Status.forbidden
+            (`Assoc [ ("error", `String "forbidden") ])
+          |> with_dev_revision
+      | Error `Cannot_clear_required ->
+          Fr.invalid_response req
+            (Fe.singleton "_body" "Required fields cannot be cleared.")
+          |> with_dev_revision
+      | Error (`Version_conflict { expected_version; actual_version; latest })
+        ->
+          let conflict =
+            make_version_conflict ~post_id ~expected_version ~actual_version
+              ~latest
+          in
+          Fr.conflict_response req conflict |> with_dev_revision
+      | Error `Duplicate_slug ->
+          Fr.invalid_response req (Fe.singleton "slug" duplicate_slug_message)
+          |> with_dev_revision
+      | Ok updated ->
+          let dto = Domain.Posts.to_dto updated in
+          Http.Response.json Http.Status.ok
+            (Http.Contract_yojson.encode Posts_contract.post_dto dto)
+          |> with_dev_revision)
 
 let login_show _ctx () _req =
   Http.Response.html Http.Status.ok (Views.Posts_html.render_login_page ())

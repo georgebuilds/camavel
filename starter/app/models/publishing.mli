@@ -1,16 +1,18 @@
-type post = {
-  id : Starter_shared.Ids.Post_id.t;
-  team_slug : Starter_shared.Ids.Team_slug.t;
-  author_id : Starter_shared.Ids.User_id.t;
-  slug : string;
-  title : string;
-  subtitle : string option;
-  body : string;
-  status : [ `Draft | `Published of string ];
-  version : int32;
-  created_at : string;
-  updated_at : string;
+(* MIT License. Starter Publishing model with 3-state Patch_sql updates and optimistic locking. *)
+
+type post = Domain.Posts.post
+
+type version_conflict = {
+  expected_version : Starter_shared.Ids.Int32_count.t;
+  actual_version : Starter_shared.Ids.Int32_count.t;
+  latest : Domain.Posts.post;
 }
+
+type update_error =
+  [ `Not_found of Camavel_db.Error.not_found
+  | `Duplicate_slug
+  | `Cannot_clear_required
+  | `Version_conflict of version_conflict ]
 
 module Scopes : sig
   val by_team : Starter_shared.Ids.Team_slug.t -> Camavel_db.Query.Scope.t
@@ -65,28 +67,26 @@ val load_authors :
 
 val create_post_tx :
   Camavel_db.Tx.t ->
+  now_iso:string ->
   id:Starter_shared.Ids.Post_id.t ->
-  team_slug:Starter_shared.Ids.Team_slug.t ->
+  team_slug:Domain.Team_slug.t ->
   author_id:Starter_shared.Ids.User_id.t ->
-  slug:string ->
-  title:string ->
-  subtitle:string option ->
-  body:string ->
-  status:[ `Draft | `Published of string ] ->
-  (post, [ `Duplicate_slug ]) result
+  Domain.Posts.create_input ->
+  (Domain.Posts.post, Camavel.Validation.Field_errors.t) result
+(** Runs inside [Camavel.Validation.savepoint_on_unique_field] matching
+    [posts_team_slug_key] / [["posts.team_slug"; "posts.slug"]] -> field
+    ["slug"]. *)
 
 val update_post_tx :
   Camavel_db.Tx.t ->
+  now_iso:string ->
   post_id:Starter_shared.Ids.Post_id.t ->
-  expected_version:int32 ->
-  slug:string ->
-  title:string ->
-  subtitle:string option ->
-  body:string ->
-  ( post,
-    [ `Not_found of Camavel_db.Error.not_found
-    | `Version_conflict
-    | `Duplicate_slug ] )
-  result
+  Domain.Posts.validated_patch ->
+  (Domain.Posts.post, update_error) result
+(** Executes the atomic [WHERE id = $1 AND version = $2 RETURNING ...] update
+    wrapped in [Camavel_db.Tx.savepoint_on_unique]. When [RETURNING] yields 0
+    rows, queries [find_post_tx]: returns [Error (`Not_found _)] if deleted or
+    [Error (`Version_conflict { expected_version; actual_version; latest })]
+    carrying the fresh database row so conflict responses include [latest]. *)
 
 val ensure_registered : unit -> unit

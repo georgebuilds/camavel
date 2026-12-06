@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "customFixturesVerified": 1,
   "files": {
-    "patch.ts": "sha256:5bb0a797f602b4e4bef2c13fc82ae0daa4c07ea59c2664c7361dc4c20e6043f4",
+    "patch.ts": "sha256:f5579d4b5d04b3c99f70459458ed153eede545c41a2d4d1fa84e77d24c1c97af",
     "routes.ts": "sha256:e0df174d3e6a8b74d5e96401967e6b47f1668fcec5399d65ecd6b00eabd17dc6",
     "scalars.ts": "sha256:1d4a485215a4d3b14cbe04865a9363f4ae64ad7e05aee9b135fe638102c6eb62",
-    "types.ts": "sha256:a421e40e54fd5c90c6b17c5702920042db52ed9f532af05784349094eb5034ec"
+    "types.ts": "sha256:0cebde8dd93c77d02d990b57a443fbdee56d0f0189f3928e2809b6b251a756c7"
   }
 }

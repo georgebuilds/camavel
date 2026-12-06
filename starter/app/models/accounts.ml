@@ -180,6 +180,28 @@ let create_user tx ~id ~email ~password_hash ~email_verified_at =
       | Some u -> Ok u
       | None -> failwith "Starter_app.Models.Accounts.create_user: invalid row")
 
+let register_user_tx tx ~id ~email ~password_hash ?email_verified_at () =
+  let req =
+    match Camavel_db.Tx.dialect tx with
+    | Camavel_db.Dialect.Postgres -> insert_user_pg_req
+    | Camavel_db.Dialect.Sqlite -> insert_user_sqlite_req
+  in
+  Camavel.Validation.savepoint_on_unique_field tx
+    ~sqlite_columns:[ "users.email" ] ~constraint_:"users_email_key"
+    ~field:"email" ~message:"An account with this email already exists."
+    (fun sp_tx ->
+      let row =
+        Camavel_db.Query.find ~name:"accounts.register_user" sp_tx req
+          ( Starter_shared.Ids.User_id.to_string id,
+            Domain.Email.to_string email,
+            password_hash,
+            email_verified_at )
+      in
+      match decode_user row with
+      | Some u -> Ok u
+      | None ->
+          failwith "Starter_app.Models.Accounts.register_user_tx: invalid row")
+
 let update_password_hash tx ~id ~password_hash =
   let req =
     match Camavel_db.Tx.dialect tx with

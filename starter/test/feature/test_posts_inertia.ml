@@ -308,8 +308,12 @@ let test_inertia_crud_and_api () =
     "conflict did not enqueue job" jobs_before_conflict (count_jobs pool);
   let pid = Result.get_ok (Ids.Post_id.of_string post_id_str) in
   let stored = Option.get (Starter_app.Models.Publishing.find_post pool pid) in
-  Alcotest.(check string) "DB title untouched" "Updated Title" stored.title;
-  Alcotest.(check int32) "DB version still 4" 4l stored.version;
+  Alcotest.(check string)
+    "DB title untouched" "Updated Title"
+    (Starter_app.Domain.Posts.Post_title.to_string stored.title);
+  Alcotest.(check int32)
+    "DB version still 4" 4l
+    (Ids.Int32_count.to_int32 stored.version);
 
   (* 13. 409 Conflict on X-Inertia-Version mismatch *)
   let r_409 = Client.get_inertia client ~version:"stale-ver" "/posts" in

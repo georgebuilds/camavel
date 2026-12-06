@@ -95,7 +95,7 @@ jobs:
 
       - name: Build and audit isolated S3 overlay workspace
         run: |
-          opam exec -- opam install . drivers/s3 --deps-only --with-test --yes
+          opam exec -- opam install . drivers/s3 --deps-only --with-test --with-dev-setup --yes
           opam exec -- dune build --workspace dune-workspace.s3 @all @runtest
           opam exec -- python3 scripts/audit-licenses.py --mode s3-overlay --package camavel_driver_s3 --dune-dir drivers/s3 --workspace dune-workspace.s3 --json
 

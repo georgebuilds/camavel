@@ -46,6 +46,7 @@ export interface CreatePostInput {
 
 export interface UpdatePostInput {
   title?: string | null;
+  slug?: string | null;
   subtitle?: string | null;
   body?: string | null;
   version: Int32Count;

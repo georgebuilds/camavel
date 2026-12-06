@@ -1,16 +1,20 @@
-type post = {
-  id : Starter_shared.Ids.Post_id.t;
-  team_slug : Starter_shared.Ids.Team_slug.t;
-  author_id : Starter_shared.Ids.User_id.t;
-  slug : string;
-  title : string;
-  subtitle : string option;
-  body : string;
-  status : [ `Draft | `Published of string ];
-  version : int32;
-  created_at : string;
-  updated_at : string;
+(* MIT License. Starter Publishing model with 3-state Patch_sql updates and optimistic locking. *)
+
+module Patch_sql = Camavel_db.Patch_sql
+
+type post = Domain.Posts.post
+
+type version_conflict = {
+  expected_version : Starter_shared.Ids.Int32_count.t;
+  actual_version : Starter_shared.Ids.Int32_count.t;
+  latest : Domain.Posts.post;
 }
+
+type update_error =
+  [ `Not_found of Camavel_db.Error.not_found
+  | `Duplicate_slug
+  | `Cannot_clear_required
+  | `Version_conflict of version_conflict ]
 
 let post_row_type =
   let open Caqti_type in
@@ -29,37 +33,49 @@ let sqlite_select_cols =
   "id, team_slug, author_id, slug, title, subtitle, body, status, version, \
    published_at, created_at, updated_at"
 
-let decode_post
-    ( (id_s, team_slug_s, author_id_s, slug, title, subtitle),
-      (body, status_s, version, published_at, created_at, updated_at) ) =
+let decode_post_with_created
+    ( (id_s, team_slug_s, author_id_s, slug_s, title_s, subtitle_opt),
+      (body_s, status_s, version_i32, published_at, created_at, updated_at) ) =
   let ( let* ) = Result.bind in
   let res =
     let* id = Starter_shared.Ids.Post_id.of_string id_s in
-    let* team_slug = Starter_shared.Ids.Team_slug.of_string team_slug_s in
+    let* team_slug = Domain.Team_slug.parse team_slug_s in
     let* author_id = Starter_shared.Ids.User_id.of_string author_id_s in
-    let* status =
-      match (status_s, published_at) with
-      | "draft", _ -> Ok `Draft
-      | "published", Some ts -> Ok (`Published ts)
-      | "published", None -> Ok (`Published updated_at)
-      | other, _ -> Error ("Unknown post status: " ^ other)
+    let* slug = Domain.Posts.Post_slug.parse slug_s in
+    let* title = Domain.Posts.Post_title.parse title_s in
+    let* subtitle =
+      match subtitle_opt with
+      | None -> Ok None
+      | Some s -> Result.map Option.some (Domain.Posts.Post_subtitle.parse s)
     in
+    let* body = Domain.Posts.Post_body.parse body_s in
+    let* status =
+      let pub_opt =
+        match (status_s, published_at) with
+        | "published", None -> Some updated_at
+        | _, p -> p
+      in
+      Domain.Posts.Post_status.of_db ~status:status_s ~published_at:pub_opt
+    in
+    let* version = Starter_shared.Ids.Int32_count.of_int32 version_i32 in
     Ok
-      {
-        id;
-        team_slug;
-        author_id;
-        slug;
-        title;
-        subtitle;
-        body;
-        status;
-        version;
-        created_at;
-        updated_at;
-      }
+      ( {
+          Domain.Posts.id;
+          team_slug;
+          author_id;
+          slug;
+          title;
+          subtitle;
+          body;
+          status;
+          version;
+          updated_at;
+        },
+        created_at )
   in
-  match res with Ok p -> Some p | Error _ -> None
+  match res with Ok pair -> Some pair | Error _ -> None
+
+let decode_post row = Option.map fst (decode_post_with_created row)
 
 let find_post_pg_req =
   Camavel_db.Query_registry.register ~dialects:`Postgres_only
@@ -141,27 +157,50 @@ let create_post_sqlite_req =
           body, status, published_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) \
           RETURNING " ^ sqlite_select_cols)
 
+let update_post_pg_param_type =
+  let open Caqti_type in
+  t2
+    (t4
+       (Patch_sql.required_pg_caqti_type string)
+       (Patch_sql.required_pg_caqti_type string)
+       (Patch_sql.nullable_caqti_type string)
+       (Patch_sql.required_pg_caqti_type string))
+    (t3 string string int32)
+
+let update_post_sqlite_param_type =
+  let open Caqti_type in
+  t2
+    (t4
+       (Patch_sql.required_sqlite_caqti_type string)
+       (Patch_sql.required_sqlite_caqti_type string)
+       (Patch_sql.nullable_caqti_type string)
+       (Patch_sql.required_sqlite_caqti_type string))
+    (t3 string string int32)
+
 let update_post_pg_req =
   Camavel_db.Query_registry.register ~dialects:`Postgres_only
     ~name:"Starter_app.Models.Publishing.update_post_pg"
     ~module_path:"starter/app/models/publishing.ml"
     Caqti_request.Infix.(
-      Caqti_type.(t6 string string (option string) string string int32)
-      ->? post_row_type
-      @@ "UPDATE posts SET slug = ?, title = ?, subtitle = ?, body = ?, \
-          version = version + 1, updated_at = now() WHERE id = ?::uuid AND \
-          version = ? RETURNING " ^ pg_select_cols)
+      (update_post_pg_param_type ->? post_row_type)
+      @@ "UPDATE posts SET title = CASE WHEN ?::bool THEN ? ELSE title END, \
+          slug = CASE WHEN ?::bool THEN ? ELSE slug END, subtitle = CASE \
+          ?::int4 WHEN 0 THEN subtitle WHEN 1 THEN NULL ELSE ? END, body = \
+          CASE WHEN ?::bool THEN ? ELSE body END, version = version + 1, \
+          updated_at = ?::text::timestamptz WHERE id = ?::uuid AND version = ? \
+          RETURNING " ^ pg_select_cols)
 
 let update_post_sqlite_req =
   Camavel_db.Query_registry.register ~dialects:`Sqlite_only
     ~name:"Starter_app.Models.Publishing.update_post_sqlite"
     ~module_path:"starter/app/models/publishing.ml"
     Caqti_request.Infix.(
-      Caqti_type.(t6 string string (option string) string string int32)
-      ->? post_row_type
-      @@ "UPDATE posts SET slug = ?, title = ?, subtitle = ?, body = ?, \
-          version = version + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', \
-          'now') WHERE id = ? AND version = ? RETURNING " ^ sqlite_select_cols)
+      (update_post_sqlite_param_type ->? post_row_type)
+      @@ "UPDATE posts SET title = CASE WHEN ? = 1 THEN ? ELSE title END, slug \
+          = CASE WHEN ? = 1 THEN ? ELSE slug END, subtitle = CASE ? WHEN 0 \
+          THEN subtitle WHEN 1 THEN NULL ELSE ? END, body = CASE WHEN ? = 1 \
+          THEN ? ELSE body END, version = version + 1, updated_at = ? WHERE id \
+          = ? AND version = ? RETURNING " ^ sqlite_select_cols)
 
 let count_posts_req =
   Camavel_db.Query_registry.register ~dialects:`Both
@@ -272,15 +311,18 @@ let list_posts_offset ?(scope = Scopes.newest_first) ~page ~per_page pool =
 
 let list_posts_keyset ?(scope = Camavel_db.Query.Scope.empty) ?after ~per_page
     pool =
-  Camavel_db.Query.Page.paginate_keyset ~name:"publishing.list_posts_keyset"
-    ~id_pg_cast:"uuid" ~sort_pg_cast:"text::timestamptz" pool
-    ~select_columns:(select_cols_for_pool pool)
-    ~from_table:"posts" ~sort_column:"created_at" ~id_column:"id"
-    ~direction:Camavel_db.Query.Scope.Desc ~row_type:post_row_type
-    ~decode:decode_post
-    ~cursor_of_item:(fun p ->
-      (p.created_at, Starter_shared.Ids.Post_id.to_string p.id))
-    ~scope ~after ~per_page
+  let raw_page =
+    Camavel_db.Query.Page.paginate_keyset ~name:"publishing.list_posts_keyset"
+      ~id_pg_cast:"uuid" ~sort_pg_cast:"text::timestamptz" pool
+      ~select_columns:(select_cols_for_pool pool)
+      ~from_table:"posts" ~sort_column:"created_at" ~id_column:"id"
+      ~direction:Camavel_db.Query.Scope.Desc ~row_type:post_row_type
+      ~decode:decode_post_with_created
+      ~cursor_of_item:(fun (p, created_at) ->
+        (created_at, Starter_shared.Ids.Post_id.to_string p.Domain.Posts.id))
+      ~scope ~after ~per_page
+  in
+  { raw_page with items = List.map fst raw_page.items }
 
 let load_authors pool posts =
   Camavel_db.Query.Batch_loader.load_many
@@ -289,64 +331,149 @@ let load_authors pool posts =
     ~fetch:(Accounts.load_by_ids pool)
     posts
 
-let create_post_tx tx ~id ~team_slug ~author_id ~slug ~title ~subtitle ~body
-    ~status =
+let create_post_tx tx ~now_iso ~id ~team_slug ~author_id
+    (input : Domain.Posts.create_input) =
   let req =
     match Camavel_db.Tx.dialect tx with
     | Camavel_db.Dialect.Postgres -> create_post_pg_req
     | Camavel_db.Dialect.Sqlite -> create_post_sqlite_req
   in
   let status_s, published_at =
-    match status with
-    | `Draft -> ("draft", None)
-    | `Published ts -> ("published", Some ts)
+    if input.publish_now then ("published", Some now_iso) else ("draft", None)
   in
-  Camavel_db.Tx.savepoint_on_unique tx
+  Camavel.Validation.savepoint_on_unique_field tx
     ~sqlite_columns:[ "posts.team_slug"; "posts.slug" ]
-    ~constraint_:"posts_team_slug_key"
-    (fun () -> `Duplicate_slug)
+    ~constraint_:"posts_team_slug_key" ~field:"slug"
+    ~message:"A post with this slug is already taken in this workspace."
     (fun sp_tx ->
       let row =
         Camavel_db.Query.find ~name:"publishing.create_post" sp_tx req
           ( ( Starter_shared.Ids.Post_id.to_string id,
-              Starter_shared.Ids.Team_slug.to_string team_slug,
+              Domain.Team_slug.to_string team_slug,
               Starter_shared.Ids.User_id.to_string author_id,
-              slug,
-              title ),
-            (subtitle, body, status_s, published_at) )
+              Domain.Posts.Post_slug.to_string input.slug,
+              Domain.Posts.Post_title.to_string input.title ),
+            ( Option.map Domain.Posts.Post_subtitle.to_string input.subtitle,
+              Domain.Posts.Post_body.to_string input.body,
+              status_s,
+              published_at ) )
       in
       match decode_post row with
       | Some p -> Ok p
       | None -> failwith "Starter_app.Models.Publishing.create_post_tx: bad row")
 
-let update_post_tx tx ~post_id ~expected_version ~slug ~title ~subtitle ~body =
-  let req =
-    match Camavel_db.Tx.dialect tx with
-    | Camavel_db.Dialect.Postgres -> update_post_pg_req
-    | Camavel_db.Dialect.Sqlite -> update_post_sqlite_req
-  in
+let update_post_tx tx ~now_iso ~post_id (patch : Domain.Posts.validated_patch) =
   let raw_id = Starter_shared.Ids.Post_id.to_string post_id in
-  Camavel_db.Tx.savepoint_on_unique tx
-    ~sqlite_columns:[ "posts.team_slug"; "posts.slug" ]
-    ~constraint_:"posts_team_slug_key"
-    (fun () -> `Duplicate_slug)
-    (fun sp_tx ->
-      match
-        Camavel_db.Query.find_opt ~name:"publishing.update_post" sp_tx req
-          (slug, title, subtitle, body, raw_id, expected_version)
-      with
-      | Some row -> (
-          match decode_post row with
-          | Some updated -> Ok updated
-          | None ->
-              Error
-                (`Not_found { Camavel_db.Error.resource = "post"; id = raw_id })
-          )
-      | None -> (
-          match find_post_tx sp_tx post_id with
-          | None ->
-              Error
-                (`Not_found { Camavel_db.Error.resource = "post"; id = raw_id })
-          | Some _ -> Error `Version_conflict))
+  let expected_i32 =
+    Starter_shared.Ids.Int32_count.to_int32 patch.expected_version
+  in
+  let subtitle_p =
+    Patch_sql.encode_nullable Domain.Posts.Post_subtitle.to_string
+      patch.subtitle
+  in
+  let ( let* ) = Result.bind in
+  match Camavel_db.Tx.dialect tx with
+  | Camavel_db.Dialect.Postgres -> (
+      let encoded =
+        let* title_p =
+          Patch_sql.encode_required ~fallback:""
+            Domain.Posts.Post_title.to_string patch.title
+        in
+        let* slug_p =
+          Patch_sql.encode_required ~fallback:""
+            Domain.Posts.Post_slug.to_string patch.slug
+        in
+        let* body_p =
+          Patch_sql.encode_required ~fallback:""
+            Domain.Posts.Post_body.to_string patch.body
+        in
+        Ok
+          ( (title_p, slug_p, subtitle_p, body_p),
+            (now_iso, raw_id, expected_i32) )
+      in
+      match encoded with
+      | Error `Cannot_clear_required -> Error `Cannot_clear_required
+      | Ok params ->
+          Camavel_db.Tx.savepoint_on_unique tx
+            ~sqlite_columns:[ "posts.team_slug"; "posts.slug" ]
+            ~constraint_:"posts_team_slug_key"
+            (fun () -> `Duplicate_slug)
+            (fun sp_tx ->
+              match
+                Camavel_db.Query.find_opt ~name:"publishing.update_post" sp_tx
+                  update_post_pg_req params
+              with
+              | Some row -> (
+                  match decode_post row with
+                  | Some updated -> Ok updated
+                  | None ->
+                      Error
+                        (`Not_found
+                           { Camavel_db.Error.resource = "post"; id = raw_id }))
+              | None -> (
+                  match find_post_tx sp_tx post_id with
+                  | None ->
+                      Error
+                        (`Not_found
+                           { Camavel_db.Error.resource = "post"; id = raw_id })
+                  | Some latest ->
+                      Error
+                        (`Version_conflict
+                           {
+                             expected_version = patch.expected_version;
+                             actual_version = latest.version;
+                             latest;
+                           }))))
+  | Camavel_db.Dialect.Sqlite -> (
+      let encoded =
+        let* title_p =
+          Patch_sql.encode_required_sqlite ~fallback:""
+            Domain.Posts.Post_title.to_string patch.title
+        in
+        let* slug_p =
+          Patch_sql.encode_required_sqlite ~fallback:""
+            Domain.Posts.Post_slug.to_string patch.slug
+        in
+        let* body_p =
+          Patch_sql.encode_required_sqlite ~fallback:""
+            Domain.Posts.Post_body.to_string patch.body
+        in
+        Ok
+          ( (title_p, slug_p, subtitle_p, body_p),
+            (now_iso, raw_id, expected_i32) )
+      in
+      match encoded with
+      | Error `Cannot_clear_required -> Error `Cannot_clear_required
+      | Ok params ->
+          Camavel_db.Tx.savepoint_on_unique tx
+            ~sqlite_columns:[ "posts.team_slug"; "posts.slug" ]
+            ~constraint_:"posts_team_slug_key"
+            (fun () -> `Duplicate_slug)
+            (fun sp_tx ->
+              match
+                Camavel_db.Query.find_opt ~name:"publishing.update_post" sp_tx
+                  update_post_sqlite_req params
+              with
+              | Some row -> (
+                  match decode_post row with
+                  | Some updated -> Ok updated
+                  | None ->
+                      Error
+                        (`Not_found
+                           { Camavel_db.Error.resource = "post"; id = raw_id }))
+              | None -> (
+                  match find_post_tx sp_tx post_id with
+                  | None ->
+                      Error
+                        (`Not_found
+                           { Camavel_db.Error.resource = "post"; id = raw_id })
+                  | Some latest ->
+                      Error
+                        (`Version_conflict
+                           {
+                             expected_version = patch.expected_version;
+                             actual_version = latest.version;
+                             latest;
+                           }))))
 
 let ensure_registered () = ignore count_posts_req

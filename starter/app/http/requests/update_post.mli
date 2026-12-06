@@ -1,13 +1,19 @@
-(* MIT License. Applicative JSON and HTML form decoder for 3-state Patch post updates. *)
+(* MIT License. Applicative JSON and HTML form request validator for 3-state Patch post updates. *)
 
-type t = {
-  title : Domain.Posts.Post_title.t Camavel_shared.Patch.t;
-  subtitle : Domain.Posts.Post_subtitle.t Camavel_shared.Patch.t;
-  body : Domain.Posts.Post_body.t Camavel_shared.Patch.t;
-  version : int32;
-}
+val max_body_bytes : int
 
-val decode_json : Yojson.Safe.t -> (t, Camavel_http.Field_errors.t) result
+val validate_contract_input :
+  Starter_shared.Posts_contract.update_post_input ->
+  Domain.Posts.validated_patch Camavel.Validation.t
 
-val decode_form :
-  (string * string list) list -> (t, Camavel_http.Field_errors.t) result
+val validate_raw :
+  Camavel.Form_request.Raw_input.t ->
+  Domain.Posts.validated_patch Camavel.Validation.t
+
+val decode_request :
+  Camavel_http.Request.t ->
+  ( Domain.Posts.validated_patch,
+    [ `Payload_too_large of int
+    | `Unsupported_media_type of string option
+    | `Invalid of Camavel.Validation.Field_errors.t ] )
+  result

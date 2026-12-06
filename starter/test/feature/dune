@@ -116,3 +116,44 @@
   eio.mock
   yojson
   alcotest))
+
+(test
+ (name test_unique_races)
+ (modules test_unique_races)
+ (deps
+  (source_tree ../../database/migrations))
+ (libraries
+  starter_app
+  starter_shared
+  starter_test_support
+  camavel
+  camavel_shared
+  camavel_db
+  camavel_http
+  camavel_test
+  caqti
+  eio
+  eio_main
+  alcotest))
+
+(test
+ (name test_posts_patch_and_locking)
+ (modules test_posts_patch_and_locking)
+ (deps
+  (source_tree ../../database/migrations))
+ (libraries
+  starter_app
+  starter_shared
+  starter_test_support
+  camavel
+  camavel_shared
+  camavel_db
+  camavel_http
+  camavel_html
+  camavel_inertia
+  camavel_test
+  caqti
+  eio
+  eio_main
+  yojson
+  alcotest))

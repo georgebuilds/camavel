@@ -135,3 +135,75 @@ module Fake : sig
 end
 
 val pp_error : Format.formatter -> error -> unit
+
+type presign_method = [ `GET | `PUT ]
+
+type presigned_url = {
+  url : string;
+  http_method : presign_method;
+  expires_at_s : float;
+  required_headers : (string * string) list;
+      (** Exact headers signed into the URL (for example [("Host", "...")] on
+          GET, plus [("Content-Type", "...")] when [?content_type] is supplied
+          on PUT). *)
+}
+
+type presign_error =
+  [ error | `Invalid_presign_ttl of int | `Unsupported_by_driver of string ]
+
+val pp_presign_error : Format.formatter -> presign_error -> unit
+
+module Driver : sig
+  module type S = sig
+    type driver
+
+    val driver_name : string
+    val to_storage : driver -> t
+  end
+
+  val make :
+    driver_name:string ->
+    put:
+      (key:string ->
+      content_type:string ->
+      string ->
+      (object_meta, error) result) ->
+    put_stream:
+      (key:string ->
+      content_type:string ->
+      ?max_bytes:int64 ->
+      Eio.Flow.source_ty Eio.Resource.t ->
+      (object_meta, error) result) ->
+    get:(key:string -> (string * object_meta, error) result) ->
+    with_stream:
+      ('a.
+       key:string ->
+       (Eio.Flow.source_ty Eio.Resource.t -> object_meta -> 'a) ->
+       ('a, error) result) ->
+    exists:(key:string -> (bool, error) result) ->
+    delete:(key:string -> (unit, error) result) ->
+    ?presign:
+      (key:string ->
+      http_method:presign_method ->
+      expires_in_s:int ->
+      ?content_type:string ->
+      unit ->
+      (presigned_url, presign_error) result) ->
+    unit ->
+    t
+  (** Constructs a [Storage.t] wrapping [key] inputs with [validate_key] and,
+      when [?presign] is supplied, attaches the presigner in an ephemeron table
+      without adding fields to [Storage.t]. *)
+
+  val presign :
+    t ->
+    key:string ->
+    http_method:presign_method ->
+    expires_in_s:int ->
+    ?content_type:string ->
+    unit ->
+    (presigned_url, presign_error) result
+  (** Validates [key] via [validate_key] and invokes the driver's registered
+      presigner, or returns [Error (`Unsupported_by_driver t.driver_name)] when
+      [t] does not support presigned URLs (such as [Storage.Local]). *)
+end

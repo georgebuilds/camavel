@@ -680,6 +680,30 @@ let test_mail_hardening_perms_folding_and_outside_eio () =
     ".json mode has no group/other bits" 0
     ((Unix.stat json_path).st_perm land 0o077)
 
+let test_mail_driver_make_validates_messages () =
+  let invoked = ref 0 in
+  let svc =
+    Mail.Driver.make ~driver_name:"custom_smtp" ~send:(fun _msg ->
+        incr invoked;
+        Ok
+          {
+            Mail.message_id = "msg_custom_1@camavel.test";
+            driver = "custom_smtp";
+            sent_at_s = 1_796_510_000.0;
+          })
+  in
+  Alcotest.(check string) "driver_name preserved" "custom_smtp" svc.driver_name;
+  let bad_msg =
+    { base_valid_msg with Mail.subject = "Injected\r\nBcc: spy@evil.test" }
+  in
+  (match svc.send bad_msg with
+  | Error (`Invalid_header _) -> ()
+  | _ -> Alcotest.fail "Mail.Driver.make should reject CRLF subject");
+  Alcotest.(check int) "send not called on invalid message" 0 !invoked;
+  let receipt = Result.get_ok (svc.send base_valid_msg) in
+  Alcotest.(check int) "send called once on valid message" 1 !invoked;
+  Alcotest.(check string) "receipt driver" "custom_smtp" receipt.driver
+
 let () =
   Alcotest.run "test_mail_mailable"
     [
@@ -695,6 +719,8 @@ let () =
           Alcotest.test_case
             "defense-in-depth at Capture_driver and Mail.Fake boundaries" `Quick
             test_validate_message_defense_in_depth;
+          Alcotest.test_case "Mail.Driver.make enforces validate_message" `Quick
+            test_mail_driver_make_validates_messages;
         ] );
       ( "Mailable_contract",
         [

@@ -65,3 +65,44 @@ description: "Complete reference of Camavel core and starter environment variabl
 
 - `CAMAVEL_LISTEN_FD` and `CAMAVEL_READY_FD`: Set internally by `camavel dev` when handing off an inherited listening socket and readiness pipe to bytecode workers.
 - `TEST_DATABASE_URL`: Optional PostgreSQL 16 URI used by `Camavel_test.Db_harness` during `dune runtest`.
+
+## Optional production driver variables (`drivers/s3` and `drivers/smtp`)
+
+These variables are decoded only when an application explicitly opts into the isolated `camavel_driver_s3` or `camavel_driver_smtp` overlay packages and are not read by default starter builds.
+
+### S3 object storage (`Camavel_driver_s3.S3_driver.Config.decode`)
+
+| Variable | Required | Default | Notes |
+| --- | --- | --- | --- |
+| `S3_BUCKET` | Yes | None | 3..63 lowercase DNS bucket name. |
+| `S3_REGION` | No | `us-east-1` | AWS region token or `"auto"` for Cloudflare R2. |
+| `AWS_ACCESS_KEY_ID` | Yes | None | Access key ID (free of whitespace and control bytes). |
+| `AWS_SECRET_ACCESS_KEY` | Yes | None | Wrapped in `Camavel.Secret.t` (`<REDACTED>`). |
+| `AWS_SESSION_TOKEN` | No | Unset | Optional temporary STS token wrapped in `Camavel.Secret.t`. |
+| `S3_ENDPOINT` | No | `https://s3.<S3_REGION>.amazonaws.com` | Custom `http://` or `https://` endpoint for Cloudflare R2 or MinIO. |
+| `S3_ADDRESSING_STYLE` | No | `virtual_hosted` | `virtual_hosted` or `path_style`. |
+| `S3_KEY_PREFIX` | No | Unset | Validated prefix prepended to all object keys. |
+| `S3_MAX_PUT_BYTES` | No | `104857600` (100 MiB) | Positive 64-bit byte ceiling for `put_stream` when `?max_bytes` is omitted. |
+| `S3_REQUEST_TIMEOUT_S` | No | `30.0` | Positive finite per-operation Eio timeout in seconds. |
+
+### SMTP mail (`Camavel_driver_smtp.Smtp_driver.Config.decode`)
+
+| Variable | Required | Default | Notes |
+| --- | --- | --- | --- |
+| `SMTP_HOST` | Yes | None | Relay hostname or IP address. |
+| `SMTP_TLS_MODE` | No | `starttls` | `starttls` (port 587), `implicit_tls` (port 465), or `cleartext_local` (port 25). |
+| `SMTP_PORT` | No | `587` / `465` / `25` | Integer between `1` and `65535`; defaults follow `SMTP_TLS_MODE`. |
+| `SMTP_EHLO_DOMAIN` | No | `localhost` | Domain argument sent with `EHLO`. |
+| `SMTP_USERNAME` / `SMTP_PASSWORD` | Paired | Unset | Optional `AUTH PLAIN` credentials (`SMTP_PASSWORD` wrapped in `Camavel.Secret.t`). |
+| `SMTP_ALLOW_INSECURE_CLEARTEXT_AUTH` | No | `false` | Boolean override required to allow cleartext `AUTH PLAIN` on non-loopback hosts. |
+| `SMTP_COMMAND_TIMEOUT_S` | No | `15.0` | Positive finite per-session timeout in seconds. |
+
+### HTTPS transactional mail (`Camavel_driver_smtp.Http_mail_driver.Config.decode`)
+
+| Variable | Required | Default | Notes |
+| --- | --- | --- | --- |
+| `MAIL_HTTP_PROVIDER` | Yes | None | `resend` or `postmark`. |
+| `MAIL_HTTP_API_TOKEN` | Yes | None | Provider API token wrapped in `Camavel.Secret.t` (`<REDACTED>`). |
+| `MAIL_HTTP_ENDPOINT` | No | Provider default | Defaults to `https://api.resend.com/emails` or `https://api.postmarkapp.com/email`. |
+| `MAIL_HTTP_MESSAGE_STREAM` | No | `outbound` | Postmark message stream identifier. |
+| `MAIL_HTTP_TIMEOUT_S` | No | `15.0` | Positive finite request timeout in seconds. |

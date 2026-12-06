@@ -1,6 +1,6 @@
 ---
 title: Package map
-description: "Live workspace inventory of Camavel's nine default MIT packages and isolated S3 overlay, generated directly from dune-project and .mli interfaces."
+description: "Live workspace inventory of Camavel's nine default MIT packages and isolated S3 and SMTP/HTTP mail overlays, generated directly from dune-project and .mli interfaces."
 ---
 
 <script setup lang="ts">
@@ -9,7 +9,7 @@ import { data as workspace } from '../.vitepress/workspace.data'
 
 # Package map
 
-This page is generated at build time from root `dune-project`, `drivers/s3/dune-project`, `camavel.opam.locked`, and public `.mli` interfaces under `packages/` and `drivers/s3/`.
+This page is generated at build time from root `dune-project`, `drivers/s3/dune-project`, `drivers/smtp/dune-project`, `camavel.opam.locked`, and public `.mli` interfaces under `packages/`, `drivers/s3/`, and `drivers/smtp/`.
 
 ## Workspace packages
 
@@ -30,7 +30,7 @@ This page is generated at build time from root `dune-project`, `drivers/s3/dune-
       <td><code>{{ pkg.path }}</code></td>
       <td><code>{{ pkg.version }}</code></td>
       <td>{{ pkg.license }}</td>
-      <td>{{ pkg.defaultPlan ? 'Default MIT' : 'S3 overlay (dune-workspace.s3)' }}</td>
+      <td>{{ pkg.workspaceLabel }}</td>
       <td>
         <span v-if="pkg.modules.length > 0">library ({{ pkg.modules.length }} .mli)</span>
         <span v-for="exe in pkg.executables" :key="exe">, <code>exe:{{ exe }}</code></span>

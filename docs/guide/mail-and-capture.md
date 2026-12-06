@@ -136,4 +136,30 @@ let enqueue_and_assert_reset_mail
   (job_id, sent)
 ```
 
+## Optional SMTP and HTTPS production mail drivers (`camavel_driver_smtp`)
+
+Production deployments replace `Camavel.Mail.Capture_driver` by opting into the isolated `camavel_driver_smtp` package under `drivers/smtp/` (built via `dune-workspace.drivers`). Every external transport wraps its `send` closure through `Camavel.Mail.Driver.make`, which runs `Camavel.Mail.validate_message` before any network I/O begins:
+
+```ocaml check
+let wrap_custom_mail_transport
+    ~(send :
+       Camavel.Mail.message ->
+       (Camavel.Mail.receipt, Camavel.Mail.error) result) : Camavel.Mail.t =
+  Camavel.Mail.Driver.make ~driver_name:"custom_relay" ~send
+```
+
+`Camavel_driver_smtp` provides two production transports behind `Camavel.Mail.Driver.S`:
+
+- **RFC 5321/5322 SMTP client (`Camavel_driver_smtp.Smtp_driver`):** Supports `Starttls_required` (port `587` default: `220 -> EHLO -> STARTTLS -> TLS upgrade -> fresh EHLO -> AUTH PLAIN -> MAIL FROM -> RCPT TO -> DATA -> QUIT`), `Implicit_tls` (port `465`), and `Cleartext_local_only` (loopback-only relay mode that refuses cleartext `AUTH PLAIN` to non-loopback hosts unless `allow_insecure_cleartext_auth = true` is explicitly configured). Immediately after reading `220` on `STARTTLS`, `Smtp_driver` checks that the pre-TLS `Eio.Buf_read` buffer has zero unread bytes (blocking CVE-2011-0411 command injection) and creates a fresh post-TLS buffer before re-issuing `EHLO`.
+- **RFC 5322 / RFC 2046 MIME builder (`Camavel_driver_smtp.Mime_builder`):** Emits canonical `\r\n` `multipart/alternative` messages (`text/plain` then `text/html`) with `<= 76`-octet lines via quoted-printable and RFC 2047 UTF-8 encoded-words, strips `Bcc` from all MIME headers while keeping `Bcc` addresses in `RCPT TO`, and dot-stuffs leading-dot lines per RFC 5321 Section 4.5.2.
+- **HTTPS JSON transactional mail (`Camavel_driver_smtp.Http_mail_driver`):** Delivers typed messages to Resend (`POST /emails` with `Authorization: Bearer` and `Idempotency-Key`) and Postmark (`POST /email` with `X-Postmark-Server-Token` and `MessageStream`), mapping HTTP `422` errors to `Error (`Invalid_recipient _)` and `401`/`429`/`5xx` failures to `Error (`Transport_failed _)` with API tokens redacted.
+
+Build and test both optional production drivers together from the repository root after running `dune build @install`:
+
+```sh
+OCAMLPATH="$PWD/_build/install/default/lib" \
+  dune build --profile ci --workspace dune-workspace.drivers --root drivers \
+  @all @install @runtest @check @fmt
+```
+
 Continue with [Chapter 6: Typed mail and dev capture](/tutorial/06-typed-mail-and-capture) and [Chapter 7: Testing and verification](/tutorial/07-testing-and-verification).

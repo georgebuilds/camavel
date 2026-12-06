@@ -1,5 +1,23 @@
+(env
+ (_
+  (flags
+   (:standard -w +70 -warn-error +70))))
+
 (library
  (name camavel_driver_s3)
  (public_name camavel_driver_s3)
  (modes byte native)
- (libraries eio cohttp-eio mirage-crypto digestif ptime uri))
+ (libraries
+  camavel
+  unix
+  eio
+  cstruct
+  http
+  cohttp
+  cohttp-eio
+  mirage-crypto
+  mirage-crypto-rng
+  digestif.c
+  eqaf
+  ptime
+  uri))

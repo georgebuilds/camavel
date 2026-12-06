@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const rootDuneProject = join(root, 'dune-project')
 const s3DuneProject = join(root, 'drivers/s3/dune-project')
+const smtpDuneProject = join(root, 'drivers/smtp/dune-project')
 const opamLocked = join(root, 'camavel.opam.locked')
 
 export interface WorkspacePackage {
@@ -14,6 +15,7 @@ export interface WorkspacePackage {
   license: string
   synopsis: string
   defaultPlan: boolean
+  workspaceLabel: string
   modules: string[]
   executables: string[]
 }
@@ -66,6 +68,7 @@ function discoverMliModules(dir: string): string[] {
 function parseDuneProjectPackages(
   projectText: string,
   defaultPlan: boolean,
+  workspaceLabel: string,
   pathForPkg: (name: string) => string,
 ): { version: string; license: string; duneLang: string; packages: WorkspacePackage[] } {
   const duneLang = projectText.match(/\(lang\s+dune\s+([0-9.]+)\)/)?.[1]
@@ -89,6 +92,7 @@ function parseDuneProjectPackages(
       license,
       synopsis,
       defaultPlan,
+      workspaceLabel,
       modules: discoverMliModules(pkgPath),
       executables,
     })
@@ -104,16 +108,38 @@ export function loadWorkspaceData(): WorkspaceData {
     throw new Error('Expected locked package entries in camavel.opam.locked')
   }
 
-  const rootParsed = parseDuneProjectPackages(rootText, true, (name) => `packages/${name}`)
+  const rootParsed = parseDuneProjectPackages(
+    rootText,
+    true,
+    'Default MIT',
+    (name) => `packages/${name}`,
+  )
   const packages = [...rootParsed.packages]
 
   if (existsSync(s3DuneProject)) {
-    const s3Parsed = parseDuneProjectPackages(read(s3DuneProject), false, () => 'drivers/s3')
+    const s3Parsed = parseDuneProjectPackages(
+      read(s3DuneProject),
+      false,
+      'S3 overlay (dune-workspace.s3 / dune-workspace.drivers)',
+      () => 'drivers/s3',
+    )
     packages.push(...s3Parsed.packages)
   }
 
-  if (packages.length < 10) {
-    throw new Error(`Expected 9 default packages + 1 S3 overlay package, found ${packages.length}`)
+  if (existsSync(smtpDuneProject)) {
+    const smtpParsed = parseDuneProjectPackages(
+      read(smtpDuneProject),
+      false,
+      'SMTP/HTTP mail overlay (dune-workspace.drivers)',
+      () => 'drivers/smtp',
+    )
+    packages.push(...smtpParsed.packages)
+  }
+
+  if (packages.length < 11) {
+    throw new Error(
+      `Expected 9 default packages + 2 optional driver overlay packages, found ${packages.length}`,
+    )
   }
 
   return {
@@ -126,7 +152,7 @@ export function loadWorkspaceData(): WorkspaceData {
 }
 
 export default {
-  watch: [rootDuneProject, s3DuneProject, opamLocked],
+  watch: [rootDuneProject, s3DuneProject, smtpDuneProject, opamLocked],
   load(): WorkspaceData {
     return loadWorkspaceData()
   },

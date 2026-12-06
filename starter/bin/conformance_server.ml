@@ -15,7 +15,7 @@ let seed_conformance_data (pool : Camavel_db.Pool.t) =
   let pid =
     ok_exn (Ids.Post_id.of_string "01950000-0000-7000-8000-000000000601")
   in
-  let team = ok_exn (Ids.Team_slug.of_string "acme") in
+  let team = ok_exn (Starter_app.Domain.Team_slug.parse "acme") in
   let exec_sql sql =
     let req =
       Caqti_request.Infix.((Caqti_type.unit ->. Caqti_type.unit) @@ sql)
@@ -30,6 +30,20 @@ let seed_conformance_data (pool : Camavel_db.Pool.t) =
   let hostile_title =
     "Hello </script><img src=x onerror=alert(1)>\xe2\x80\xa8line\xe2\x80\xa9end"
   in
+  let create_input : Starter_app.Domain.Posts.create_input =
+    {
+      title = ok_exn (Starter_app.Domain.Posts.Post_title.parse hostile_title);
+      slug = ok_exn (Starter_app.Domain.Posts.Post_slug.parse "hello-ocaml");
+      subtitle =
+        Some
+          (ok_exn
+             (Starter_app.Domain.Posts.Post_subtitle.parse "Initial subtitle"));
+      body =
+        ok_exn
+          (Starter_app.Domain.Posts.Post_body.parse "Direct style over Eio.");
+      publish_now = true;
+    }
+  in
   let _ =
     Camavel_db.Tx.transaction pool (fun tx ->
         ignore
@@ -37,11 +51,9 @@ let seed_conformance_data (pool : Camavel_db.Pool.t) =
              ~email:"ada@example.com" ~password_hash:"argon2id$conformance"
              ~email_verified_at:(Some "2026-12-05T10:00:00Z"));
         ignore
-          (Starter_app.Models.Publishing.create_post_tx tx ~id:pid
-             ~team_slug:team ~author_id:uid ~slug:"hello-ocaml"
-             ~title:hostile_title ~subtitle:(Some "Initial subtitle")
-             ~body:"Direct style over Eio."
-             ~status:(`Published "2026-12-05T10:00:00Z"));
+          (Starter_app.Models.Publishing.create_post_tx tx
+             ~now_iso:"2026-12-05T10:00:00Z" ~id:pid ~team_slug:team
+             ~author_id:uid create_input);
         Ok ())
   in
   (uid, pid)

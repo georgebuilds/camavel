@@ -24,6 +24,7 @@ type edit_vm = {
   principal : Camavel_http.Session.Principal.t;
   csrf_token : Camavel_http.Csrf.token;
   title_value : string;
+  slug_value : string;
   body_value : string;
   subtitle_state : H.Forms.patch_text_state;
   errors : Fe.t;
@@ -279,6 +280,10 @@ let edit_panel_node (vm : edit_vm) =
           H.Forms.text_input ~id:"title" ~name:"title" ~label:"Post title"
             ~value:vm.title_value ~required:true
             ~messages:(Fe.for_field "title" vm.errors)
+            ();
+          H.Forms.text_input ~id:"slug" ~name:"slug" ~label:"Slug"
+            ~value:vm.slug_value ~required:true
+            ~messages:(Fe.for_field "slug" vm.errors)
             ();
           H.Forms.patch_text_fieldset ~field_id:"subtitle" ~name:"subtitle"
             ~legend:"Subtitle (3-state Patch)" ~state:vm.subtitle_state

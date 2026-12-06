@@ -60,24 +60,48 @@ let run pool =
             let id =
               must_ok "post_id" (Starter_shared.Ids.Post_id.of_string id_s)
             in
-            let team_slug =
+            let team_slug_shared =
               must_ok "team_slug"
                 (Starter_shared.Ids.Team_slug.of_string team_s)
+            in
+            let team_slug =
+              must_ok "domain_team_slug" (Domain.Team_slug.parse team_s)
             in
             let author_id =
               must_ok "author_id"
                 (Starter_shared.Ids.User_id.of_string author_s)
             in
             match
-              Models.Publishing.find_by_team_and_slug_tx tx ~team_slug ~slug
+              Models.Publishing.find_by_team_and_slug_tx tx
+                ~team_slug:team_slug_shared ~slug
             with
             | Some _ -> incr posts_ensured
             | None -> (
+                let now_iso, publish_now =
+                  match status with
+                  | `Draft -> ("2026-01-03T12:00:00Z", false)
+                  | `Published ts -> (ts, true)
+                in
+                let input : Domain.Posts.create_input =
+                  {
+                    title =
+                      must_ok "title" (Domain.Posts.Post_title.parse title);
+                    slug = must_ok "slug" (Domain.Posts.Post_slug.parse slug);
+                    subtitle =
+                      Option.map
+                        (fun s ->
+                          must_ok "subtitle"
+                            (Domain.Posts.Post_subtitle.parse s))
+                        subtitle;
+                    body = must_ok "body" (Domain.Posts.Post_body.parse body);
+                    publish_now;
+                  }
+                in
                 match
-                  Models.Publishing.create_post_tx tx ~id ~team_slug ~author_id
-                    ~slug ~title ~subtitle ~body ~status
+                  Models.Publishing.create_post_tx tx ~now_iso ~id ~team_slug
+                    ~author_id input
                 with
-                | Ok _ | Error `Duplicate_slug -> incr posts_ensured))
+                | Ok _ | Error _ -> incr posts_ensured))
           seed_posts;
         Ok { users_ensured = !users_ensured; posts_ensured = !posts_ensured })
   with exn -> Error (Printexc.to_string exn)

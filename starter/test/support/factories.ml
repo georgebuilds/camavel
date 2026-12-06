@@ -71,13 +71,37 @@ module Post_factory = struct
     let title =
       match title with Some t -> t | None -> Printf.sprintf "Post #%d" n
     in
+    let team_slug_domain =
+      must_ok "domain_team_slug"
+        (Starter_app.Domain.Team_slug.of_shared_id team_slug)
+    in
+    let now_iso, publish_now =
+      match status with
+      | `Draft -> ("2026-01-10T00:00:00Z", false)
+      | `Published ts -> (ts, true)
+    in
+    let input : Starter_app.Domain.Posts.create_input =
+      {
+        title =
+          must_ok "title" (Starter_app.Domain.Posts.Post_title.parse title);
+        slug = must_ok "slug" (Starter_app.Domain.Posts.Post_slug.parse slug);
+        subtitle =
+          Option.map
+            (fun s ->
+              must_ok "subtitle"
+                (Starter_app.Domain.Posts.Post_subtitle.parse s))
+            subtitle;
+        body = must_ok "body" (Starter_app.Domain.Posts.Post_body.parse body);
+        publish_now;
+      }
+    in
     match
       Camavel_db.Tx.transaction pool (fun tx ->
-          Starter_app.Models.Publishing.create_post_tx tx ~id ~team_slug
-            ~author_id ~slug ~title ~subtitle ~body ~status)
+          Starter_app.Models.Publishing.create_post_tx tx ~now_iso ~id
+            ~team_slug:team_slug_domain ~author_id input)
     with
     | Ok post -> post
-    | Error `Duplicate_slug ->
+    | Error _ ->
         failwith
           (Printf.sprintf "Factories.Post_factory.create: duplicate slug %S"
              slug)

@@ -1,14 +1,15 @@
-(* MIT License. Applicative JSON and HTML form decoder for creating a post. *)
+(* MIT License. Applicative JSON and HTML form request validator for creating a post. *)
 
-type t = {
-  title : Domain.Posts.Post_title.t;
-  slug : Domain.Posts.Post_slug.t;
-  subtitle : Domain.Posts.Post_subtitle.t option;
-  body : Domain.Posts.Post_body.t;
-  publish_now : bool;
-}
+val max_body_bytes : int
 
-val decode_json : Yojson.Safe.t -> (t, Camavel_http.Field_errors.t) result
+val validate_raw :
+  Camavel.Form_request.Raw_input.t ->
+  Domain.Posts.create_input Camavel.Validation.t
 
-val decode_form :
-  (string * string list) list -> (t, Camavel_http.Field_errors.t) result
+val decode_request :
+  Camavel_http.Request.t ->
+  ( Domain.Posts.create_input,
+    [ `Payload_too_large of int
+    | `Unsupported_media_type of string option
+    | `Invalid of Camavel.Validation.Field_errors.t ] )
+  result

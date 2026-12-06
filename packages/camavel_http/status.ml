@@ -15,6 +15,7 @@ let request_timeout = 408
 let conflict = 409
 let content_too_large = 413
 let payload_too_large = 413
+let unsupported_media_type = 415
 let csrf_mismatch = 419
 let unprocessable = 422
 let too_many_requests = 429

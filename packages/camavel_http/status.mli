@@ -15,6 +15,7 @@ val request_timeout : t
 val conflict : t
 val content_too_large : t
 val payload_too_large : t
+val unsupported_media_type : t
 val csrf_mismatch : t
 val unprocessable : t
 val too_many_requests : t

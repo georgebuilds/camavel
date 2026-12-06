@@ -427,29 +427,44 @@ let render_controller ~pascal ~snake ~resource ~html =
 let render_request ~pascal ~snake =
   let mli =
     "type t = { name : string; description : string option }\n\n\
-     val decode_form :\n\
-    \  (string * string list) list -> (t, Camavel_http.Field_errors.t) result\n"
+     val max_body_bytes : int\n\n\
+     val validate_raw :\n\
+    \  Camavel.Form_request.Raw_input.t -> t Camavel.Validation.t\n\n\
+     val decode_request :\n\
+    \  Camavel_http.Request.t ->\n\
+    \  ( t,\n\
+    \    [ `Payload_too_large of int\n\
+    \    | `Unsupported_media_type of string option\n\
+    \    | `Invalid of Camavel.Validation.Field_errors.t ] )\n\
+    \  result\n"
   in
   let ml =
-    "type t = { name : string; description : string option }\n\n\
-     let field fields key =\n\
-    \  match List.assoc_opt key fields with Some (v :: _) -> Some v | _ -> \
-     None\n\n\
-     let decode_form fields =\n\
-    \  let open Camavel.Validation.Syntax in\n\
+    "module V = Camavel.Validation\n\
+     module Fr = Camavel.Form_request\n\n\
+     type t = { name : string; description : string option }\n\n\
+     let max_body_bytes = 65_536\n\n\
+     let validate_raw (raw : Fr.Raw_input.t) : t V.t =\n\
+    \  let open V.Syntax in\n\
+    \  let ( let>= ) = V.and_then in\n\
     \  let+ name =\n\
-    \    Camavel.Validation.required_string ~field:\"name\" (field fields \
-     \"name\")\n\
+    \    let>= raw_opt = Fr.Raw_input.field_opt raw \"name\" in\n\
+    \    let>= trimmed = V.trimmed_non_empty ~field:\"name\" raw_opt in\n\
+    \    V.max_chars ~field:\"name\" ~max:200 trimmed\n\
     \  and+ description =\n\
-    \    Camavel.Validation.optional_string (field fields \"description\")\n\
+    \    let>= raw_opt = Fr.Raw_input.field_opt raw \"description\" in\n\
+    \    V.optional_trimmed ~field:\"description\"\n\
+    \      (fun ~field s -> V.max_chars ~field ~max:500 s)\n\
+    \      raw_opt\n\
     \  in\n\
-    \  { name; description }\n"
+    \  { name; description }\n\n\
+     let decode_request req =\n\
+    \  Fr.validate_raw ~max_bytes:max_body_bytes req validate_raw\n"
   in
   let snippets =
     [
       {
         file = "app/http/controllers/";
-        snippet = Printf.sprintf "Requests.%s.decode_form fields" pascal;
+        snippet = Printf.sprintf "Requests.%s.decode_request req" pascal;
       };
     ]
   in

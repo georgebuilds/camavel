@@ -1,0 +1,16 @@
+(cram
+ (deps
+  (package camavel)
+  (package camavel_shared)
+  (package camavel_db)
+  (package camavel_http)
+  (package camavel_migrations)
+  (package camavel_html)
+  (package camavel_inertia)
+  (package camavel_cli)
+  %{bin:camavel}))
+
+(alias
+ (name make_request)
+ (deps
+  (alias make_request.t)))

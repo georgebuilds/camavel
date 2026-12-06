@@ -44,6 +44,7 @@ type create_post_input = {
 
 type update_post_input = {
   title : string Patch.t;
+  slug : string Patch.t;
   subtitle : string Patch.t;
   body : string Patch.t;
   version : Ids.Int32_count.t;

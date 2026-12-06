@@ -19,6 +19,7 @@ type edit_vm = {
   principal : Camavel_http.Session.Principal.t;
   csrf_token : Camavel_http.Csrf.token;
   title_value : string;
+  slug_value : string;
   body_value : string;
   subtitle_state : Camavel_html.Forms.patch_text_state;
   errors : Camavel_http.Field_errors.t;
@@ -26,6 +27,8 @@ type edit_vm = {
   conflict_message : string option;
 }
 
+val index_workspace_node : index_vm -> Camavel_html.node
+val edit_panel_node : edit_vm -> Camavel_html.node
 val render_index_partial : index_vm -> string
 val render_index_page : index_vm -> string
 val render_edit_partial : edit_vm -> string

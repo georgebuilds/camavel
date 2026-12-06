@@ -6,6 +6,7 @@ module Query_registry = Query_registry
 module Pool = Pool
 module Tx = Tx
 module Query = Query
+module Patch_sql = Patch_sql
 module Jobs = Jobs
 module Db_check = Db_check
 

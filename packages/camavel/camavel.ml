@@ -8,6 +8,7 @@ module Version = Version
 module Application = Application
 module Secret = Secret
 module Validation = Validation
+module Form_request = Form_request
 module Dotenv = Dotenv
 module Config = Config
 module Mail = Mail

@@ -21,6 +21,22 @@
   qcheck-core))
 
 (test
+ (name test_validation)
+ (modules test_validation)
+ (modes byte exe)
+ (deps
+  (package camavel_db))
+ (libraries
+  camavel
+  camavel_shared
+  camavel_http
+  camavel_html
+  camavel_inertia
+  yojson
+  alcotest
+  qcheck-core))
+
+(test
  (name test_auth_password)
  (modules test_auth_password)
  (modes byte exe)

@@ -42,7 +42,13 @@ let test_models_seeder_and_factories dialect pool =
     Starter_test_support.Factories.Post_factory.create ~author_id:u2.id
       ~slug:"second-slug" ~title:"Second" pool
   in
-  Alcotest.(check int32) "initial version = 1" 1l p1.version;
+  Alcotest.(check int32)
+    "initial version = 1" 1l
+    (Starter_shared.Ids.Int32_count.to_int32 p1.version);
+
+  let module D = Starter_app.Domain in
+  let module Patch = Camavel_shared.Patch in
+  let v1 = must_ok (Starter_shared.Ids.Int32_count.of_int 1) in
 
   (* 3. Duplicate_slug on create_post_tx *)
   let dup_create =
@@ -52,44 +58,91 @@ let test_models_seeder_and_factories dialect pool =
             (Starter_shared.Ids.Post_id.of_string
                "90000000-0000-4000-8000-000000000099")
         in
-        Starter_app.Models.Publishing.create_post_tx tx ~id:dup_id
-          ~team_slug:p1.team_slug ~author_id:u1.id ~slug:"first-slug"
-          ~title:"Dup" ~subtitle:None ~body:"Body" ~status:`Draft)
+        let input : D.Posts.create_input =
+          {
+            title = must_ok (D.Posts.Post_title.parse "Dup");
+            slug = must_ok (D.Posts.Post_slug.parse "first-slug");
+            subtitle = None;
+            body = must_ok (D.Posts.Post_body.parse "Body");
+            publish_now = false;
+          }
+        in
+        Starter_app.Models.Publishing.create_post_tx tx
+          ~now_iso:"2026-01-12T00:00:00Z" ~id:dup_id ~team_slug:p1.team_slug
+          ~author_id:u1.id input)
   in
   Alcotest.(check bool)
-    "create_post_tx duplicate slug returns Error Duplicate_slug" true
-    (dup_create = Error `Duplicate_slug);
+    "create_post_tx duplicate slug returns Error Field_errors on slug" true
+    (match dup_create with
+    | Error fe -> Camavel_http.Field_errors.for_field "slug" fe <> []
+    | Ok _ -> false);
 
   (* 4. Optimistic update_post_tx increments version, rejects stale version & duplicate slug *)
   let updated =
     must_ok
       (match
          Camavel_db.Tx.transaction pool (fun tx ->
-             Starter_app.Models.Publishing.update_post_tx tx ~post_id:p1.id
-               ~expected_version:1l ~slug:"first-slug" ~title:"First Updated"
-               ~subtitle:(Some "Updated subtitle") ~body:"New body")
+             let patch : D.Posts.validated_patch =
+               {
+                 title =
+                   Patch.Set
+                     (must_ok (D.Posts.Post_title.parse "First Updated"));
+                 slug = Patch.Keep;
+                 subtitle =
+                   Patch.Set
+                     (must_ok (D.Posts.Post_subtitle.parse "Updated subtitle"));
+                 body = Patch.Set (must_ok (D.Posts.Post_body.parse "New body"));
+                 expected_version = v1;
+               }
+             in
+             Starter_app.Models.Publishing.update_post_tx tx
+               ~now_iso:"2026-01-12T00:01:00Z" ~post_id:p1.id patch)
        with
       | Ok p -> Ok p
       | Error _ -> Error "expected update ok")
   in
-  Alcotest.(check int32) "updated version = 2" 2l updated.version;
-  Alcotest.(check string) "updated title" "First Updated" updated.title;
+  Alcotest.(check int32)
+    "updated version = 2" 2l
+    (Starter_shared.Ids.Int32_count.to_int32 updated.version);
+  Alcotest.(check string)
+    "updated title" "First Updated"
+    (D.Posts.Post_title.to_string updated.title);
 
   let stale =
     Camavel_db.Tx.transaction pool (fun tx ->
-        Starter_app.Models.Publishing.update_post_tx tx ~post_id:p1.id
-          ~expected_version:1l ~slug:"first-slug" ~title:"Stale" ~subtitle:None
-          ~body:"Stale")
+        let patch : D.Posts.validated_patch =
+          {
+            title = Patch.Set (must_ok (D.Posts.Post_title.parse "Stale"));
+            slug = Patch.Keep;
+            subtitle = Patch.Clear;
+            body = Patch.Set (must_ok (D.Posts.Post_body.parse "Stale"));
+            expected_version = v1;
+          }
+        in
+        Starter_app.Models.Publishing.update_post_tx tx
+          ~now_iso:"2026-01-12T00:02:00Z" ~post_id:p1.id patch)
   in
   Alcotest.(check bool)
     "stale version returns Version_conflict" true
-    (stale = Error `Version_conflict);
+    (match stale with
+    | Error (`Version_conflict { expected_version; actual_version; _ }) ->
+        Starter_shared.Ids.Int32_count.to_int32 expected_version = 1l
+        && Starter_shared.Ids.Int32_count.to_int32 actual_version = 2l
+    | _ -> false);
 
   let dup_update =
     Camavel_db.Tx.transaction pool (fun tx ->
-        Starter_app.Models.Publishing.update_post_tx tx ~post_id:p2.id
-          ~expected_version:1l ~slug:"first-slug" ~title:"Collision"
-          ~subtitle:None ~body:"Collision")
+        let patch : D.Posts.validated_patch =
+          {
+            title = Patch.Set (must_ok (D.Posts.Post_title.parse "Collision"));
+            slug = Patch.Set (must_ok (D.Posts.Post_slug.parse "first-slug"));
+            subtitle = Patch.Keep;
+            body = Patch.Set (must_ok (D.Posts.Post_body.parse "Collision"));
+            expected_version = v1;
+          }
+        in
+        Starter_app.Models.Publishing.update_post_tx tx
+          ~now_iso:"2026-01-12T00:03:00Z" ~post_id:p2.id patch)
   in
   Alcotest.(check bool)
     "update colliding slug returns Duplicate_slug" true
@@ -99,7 +152,8 @@ let test_models_seeder_and_factories dialect pool =
   let scope =
     Camavel_db.Query.Scope.all
       [
-        Starter_app.Models.Publishing.Scopes.by_team p1.team_slug;
+        Starter_app.Models.Publishing.Scopes.by_team
+          (D.Team_slug.to_shared_id p1.team_slug);
         Starter_app.Models.Publishing.Scopes.by_author u1.id dialect;
         Starter_app.Models.Publishing.Scopes.published_only;
       ]
@@ -134,7 +188,8 @@ let test_models_seeder_and_factories dialect pool =
                   {
                     post_id = updated.id;
                     author_id = updated.author_id;
-                    version = updated.version;
+                    version =
+                      Starter_shared.Ids.Int32_count.to_int32 updated.version;
                   }))
        with
       | Ok id -> Ok id

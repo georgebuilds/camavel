@@ -58,6 +58,7 @@ type create_post_input = {
 
 type update_post_input = {
   title : string Patch.t;
+  slug : string Patch.t;
   subtitle : string Patch.t;
   body : string Patch.t;
   version : Ids.Int32_count.t;
@@ -184,10 +185,12 @@ let create_post_input =
 
 let update_post_input =
   Contract.object_ ~name:"UpdatePostInput"
-    (Contract.Obj.make (fun title subtitle body version ->
-         { title; subtitle; body; version })
+    (Contract.Obj.make (fun title slug subtitle body version ->
+         { title; slug; subtitle; body; version })
     |> Contract.Obj.patch_field "title" Contract.string
          (fun (i : update_post_input) -> i.title)
+    |> Contract.Obj.patch_field "slug" Contract.string
+         (fun (i : update_post_input) -> i.slug)
     |> Contract.Obj.patch_field "subtitle" Contract.string
          (fun (i : update_post_input) -> i.subtitle)
     |> Contract.Obj.patch_field "body" Contract.string

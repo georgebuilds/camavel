@@ -2,39 +2,83 @@
 import { computed, ref, watch } from "vue";
 import { Link, usePage } from "@inertiajs/vue3";
 import type { PostsEditProps } from "../../generated/types";
-import { usePatchForm } from "../../generated/patch";
+import { usePatchForm, type VersionConflictFlash } from "../../generated/patch";
 import { routes } from "../../generated/routes";
 
 const props = defineProps<PostsEditProps>();
 const page = usePage();
 
 const titleDraft = ref(props.post.title);
+const slugDraft = ref(props.post.slug);
 const subtitleDraft = ref(props.post.subtitle ?? "");
 const bodyDraft = ref(props.post.body);
 
 const form = usePatchForm<
-  { title: string; subtitle: string; body: string },
+  { title: string; slug: string; subtitle: string; body: string },
   { version: number }
->(["title", "subtitle", "body"], {
+>(["title", "slug", "subtitle", "body"], {
   version: props.post.version,
 });
+
+const flashRecord = computed(
+  () => (page as unknown as { flash?: Record<string, unknown> }).flash ?? {},
+);
+
+const flashSuccess = computed(() =>
+  typeof flashRecord.value.success === "string" ? flashRecord.value.success : null,
+);
+
+const conflictFlash = computed<VersionConflictFlash | null>(() => {
+  const raw = flashRecord.value.conflict as Partial<VersionConflictFlash> | undefined;
+  if (
+    raw &&
+    typeof raw.resource === "string" &&
+    typeof raw.id === "string" &&
+    typeof raw.expectedVersion === "number" &&
+    typeof raw.actualVersion === "number"
+  ) {
+    return {
+      resource: raw.resource,
+      id: raw.id,
+      expectedVersion: raw.expectedVersion,
+      actualVersion: raw.actualVersion,
+    };
+  }
+  return null;
+});
+
+const postEditErrors = computed(() => {
+  const errs = page.props.errors as Record<string, unknown> | undefined;
+  const bag = errs?.postEdit as Record<string, string> | undefined;
+  return bag ?? {};
+});
+
+const hasConflict = computed(
+  () => Boolean(postEditErrors.value.version || conflictFlash.value),
+);
 
 watch(
   () => props.post,
   (nextPost) => {
+    if (hasConflict.value) {
+      return;
+    }
     titleDraft.value = nextPost.title;
+    slugDraft.value = nextPost.slug;
     subtitleDraft.value = nextPost.subtitle ?? "";
     bodyDraft.value = nextPost.body;
-    form.fixed.version = nextPost.version;
-    form.keepField("title");
-    form.keepField("subtitle");
-    form.keepField("body");
+    form.reloadFromServer(nextPost.version);
   },
 );
 
 function onTitleInput(value: string) {
   titleDraft.value = value;
   form.setField("title", value);
+}
+
+function onSlugInput(value: string) {
+  slugDraft.value = value;
+  form.setField("slug", value);
 }
 
 function onSubtitleInput(value: string) {
@@ -52,6 +96,20 @@ function onBodyInput(value: string) {
   form.setField("body", value);
 }
 
+function discardAndReload() {
+  titleDraft.value = props.post.title;
+  slugDraft.value = props.post.slug;
+  subtitleDraft.value = props.post.subtitle ?? "";
+  bodyDraft.value = props.post.body;
+  form.reloadFromServer(props.post.version);
+}
+
+function rebaseAndSubmit() {
+  const targetVersion = conflictFlash.value?.actualVersion ?? props.post.version;
+  form.rebaseVersion(targetVersion);
+  submitUpdate();
+}
+
 function submitUpdate() {
   form.submit("patch", props.update_url, {
     errorBag: "postEdit",
@@ -59,17 +117,6 @@ function submitUpdate() {
     preserveState: true,
   });
 }
-
-const flashSuccess = computed(() => {
-  const flash = (page as unknown as { flash?: Record<string, unknown> }).flash;
-  return typeof flash?.success === "string" ? flash.success : null;
-});
-
-const postEditErrors = computed(() => {
-  const errs = page.props.errors as Record<string, unknown> | undefined;
-  const bag = errs?.postEdit as Record<string, string> | undefined;
-  return bag ?? {};
-});
 
 const revisionSeqType = computed(() => typeof props.post.revision_seq);
 const revisionSeqString = computed(() => String(props.post.revision_seq));
@@ -103,8 +150,29 @@ const revisionSeqString = computed(() => String(props.post.revision_seq));
         {{ flashSuccess }}
       </div>
 
-      <div v-if="postEditErrors.version" role="alert" class="cm-error-summary" data-testid="error-version">
-        {{ postEditErrors.version }}
+      <div v-if="hasConflict" role="alert" class="cm-error-summary" data-testid="error-version">
+        <p>{{ postEditErrors.version || "This post was updated in another session." }}</p>
+        <p v-if="conflictFlash" class="cm-post-meta" data-testid="conflict-versions">
+          Expected version {{ conflictFlash.expectedVersion }}, current server version {{ conflictFlash.actualVersion }}.
+        </p>
+        <div class="cm-actions">
+          <button
+            type="button"
+            class="cm-btn cm-btn-secondary"
+            data-testid="discard-and-reload"
+            @click="discardAndReload"
+          >
+            Discard my changes and reload
+          </button>
+          <button
+            type="button"
+            class="cm-btn cm-btn-primary"
+            data-testid="rebase-and-submit"
+            @click="rebaseAndSubmit"
+          >
+            Apply my changes on top of v{{ conflictFlash?.actualVersion ?? props.post.version }}
+          </button>
+        </div>
       </div>
 
       <section class="cm-card">
@@ -130,6 +198,22 @@ const revisionSeqString = computed(() => String(props.post.revision_seq));
             />
             <p v-if="postEditErrors.title" role="alert" class="cm-field-errors" data-testid="error-title">
               {{ postEditErrors.title }}
+            </p>
+          </div>
+
+          <div class="cm-field">
+            <label for="slug" class="cm-label">Slug</label>
+            <input
+              id="slug"
+              data-testid="input-slug"
+              type="text"
+              class="cm-input"
+              :class="{ 'is-invalid': Boolean(postEditErrors.slug) }"
+              :value="slugDraft"
+              @input="onSlugInput(($event.target as HTMLInputElement).value)"
+            />
+            <p v-if="postEditErrors.slug" role="alert" class="cm-field-errors" data-testid="error-slug">
+              {{ postEditErrors.slug }}
             </p>
           </div>
 

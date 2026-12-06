@@ -270,32 +270,97 @@ let savepoint (tx : t) (f : t -> ('a, 'e) result) : ('a, 'e) result =
       rollback_sp ();
       raise exn
 
+let is_ident_char = function
+  | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true
+  | _ -> false
+
+let contains_exact_identifier haystack ident =
+  let hlen = String.length haystack in
+  let ilen = String.length ident in
+  if ilen = 0 || ilen > hlen then false
+  else
+    let rec loop i =
+      if i + ilen > hlen then false
+      else if String.sub haystack i ilen = ident then
+        let left_ok = i = 0 || not (is_ident_char haystack.[i - 1]) in
+        let right_ok =
+          i + ilen = hlen || not (is_ident_char haystack.[i + ilen])
+        in
+        if left_ok && right_ok then true else loop (i + 1)
+      else loop (i + 1)
+    in
+    loop 0
+
+let extract_sqlite_unique_columns msg =
+  let prefix = "UNIQUE constraint failed:" in
+  let plen = String.length prefix in
+  let mlen = String.length msg in
+  let rec find i =
+    if i + plen > mlen then None
+    else if String.sub msg i plen = prefix then Some (i + plen)
+    else find (i + 1)
+  in
+  let is_col_list_char = function
+    | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '.' | ',' | ' ' | '\t' ->
+        true
+    | _ -> false
+  in
+  match find 0 with
+  | None -> None
+  | Some start ->
+      let i = ref start in
+      while !i < mlen && is_col_list_char msg.[!i] do
+        incr i
+      done;
+      let raw = String.trim (String.sub msg start (!i - start)) in
+      let cleaned =
+        if String.length raw > 0 && raw.[String.length raw - 1] = '.' then
+          String.sub raw 0 (String.length raw - 1)
+        else raw
+      in
+      let cols =
+        String.split_on_char ',' cleaned
+        |> List.map String.trim
+        |> List.filter (fun s -> String.length s > 0)
+      in
+      if cols = [] then None else Some cols
+
+let matches_unique ?sqlite_columns ~constraint_ ~cause caqti_error =
+  let msg = Caqti_error.show caqti_error in
+  let uri = Caqti_error.uri caqti_error in
+  match Uri.scheme uri |> Option.map String.lowercase_ascii with
+  | Some ("postgresql" | "postgres") ->
+      cause = Some `Unique_violation
+      && contains_exact_identifier msg constraint_
+  | Some ("sqlite3" | "sqlite") -> (
+      let is_unique_cause =
+        match cause with
+        | Some `Unique_violation -> true
+        | Some #Caqti_error.integrity_constraint_violation ->
+            contains_substring msg "UNIQUE constraint failed"
+            || contains_substring msg "PRIMARY KEY constraint failed"
+        | _ -> false
+      in
+      if not is_unique_cause then false
+      else
+        match sqlite_columns with
+        | None -> true
+        | Some expected_cols -> (
+            let norm xs =
+              List.map (fun s -> String.lowercase_ascii (String.trim s)) xs
+            in
+            match extract_sqlite_unique_columns msg with
+            | Some actual_cols ->
+                List.equal String.equal (norm actual_cols) (norm expected_cols)
+            | None -> false))
+  | _ -> false
+
 let on_unique ?sqlite_columns ~constraint_ on_conflict f =
   try f ()
   with Error.Db_error { caqti_error; cause; _ } as exn ->
-    let msg = Caqti_error.show caqti_error in
-    let uri = Caqti_error.uri caqti_error in
-    let matched =
-      match Uri.scheme uri |> Option.map String.lowercase_ascii with
-      | Some ("postgresql" | "postgres") ->
-          cause = Some `Unique_violation && contains_substring msg constraint_
-      | Some ("sqlite3" | "sqlite") -> (
-          let is_unique_cause =
-            match cause with
-            | Some `Unique_violation -> true
-            | Some #Caqti_error.integrity_constraint_violation ->
-                contains_substring msg "UNIQUE constraint failed"
-                || contains_substring msg "PRIMARY KEY constraint failed"
-            | _ -> false
-          in
-          if not is_unique_cause then false
-          else
-            match sqlite_columns with
-            | None -> true
-            | Some cols -> List.for_all (contains_substring msg) cols)
-      | _ -> false
-    in
-    if matched then Error (on_conflict ()) else raise exn
+    if matches_unique ?sqlite_columns ~constraint_ ~cause caqti_error then
+      Error (on_conflict ())
+    else raise exn
 
 let savepoint_on_unique tx ?sqlite_columns ~constraint_ on_conflict f =
   savepoint tx (fun sp_tx ->

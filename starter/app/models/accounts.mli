@@ -29,6 +29,15 @@ val create_user :
   email_verified_at:string option ->
   (user, [ `Email_taken ]) result
 
+val register_user_tx :
+  Camavel_db.Tx.t ->
+  id:Starter_shared.Ids.User_id.t ->
+  email:Domain.Email.t ->
+  password_hash:string ->
+  ?email_verified_at:string ->
+  unit ->
+  (user, Camavel.Validation.Field_errors.t) result
+
 val update_password_hash :
   Camavel_db.Tx.t ->
   id:Starter_shared.Ids.User_id.t ->

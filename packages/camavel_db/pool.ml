@@ -116,27 +116,27 @@ let init_connection (config : config) (dialect : Dialect.t)
                   | Ok () -> Ok ()
                   | Error (#Caqti_error.call_or_retrieve as e) -> Error e))))
   | Dialect.Sqlite -> (
-      let wal_req =
-        Caqti_request.Infix.(Caqti_type.unit ->* Caqti_type.string)
-          ~oneshot:true "PRAGMA journal_mode = WAL"
+      let busy_req =
+        Caqti_request.Infix.(Caqti_type.unit ->* Caqti_type.int)
+          ~oneshot:true
+          (Printf.sprintf "PRAGMA busy_timeout = %d"
+             config.sqlite_busy_timeout_ms)
       in
-      match C.collect_list wal_req () with
+      match C.collect_list busy_req () with
       | Error (#Caqti_error.call_or_retrieve as e) -> Error e
       | Ok _ -> (
-          match exec_oneshot_conn conn "PRAGMA synchronous = NORMAL" with
+          let wal_req =
+            Caqti_request.Infix.(Caqti_type.unit ->* Caqti_type.string)
+              ~oneshot:true "PRAGMA journal_mode = WAL"
+          in
+          match C.collect_list wal_req () with
           | Error (#Caqti_error.call_or_retrieve as e) -> Error e
-          | Ok () -> (
-              match exec_oneshot_conn conn "PRAGMA foreign_keys = ON" with
+          | Ok _ -> (
+              match exec_oneshot_conn conn "PRAGMA synchronous = NORMAL" with
               | Error (#Caqti_error.call_or_retrieve as e) -> Error e
               | Ok () -> (
-                  let busy_req =
-                    Caqti_request.Infix.(Caqti_type.unit ->* Caqti_type.int)
-                      ~oneshot:true
-                      (Printf.sprintf "PRAGMA busy_timeout = %d"
-                         config.sqlite_busy_timeout_ms)
-                  in
-                  match C.collect_list busy_req () with
-                  | Ok _ -> Ok ()
+                  match exec_oneshot_conn conn "PRAGMA foreign_keys = ON" with
+                  | Ok () -> Ok ()
                   | Error (#Caqti_error.call_or_retrieve as e) -> Error e))))
 
 let check_nested_guard (pool : t) ~attempted_op =

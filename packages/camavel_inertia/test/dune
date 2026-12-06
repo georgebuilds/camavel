@@ -1,12 +1,15 @@
-(test
- (name test_camavel_inertia)
+(tests
+ (names test_camavel_inertia test_protocol_v3_fixtures)
  (package camavel_inertia)
+ (deps
+  (glob_files fixtures/protocol_v3/*.json))
  (libraries
   camavel_inertia
   camavel_html
   camavel_http
   camavel_shared
   alcotest
+  digestif
   yojson
   unix
   eio

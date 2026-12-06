@@ -295,6 +295,12 @@ const SECTIONS = [
           'Live inventory of Camavel default MIT packages, isolated S3 and SMTP overlays, locked opam count, and public .mli interfaces.',
       },
       {
+        rel: 'reference/inertia-compatibility.md',
+        title: 'Inertia v3 compatibility',
+        description:
+          'Audited 19-capability Inertia v3 wire compatibility matrix across Camavel_inertia, Vue 3, and Melange + React backed by golden PV3-* fixtures.',
+      },
+      {
         rel: 'reference/compatibility.md',
         title: 'Compatibility and upgrade policy',
         description:
@@ -564,8 +570,8 @@ function cleanMarkdownForLlmsFull(rel, raw, ctx, siteUrl) {
   // Replace dynamic Vue table/list in reference/packages.md with clean Markdown
   if (rel === 'reference/packages.md') {
     content = content.replace(
-      /<table>[\s\S]*$/m,
-      `${renderPackagesTableMarkdown(ctx.workspace)}\n`,
+      /<table>[\s\S]*?<\/div>/m,
+      `${renderPackagesTableMarkdown(ctx.workspace)}`,
     )
   }
 

@@ -1,0 +1,317 @@
+{
+  "schemaVersion": 1,
+  "fileId": "05_partial_reload_only_except_reset_lazy",
+  "cases": [
+    {
+      "id": "PV3-05A",
+      "capabilityId": "partial-reloads-lazy",
+      "description": "Full XHR render without partial headers omits all lazy_props keys and evaluates every lazy thunk zero times.",
+      "operation": "render",
+      "contractFixture": "sample_props",
+      "component": "Posts/Edit",
+      "title": "Edit Post",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "sharedProps": {
+          "auth": {
+            "user": "ada@example.com"
+          }
+        }
+      },
+      "sessionSeed": {
+        "flash": {},
+        "errors": {}
+      },
+      "propsInput": {
+        "title": "Hello OCaml",
+        "count": 2
+      },
+      "lazyProps": {
+        "auditLog": [
+          "entry-1",
+          "entry-2"
+        ],
+        "heavyStats": {
+          "views": 42
+        }
+      },
+      "request": {
+        "method": "GET",
+        "target": "/posts/1/edit",
+        "headers": {
+          "X-Inertia": "true",
+          "X-Inertia-Version": "sha256:v1-manifest"
+        }
+      },
+      "expectedResponse": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Inertia": "true",
+          "Vary": "X-Inertia"
+        },
+        "absentHeaders": [
+          "X-Inertia-Location"
+        ]
+      },
+      "expectedPageJson": {
+        "component": "Posts/Edit",
+        "props": {
+          "auth": {
+            "user": "ada@example.com"
+          },
+          "errors": {},
+          "title": "Hello OCaml",
+          "count": 2
+        },
+        "sharedProps": [
+          "auth",
+          "errors"
+        ],
+        "url": "/posts/1/edit",
+        "version": "sha256:v1-manifest"
+      },
+      "expectedLazyCalls": {
+        "auditLog": 0,
+        "heavyStats": 0
+      }
+    },
+    {
+      "id": "PV3-05B",
+      "capabilityId": "partial-reloads-lazy",
+      "description": "Matching partial component applies Partial-Data and Reset, enforces Partial-Except precedence, keeps errors, and evaluates only non-excluded lazy thunks once.",
+      "operation": "render",
+      "contractFixture": "bigint_edit_props",
+      "component": "Posts/Edit",
+      "title": "Edit Post",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "sharedProps": {
+          "auth": {
+            "user": "ada@example.com"
+          }
+        }
+      },
+      "sessionSeed": {
+        "flash": {},
+        "errors": {}
+      },
+      "propsInput": {
+        "title": "Hello OCaml",
+        "seq": "9007199254740993"
+      },
+      "lazyProps": {
+        "auditLog": [
+          "entry-1",
+          "entry-2"
+        ],
+        "heavyStats": {
+          "views": 42
+        }
+      },
+      "request": {
+        "method": "GET",
+        "target": "/posts/1/edit",
+        "headers": {
+          "X-Inertia": "true",
+          "X-Inertia-Version": "sha256:v1-manifest",
+          "X-Inertia-Partial-Component": "Posts/Edit",
+          "X-Inertia-Partial-Data": "title,seq,heavyStats",
+          "X-Inertia-Partial-Except": "seq,heavyStats",
+          "X-Inertia-Reset": "auditLog"
+        }
+      },
+      "expectedResponse": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Inertia": "true",
+          "Vary": "X-Inertia"
+        },
+        "absentHeaders": [
+          "X-Inertia-Location"
+        ]
+      },
+      "expectedPageJson": {
+        "component": "Posts/Edit",
+        "props": {
+          "errors": {},
+          "title": "Hello OCaml",
+          "auditLog": [
+            "entry-1",
+            "entry-2"
+          ]
+        },
+        "sharedProps": [
+          "auth",
+          "errors"
+        ],
+        "url": "/posts/1/edit",
+        "version": "sha256:v1-manifest",
+        "bigIntegers": true,
+        "preserveBigIntegers": true
+      },
+      "expectedLazyCalls": {
+        "auditLog": 1,
+        "heavyStats": 0
+      }
+    },
+    {
+      "id": "PV3-05C",
+      "capabilityId": "partial-reloads-lazy",
+      "description": "Partial-Data filters regular and shared props to requested keys while always preserving errors.",
+      "operation": "render",
+      "contractFixture": "sample_props",
+      "component": "Posts/Edit",
+      "title": "Edit Post",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "sharedProps": {
+          "auth": {
+            "user": "ada@example.com"
+          }
+        }
+      },
+      "sessionSeed": {
+        "flash": {},
+        "errors": {
+          "default": {
+            "title": [
+              "Title is required."
+            ]
+          }
+        }
+      },
+      "propsInput": {
+        "title": "Draft",
+        "count": 7
+      },
+      "lazyProps": {
+        "auditLog": [
+          "entry-1"
+        ]
+      },
+      "request": {
+        "method": "GET",
+        "target": "/posts/1/edit",
+        "headers": {
+          "X-Inertia": "true",
+          "X-Inertia-Version": "sha256:v1-manifest",
+          "X-Inertia-Partial-Component": "Posts/Edit",
+          "X-Inertia-Partial-Data": "title"
+        }
+      },
+      "expectedResponse": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Inertia": "true",
+          "Vary": "X-Inertia"
+        },
+        "absentHeaders": [
+          "X-Inertia-Location"
+        ]
+      },
+      "expectedPageJson": {
+        "component": "Posts/Edit",
+        "props": {
+          "errors": {
+            "title": "Title is required."
+          },
+          "title": "Draft"
+        },
+        "sharedProps": [
+          "auth",
+          "errors"
+        ],
+        "url": "/posts/1/edit",
+        "version": "sha256:v1-manifest"
+      },
+      "expectedLazyCalls": {
+        "auditLog": 0
+      }
+    },
+    {
+      "id": "PV3-05D",
+      "capabilityId": "partial-reloads-lazy",
+      "description": "X-Inertia-Reset without Partial-Data retains non-excluded regular props and evaluates requested lazy thunks once while respecting Partial-Except.",
+      "operation": "render",
+      "contractFixture": "sample_props",
+      "component": "Posts/Edit",
+      "title": "Edit Post",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "sharedProps": {
+          "auth": {
+            "user": "ada@example.com"
+          }
+        }
+      },
+      "sessionSeed": {
+        "flash": {},
+        "errors": {}
+      },
+      "propsInput": {
+        "title": "Draft",
+        "count": 9
+      },
+      "lazyProps": {
+        "auditLog": [
+          "reset-entry"
+        ],
+        "heavyStats": {
+          "views": 100
+        }
+      },
+      "request": {
+        "method": "GET",
+        "target": "/posts/1/edit",
+        "headers": {
+          "X-Inertia": "true",
+          "X-Inertia-Version": "sha256:v1-manifest",
+          "X-Inertia-Partial-Component": "Posts/Edit",
+          "X-Inertia-Reset": "auditLog,heavyStats",
+          "X-Inertia-Partial-Except": "heavyStats,count"
+        }
+      },
+      "expectedResponse": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Inertia": "true",
+          "Vary": "X-Inertia"
+        },
+        "absentHeaders": [
+          "X-Inertia-Location"
+        ]
+      },
+      "expectedPageJson": {
+        "component": "Posts/Edit",
+        "props": {
+          "auth": {
+            "user": "ada@example.com"
+          },
+          "errors": {},
+          "title": "Draft",
+          "auditLog": [
+            "reset-entry"
+          ]
+        },
+        "sharedProps": [
+          "auth",
+          "errors"
+        ],
+        "url": "/posts/1/edit",
+        "version": "sha256:v1-manifest"
+      },
+      "expectedLazyCalls": {
+        "auditLog": 1,
+        "heavyStats": 0
+      }
+    }
+  ]
+}

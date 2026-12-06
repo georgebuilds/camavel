@@ -105,6 +105,11 @@ jobs:
           opam exec -- python3 scripts/check-opam-matrix.py --selftest
           opam exec -- python3 scripts/check-opam-matrix.py --json
 
+      - name: Verify opam-repository release tarballs, strict opam lint, and unpacked builds
+        run: |
+          opam exec -- python3 scripts/verify-opam-release.py --selftest --json > /dev/null
+          opam exec -- python3 scripts/verify-opam-release.py --version 0.1.0 --lint-warnings=+all --json > /dev/null
+
       - name: Trim Dune cache
         if: always()
         run: opam exec -- dune cache trim --size=500MB || true
@@ -368,6 +373,9 @@ jobs:
           opam exec -- "$CAMAVEL_BIN" route:list --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and len(d['data']['routes'])>0"
           opam exec -- "$CAMAVEL_BIN" contract:generate --check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['status']=='up_to_date'"
           opam exec -- "$CAMAVEL_BIN" skills:check --include-docs --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['findingCount']==0 and d['data']['checkedSkills']==6"
+          opam exec -- dune runtest packages/camavel_inertia packages/camavel_inertia_melange
+          node scripts/verify-inertia-fixtures.mjs --selftest --json > /dev/null
+          node scripts/verify-inertia-fixtures.mjs --json > /dev/null
 
           (
             npm --prefix starter run typecheck

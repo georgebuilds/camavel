@@ -76,4 +76,4 @@ let render_patch_submit ~(post : Starter_shared.Posts_contract.post_dto) () =
 
 ## Single JSON script-escaper across surfaces
 
-`Camavel_html.escape_json_for_script` is reused by `Camavel_inertia` to render `<script type="application/json" data-page="app">` for both Vue 3 and Melange + `reason-react` apps, by `Camavel_html` for `hx-headers`, and by transactional HTML mailers, ensuring one audited escaping routine protects every surface.
+`Camavel_html.escape_json_for_script` is reused by `Camavel_inertia` to render `<script type="application/json" data-page="app">` for both Vue 3 and Melange + `reason-react` apps, by `Camavel_html` for `hx-headers`, and by transactional HTML mailers, ensuring one audited escaping routine protects every surface. See [Inertia v3 compatibility](/v0.1/reference/inertia-compatibility) for the full fixture-backed wire matrix across Vue 3 and Melange + React.

@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "suite": "camavel-inertia-protocol-v3",
+  "inertiaTargets": {
+    "@inertiajs/core": "3.11.0",
+    "@inertiajs/vue3": "3.11.0",
+    "@inertiajs/react": "3.11.0"
+  },
+  "files": [
+    {
+      "file": "01_initial_html_boot_and_escaping.json",
+      "sha256": "2c4cfb14315d23b515fcf3e94cad04d9aba78a3d41895d2fde703f194502c46e",
+      "caseIds": [
+        "PV3-01A",
+        "PV3-01B",
+        "PV3-01C"
+      ]
+    },
+    {
+      "file": "02_xhr_inertia_json_and_shared_flash.json",
+      "sha256": "78a576412171506cccb5376e77ac0b8de73e28361f54f4ca7f7ac003dfc66b73",
+      "caseIds": [
+        "PV3-02A",
+        "PV3-02B",
+        "PV3-02C"
+      ]
+    },
+    {
+      "file": "03_version_conflict_409_and_external_location.json",
+      "sha256": "73ed9598f952f1e073859005b87549d13da3aa621a594dbfbab4aa7305c90f22",
+      "caseIds": [
+        "PV3-03A",
+        "PV3-03B",
+        "PV3-03C",
+        "PV3-03D"
+      ]
+    },
+    {
+      "file": "04_redirect_303_coercion_and_safe_referer.json",
+      "sha256": "a6cfa33e0533c173763ced1e5c53f72ff93310b06286a776f846f96c56b66dda",
+      "caseIds": [
+        "PV3-04A",
+        "PV3-04B",
+        "PV3-04C",
+        "PV3-04D"
+      ]
+    },
+    {
+      "file": "05_partial_reload_only_except_reset_lazy.json",
+      "sha256": "d7b59876f9169fdc56d1e6ae74159fa25a19b502e37d20073615f8e88f2c93bc",
+      "caseIds": [
+        "PV3-05A",
+        "PV3-05B",
+        "PV3-05C",
+        "PV3-05D"
+      ]
+    },
+    {
+      "file": "06_scoped_error_bags_and_validation.json",
+      "sha256": "b49b91c8bcc6aa883b0d54c12a2d068ee84d17d621db846e19d530685dedb8e7",
+      "caseIds": [
+        "PV3-06A",
+        "PV3-06B",
+        "PV3-06C"
+      ]
+    },
+    {
+      "file": "07_bigint_wire_and_patch_roundtrip.json",
+      "sha256": "f18adffbe24501ac89d6788fbf0dade43844e853fc6780e8a688cc0ecaa6895a",
+      "caseIds": [
+        "PV3-07A",
+        "PV3-07B",
+        "PV3-07C",
+        "PV3-07D",
+        "PV3-07E"
+      ]
+    },
+    {
+      "file": "08_negative_and_malformed_headers.json",
+      "sha256": "cb77bca7e24b126d4e5f220357bc6bb353decf1df0a8f7cd01564eca48571606",
+      "caseIds": [
+        "PV3-08A",
+        "PV3-08B",
+        "PV3-08C",
+        "PV3-08D"
+      ]
+    }
+  ]
+}

@@ -76,6 +76,7 @@ const REQUIRED_FILES = [
   'reference/error-handling.html',
   'reference/glossary.html',
   'reference/from-laravel-to-ocaml.html',
+  'reference/inertia-compatibility.html',
   'reference/packages.html',
   'reference/roadmap.html',
   'reference/runtime-benchmarks.html',
@@ -675,6 +676,7 @@ if (existsSync(llmsFullPath)) {
     'guide/mail-and-capture.html',
     'guide/upgrading.html',
     'reference/compatibility.html',
+    'reference/inertia-compatibility.html',
   ]) {
     if (!llmsFullText.includes(requiredGuide)) {
       errors.push(`llms-full.txt: missing required guide section ${requiredGuide}`)

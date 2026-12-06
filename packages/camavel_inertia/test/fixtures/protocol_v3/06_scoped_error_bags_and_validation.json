@@ -1,0 +1,213 @@
+{
+  "schemaVersion": 1,
+  "fileId": "06_scoped_error_bags_and_validation",
+  "cases": [
+    {
+      "id": "PV3-06A",
+      "capabilityId": "scoped-error-bags",
+      "description": "Default error bag with whitespace-only X-Inertia-Error-Bag serializes flat first-message field errors and clears after popping once.",
+      "operation": "redirect_with_errors_then_render",
+      "contractFixture": "sample_props",
+      "component": "Posts/Create",
+      "title": "Create Post",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "sharedProps": {}
+      },
+      "submitRequest": {
+        "method": "POST",
+        "target": "/posts",
+        "headers": {
+          "Host": "127.0.0.1:8000",
+          "Referer": "http://127.0.0.1:8000/posts/create",
+          "X-Inertia": "true",
+          "X-Inertia-Error-Bag": "   "
+        }
+      },
+      "fallback": "/posts",
+      "errors": {
+        "title": [
+          "Title is required.",
+          "Title must be at least 3 characters."
+        ],
+        "slug": [
+          "Slug is already taken."
+        ]
+      },
+      "expectedRedirect": {
+        "status": 302,
+        "location": "/posts/create"
+      },
+      "followUpRequest": {
+        "method": "GET",
+        "target": "/posts/create",
+        "headers": {
+          "X-Inertia": "true",
+          "X-Inertia-Version": "sha256:v1-manifest"
+        }
+      },
+      "propsInput": {
+        "title": "",
+        "count": 0
+      },
+      "expectedPageJson": {
+        "component": "Posts/Create",
+        "props": {
+          "errors": {
+            "title": "Title is required.",
+            "slug": "Slug is already taken."
+          },
+          "title": "",
+          "count": 0
+        },
+        "sharedProps": [
+          "errors"
+        ],
+        "url": "/posts/create",
+        "version": "sha256:v1-manifest"
+      },
+      "expectedAfterPopErrors": {}
+    },
+    {
+      "id": "PV3-06B",
+      "capabilityId": "scoped-error-bags",
+      "additionalCapabilityIds": [
+        "multipart-streaming-uploads"
+      ],
+      "description": "Named X-Inertia-Error-Bag scopes multipart upload validation errors under props.errors.attachmentUpload and clears on the next render.",
+      "operation": "redirect_with_errors_then_render",
+      "contractFixture": "sample_props",
+      "component": "Posts/Edit",
+      "title": "Edit Post",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "sharedProps": {}
+      },
+      "submitRequest": {
+        "method": "POST",
+        "target": "/posts/1/attachments",
+        "headers": {
+          "Host": "127.0.0.1:8000",
+          "Referer": "http://127.0.0.1:8000/posts/1/edit",
+          "X-Inertia": "true",
+          "X-Inertia-Error-Bag": "attachmentUpload"
+        }
+      },
+      "fallback": "/posts/1/edit",
+      "errors": {
+        "file": [
+          "Unsupported file type."
+        ]
+      },
+      "expectedRedirect": {
+        "status": 302,
+        "location": "/posts/1/edit"
+      },
+      "followUpRequest": {
+        "method": "GET",
+        "target": "/posts/1/edit",
+        "headers": {
+          "X-Inertia": "true",
+          "X-Inertia-Version": "sha256:v1-manifest"
+        }
+      },
+      "propsInput": {
+        "title": "Post With Attachments",
+        "count": 1
+      },
+      "expectedPageJson": {
+        "component": "Posts/Edit",
+        "props": {
+          "errors": {
+            "attachmentUpload": {
+              "file": "Unsupported file type."
+            }
+          },
+          "title": "Post With Attachments",
+          "count": 1
+        },
+        "sharedProps": [
+          "errors"
+        ],
+        "url": "/posts/1/edit",
+        "version": "sha256:v1-manifest"
+      },
+      "expectedAfterPopErrors": {}
+    },
+    {
+      "id": "PV3-06C",
+      "capabilityId": "scoped-error-bags",
+      "description": "Multiple simultaneous error bags serialize side-by-side under props.errors and pop cleanly to an empty object on the next render.",
+      "operation": "render_multi_bag",
+      "contractFixture": "sample_props",
+      "component": "Posts/Edit",
+      "title": "Edit Post",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "sharedProps": {}
+      },
+      "sessionSeed": {
+        "flash": {},
+        "errors": {
+          "default": {
+            "title": [
+              "Title is required."
+            ]
+          },
+          "postEdit": {
+            "version": [
+              "Stale revision."
+            ]
+          }
+        }
+      },
+      "propsInput": {
+        "title": "Draft",
+        "count": 2
+      },
+      "request": {
+        "method": "GET",
+        "target": "/posts/1/edit",
+        "headers": {
+          "X-Inertia": "true",
+          "X-Inertia-Version": "sha256:v1-manifest"
+        }
+      },
+      "expectedResponse": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Inertia": "true",
+          "Vary": "X-Inertia"
+        },
+        "absentHeaders": [
+          "X-Inertia-Location"
+        ]
+      },
+      "expectedPageJson": {
+        "component": "Posts/Edit",
+        "props": {
+          "errors": {
+            "default": {
+              "title": "Title is required."
+            },
+            "postEdit": {
+              "version": "Stale revision."
+            }
+          },
+          "title": "Draft",
+          "count": 2
+        },
+        "sharedProps": [
+          "errors"
+        ],
+        "url": "/posts/1/edit",
+        "version": "sha256:v1-manifest"
+      },
+      "expectedAfterPopErrors": {}
+    }
+  ]
+}

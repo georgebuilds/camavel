@@ -1,0 +1,143 @@
+{
+  "schemaVersion": 1,
+  "fileId": "03_version_conflict_409_and_external_location",
+  "cases": [
+    {
+      "id": "PV3-03A",
+      "capabilityId": "asset-version-409",
+      "description": "Stale X-Inertia-Version on Inertia GET returns 409 Conflict with empty body, X-Inertia-Location preserving raw target query, and Vary: X-Inertia.",
+      "operation": "check_version",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:fresh-v2"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/posts?tab=published&page=2",
+        "headers": {
+          "X-Inertia": "true",
+          "X-Inertia-Version": "sha256:stale-v1"
+        }
+      },
+      "expectedResponse": {
+        "status": 409,
+        "body": "",
+        "headers": {
+          "X-Inertia-Location": "/posts?tab=published&page=2",
+          "Vary": "X-Inertia"
+        },
+        "absentHeaders": [
+          "X-Inertia",
+          "Location"
+        ]
+      }
+    },
+    {
+      "id": "PV3-03B",
+      "capabilityId": "asset-version-409",
+      "description": "check_version returns None when GET version matches or when HTTP method is POST, PATCH, or DELETE.",
+      "operation": "check_version_cases",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:fresh-v2"
+      },
+      "subcases": [
+        {
+          "label": "matching GET version with surrounding whitespace",
+          "request": {
+            "method": "GET",
+            "target": "/posts",
+            "headers": {
+              "X-Inertia": "true",
+              "X-Inertia-Version": "  sha256:fresh-v2  "
+            }
+          },
+          "expectedResponse": null
+        },
+        {
+          "label": "stale version on POST is not rejected with 409",
+          "request": {
+            "method": "POST",
+            "target": "/posts",
+            "headers": {
+              "X-Inertia": "true",
+              "X-Inertia-Version": "sha256:stale-v1"
+            }
+          },
+          "expectedResponse": null
+        },
+        {
+          "label": "stale version on PATCH is not rejected with 409",
+          "request": {
+            "method": "PATCH",
+            "target": "/posts/1",
+            "headers": {
+              "X-Inertia": "true",
+              "X-Inertia-Version": "sha256:stale-v1"
+            }
+          },
+          "expectedResponse": null
+        },
+        {
+          "label": "stale version on DELETE is not rejected with 409",
+          "request": {
+            "method": "DELETE",
+            "target": "/posts/1",
+            "headers": {
+              "X-Inertia": "true",
+              "X-Inertia-Version": "sha256:stale-v1"
+            }
+          },
+          "expectedResponse": null
+        }
+      ]
+    },
+    {
+      "id": "PV3-03C",
+      "capabilityId": "external-location-redirect",
+      "description": "Camavel_inertia.location emits 409 Conflict with X-Inertia-Location and Vary: X-Inertia for Inertia XHR visits.",
+      "operation": "location",
+      "locationTarget": "https://billing.example.com/session/123",
+      "request": {
+        "method": "GET",
+        "target": "/billing/portal",
+        "headers": {
+          "X-Inertia": "true"
+        }
+      },
+      "expectedResponse": {
+        "status": 409,
+        "body": "",
+        "headers": {
+          "X-Inertia-Location": "https://billing.example.com/session/123",
+          "Vary": "X-Inertia"
+        },
+        "absentHeaders": [
+          "Location"
+        ]
+      }
+    },
+    {
+      "id": "PV3-03D",
+      "capabilityId": "external-location-redirect",
+      "description": "Camavel_inertia.location emits 302 Found with Location header for non-Inertia browser navigation.",
+      "operation": "location",
+      "locationTarget": "https://billing.example.com/session/123",
+      "request": {
+        "method": "GET",
+        "target": "/billing/portal",
+        "headers": {}
+      },
+      "expectedResponse": {
+        "status": 302,
+        "body": "",
+        "headers": {
+          "Location": "https://billing.example.com/session/123"
+        },
+        "absentHeaders": [
+          "X-Inertia-Location"
+        ]
+      }
+    }
+  ]
+}

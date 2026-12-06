@@ -1,7 +1,7 @@
 (melange.emit
  (target test_output)
  (alias melange)
- (modules test_contract_melange)
+ (modules test_contract_melange test_protocol_v3_melange)
  (libraries
   camavel_shared
   camavel_inertia_melange
@@ -26,3 +26,20 @@
    --import
    ./test_loader.mjs
    ./test_output/packages/camavel_inertia_melange/test/test_contract_melange.mjs)))
+
+(rule
+ (alias runtest)
+ (package camavel_inertia_melange)
+ (deps
+  test_loader.mjs
+  ../../camavel_inertia/test/fixtures/protocol_v3/02_xhr_inertia_json_and_shared_flash.json
+  ../../camavel_inertia/test/fixtures/protocol_v3/06_scoped_error_bags_and_validation.json
+  ../../camavel_inertia/test/fixtures/protocol_v3/07_bigint_wire_and_patch_roundtrip.json
+  (alias melange)
+  ./test_output/packages/camavel_inertia_melange/test/test_protocol_v3_melange.mjs)
+ (action
+  (run
+   node
+   --import
+   ./test_loader.mjs
+   ./test_output/packages/camavel_inertia_melange/test/test_protocol_v3_melange.mjs)))

@@ -312,11 +312,7 @@ let run_server () =
                   Format.eprintf
                     "warning: failed to sweep stale upload temp files (%a)@."
                     Camavel.Storage.pp_error err);
-              let job_registry = Camavel_db.Jobs.Registry.create () in
-              Camavel_db.Jobs.Registry.register job_registry
-                Starter_app.Jobs.Notify_post_published.spec;
-              Starter_app.Mail.Mail_registry.register_all job_registry
-                ~config:cfg ~mail:env.mail;
+              let job_registry = Starter_app.Jobs.Job_registry.build env in
               if
                 Camavel.Config.App_env.equal cfg.app_env
                   Camavel.Config.App_env.Development
@@ -421,5 +417,12 @@ let () =
   else if
     Array.length Sys.argv >= 2 && String.equal Sys.argv.(1) "--camavel-db-check"
   then handle_db_check Sys.argv
+  else if
+    Array.length Sys.argv >= 2
+    && String.equal Sys.argv.(1) "--camavel-queue-work"
+  then
+    exit
+      (Camavel.Worker_cli.run_from_argv ~argv:Sys.argv
+         ~build_registry:Starter_app.Jobs.Job_registry.build ())
   else if Array.mem "--smoke" Sys.argv then run_smoke ()
   else run_server ()

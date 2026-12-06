@@ -17,6 +17,6 @@ val canonical_grammar : string list
 (** Canonical shared subcommand names pre-seeded in [create_default ()]:
     [version], [new], [dev], [tinker], [migrate], [migrate:status],
     [migrate:pretend], [migrate:check-drift], [db:check], [route:list],
-    [contract:generate], [doctor], [skills:check], [make:migration],
-    [make:controller], [make:request], [make:model], [make:job], [make:policy],
-    and [make:mail]. *)
+    [contract:generate], [doctor], [skills:check], [queue:work], [queue:failed],
+    [queue:retry], [make:migration], [make:controller], [make:request],
+    [make:model], [make:job], [make:policy], and [make:mail]. *)

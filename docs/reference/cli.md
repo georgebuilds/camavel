@@ -1,11 +1,11 @@
 ---
 title: camavel CLI
-description: "Complete 20-command camavel CLI reference, make:* generators, migrations 0001..0007, skills:check --include-docs, deterministic schemaVersion 1 JSON envelopes, and exit codes 0 through 5."
+description: "Complete 23-command camavel CLI reference, queue workers and failed_jobs replay, make:* generators, migrations 0001..0007, skills:check --include-docs, deterministic schemaVersion 1 JSON envelopes, and exit codes 0 through 5."
 ---
 
 # `camavel` CLI
 
-The `camavel` binary exposes 20 subcommands with consistent human-readable output, machine-readable `--json` envelopes on `stdout`, diagnostics on `stderr`, and semantic exit codes `0` through `5`.
+The `camavel` binary exposes 23 subcommands with consistent human-readable output, machine-readable `--json` envelopes on `stdout`, diagnostics on `stderr`, and semantic exit codes `0` through `5`.
 
 ## JSON envelope contract (`--json`)
 
@@ -39,7 +39,7 @@ When a command fails, `ok` is `false` and `errors` contains structured `{ "code"
 | `4` | `Runtime_io_error` | Database connection failure, lock timeout, blocked `failed_nontx`, or filesystem I/O failure |
 | `5` | `Drift_or_query_mismatch` | Schema drift (`migrate:check-drift`), migration checksum tamper, or `db:check` query mismatch |
 
-## All 20 subcommands
+## All 23 subcommands
 
 ### Project, diagnostics, and dev loop
 
@@ -68,6 +68,14 @@ When a command fails, `ok` is `false` and `errors` contains structured `{ "code"
 | --- | --- | --- |
 | `camavel route:list` | List registered HTTP routes, methods, groups (`web`, `api`), access tiers (`public`, `authenticated`, `verified`), and params (dev-only `/_dev/mail` mounts outside production) | `--group web\|api`, `--app-bin <path>`, `--json` |
 | `camavel contract:generate` | Generate or check TypeScript contracts (`scalars.ts`, `patch.ts`, `types.ts`, `routes.ts`, `manifest.json`) and custom fixtures | `--out` / `-o <dir>`, `--fixtures-dir <dir>`, `--check`, `--app-bin <path>`, `--json` |
+
+### Queue workers and dead letters
+
+| Command | Synopsis | Key flags |
+| --- | --- | --- |
+| `camavel queue:work` | Run concurrent, lease-fenced background workers with dedicated PostgreSQL `LISTEN` wakeup and graceful `SIGTERM` draining | `--queues <csv>`, `--concurrency <n>`, `--once`, `--max-jobs <n>`, `--poll-interval-ms <ms>`, `--lease-s <sec>`, `--drain-timeout-s <sec>`, `--worker-id <id>`, `--no-listen`, `--ready-file <path>`, `--database-url <uri>`, `--app-bin <path>`, `--json` |
+| `camavel queue:failed` | Inspect archived dead-letter rows in `failed_jobs` ordered by `failed_at DESC, id DESC` | `--queue <name>`, `--limit <n>`, `--database-url <uri>`, `--json` |
+| `camavel queue:retry (<id> \| --all)` | Replay one failed job by ID or all matching rows back into `jobs` (`attempts = 0`) and emit PostgreSQL `NOTIFY` | `--all`, `--queue <name>`, `--max-attempts <n>`, `--database-url <uri>`, `--json` |
 
 ### Code generators (`make:*`)
 

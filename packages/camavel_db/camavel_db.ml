@@ -8,6 +8,9 @@ module Tx = Tx
 module Query = Query
 module Patch_sql = Patch_sql
 module Jobs = Jobs
+module Failed_jobs = Failed_jobs
+module Pg_listener = Pg_listener
+module Worker = Worker
 module Db_check = Db_check
 
 let ensure_bytecode_shim () =

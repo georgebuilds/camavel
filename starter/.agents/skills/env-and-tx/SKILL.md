@@ -17,6 +17,7 @@ description: Use when writing direct-style Eio handlers, Executor_pool password 
 - Wrap tentative unique writes in `Camavel.Validation.savepoint_on_unique_field` (backed by `Camavel_db.Tx.savepoint_on_unique`) so PostgreSQL `23505` and SQLite unique violations translate into `Field_errors.t` without poisoning outer transactions with `25P02`.
 - Keep outbound HTTP requests, synchronous mail delivery, and object-storage writes outside `Tx.t`. `Camavel.Mail.send_now` checks `Camavel_db.Tx.is_active_in_fiber ()` and rejects calls inside an active transaction with `Error \`Mail_io_inside_transaction`.
 - Enqueue durable background jobs and typed mailables atomically on the active transaction with `Camavel_db.Jobs.enqueue tx` and `Camavel.Mail.queue tx`; rolled-back transactions leave zero queued rows.
+- Define payload schema upgrades inline on `Camavel_db.Jobs.spec` via `upcasters : (int * Camavel_db.Jobs.upcaster) list` (or `Camavel_db.Jobs.make_spec`), and run concurrent lease-fenced background workers via `Camavel_db.Worker` (`Camavel_db.Pg_listener` uses one dedicated `libpq` `LISTEN camavel_jobs` socket isolated from `Pool.t`; pass `--no-listen` behind transaction-mode poolers).
 - When promoting an uploaded blob before a transaction, run compensating `env.storage.delete` cleanup outside `Tx.t` wrapped in `Eio.Cancel.protect` whenever the transaction fails or cancels.
 
 ```ocaml
@@ -62,7 +63,15 @@ let promote_with_compensation (env : Camavel.Env.t)
       with exn ->
         cleanup ();
         raise exn)
+let build_starter_worker_config (dialect : Camavel_db.Dialect.t) =
+  let _delay : float =
+    Camavel_db.Jobs.compute_backoff_s
+      (Camavel_db.Jobs.Exponential { base_s = 1.0; max_s = 60.0; jitter = true })
+      ~attempt:2
+  in
+  Camavel_db.Worker.default_config ~queues:[ "default"; "mail" ] ~concurrency:4
+    dialect
 ```
 
 ## Verification
-- Run `dune runtest` to verify Executor_pool Argon2id offload, savepoint unique translation, transactional `Mail.queue`, and compensating upload rollback across SQLite 3 and PostgreSQL 16.
+- Run `dune runtest` to verify Executor_pool Argon2id offload, savepoint unique translation, transactional `Mail.queue`, durable `Camavel_db.Worker` execution, and compensating upload rollback across SQLite 3 and PostgreSQL 16.

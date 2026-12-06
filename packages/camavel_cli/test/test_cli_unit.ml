@@ -10,10 +10,10 @@ let contains_sub haystack needle =
     in
     loop 0
 
-let test_all_20_canonical_commands_implemented () =
+let test_all_23_canonical_commands_implemented () =
   let reg = Camavel_cli.Cli_runner.default_registry () in
   let grammar = Camavel_cli.Subcommand_registry.canonical_grammar in
-  Alcotest.(check int) "20 canonical commands" 20 (List.length grammar);
+  Alcotest.(check int) "23 canonical commands" 23 (List.length grammar);
   List.iter
     (fun name ->
       match Camavel_cli.Subcommand_registry.find reg name with
@@ -21,6 +21,55 @@ let test_all_20_canonical_commands_implemented () =
       | Some entry ->
           Alcotest.(check bool) (name ^ " implemented") true entry.implemented)
     grammar
+
+let test_queue_csv_parser_and_in_process_runner () =
+  Alcotest.(check (result (list string) string))
+    "trims and deduplicates preserving order"
+    (Ok [ "default"; "mail"; "webhooks" ])
+    (Camavel_cli.Cmd_queue.parse_queues_csv
+       " default, mail , default, webhooks ");
+  List.iter
+    (fun bad ->
+      Alcotest.(check bool)
+        ("rejects bad queue csv: " ^ bad)
+        true
+        (Result.is_error (Camavel_cli.Cmd_queue.parse_queues_csv bad)))
+    [ ""; " , "; "UPPER"; "default,-bad"; "bad space" ];
+  let captured_args = ref [] in
+  let reg = Camavel_cli.Subcommand_registry.create_default () in
+  let mock_work =
+    Camavel_cli.Cmd_queue.work_entry
+      ~in_process_runner:(fun args ->
+        captured_args := args;
+        (0, `Assoc [ ("claimed", `Int 2); ("succeeded", `Int 2) ], [ "ok" ]))
+      ()
+  in
+  Camavel_cli.Subcommand_registry.register_or_replace reg mock_work;
+  let rc =
+    Camavel_cli.Cli_runner.run ~registry:reg
+      ~argv:
+        [|
+          "camavel";
+          "queue:work";
+          "--queues";
+          "mail,default,mail";
+          "--concurrency";
+          "2";
+          "--once";
+          "--no-listen";
+        |]
+      ()
+  in
+  Alcotest.(check int) "mock queue:work exit 0" 0 rc;
+  Alcotest.(check bool)
+    "forwarded deduplicated queues" true
+    (List.mem "mail,default" !captured_args);
+  Alcotest.(check bool)
+    "forwarded --once" true
+    (List.mem "--once" !captured_args);
+  Alcotest.(check bool)
+    "forwarded --no-listen" true
+    (List.mem "--no-listen" !captured_args)
 
 let healthy_mock_runner : Camavel_cli.Cmd_doctor.probe_runner =
   let capture_line prog _args =
@@ -499,8 +548,10 @@ let () =
     [
       ( "registry",
         [
-          Alcotest.test_case "all 20 canonical commands implemented" `Quick
-            test_all_20_canonical_commands_implemented;
+          Alcotest.test_case "all 23 canonical commands implemented" `Quick
+            test_all_23_canonical_commands_implemented;
+          Alcotest.test_case "queue:work CSV parsing and in-process runner"
+            `Quick test_queue_csv_parser_and_in_process_runner;
         ] );
       ( "doctor",
         [

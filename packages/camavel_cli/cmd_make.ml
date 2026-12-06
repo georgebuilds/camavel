@@ -599,6 +599,7 @@ let render_job ~pascal ~snake ~queue =
       \    name = %S;\n\
       \    queue = %S;\n\
       \    payload_version = 1;\n\
+      \    upcasters = [];\n\
       \    contract;\n\
       \    encode_json = Camavel_http.Contract_yojson.encode contract;\n\
       \    decode_json =\n\

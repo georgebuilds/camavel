@@ -97,6 +97,7 @@ Synchronous mail transport I/O must not execute while holding an open database t
 - Inside `Camavel_db.Tx.transaction`, call `Camavel.Mail.queue tx mailable payload` (or `queue_later ~available_at` / `queue_checked`, passing `~app_key` for `sensitive` mailables). It eagerly validates the envelope and rendered bodies and atomically inserts correlated rows into `jobs` (`queue = "mail"`) and `mail_outbox_audit` (migration `0007_create_mail_outbox_audit.{sql,sqlite.sql}`). When a transaction rolls back or cancels, zero mail jobs or audit rows survive.
 - Outside transactions, call `Camavel.Mail.send_now ~config env.mail mailable payload`. `send_now` checks `Camavel_db.Tx.is_active_in_fiber ()` and returns ``Error `Mail_io_inside_transaction`` immediately if called inside an active transaction.
 - Queue workers execute `Camavel.Mail.Outbox.job_spec ~config ~mail mailable` outside `Tx.t`, deduplicating repeated `idempotency_key` runs and transitioning `mail_outbox_audit.status` from `'queued'` to `'sent'` or `'failed'`.
+- `Starter_app.Jobs.Job_registry.build` registers both `Starter_app.Jobs.Notify_post_published.spec` (`queue = "default"`) and all starter mailables (`queue = "mail"`), so `camavel queue:work --queues default,mail` processes application jobs and transactional emails in one worker process.
 
 ## Starter mailables and host-header safety
 

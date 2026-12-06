@@ -233,3 +233,45 @@
   unix
   yojson
   alcotest))
+
+(executable
+ (name worker_signal_helper)
+ (modules worker_signal_helper)
+ (modes exe)
+ (libraries
+  starter_app
+  starter_shared
+  camavel
+  camavel_shared
+  camavel_db
+  eio
+  eio_main
+  unix
+  yojson))
+
+(test
+ (name test_queue_cli_and_signals)
+ (modules test_queue_cli_and_signals)
+ (modes exe)
+ (deps
+  (package camavel_db)
+  (package camavel_cli)
+  %{exe:../../bin/main.exe}
+  %{exe:worker_signal_helper.exe}
+  (source_tree ../../database/migrations))
+ (libraries
+  starter_app
+  starter_shared
+  starter_test_support
+  camavel
+  camavel_shared
+  camavel_db
+  camavel_test
+  caqti
+  caqti.classic
+  eio
+  eio_main
+  uri
+  unix
+  yojson
+  alcotest))

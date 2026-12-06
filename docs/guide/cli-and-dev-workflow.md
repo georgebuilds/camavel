@@ -5,7 +5,7 @@ description: "Daily development with camavel new, doctor, dev hot-reload supervi
 
 # CLI and dev workflow
 
-The `camavel` executable is a unified 20-command CLI with consistent `--json` (`schemaVersion: 1`) envelopes on `stdout`, human-readable diagnostics on `stderr`, and documented exit codes `0` through `5`.
+The `camavel` executable is a unified 23-command CLI with consistent `--json` (`schemaVersion: 1`) envelopes on `stdout`, human-readable diagnostics on `stderr`, and documented exit codes `0` through `5`.
 
 ## Local diagnostics (`camavel doctor`)
 
@@ -72,6 +72,21 @@ camavel make:migration add_comment_body --sqlite-override
 ```
 
 Generators refuse to overwrite existing files unless you pass `--force`.
+
+## Background queue workers and dead-letter replay (`camavel queue:*`)
+
+Run concurrent, lease-fenced queue workers directly against PostgreSQL 16 or SQLite 3 without introducing Redis or RabbitMQ:
+
+```bash
+camavel queue:work --queues default,mail --concurrency 4
+camavel queue:work --once --json
+camavel queue:work --no-listen --poll-interval-ms 500
+camavel queue:failed --queue default --limit 20 --json
+camavel queue:retry 7 --json
+camavel queue:retry --all --queue mail --json
+```
+
+When `SIGTERM` or `SIGINT` arrives, `camavel queue:work` forwards the signal to the application worker process, stops claiming new jobs immediately, waits up to `--drain-timeout-s` for active handlers to complete, and releases leases cleanly with decremented `attempts` if a slow handler exceeds the drain budget.
 
 ## Bundled agent skills verification (`camavel skills:check`)
 

@@ -39,4 +39,5 @@ let assert_health_and_query_budget (handler : Camavel_http.Middleware.handler) =
 - Run supervised live reloads and Vite HMR together with `camavel dev` (or `camavel dev --no-vite` for backend-only loops); inspect captured dev emails at `/_dev/mail` in development mode.
 - Explore pure domain modules offline or run transaction-scoped queries with `camavel tinker` (preloading `Dev.with_env` and `Dev.with_tx`) or `camavel tinker --eval '<expr>' --json`.
 - Scaffold formatted `.mli`/`.ml` pairs with `camavel make:controller`, `make:request`, `make:model`, `make:job`, `make:policy`, `make:mail`, and `make:migration`.
+- Run durable background workers with `camavel queue:work --queues default,mail --json` (pass `--once` to drain a single job in scripts or `--no-listen` behind transaction-mode poolers), inspect dead letters with `camavel queue:failed --json`, and replay archived jobs with `camavel queue:retry (<id> | --all) --json`.
 - Compile-check all fenced OCaml snippets in `.agents/skills/` with `camavel skills:check --json` (and add `--include-docs` in the Camavel repository to verify documentation `ocaml check` blocks).

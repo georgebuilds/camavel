@@ -1,0 +1,4 @@
+(library
+ (name starter_test_support)
+ (modes byte native)
+ (libraries starter_app starter_shared camavel_db))

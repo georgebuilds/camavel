@@ -1,0 +1,111 @@
+(test
+ (name test_pg_bytecode)
+ (modules test_pg_bytecode)
+ (modes byte exe)
+ (deps
+  (package camavel_db))
+ (libraries
+  camavel_db
+  camavel_test
+  caqti
+  caqti.classic
+  eio
+  eio_main
+  uri
+  alcotest))
+
+(test
+ (name test_pool_and_tx)
+ (modules test_pool_and_tx)
+ (modes exe)
+ (deps
+  (package camavel_db)
+  (source_tree ../../../starter/database/migrations))
+ (libraries
+  camavel_db
+  camavel_test
+  caqti
+  caqti.classic
+  eio
+  eio_main
+  unix
+  uri
+  alcotest))
+
+(test
+ (name test_cancel_stress)
+ (modules test_cancel_stress)
+ (modes exe)
+ (deps
+  (package camavel_db)
+  (source_tree ../../../starter/database/migrations))
+ (libraries
+  camavel_db
+  camavel_test
+  caqti
+  caqti.classic
+  eio
+  eio_main
+  unix
+  uri
+  alcotest))
+
+(test
+ (name test_jobs_atomic)
+ (modules test_jobs_atomic)
+ (modes exe)
+ (deps
+  (package camavel_db)
+  (source_tree ../../../starter/database/migrations))
+ (libraries
+  camavel_db
+  camavel_shared
+  camavel_test
+  caqti
+  caqti.classic
+  eio
+  eio_main
+  unix
+  uri
+  yojson
+  alcotest))
+
+(test
+ (name test_query_layer)
+ (modules test_query_layer)
+ (modes exe)
+ (deps
+  (package camavel_db)
+  (source_tree ../../../starter/database/migrations))
+ (libraries
+  camavel_db
+  camavel_test
+  caqti
+  caqti.classic
+  eio
+  eio_main
+  unix
+  uri
+  alcotest))
+
+(test
+ (name test_db_check)
+ (modules test_db_check)
+ (modes exe)
+ (deps
+  (package camavel_db)
+  (package camavel_cli)
+  %{exe:../../camavel_cli/bin/main.exe}
+  %{exe:../../../starter/bin/main.exe}
+  (source_tree ../../../starter/database/migrations))
+ (libraries
+  camavel_db
+  camavel_test
+  caqti
+  caqti.classic
+  eio
+  eio_main
+  unix
+  uri
+  yojson
+  alcotest))

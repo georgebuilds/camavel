@@ -16,3 +16,9 @@ let app =
           ~directory:"database/migrations" ())
 
 let canary_summary = Starter_shared.Canary.summary
+
+let register_queries () =
+  ignore Camavel_db.Jobs.enqueue;
+  Models.Accounts.ensure_registered ();
+  Models.Publishing.ensure_registered ();
+  Jobs.Notify_post_published.ensure_registered ()

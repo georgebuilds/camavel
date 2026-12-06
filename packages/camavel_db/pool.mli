@@ -1,11 +1,35 @@
 type config = {
   uri : Uri.t;
   max_size : int;
-  connect_timeout_s : float;
-  checkout_timeout_s : float;
+  acquire_timeout_s : float;
+  rollback_timeout_s : float;
+  disconnect_timeout_s : float;
+  statement_timeout_ms : int option;
+  sqlite_busy_timeout_ms : int;
+  application_name : string;
+  dev_nested_check : bool;
 }
 
-val default_config : ?max_size:int -> Uri.t -> config
+val default_config :
+  ?max_size:int ->
+  ?acquire_timeout_s:float ->
+  ?rollback_timeout_s:float ->
+  ?disconnect_timeout_s:float ->
+  ?statement_timeout_ms:int ->
+  ?sqlite_busy_timeout_ms:int ->
+  ?dev_nested_check:bool ->
+  ?application_name:string ->
+  Uri.t ->
+  config
+
+type stats = {
+  dialect : Dialect.t;
+  max_size : int;
+  in_use : int;
+  idle : int;
+  poisoned_total : int;
+  active_txs : int;
+}
 
 type t
 
@@ -21,5 +45,49 @@ val make_mock : dialect:Dialect.t -> ?max_size:int -> unit -> t
 val dialect : t -> Dialect.t
 val max_size : t -> int
 val is_draining : t -> bool
+val stats : t -> stats
+
 val drain : t -> timeout_s:float -> unit
+(** Marks the pool as draining so new checkouts raise [Error.Pool_draining],
+    disconnects all currently idle connections, waits up to [timeout_s] for
+    [in_use = 0], and disconnects returning handles. *)
+
 val close : t -> unit
+
+val with_connection : t -> (Caqti_eio.connection -> 'a) -> 'a
+(** Infrastructure checkout for migration advisory locks and catalog checks.
+    Enforces the [Nested_pool_checkout] fiber guard. *)
+
+(**/**)
+
+module Internal : sig
+  val active_tx_key : int64 Eio.Fiber.key
+  val check_nested_guard : t -> attempted_op:string -> unit
+  val with_slot : t -> (Caqti_eio.connection -> bool ref -> 'a) -> 'a
+  val clock : t -> float Eio.Time.clock_ty Eio.Resource.t
+  val config : t -> config
+  val incr_active_txs : t -> unit
+  val decr_active_txs : t -> unit
+
+  val exec_oneshot :
+    Caqti_eio.connection ->
+    string ->
+    (unit, Caqti_error.call_or_retrieve) result
+end
+
+module Admin : sig
+  val pg_conninfo_of_uri : Uri.t -> string
+  val pg_exec : conninfo:string -> string -> (unit, string) result
+  val pg_query_int : conninfo:string -> string -> (int, string) result
+
+  val pg_count_backends :
+    conninfo:string -> application_name:string -> (int, string) result
+
+  val pg_count_idle_in_tx :
+    conninfo:string -> application_name:string -> (int, string) result
+
+  val sqlite_exec_statements :
+    file_path:string -> string list -> (unit, string) result
+
+  val sqlite_file_path_of_uri : Uri.t -> string
+end

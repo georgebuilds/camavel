@@ -1,2 +1,4 @@
 module Harness = Harness
 module Env_mock = Env_mock
+module Query_counter = Query_counter
+module Db_harness = Db_harness

@@ -11,8 +11,11 @@
   camavel_http
   camavel_html
   camavel_inertia
+  caqti
+  caqti.classic
   eio
   eio_main
   uri
   ptime
+  ptime.clock.os
   yojson))

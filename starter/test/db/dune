@@ -1,0 +1,30 @@
+(test
+ (name test_models_and_n_plus_1)
+ (modules test_models_and_n_plus_1)
+ (modes exe)
+ (deps
+  (package camavel_db)
+  (source_tree ../../database/migrations))
+ (libraries
+  starter_app
+  starter_shared
+  starter_test_support
+  camavel_db
+  camavel_test
+  alcotest))
+
+(test
+ (name test_starter_db)
+ (modules test_starter_db)
+ (modes exe)
+ (deps
+  (package camavel_db)
+  (source_tree ../../database/migrations))
+ (libraries
+  starter_app
+  starter_shared
+  starter_test_support
+  camavel_db
+  camavel_test
+  uri
+  alcotest))

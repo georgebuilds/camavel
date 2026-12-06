@@ -18,6 +18,9 @@ let of_uri uri =
   | Some other -> Error ("Unsupported database URI scheme: " ^ other)
   | None -> Error "Database URI is missing a scheme"
 
+let of_uri_exn uri =
+  match of_uri uri with Ok d -> d | Error msg -> invalid_arg msg
+
 let equal a b =
   match (a, b) with
   | Postgres, Postgres -> true

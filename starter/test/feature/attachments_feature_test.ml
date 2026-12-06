@@ -124,8 +124,9 @@ let test_migration_0006_backfill () =
   Sys.readdir src_dir |> Array.to_list
   |> List.iter (fun name ->
       let src = Filename.concat src_dir name in
-      copy_file src (Filename.concat mig_0006_dir name);
-      if not (String.starts_with ~prefix:"0006_" name) then
+      if String.compare name "0007_" < 0 then
+        copy_file src (Filename.concat mig_0006_dir name);
+      if String.compare name "0006_" < 0 then
         copy_file src (Filename.concat mig_0005_dir name));
   let db_path = Filename.concat path_str "backfill.sqlite3" in
   let db_uri = Uri.of_string ("sqlite3://" ^ db_path) in

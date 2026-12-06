@@ -152,38 +152,89 @@ let rebuild_request_with_method ~meth ~body req =
         with_session
   | None -> with_session
 
+let reset_req_counter = Atomic.make 1
+
 let default_notify_password_reset (env : Camavel.Env.t) ~email ~reset_url =
-  let text_body =
-    Printf.sprintf
-      "You requested a password reset for your %s account.\n\n\
-       Reset your password using the link below (valid for 60 minutes):\n\
-       %s\n\n\
-       If you did not request a password reset, you can safely ignore this \
-       message."
-      env.config.app_name reset_url
-  in
-  let html_body =
-    Printf.sprintf
-      "<p>You requested a password reset for your %s account.</p><p><a \
-       href=\"%s\">Reset your password</a></p>"
-      env.config.app_name reset_url
-  in
-  let msg : Camavel.Mail.message =
-    {
-      from_ =
-        { name = Some env.config.app_name; email = "noreply@camavel.local" };
-      to_ = [ { name = None; email } ];
-      cc = [];
-      bcc = [];
-      reply_to = None;
-      subject = Printf.sprintf "Reset your %s password" env.config.app_name;
-      html_body = Some html_body;
-      text_body;
-      headers = [];
-      idempotency_key = None;
-    }
-  in
-  ignore (env.mail.send msg)
+  let uri = Uri.of_string reset_url in
+  let token_opt = Uri.get_query_param uri "token" in
+  match token_opt with
+  | Some reset_token_plain -> (
+      let user_id =
+        Result.get_ok
+          (Starter_shared.Ids.User_id.of_string
+             "019398d1-4a10-7000-8000-000000000000")
+      in
+      let expires_in_minutes =
+        Result.get_ok (Starter_shared.Ids.Int32_count.of_int 60)
+      in
+      let request_id =
+        Printf.sprintf "req_%d_%d" (Unix.getpid ())
+          (Atomic.fetch_and_add reset_req_counter 1)
+      in
+      let payload : Mail.Password_reset_mail.payload =
+        {
+          user_id;
+          recipient_email = email;
+          reset_token_plain;
+          expires_in_minutes;
+          request_id;
+        }
+      in
+      match
+        Camavel.Mail.send_now ~config:env.config env.mail
+          Mail.Password_reset_mail.mailable payload
+      with
+      | Ok _ -> ()
+      | Error _ -> ())
+  | None ->
+      let text_body =
+        Printf.sprintf
+          "You requested a password reset for your %s account.\n\n\
+           Reset your password using the link below (valid for 60 minutes):\n\
+           %s\n\n\
+           If you did not request a password reset, you can safely ignore this \
+           message."
+          env.config.app_name reset_url
+      in
+      let html_body =
+        Html.document
+          (Mail.Mail_layout.render_card ~app_name:env.config.app_name
+             ~eyebrow:"Security notice" ~heading:"Reset your password"
+             ~paragraphs:
+               [
+                 Html.p []
+                   [
+                     Html.text
+                       (Printf.sprintf
+                          "You requested a password reset for your %s account."
+                          env.config.app_name);
+                   ];
+               ]
+             ~cta_label:"Reset your password" ~cta_href:reset_url
+             ~footer_note:
+               "If you did not request a password reset, you can safely ignore \
+                this message.")
+      in
+      let msg : Camavel.Mail.message =
+        {
+          from_ =
+            {
+              name = Some env.config.mail_from_name;
+              email = env.config.mail_from_address;
+            };
+          to_ = [ { name = None; email } ];
+          cc = [];
+          bcc = [];
+          reply_to = None;
+          subject =
+            Printf.sprintf "[%s] Reset your password" env.config.app_name;
+          html_body = Some html_body;
+          text_body;
+          headers = [ ("X-Camavel-Mailable", "auth.password_reset") ];
+          idempotency_key = None;
+        }
+      in
+      ignore (env.mail.send msg)
 
 let make_handler ?inertia_assets ?(default_team_slug = "acme") ?password_cost
     ?throttle_policy ?notify_password_reset ?on_error_log (env : Camavel.Env.t)
@@ -319,6 +370,8 @@ let make_handler ?inertia_assets ?(default_team_slug = "acme") ?password_cost
         Routes.Web.bindings;
       Http_lib.Router.scope ~middleware:[ api_csrf_mw ] Routes.Api.bindings;
     ]
+    @ Routes.Web.dev_entries ~config:env.config ~fs:env.fs
+        ~load_session:Http.Context.session_exn ()
   in
   let router_handler =
     Http_lib.Router.dispatch ~env:ctx

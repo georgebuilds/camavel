@@ -69,6 +69,8 @@ type t = {
   public_dir : string;
   storage_local_root : string;
   mail_capture_dir : string;
+  mail_from_address : string;
+  mail_from_name : string;
   request_deadline_s : float;
   header_read_timeout_s : float;
   idle_keepalive_timeout_s : float;

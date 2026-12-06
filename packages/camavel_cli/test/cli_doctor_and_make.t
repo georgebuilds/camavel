@@ -52,7 +52,7 @@ Tests for camavel doctor --json and camavel make:* security, overwrite, and form
   $ camavel make:policy Comment --json | python3 -c 'import json, sys; d = json.load(sys.stdin); assert d["ok"] and d["data"]["createdFiles"] == ["app/policies/comment_policy.mli", "app/policies/comment_policy.ml"]; print("policy_ok")'
   policy_ok
 
-  $ camavel make:mail Welcome --json | python3 -c 'import json, sys; d = json.load(sys.stdin); assert d["ok"] and d["data"]["createdFiles"] == ["app/mail/welcome_mail.mli", "app/mail/welcome_mail.ml"]; print("mail_ok")'
+  $ camavel make:mail InvoiceReady --json | python3 -c 'import json, sys; d = json.load(sys.stdin); assert d["ok"] and d["data"]["createdFiles"] == ["app/mail/invoice_ready_mail.mli", "app/mail/invoice_ready_mail.ml"]; body = open("app/mail/invoice_ready_mail.ml").read(); assert "Camavel.Mail.Mailable.make" in body and "Camavel_html" in body; print("mail_ok")'
   mail_ok
 
 5. Existing-file overwrite guard (exit 1 without mutating disk) and --force override (exit 0):

@@ -1,0 +1,30 @@
+(test
+ (name test_camavel_core)
+ (modes byte exe)
+ (deps
+  (package camavel_db))
+ (libraries
+  camavel
+  camavel_db
+  camavel_http
+  camavel_shared
+  camavel_test
+  eio
+  eio_main
+  eio.mock
+  unix
+  yojson
+  digestif.c
+  base64
+  alcotest
+  qcheck-core))
+
+(cram
+ (deps
+  (package camavel)
+  (package camavel_shared)
+  (package camavel_db)
+  (package camavel_http)
+  (package camavel_migrations)
+  (package camavel_html)
+  (package camavel_inertia)))

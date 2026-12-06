@@ -4,9 +4,9 @@
  (modes byte native)
  (libraries
   camavel_shared
-  camavel_db
   unix
   eio
+  eio.unix
   eio_main
   http
   cohttp
@@ -18,8 +18,10 @@
   ptime.clock.os
   multipart_form
   multipart_form-eio
+  mirage-crypto
   mirage-crypto-rng
   mirage-crypto-rng.unix
+  kdf.hkdf
   digestif.c
   base64
   eqaf))

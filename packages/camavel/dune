@@ -13,9 +13,15 @@
   argon2
   unix
   eio
+  eio.unix
   eio_main
+  cstruct
+  mirage-crypto
   mirage-crypto-rng
   mirage-crypto-rng.unix
+  kdf.hkdf
+  digestif.c
+  base64
   eqaf
   uri
   ptime

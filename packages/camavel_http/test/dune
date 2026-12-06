@@ -1,0 +1,16 @@
+(test
+ (name test_session_csrf)
+ (modes byte exe)
+ (deps
+  (package camavel_db))
+ (libraries
+  camavel_http
+  camavel_db
+  camavel_shared
+  eio
+  eio_main
+  eio.mock
+  uri
+  yojson
+  alcotest
+  qcheck-core))

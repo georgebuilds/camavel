@@ -6,6 +6,15 @@ module Html = Camavel_html
 module Inertia = Camavel_inertia
 module Version = Version
 module Application = Application
+module Secret = Secret
+module Validation = Validation
+module Dotenv = Dotenv
+module Config = Config
+module Mail = Mail
+module Storage = Storage
+module Cache = Cache
+module Shutdown = Shutdown
+module Env = Env
 
 let ensure_runtime_shims () =
   Camavel_db.ensure_bytecode_shim ();

@@ -1,0 +1,45 @@
+type t = {
+  config : Config.t;
+  clock : float Eio.Time.clock_ty Eio.Resource.t;
+  fs : Eio.Fs.dir_ty Eio.Path.t;
+  net : [ `Generic ] Eio.Net.ty Eio.Resource.t;
+  executor_pool : Eio.Executor_pool.t;
+  db : Camavel_db.Pool.t;
+  sessions : Camavel_http.Session.Store.t;
+  mail : Mail.t;
+  storage : Storage.t;
+  cache : Cache.t;
+  asset_version : string Atomic.t;
+}
+
+val make :
+  config:Config.t ->
+  clock:_ Eio.Time.clock ->
+  fs:_ Eio.Path.t ->
+  net:[> `Generic ] Eio.Net.ty Eio.Resource.t ->
+  executor_pool:Eio.Executor_pool.t ->
+  db:Camavel_db.Pool.t ->
+  ?sessions:Camavel_http.Session.Store.t ->
+  ?mail:Mail.t ->
+  ?storage:Storage.t ->
+  ?cache:Cache.t ->
+  unit ->
+  t
+
+val with_live :
+  sw:Eio.Switch.t ->
+  stdenv:Eio_unix.Stdenv.base ->
+  config:Config.t ->
+  ?sessions:Camavel_http.Session.Store.t ->
+  ?mail:Mail.t ->
+  ?storage:Storage.t ->
+  ?cache:Cache.t ->
+  (t -> 'a) ->
+  'a
+(** Initializes [Mirage_crypto_rng_unix.use_default ()] idempotently, creates
+    the multicore [Eio.Executor_pool.t], opens [Camavel_db.Pool.with_pool], and
+    wires default AEAD cookie sessions, local mail capture, local disk storage,
+    and in-memory cache. *)
+
+val current_asset_version : t -> string
+val set_asset_version : t -> string -> unit

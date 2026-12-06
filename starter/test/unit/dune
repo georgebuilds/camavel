@@ -1,0 +1,15 @@
+(test
+ (name test_starter_config)
+ (modes byte exe)
+ (deps
+  (package camavel_db))
+ (libraries
+  starter_app
+  starter_shared
+  camavel
+  camavel_http
+  camavel_test
+  eio
+  eio.mock
+  unix
+  alcotest))

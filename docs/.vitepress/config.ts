@@ -173,6 +173,18 @@ export default defineConfig({
   base,
   outDir,
   ignoreDeadLinks: false,
+  vite: {
+    resolve: {
+      alias: [
+        {
+          find: /^.*\/VPNavBarTitle\.vue$/,
+          replacement: fileURLToPath(
+            new URL('./theme/VPNavBarTitle.vue', import.meta.url),
+          ),
+        },
+      ],
+    },
+  },
   markdown: { theme: { light: 'github-light-high-contrast', dark: 'github-dark' } },
   sitemap: { hostname: siteUrl.href },
   buildEnd(siteConfig) {

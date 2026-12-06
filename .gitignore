@@ -29,3 +29,6 @@ __pycache__/
 *.py[cod]
 .DS_Store
 **/.DS_Store
+
+# Local workspace orchestration config.
+orca.yaml

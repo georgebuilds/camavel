@@ -2,6 +2,8 @@ Negative compile-fail proofs for typed links, contracts, auth routes, and Melang
 
 Set up isolated project workspace containing the real starter_shared sources:
 
+  $ unset CLICOLOR_FORCE OCAML_COLOR
+  $ export OCAML_COLOR=never
   $ mv starter_shared_src shared
   $ cat > dune-project <<'EOF'
   > (lang dune 3.25)

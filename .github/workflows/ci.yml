@@ -9,6 +9,9 @@ on:
 permissions:
   contents: read
 
+env:
+  OCAML_COLOR: never
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

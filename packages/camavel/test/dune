@@ -24,6 +24,8 @@
  (name test_auth_password)
  (modules test_auth_password)
  (modes byte exe)
+ (deps
+  (package camavel_db))
  (libraries camavel argon2 eio eio_main alcotest))
 
 (test

@@ -1,5 +1,7 @@
 Verify that Camavel.Secret.t cannot be serialized through Camavel_shared.Contract.t:
 
+  $ unset CLICOLOR_FORCE OCAML_COLOR
+  $ export OCAML_COLOR=never
   $ cat > dune-project <<'EOF'
   > (lang dune 3.25)
   > EOF

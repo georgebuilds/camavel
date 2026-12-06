@@ -211,5 +211,4 @@ let all_meta =
     meta html_forgot_password_store;
     meta html_reset_password_show;
     meta html_reset_password_store;
-    meta healthz;
   ]

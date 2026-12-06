@@ -29,9 +29,13 @@ let assert_health_and_query_budget (handler : Camavel_http.Middleware.handler) =
   let client = Camavel_test.Test_client.make ~sw handler in
   let resp =
     Camavel_test.Query_counter.with_max_queries ~label:"healthz" ~max:0
-      (fun () -> Camavel_test.Test_client.get client "/healthz")
+      (fun () ->
+        Camavel_test.Test_client.get ~headers:[ ("X-Request-Id", "req-test-1") ]
+          client "/healthz")
   in
-  Camavel_test.Test_client.assert_status 200 resp
+  Camavel_test.Test_client.assert_status 200 resp;
+  let _ready = Camavel_test.Test_client.get client "/readyz" in
+  ()
 ```
 
 ## Daily CLI workflow (`camavel`)

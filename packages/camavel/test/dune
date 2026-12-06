@@ -161,6 +161,30 @@
   yojson
   alcotest))
 
+(test
+ (name test_telemetry)
+ (modules test_telemetry)
+ (modes byte exe)
+ (deps
+  (package camavel_db))
+ (libraries
+  camavel
+  camavel_db
+  camavel_http
+  camavel_shared
+  caqti
+  caqti.classic
+  eio
+  eio_main
+  eio.mock
+  logs
+  unix
+  uri
+  base64
+  yojson
+  alcotest
+  qcheck-core))
+
 (cram
  (deps
   (package camavel)

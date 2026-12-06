@@ -150,6 +150,35 @@ let rate_limit_driver_of_string raw =
         (Printf.sprintf "RATE_LIMIT_DRIVER must be database or memory (got %S)"
            other)
 
+type log_format = Json | Pretty
+
+let log_format_to_string = function Json -> "json" | Pretty -> "pretty"
+
+let log_format_of_string raw =
+  match String.lowercase_ascii (String.trim raw) with
+  | "json" -> Ok Json
+  | "pretty" -> Ok Pretty
+  | other ->
+      Error (Printf.sprintf "LOG_FORMAT must be json or pretty (got %S)" other)
+
+let log_level_to_string = function
+  | Logs.App -> "app"
+  | Logs.Error -> "error"
+  | Logs.Warning -> "warning"
+  | Logs.Info -> "info"
+  | Logs.Debug -> "debug"
+
+let log_level_of_string raw =
+  match String.lowercase_ascii (String.trim raw) with
+  | "debug" -> Ok Logs.Debug
+  | "info" -> Ok Logs.Info
+  | "warning" | "warn" -> Ok Logs.Warning
+  | "error" | "err" -> Ok Logs.Error
+  | other ->
+      Error
+        (Printf.sprintf
+           "LOG_LEVEL must be debug, info, warning, or error (got %S)" other)
+
 let slugify_cache_prefix raw =
   let lower = String.lowercase_ascii (String.trim raw) in
   let buf = Buffer.create (String.length lower) in
@@ -214,6 +243,11 @@ type t = {
   rate_limit_driver : rate_limit_driver;
   allow_memory_rate_limit_in_production : bool;
   schedule_timezone : Schedule_cron.Timezone.t;
+  log_level : Logs.level;
+  log_format : log_format;
+  readyz_timeout_s : float;
+  shutdown_readiness_grace_s : float;
+  metrics_bearer_token : Secret.t option;
 }
 
 let issue ~key ~code message = Error [ { Boot_error.key; code; message } ]
@@ -271,6 +305,17 @@ let parse_float_positive ~key ~default src =
           issue ~key ~code:"invalid_positive_float"
             (Printf.sprintf "%s must be a finite positive number (got %S)" key
                raw))
+
+let parse_float_non_negative ~key ~default src =
+  match Source.optional_nonempty src ~key with
+  | None -> Ok default
+  | Some raw -> (
+      match float_of_string_opt raw with
+      | Some f when Float.is_finite f && f >= 0.0 -> Ok f
+      | _ ->
+          issue ~key ~code:"invalid_non_negative_float"
+            (Printf.sprintf "%s must be a finite non-negative number (got %S)"
+               key raw))
 
 let parse_nonempty_default ~key ~default src =
   match Source.get src key with
@@ -909,6 +954,52 @@ let decode src =
             issue ~key:"SCHEDULE_TIMEZONE" ~code:"invalid_schedule_timezone" msg
         )
   in
+  let default_log_level =
+    match eff_app_env with
+    | App_env.Test -> Logs.Warning
+    | App_env.Development | App_env.Production -> Logs.Info
+  in
+  let log_level_res =
+    match Source.optional_nonempty src ~key:"LOG_LEVEL" with
+    | None -> Ok default_log_level
+    | Some raw -> (
+        match log_level_of_string raw with
+        | Ok lvl -> Ok lvl
+        | Error msg -> issue ~key:"LOG_LEVEL" ~code:"invalid_log_level" msg)
+  in
+  let log_format_res =
+    match Source.optional_nonempty src ~key:"LOG_FORMAT" with
+    | None -> Ok Json
+    | Some raw -> (
+        match log_format_of_string raw with
+        | Ok fmt -> Ok fmt
+        | Error msg -> issue ~key:"LOG_FORMAT" ~code:"invalid_log_format" msg)
+  in
+  let readyz_timeout_res =
+    parse_float_positive ~key:"READYZ_TIMEOUT_SECONDS" ~default:1.0 src
+  in
+  let default_readiness_grace =
+    let has_listen_fd =
+      Option.is_some (Source.optional_nonempty src ~key:"CAMAVEL_LISTEN_FD")
+    in
+    if App_env.equal eff_app_env App_env.Production && not has_listen_fd then
+      2.0
+    else 0.0
+  in
+  let shutdown_readiness_grace_res =
+    parse_float_non_negative ~key:"SHUTDOWN_READINESS_GRACE_SECONDS"
+      ~default:default_readiness_grace src
+  in
+  let metrics_bearer_token_res =
+    match Source.optional_nonempty src ~key:"METRICS_BEARER_TOKEN" with
+    | None -> Ok None
+    | Some raw -> (
+        match Secret.of_nonempty_token raw with
+        | Ok sec -> Ok (Some sec)
+        | Error `Empty ->
+            issue ~key:"METRICS_BEARER_TOKEN" ~code:"empty"
+              "METRICS_BEARER_TOKEN cannot be empty")
+  in
   let+ app_env = app_env_res
   and+ app_name = app_name_res
   and+ app_url = app_url_res
@@ -947,7 +1038,12 @@ let decode src =
   and+ cache_l1_max_entries = cache_l1_max_entries_res
   and+ rate_limit_driver = rate_limit_driver_res
   and+ allow_memory_rate_limit_in_production = allow_memory_rl_res
-  and+ schedule_timezone = schedule_timezone_res in
+  and+ schedule_timezone = schedule_timezone_res
+  and+ log_level = log_level_res
+  and+ log_format = log_format_res
+  and+ readyz_timeout_s = readyz_timeout_res
+  and+ shutdown_readiness_grace_s = shutdown_readiness_grace_res
+  and+ metrics_bearer_token = metrics_bearer_token_res in
   {
     app_env;
     app_name;
@@ -988,6 +1084,11 @@ let decode src =
     rate_limit_driver;
     allow_memory_rate_limit_in_production;
     schedule_timezone;
+    log_level;
+    log_format;
+    readyz_timeout_s;
+    shutdown_readiness_grace_s;
+    metrics_bearer_token;
   }
 
 let load_dotenv_posix path =
@@ -1104,6 +1205,11 @@ let fingerprint cfg =
           `Bool cfg.allow_memory_rate_limit_in_production );
         ( "scheduleTimezone",
           `String (Schedule_cron.Timezone.name cfg.schedule_timezone) );
+        ("logLevel", `String (log_level_to_string cfg.log_level));
+        ("logFormat", `String (log_format_to_string cfg.log_format));
+        ("readyzTimeoutMs", `Int (seconds_to_ms cfg.readyz_timeout_s));
+        ( "shutdownReadinessGraceMs",
+          `Int (seconds_to_ms cfg.shutdown_readiness_grace_s) );
       ]
   in
   Digestif.SHA256.(digest_string (Yojson.Safe.to_string canonical) |> to_hex)
@@ -1128,7 +1234,17 @@ let make_test ?(app_env = App_env.Test) ?(app_url = "http://127.0.0.1:8000")
     ?csp_override ?(cache_driver = In_memory) ?(cache_key_prefix = "camavel")
     ?(cache_l1_max_entries = 4096) ?(rate_limit_driver = Rate_limit_memory)
     ?(allow_memory_rate_limit_in_production = false)
-    ?(schedule_timezone = Schedule_cron.Timezone.utc) () =
+    ?(schedule_timezone = Schedule_cron.Timezone.utc) ?log_level
+    ?(log_format = Json) ?(readyz_timeout_s = 1.0)
+    ?(shutdown_readiness_grace_s = 0.0) ?metrics_bearer_token () =
+  let log_level =
+    match log_level with
+    | Some l -> l
+    | None -> (
+        match app_env with
+        | App_env.Test -> Logs.Warning
+        | App_env.Development | App_env.Production -> Logs.Info)
+  in
   let hsts_max_age_s =
     match hsts_max_age_s with
     | Some n -> max 0 n
@@ -1190,6 +1306,11 @@ let make_test ?(app_env = App_env.Test) ?(app_url = "http://127.0.0.1:8000")
     rate_limit_driver;
     allow_memory_rate_limit_in_production;
     schedule_timezone;
+    log_level;
+    log_format;
+    readyz_timeout_s;
+    shutdown_readiness_grace_s;
+    metrics_bearer_token;
   }
 
 let pp fmt cfg =

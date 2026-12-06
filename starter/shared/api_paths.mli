@@ -13,4 +13,6 @@ val api_post_attachments_download :
 val api_post_attachments_delete :
   (Ids.Post_id.t * Ids.Attachment_id.t, Auth.authenticated) t
 
+val healthz : (unit, Auth.public) t
+val readyz : (unit, Auth.public) t
 val all_meta : Meta.t list

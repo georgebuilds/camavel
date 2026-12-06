@@ -435,21 +435,49 @@ let make_handler ?inertia_assets ?(default_team_slug = "acme")
       ~secure_cookies:env.config.secure_cookies ~policy:ttl_policy
       form_and_router_handler
   in
+  let health_cfg =
+    Camavel.Health.default_config ~service_name:env.config.app_name
+      ~readyz_timeout_s:env.config.readyz_timeout_s
+      ?metrics_bearer_token:env.config.metrics_bearer_token ()
+  in
+  let static_or_sessioned req =
+    match try_serve_static ~public_dir:env.config.public_dir req with
+    | Some static_resp -> static_resp
+    | None -> sessioned_handler req
+  in
+  let probe_handler =
+    Camavel.Health.middleware ~pool:env.db ?shutdown:env.shutdown
+      ~telemetry:env.telemetry ~config:health_cfg static_or_sessioned
+  in
   let core_handler req =
     if
-      Http_lib.Request.meth req = Route.Method.GET
+      Camavel.Config.App_env.equal env.config.app_env
+        Camavel.Config.App_env.Development
       && String.equal (Http_lib.Request.path req) "/healthz"
-    then Http.Controllers.Posts.healthz ctx () req
-    else
-      match try_serve_static ~public_dir:env.config.public_dir req with
-      | Some static_resp -> static_resp
-      | None -> sessioned_handler req
+    then (
+      (match Http_lib.Request.query_param req "work_ms" with
+      | Some raw -> (
+          match int_of_string_opt (String.trim raw) with
+          | Some ms when ms > 0 ->
+              let bounded = min ms 500 in
+              Eio.Time.sleep env.clock (float_of_int bounded /. 1000.0)
+          | _ -> ())
+      | None -> ());
+      probe_handler req
+      |> Http_lib.Response.with_header "X-Camavel-Gen"
+           Http.Controllers.Posts.dev_revision)
+    else probe_handler req
   in
   let secured_inner = Http_lib.Security.middleware security_cfg core_handler in
   let bounded =
     Camavel.Error_boundary.wrap ~app_env:env.config.app_env ~clock:env.clock
-      ~scrubber ?on_log:on_error_log secured_inner
+      ~scrubber ~telemetry:env.telemetry ?on_log:on_error_log secured_inner
   in
-  Http_lib.Trusted_proxy.middleware env.config.trusted_proxies (fun req ->
-      let resp = bounded req in
-      Http_lib.Security.Headers_policy.apply headers_policy req resp)
+  let with_security_headers req =
+    let resp = bounded req in
+    Http_lib.Security.Headers_policy.apply headers_policy req resp
+  in
+  let observed =
+    Camavel.Telemetry.http_middleware env.telemetry with_security_headers
+  in
+  Http_lib.Trusted_proxy.middleware env.config.trusted_proxies observed

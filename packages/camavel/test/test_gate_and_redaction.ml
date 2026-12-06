@@ -356,33 +356,67 @@ let test_production_500_redaction_and_cancellation () =
       Alcotest.(check int)
         (label ^ " status 500") 500
         (Http.Response.status resp);
-      let err_id =
-        match Http.Response.header resp "X-Error-Id" with
+      let err_ref =
+        match Http.Response.header resp "X-Error-Ref" with
         | Some id ->
             Alcotest.(check bool)
-              (label ^ " X-Error-Id format err_<32-hex>")
+              (label ^ " X-Error-Ref format err_<32-hex>")
               true
               (String.starts_with ~prefix:"err_" id && String.length id = 36);
             id
-        | None -> Alcotest.fail (label ^ ": missing X-Error-Id")
+        | None -> Alcotest.fail (label ^ ": missing X-Error-Ref")
+      in
+      let corr_id =
+        match Http.Response.header resp "X-Request-Id" with
+        | Some id -> id
+        | None -> Alcotest.fail (label ^ ": missing X-Request-Id")
       in
       Alcotest.(check (option string))
         (label ^ " Cache-Control") (Some "no-store, private")
         (Http.Response.header resp "Cache-Control");
       let body = Http.Response.body_string resp in
       check_no_leaks (label ^ " 500 body") body;
+      (if String.equal label "HTML" then
+         Alcotest.(check bool)
+           (label ^ " body contains generic message")
+           true
+           (contains_substring ~haystack:body
+              ~needle:"An unexpected error occurred.")
+       else
+         let parsed = Yojson.Safe.from_string body in
+         let expected_keys = [ "correlationId"; "error"; "errorRef" ] in
+         let actual_keys =
+           Yojson.Safe.Util.keys parsed |> List.sort String.compare
+         in
+         Alcotest.(check (list string))
+           (label ^ " strict production JSON keys")
+           expected_keys actual_keys;
+         Alcotest.(check string)
+           (label ^ " error field") "internal_server_error"
+           Yojson.Safe.Util.(member "error" parsed |> to_string);
+         Alcotest.(check string)
+           (label ^ " errorRef field")
+           err_ref
+           Yojson.Safe.Util.(member "errorRef" parsed |> to_string);
+         Alcotest.(check string)
+           (label ^ " correlationId field")
+           corr_id
+           Yojson.Safe.Util.(member "correlationId" parsed |> to_string));
       Alcotest.(check bool)
-        (label ^ " body contains generic message")
+        (label ^ " body contains errorRef")
         true
-        (contains_substring ~haystack:body
-           ~needle:"An unexpected error occurred.");
+        (contains_substring ~haystack:body ~needle:err_ref);
       Alcotest.(check bool)
-        (label ^ " body contains errorId")
+        (label ^ " body contains correlationId")
         true
-        (contains_substring ~haystack:body ~needle:err_id);
+        (contains_substring ~haystack:body ~needle:corr_id);
       match !logged with
       | [ entry ] ->
-          Alcotest.(check string) (label ^ " log errorId") err_id entry.error_id;
+          Alcotest.(check string)
+            (label ^ " log errorRef") err_ref entry.error_ref;
+          Alcotest.(check string)
+            (label ^ " log correlationId")
+            corr_id entry.correlation_id;
           let log_json_str = Yojson.Safe.to_string (Eb.to_log_json entry) in
           List.iter
             (fun needle ->

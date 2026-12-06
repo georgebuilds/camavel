@@ -1,7 +1,10 @@
 (* MIT License. Production HTTP error boundary, exception translator, and secret/SQL log scrubber. *)
 
 type scrubbed_log_entry = {
-  error_id : string;
+  error_ref : string;
+  correlation_id : string;
+  trace_id : string option;
+  span_id : string option;
   timestamp_rfc3339 : string;
   meth : string;
   path : string;
@@ -11,19 +14,16 @@ type scrubbed_log_entry = {
   scrubbed_backtrace : string option;
 }
 
-type scrubber
+type scrubber = Telemetry.Redactor.t
+
+val error_ref_header_name : string
+(** Equal to ["X-Error-Ref"]. *)
+
+val generate_error_ref : unit -> string
+(** Mints 16 CSPRNG bytes via [Mirage_crypto_rng.generate 16] and returns
+    ["err_" ^ hex32] (matching [^err_[0-9a-f]{32}$]). *)
 
 val make_scrubber : Config.t -> scrubber
-(** Compiles redaction patterns covering: 1. Raw, standard Base64, URL-safe
-    Base64, and lowercase/uppercase hex forms of [Config.t.app_key]
-    ([Secret.t]). 2. Additional secrets registered via [with_extra_secrets] and
-    password components of [Config.t.database_url]. 3. URI userinfo credentials
-    and sensitive query keys via [Camavel_db.Database_url.redact_raw]. 4. SQL
-    statements ([SELECT ... FROM], [INSERT INTO ...], [UPDATE ... SET],
-    [DELETE FROM ...], [WITH ... SELECT]) collapsed to ["<REDACTED_SQL>"]. 5.
-    [Cookie], [Set-Cookie], [Authorization], [X-CSRF-Token], and [X-XSRF-Token]
-    header values replaced with ["<REDACTED>"]. *)
-
 val with_extra_secrets : scrubber -> (string * Secret.t) list -> scrubber
 val scrub_string : scrubber -> string -> string
 
@@ -37,30 +37,43 @@ val leak_guard_of_config :
 *)
 
 val to_log_json : scrubbed_log_entry -> Yojson.Safe.t
-(** Structured JSON log object ([{"schemaVersion": 1, "level": "error", ...}])
-    guaranteed free of raw [Secret.t] and [Database_url.t] credentials. *)
 
 val wrap :
   app_env:Config.App_env.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
   scrubber:scrubber ->
+  ?telemetry:Telemetry.t ->
   ?on_log:(scrubbed_log_entry -> unit) ->
-  Camavel_http.handler ->
-  Camavel_http.handler
-(** Outer HTTP boundary:
-    - Re-raises [Eio.Cancel.Cancelled] immediately without logging a 500 error.
+  Camavel_http.Middleware.handler ->
+  Camavel_http.Middleware.handler
+(** Catches domain/HTTP boundary exceptions while re-raising
+    [Eio.Cancel.Cancelled _] untouched:
     - Re-raises [Response_leak_guard.Secret_leak_detected] in [Development] and
       [Test] modes so leak traps fail tests immediately.
-    - Translates [Camavel_http.Payload_too_large] -> [413 Content Too Large]
-      with [Connection: close].
-    - Translates [Gate.Forbidden err] -> [Gate.to_response req err] ([403]).
-    - Translates [Camavel_db.Error.Record_not_found _] -> [404 Not Found].
-    - Catches all other exceptions, generates CSPRNG correlation ID
-      ["err_<32-hex>"], invokes [on_log] with a [scrubbed_log_entry], sets
-      [X-Error-Id: err_<32-hex>] and [Cache-Control: no-store, private], and: *
-      When [app_env = Production]: returns a static generic [500] JSON or HTML
-      body containing only ["An unexpected error occurred."] and [errorId],
-      omitting exception names, stack traces, SQL text, and config values. *
-      When [app_env = Development | Test]: returns scrubbed diagnostic details
-      with [Secret.t] and [Database_url.t] material replaced by ["<REDACTED>"].
-*)
+    - [Camavel_http.Request.Payload_too_large] -> [413 Content Too Large] +
+      [Connection: close].
+    - [Gate.Forbidden err] -> [Gate.to_response req err] ([403]).
+    - [Camavel_db.Error.Record_not_found _] -> [404 Not Found].
+    - Any other uncaught exception [exn]: 1. Captures
+      [Printexc.get_raw_backtrace ()] immediately as the first operation in the
+      exception handler. 2. Mints [error_ref = generate_error_ref ()] and
+      resolves [correlation_id] from [Telemetry.Correlation_id.current ()]
+      (minting one if unbound). 3. Scrubs [Printexc.to_string exn] and the raw
+      backtrace via [scrubber], records [Telemetry.record_unhandled_exception]
+      when [telemetry] is supplied, logs via
+      [Telemetry.Log.error ~component:"http.error_boundary"
+       ~event:"http.unhandled_exception" ~error_ref], and invokes [on_log]. 4.
+      Attaches [X-Error-Ref: <error_ref>], [X-Request-Id: <correlation_id>], and
+      [Cache-Control: no-store, private], and renders: * In
+      [App_env.Production]:
+    - JSON / Inertia requests ([/api/*], [Accept: application/json], or
+      [X-Inertia: true]): HTTP [500] JSON containing strictly
+      [{"error": "internal_server_error", "errorRef": error_ref,
+       "correlationId": correlation_id}].
+    - Browser HTML requests: HTTP [500] escaped HTML document built with
+      [Camavel_html] showing only a generic error title, [errorRef], and
+      [correlationId] (omitting exception names, stack traces, SQL text, and
+      configuration values). * In [App_env.Development | App_env.Test]: HTTP
+      [500] diagnostic JSON or HTML including [errorRef], [correlationId], and
+      scrubbed exception details (still redacting [Secret.t] and
+      [Database_url.t]). *)

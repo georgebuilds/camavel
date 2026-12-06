@@ -105,9 +105,6 @@ export const routes = {
   htmlResetPasswordStore(): string {
     return `/html/reset-password`;
   },
-  healthz(): string {
-    return `/healthz`;
-  },
   apiPostsIndex(): string {
     return `/api/posts`;
   },
@@ -131,5 +128,11 @@ export const routes = {
   },
   apiPostAttachmentsDelete(post_id: PostId, attachment_id: AttachmentId): string {
     return `/api/posts/${encodeURIComponent(post_id)}/attachments/${encodeURIComponent(attachment_id)}`;
+  },
+  healthz(): string {
+    return `/healthz`;
+  },
+  readyz(): string {
+    return `/readyz`;
   },
 } as const;

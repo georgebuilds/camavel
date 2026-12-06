@@ -7,7 +7,7 @@ description: "Complete reference of Camavel core and starter environment variabl
 
 `Camavel.Config.load` reads optional `.env` values, overlays process environment variables (giving process variables strict precedence, including explicit empty strings), and validates every key in one applicative pass. Any invalid or missing key reports all issues together and exits with code `3`.
 
-`Camavel.Config.fingerprint` computes a deterministic 64-hex SHA-256 digest over canonical non-secret configuration JSON (`schemaVersion: 1`) while excluding raw `APP_KEY` and `DATABASE_URL` credentials. `Camavel.Config.pp` prints `<REDACTED>` for sensitive values.
+`Camavel.Config.fingerprint` computes a deterministic 64-hex SHA-256 digest over canonical non-secret configuration JSON (`schemaVersion: 1`) while excluding raw `APP_KEY`, `METRICS_BEARER_TOKEN`, and `DATABASE_URL` credentials. `Camavel.Config.pp` prints `<REDACTED>` for sensitive values.
 
 ## Core framework variables (`Camavel.Config`)
 
@@ -53,6 +53,11 @@ description: "Complete reference of Camavel core and starter environment variabl
 | `RATE_LIMIT_DRIVER` | No | `database` in `development`/`production`, `memory` in `test` | `database` (`Camavel_http.Rate_limit.Store.sql` over `rate_limit_windows`) or `memory`. Production rejects `memory` unless `ALLOW_MEMORY_RATE_LIMIT_IN_PRODUCTION=true`. In `Config.fingerprint`. |
 | `ALLOW_MEMORY_RATE_LIMIT_IN_PRODUCTION` | No | `false` | Boolean (`true`, `false`, `1`, `0`) explicitly acknowledging single-node in-memory rate limits in production. In `Config.fingerprint`. |
 | `SCHEDULE_TIMEZONE` | No | `UTC` | Validated at boot via `Camavel.Schedule.Timezone.of_string` (`UTC`, `Z`, fixed ISO offsets such as `+02:00` / `-06:00`, or IANA TZif identifiers such as `America/Chicago` or `Europe/London`). In `Config.fingerprint`. |
+| `LOG_LEVEL` | No | `info` (`warning` in `test`) | `debug`, `info`, `warning` (`warn`), or `error` (`err`). Configures `Camavel.Telemetry.Log` threshold at startup. In `Config.fingerprint`. |
+| `LOG_FORMAT` | No | `json` | `json` (single-line NDJSON) or `pretty`. All fields and messages are scrubbed through `Camavel.Telemetry.Redactor`. In `Config.fingerprint`. |
+| `READYZ_TIMEOUT_SECONDS` | No | `1.0` | Positive finite float bounding `Camavel_db.Pool.ping` (`SELECT 1`) during `GET /readyz` and queue-lag inspection on `GET /metrics`. In `Config.fingerprint`. |
+| `SHUTDOWN_READINESS_GRACE_SECONDS` | No | `2.0` in `production`, `0.0` in `development`/`test` or when `CAMAVEL_LISTEN_FD` is set | Non-negative finite float keeping socket accept open after `SIGTERM` while `GET /readyz` returns `503 {"status":"draining"}` and `Connection: close`. In `Config.fingerprint`. |
+| `METRICS_BEARER_TOKEN` | No | Unset (`None`, `GET /metrics` returns `404`) | Optional non-empty bearer credential wrapped in `Camavel.Secret.t` (`<REDACTED>`) and verified in constant time via `Secret.equal`; excluded from `Config.fingerprint`. |
 
 ## Starter application variables (`starter/app/config.ml`)
 

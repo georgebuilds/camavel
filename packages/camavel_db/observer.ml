@@ -22,3 +22,27 @@ let with_observer fn body =
   Eio.Fiber.with_binding observer_key combined body
 
 let emit ev = match get_current () with None -> () | Some fn -> fn ev
+
+type query_outcome = Succeeded | Failed of string | Cancelled
+
+type telemetry_query_event = {
+  query_name : string;
+  op : string;
+  dialect : Dialect.t;
+  duration_ms : float;
+  in_transaction : bool;
+  tx_id : int64 option;
+  outcome : query_outcome;
+  trace_context : Trace_context.t option;
+}
+
+let telemetry_hook : (telemetry_query_event -> unit) option Atomic.t =
+  Atomic.make None
+
+let set_telemetry_hook hook = Atomic.set telemetry_hook hook
+
+let emit_telemetry ev =
+  match Atomic.get telemetry_hook with
+  | None -> ()
+  | Some fn -> (
+      try fn ev with Eio.Cancel.Cancelled _ as exn -> raise exn | _ -> ())

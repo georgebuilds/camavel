@@ -56,6 +56,13 @@ type rate_limit_driver = Rate_limit_memory | Rate_limit_sql
 val rate_limit_driver_to_string : rate_limit_driver -> string
 val rate_limit_driver_of_string : string -> (rate_limit_driver, string) result
 
+type log_format = Json | Pretty
+
+val log_format_to_string : log_format -> string
+val log_format_of_string : string -> (log_format, string) result
+val log_level_to_string : Logs.level -> string
+val log_level_of_string : string -> (Logs.level, string) result
+
 type t = {
   app_env : App_env.t;
   app_name : string;
@@ -96,6 +103,11 @@ type t = {
   rate_limit_driver : rate_limit_driver;
   allow_memory_rate_limit_in_production : bool;
   schedule_timezone : Schedule_cron.Timezone.t;
+  log_level : Logs.level;
+  log_format : log_format;
+  readyz_timeout_s : float;
+  shutdown_readiness_grace_s : float;
+  metrics_bearer_token : Secret.t option;
 }
 
 val decode : Source.t -> (t, Boot_error.t) result
@@ -140,6 +152,11 @@ val make_test :
   ?rate_limit_driver:rate_limit_driver ->
   ?allow_memory_rate_limit_in_production:bool ->
   ?schedule_timezone:Schedule_cron.Timezone.t ->
+  ?log_level:Logs.level ->
+  ?log_format:log_format ->
+  ?readyz_timeout_s:float ->
+  ?shutdown_readiness_grace_s:float ->
+  ?metrics_bearer_token:Secret.t ->
   unit ->
   t
 

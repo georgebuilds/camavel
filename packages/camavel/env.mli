@@ -12,6 +12,8 @@ type t = {
   cache : Cache.t;
   rate_limiter : Camavel_http.Rate_limit.Store.t;
   asset_version : string Atomic.t;
+  telemetry : Telemetry.t;
+  shutdown : Shutdown.t option;
 }
 
 val make :
@@ -27,6 +29,8 @@ val make :
   ?local_cache:Cache.t ->
   ?cache:Cache.t ->
   ?rate_limiter:Camavel_http.Rate_limit.Store.t ->
+  ?telemetry:Telemetry.t ->
+  ?shutdown:Shutdown.t ->
   unit ->
   t
 
@@ -40,6 +44,8 @@ val with_live :
   ?local_cache:Cache.t ->
   ?cache:Cache.t ->
   ?rate_limiter:Camavel_http.Rate_limit.Store.t ->
+  ?telemetry:Telemetry.t ->
+  ?shutdown:Shutdown.t ->
   (t -> 'a) ->
   'a
 (** Initializes [Mirage_crypto_rng_unix.use_default ()] idempotently, creates

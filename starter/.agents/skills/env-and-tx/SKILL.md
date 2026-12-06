@@ -6,7 +6,9 @@ description: Use when writing direct-style Eio handlers, Executor_pool password 
 # Env and Transactions
 
 ## Direct-style capabilities (`Camavel.Env`)
-- Read runtime capabilities (`clock`, `fs`, `net`, `executor_pool`, `db`, `sessions`, `mail`, `storage`, `local_cache`, `cache`, `rate_limiter`) directly from `Camavel.Env.t`.
+- Read runtime capabilities (`clock`, `fs`, `net`, `executor_pool`, `db`, `sessions`, `mail`, `storage`, `local_cache`, `cache`, `rate_limiter`, `telemetry`, `shutdown`) directly from `Camavel.Env.t`.
+- Propagate request correlation IDs and W3C `traceparent` headers automatically through `Camavel_db.Trace_context` (`Eio.Fiber.key`): `Camavel.Telemetry.http_middleware` binds incoming headers, `Camavel_db.Jobs.enqueue` embeds `"_camavel_meta"`, `Jobs.decode_payload` strips `"_camavel_meta"` before upcasters and `decode_json`, and `Camavel.Telemetry.worker_around_handler` restores the originating `correlationId` and `traceId` in background workers.
+- Emit structured single-line NDJSON logs via `Camavel.Telemetry.Log` (scrubbed recursively by `Camavel.Telemetry.Redactor`), attach lock-free W3C span exporters via `Camavel.Telemetry.Hooks`, and inspect pool saturation and queue lag via `Camavel.Telemetry.Metrics`.
 - Distinguish process-local L1 memory (`env.local_cache`, `Camavel.Cache.Process_local`) from multi-instance shared SQL cache (`env.cache`, `Camavel.Cache.Shared_multi_instance`), use `Camavel.Cache.Typed` with `Camavel_shared.Contract.t` for self-healing schema evolution, and rely on built-in `Single_flight` fiber coalescing on `remember`.
 - Attach distributed HTTP throttling via `Camavel_http.Rate_limit` over `env.rate_limiter` using `Key_by.ip` or `Key_by.user_or_ip` (CIDR-verified through `Trusted_proxy`), and register recurring maintenance tasks in `Starter_app.Console.Schedule_kernel` with `Camavel.Schedule.Task.without_overlapping`.
 - Do not introduce custom monad stacks for controllers or domain logic; return `('a, 'err) result` values directly in Eio fibers.
@@ -65,13 +67,16 @@ let promote_with_compensation (env : Camavel.Env.t)
       with exn ->
         cleanup ();
         raise exn)
-let build_starter_worker_config (dialect : Camavel_db.Dialect.t) =
+let build_starter_worker_config (env : Camavel.Env.t)
+    (dialect : Camavel_db.Dialect.t) =
   let _delay : float =
     Camavel_db.Jobs.compute_backoff_s
       (Camavel_db.Jobs.Exponential { base_s = 1.0; max_s = 60.0; jitter = true })
       ~attempt:2
   in
   Camavel_db.Worker.default_config ~queues:[ "default"; "mail" ] ~concurrency:4
+    ~around_handler:(Camavel.Telemetry.worker_around_handler env.telemetry)
+    ~on_job_event:(Camavel.Telemetry.worker_on_job_event env.telemetry)
     dialect
 ```
 

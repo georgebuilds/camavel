@@ -79,9 +79,25 @@ let build_managed_app ~sw () =
   List.rev !events
 ```
 
-## Request deadlines, body caps, and graceful `SIGTERM` drain
+## Request deadlines, body caps, observability, and graceful `SIGTERM` drain
 
 - **Request deadlines (`REQUEST_DEADLINE_SECONDS`, default `30.0`):** `Camavel_http.Deadline` bounds per-request execution using Eio timeouts.
 - **Header and idle timeouts (`HEADER_READ_TIMEOUT_SECONDS`, `IDLE_KEEPALIVE_TIMEOUT_SECONDS`):** Protect against slowloris and stuck keep-alive sockets.
 - **Streaming body cap (`MAX_BODY_BYTES`, default `1048576`):** `Camavel_http.Request.read_body ~max_bytes` enforces byte ceilings while streaming and returns `413 Content Too Large` early.
-- **Graceful shutdown (`Camavel.Shutdown`, `SHUTDOWN_DRAIN_SECONDS`, default `5.0`):** Pairs a signal handler with a macOS-safe self-pipe wakeup loop so `SIGTERM` stops accepting new connections, marks responses with `Connection: close`, drains in-flight requests, and drains `Camavel_db.Pool` before exit.
+- **Structured observability and correlation IDs (`Camavel.Telemetry`, `Camavel_db.Trace_context`):** `Telemetry.http_middleware` validates incoming `X-Request-Id` (`1..128` safe ASCII bytes) and W3C v`00` `traceparent` headers (minting a CSPRNG 128-bit lowercase hex ID when absent or malformed), binds `Trace_context.t` in `Eio.Fiber.key`, echoes `X-Request-Id` on every response, and propagates `"_camavel_meta"` through `Camavel_db.Jobs.enqueue` so background workers restore the originating `correlationId` and `traceId` while stripping `"_camavel_meta"` before upcasters and domain decoding. `Telemetry.Log` emits recursively redacted single-line NDJSON records, `Telemetry.Hooks` dispatches lock-free W3C spans (`on_http_request`, `on_db_query`, `on_job_lifecycle`), and `Telemetry.Metrics` exports Prometheus `0.0.4` text or `schemaVersion: 1` JSON (protected by constant-time `Secret.equal` bearer auth on `GET /metrics` when `METRICS_BEARER_TOKEN` is configured).
+- **Liveness, readiness, and two-phase `SIGTERM` drain (`Camavel.Health`, `Camavel.Shutdown`):** `Health.middleware` short-circuits `GET`/`HEAD /healthz` and `GET`/`HEAD /readyz` ahead of session middleware so probes do not write `sessions` rows or emit `Set-Cookie`. `GET /healthz` returns fast `200 OK` process liveness without touching the database, while `GET /readyz` checks `Shutdown.is_draining` and runs bounded `Camavel_db.Pool.ping` (`SELECT 1`, bounded by `READYZ_TIMEOUT_SECONDS`). Upon `SIGTERM`, `Shutdown.is_draining` flips immediately so `/readyz` returns `503 {"status":"draining"}` with `Connection: close` during `SHUTDOWN_READINESS_GRACE_SECONDS` before `Camavel_http.Server.serve` halts accepts, drains in-flight requests within `SHUTDOWN_DRAIN_SECONDS`, and drains `Camavel_db.Pool`.
+
+```ocaml check
+let configure_telemetry_and_probes (env : Camavel.Env.t)
+    (inner : Camavel_http.Middleware.handler) =
+  let health_cfg =
+    Camavel.Health.default_config ~service_name:env.config.app_name
+      ~readyz_timeout_s:env.config.readyz_timeout_s
+      ?metrics_bearer_token:env.config.metrics_bearer_token ()
+  in
+  let with_probes =
+    Camavel.Health.middleware ~pool:env.db ?shutdown:env.shutdown
+      ~telemetry:env.telemetry ~config:health_cfg inner
+  in
+  Camavel.Telemetry.http_middleware env.telemetry with_probes
+```

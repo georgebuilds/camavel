@@ -48,6 +48,14 @@ let api_post_attachments_delete =
     Path.(
       s "api" / "posts" /: post_id_param / "attachments" /+: attachment_id_param)
 
+let healthz =
+  make ~name:"healthz" ~group:Group.Api ~meth:Method.GET ~access:Auth.Public
+    (Path.s "healthz")
+
+let readyz =
+  make ~name:"readyz" ~group:Group.Api ~meth:Method.GET ~access:Auth.Public
+    (Path.s "readyz")
+
 let all_meta =
   [
     meta api_posts_index;
@@ -58,4 +66,6 @@ let all_meta =
     meta api_post_attachments_store;
     meta api_post_attachments_download;
     meta api_post_attachments_delete;
+    meta healthz;
+    meta readyz;
   ]

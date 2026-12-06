@@ -279,7 +279,8 @@ let run_from_argv ~argv ~build_registry ?around_handler ?on_job_event () =
               in
               Shutdown.with_graceful_shutdown ~sw ~clock ~handle_signals:true
                 ~drain_timeout_s (fun shutdown ->
-                  Env.with_live ~sw ~stdenv ~config:cfg (fun app_env ->
+                  Env.with_live ~sw ~stdenv ~config:cfg ~shutdown
+                    (fun app_env ->
                       Fun.protect
                         ~finally:(fun () ->
                           Eio.Cancel.protect (fun () ->
@@ -306,14 +307,30 @@ let run_from_argv ~argv ~build_registry ?around_handler ?on_job_event () =
                               (fun path () -> write_ready_file path)
                               opts.ready_file
                           in
+                          let eff_around_handler =
+                            match around_handler with
+                            | None ->
+                                Telemetry.worker_around_handler
+                                  app_env.telemetry
+                            | Some user_wrap ->
+                                fun record run ->
+                                  Telemetry.worker_around_handler
+                                    app_env.telemetry record (fun () ->
+                                      user_wrap record run)
+                          in
+                          let eff_on_job_event ev =
+                            Telemetry.worker_on_job_event app_env.telemetry ev;
+                            Option.iter (fun cb -> cb ev) on_job_event
+                          in
                           let worker_cfg =
                             Camavel_db.Worker.default_config
                               ?worker_id:opts.worker_id ~queues:opts.queues
                               ~concurrency:opts.concurrency ~once:opts.once
                               ?max_jobs:opts.max_jobs ?poll_interval_s
                               ?default_lease_s:opts.lease_s ~drain_timeout_s
-                              ~enable_pg_listen ~listen_uri ?around_handler
-                              ?on_job_event ?on_ready dialect
+                              ~enable_pg_listen ~listen_uri
+                              ~around_handler:eff_around_handler
+                              ~on_job_event:eff_on_job_event ?on_ready dialect
                           in
                           let raw_summary =
                             Camavel_db.Worker.run ~sw ~clock

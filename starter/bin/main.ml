@@ -296,114 +296,145 @@ let run_server () =
     (fun () ->
       Eio_main.run @@ fun stdenv ->
       Eio.Switch.run @@ fun sw ->
-      let stop_p =
-        Camavel_http.Server.install_signal_stop ~sw ~clock:stdenv#clock ()
-      in
-      Camavel.Env.with_live ~sw ~stdenv ~config:cfg (fun env ->
-          Fun.protect
-            ~finally:(fun () -> Camavel_db.Pool.drain env.db ~timeout_s:3.0)
-            (fun () ->
-              (match
-                 Camavel.Storage.Local.sweep_stale_tmp ~fs:env.fs
-                   ~clock:env.clock ~root:cfg.storage_local_root ()
-               with
-              | Ok _ -> ()
-              | Error err ->
-                  Format.eprintf
-                    "warning: failed to sweep stale upload temp files (%a)@."
-                    Camavel.Storage.pp_error err);
-              let job_registry = Starter_app.Jobs.Job_registry.build env in
-              if
-                Camavel.Config.App_env.equal cfg.app_env
-                  Camavel.Config.App_env.Development
-              then
-                Eio.Fiber.fork ~sw (fun () ->
-                    let worker_id = Printf.sprintf "dev-%d" (Unix.getpid ()) in
-                    let rec loop () =
-                      if Eio.Promise.is_resolved stop_p then ()
-                      else
-                        let had_work =
-                          try
-                            match
-                              Camavel_db.Jobs.claim_next env.db ~worker_id
-                                ~queues:[ "default"; "mail" ] ~lease_s:30.0
-                            with
-                            | None -> false
-                            | Some rec_ ->
-                                (match
-                                   Camavel_db.Jobs.run_record env.db
-                                     job_registry rec_
-                                 with
-                                | Ok () -> ()
-                                | Error err_msg ->
-                                    Printf.eprintf
-                                      "[camavel] dev queue worker job %Ld (%s) \
-                                       failed: %s\n\
-                                       %!"
-                                      rec_.id rec_.job_name err_msg);
-                                true
-                          with
-                          | Eio.Cancel.Cancelled _ as exn -> raise exn
-                          | exn ->
-                              Printf.eprintf
-                                "[camavel] dev queue worker error: %s\n%!"
-                                (Printexc.to_string exn);
-                              false
+      let clock = (stdenv#clock :> float Eio.Time.clock_ty Eio.Resource.t) in
+      Camavel.Shutdown.with_graceful_shutdown ~sw ~clock ~handle_signals:true
+        ~drain_timeout_s:cfg.shutdown_drain_s (fun shutdown ->
+          let stop_p = Camavel.Shutdown.stop_promise shutdown in
+          Camavel.Env.with_live ~sw ~stdenv ~config:cfg ~shutdown (fun env ->
+              Fun.protect
+                ~finally:(fun () ->
+                  Eio.Cancel.protect (fun () ->
+                      Camavel_db.Pool.drain env.db
+                        ~timeout_s:(Float.min 3.0 cfg.shutdown_drain_s)))
+                (fun () ->
+                  (match
+                     Camavel.Storage.Local.sweep_stale_tmp ~fs:env.fs
+                       ~clock:env.clock ~root:cfg.storage_local_root ()
+                   with
+                  | Ok _ -> ()
+                  | Error err ->
+                      Camavel.Telemetry.Log.warn ~component:"storage.local"
+                        ~event:"storage.tmp_sweep_failed"
+                        ~fields:
+                          [
+                            ( "error",
+                              `String
+                                (Format.asprintf "%a" Camavel.Storage.pp_error
+                                   err) );
+                          ]
+                        "Failed to sweep stale upload temp files");
+                  let job_registry = Starter_app.Jobs.Job_registry.build env in
+                  if
+                    Camavel.Config.App_env.equal cfg.app_env
+                      Camavel.Config.App_env.Development
+                  then
+                    Eio.Fiber.fork ~sw (fun () ->
+                        let worker_id =
+                          Printf.sprintf "dev-%d" (Unix.getpid ())
                         in
-                        if not had_work then
-                          Eio.Fiber.first
-                            (fun () -> Eio.Promise.await stop_p)
-                            (fun () -> Eio.Time.sleep env.clock 0.5);
-                        loop ()
-                    in
-                    loop ());
-              let inertia_assets =
-                match
-                  Camavel_inertia.Vite.resolve ~public_dir:cfg.public_dir
-                    ~dev_vite_origin:cfg.dev_vite_origin ()
-                with
-                | Ok assets ->
-                    Camavel.Env.set_asset_version env assets.asset_version;
-                    assets
-                | Error _ when cfg.app_env <> Camavel.Config.App_env.Production
-                  ->
-                    Camavel_inertia.Vite.test_stub
-                      ~asset_version:(Camavel.Env.current_asset_version env)
-                      ()
-                | Error err ->
-                    failwith (Camavel_inertia.Vite.error_to_string err)
-              in
-              let handler =
-                Starter_app.Application.make_handler ~inertia_assets
-                  ~default_team_slug:starter_cfg.default_team_slug
-                  ~posts_per_page:starter_cfg.posts_per_page env
-              in
-              let server_config : Camavel_http.Server.Config.t =
-                {
-                  Camavel_http.Server.Config.default with
-                  header_read_timeout_s = cfg.header_read_timeout_s;
-                  idle_keepalive_timeout_s = cfg.idle_keepalive_timeout_s;
-                  request_deadline_s = cfg.request_deadline_s;
-                  default_max_body_bytes = cfg.max_body_bytes;
-                  shutdown_drain_s = cfg.shutdown_drain_s;
-                }
-              in
-              let on_ready () =
-                Option.iter Camavel_http.Fd_import.signal_ready_and_close
-                  ready_fd
-              in
-              let eio_env =
-                object
-                  method net =
-                    (stdenv#net
-                      :> [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t)
+                        let rec loop () =
+                          if Eio.Promise.is_resolved stop_p then ()
+                          else
+                            let had_work =
+                              try
+                                match
+                                  Camavel_db.Jobs.claim_next env.db ~worker_id
+                                    ~queues:[ "default"; "mail" ] ~lease_s:30.0
+                                with
+                                | None -> false
+                                | Some rec_ ->
+                                    (match
+                                       Camavel.Telemetry.worker_around_handler
+                                         env.telemetry rec_ (fun () ->
+                                           Camavel_db.Jobs.run_record env.db
+                                             job_registry rec_)
+                                     with
+                                    | Ok () -> ()
+                                    | Error err_msg ->
+                                        Camavel.Telemetry.Log.warn
+                                          ~component:"jobs.dev_worker"
+                                          ~event:"job.failed"
+                                          ~fields:
+                                            [
+                                              ( "jobId",
+                                                `Intlit
+                                                  (Int64.to_string rec_.id) );
+                                              ("jobName", `String rec_.job_name);
+                                              ("error", `String err_msg);
+                                            ]
+                                          "Dev queue worker job failed");
+                                    true
+                              with
+                              | Eio.Cancel.Cancelled _ as exn -> raise exn
+                              | exn ->
+                                  Camavel.Telemetry.Log.warn
+                                    ~component:"jobs.dev_worker"
+                                    ~event:"worker.error"
+                                    ~fields:
+                                      [
+                                        ( "error",
+                                          `String (Printexc.to_string exn) );
+                                      ]
+                                    "Dev queue worker error";
+                                  false
+                            in
+                            if not had_work then
+                              Eio.Fiber.first
+                                (fun () -> Eio.Promise.await stop_p)
+                                (fun () -> Eio.Time.sleep env.clock 0.5);
+                            loop ()
+                        in
+                        loop ());
+                  let inertia_assets =
+                    match
+                      Camavel_inertia.Vite.resolve ~public_dir:cfg.public_dir
+                        ~dev_vite_origin:cfg.dev_vite_origin ()
+                    with
+                    | Ok assets ->
+                        Camavel.Env.set_asset_version env assets.asset_version;
+                        assets
+                    | Error _
+                      when cfg.app_env <> Camavel.Config.App_env.Production ->
+                        Camavel_inertia.Vite.test_stub
+                          ~asset_version:(Camavel.Env.current_asset_version env)
+                          ()
+                    | Error err ->
+                        failwith (Camavel_inertia.Vite.error_to_string err)
+                  in
+                  let handler =
+                    Starter_app.Application.make_handler ~inertia_assets
+                      ~default_team_slug:starter_cfg.default_team_slug
+                      ~posts_per_page:starter_cfg.posts_per_page env
+                  in
+                  let server_config : Camavel_http.Server.Config.t =
+                    {
+                      Camavel_http.Server.Config.default with
+                      header_read_timeout_s = cfg.header_read_timeout_s;
+                      idle_keepalive_timeout_s = cfg.idle_keepalive_timeout_s;
+                      request_deadline_s = cfg.request_deadline_s;
+                      default_max_body_bytes = cfg.max_body_bytes;
+                      shutdown_drain_s = cfg.shutdown_drain_s;
+                    }
+                  in
+                  let on_ready () =
+                    Option.iter Camavel_http.Fd_import.signal_ready_and_close
+                      ready_fd
+                  in
+                  let eio_env =
+                    object
+                      method net =
+                        (stdenv#net
+                          :> [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t)
 
-                  method clock =
-                    (stdenv#clock :> float Eio.Time.clock_ty Eio.Resource.t)
-                end
-              in
-              Camavel_http.Server.serve ~sw ~env:eio_env ~config:server_config
-                ~bind ~stop:stop_p ~on_ready handler)))
+                      method clock = clock
+                    end
+                  in
+                  Camavel_http.Server.serve ~sw ~env:eio_env
+                    ~config:server_config ~bind ~stop:stop_p
+                    ~is_draining:(fun () ->
+                      Camavel.Shutdown.is_draining shutdown)
+                    ~readiness_grace_s:cfg.shutdown_readiness_grace_s ~on_ready
+                    handler))))
 
 let () =
   if

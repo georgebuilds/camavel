@@ -60,7 +60,6 @@ let bindings =
     R.public W.html_reset_password_show A.html_reset_password_show;
     R.public ~max_body_bytes:max_auth_body_bytes W.html_reset_password_store
       A.html_reset_password_store;
-    R.public W.healthz C.healthz;
   ]
 
 let default_rate_limits ~proxies =

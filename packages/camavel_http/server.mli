@@ -43,9 +43,17 @@ val serve_socket :
   config:Config.t ->
   socket:[ `Generic | `Unix ] Eio.Net.listening_socket_ty Eio.Resource.t ->
   stop:unit Eio.Promise.t ->
+  ?is_draining:(unit -> bool) ->
+  ?readiness_grace_s:float ->
   ?on_ready:(unit -> unit) ->
   Middleware.handler ->
   unit
+(** When [stop] resolves (or [is_draining ()] becomes [true]), immediately sets
+    [Connection: close] on every subsequent HTTP response while keeping socket
+    accept open for [min readiness_grace_s config.shutdown_drain_s] seconds
+    (default [0.0]) so reverse proxies polling [/readyz] receive HTTP [503]
+    before [Eio.Net.run_server] halts new accepts and drains in-flight requests
+    over the remaining [config.shutdown_drain_s] budget. *)
 
 val serve :
   sw:Eio.Switch.t ->
@@ -56,6 +64,8 @@ val serve :
   config:Config.t ->
   bind:bind ->
   stop:unit Eio.Promise.t ->
+  ?is_draining:(unit -> bool) ->
+  ?readiness_grace_s:float ->
   ?on_ready:(unit -> unit) ->
   Middleware.handler ->
   unit

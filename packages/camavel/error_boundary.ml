@@ -1,7 +1,10 @@
 (* MIT License. Production HTTP error boundary, exception translator, and secret/SQL log scrubber. *)
 
 type scrubbed_log_entry = {
-  error_id : string;
+  error_ref : string;
+  correlation_id : string;
+  trace_id : string option;
+  span_id : string option;
   timestamp_rfc3339 : string;
   meth : string;
   path : string;
@@ -11,7 +14,9 @@ type scrubbed_log_entry = {
   scrubbed_backtrace : string option;
 }
 
-type scrubber = { literals : string list }
+type scrubber = Telemetry.Redactor.t
+
+let error_ref_header_name = "X-Error-Ref"
 
 let hex_of_string s =
   let hex_chars = "0123456789abcdef" in
@@ -23,6 +28,11 @@ let hex_of_string s =
     Bytes.set buf ((i * 2) + 1) hex_chars.[b land 0x0f]
   done;
   Bytes.to_string buf
+
+let generate_error_ref () =
+  Rng_init.ensure ();
+  let raw = Mirage_crypto_rng.generate 16 in
+  "err_" ^ hex_of_string raw
 
 let secret_encodings label secret =
   let raw = Secret.expose_for_crypto secret in
@@ -69,34 +79,24 @@ let db_password_literals (db_url : Camavel_db.Database_url.t) =
     (Uri.query uri);
   !acc
 
-let dedup_sort_longest literals =
-  literals
-  |> List.filter (fun s -> String.length s > 0)
-  |> List.sort_uniq String.compare
-  |> List.sort (fun a b ->
-      let c = Int.compare (String.length b) (String.length a) in
-      if c <> 0 then c else String.compare a b)
-
-let make_scrubber (cfg : Config.t) =
-  let app_key_lits = List.map snd (secret_encodings "app_key" cfg.app_key) in
-  let db_lits = List.map snd (db_password_literals cfg.database_url) in
-  { literals = dedup_sort_longest (app_key_lits @ db_lits) }
+let make_scrubber (cfg : Config.t) = Telemetry.Redactor.create cfg
 
 let with_extra_secrets scrubber extras =
-  let extra_lits =
-    List.concat_map
-      (fun (label, secret) -> List.map snd (secret_encodings label secret))
-      extras
-  in
-  { literals = dedup_sort_longest (scrubber.literals @ extra_lits) }
+  Telemetry.Redactor.with_extra_secrets scrubber extras
 
 let leak_guard_of_config ?(extra_secrets = []) (cfg : Config.t) =
   match cfg.app_env with
   | Config.App_env.Production ->
       Camavel_http.Security.Response_leak_guard.disabled
   | Config.App_env.Development | Config.App_env.Test ->
+      let metrics_pairs =
+        match cfg.metrics_bearer_token with
+        | Some tok -> secret_encodings "metrics_bearer_token" tok
+        | None -> []
+      in
       let pairs =
         secret_encodings "app_key" cfg.app_key
+        @ metrics_pairs
         @ db_password_literals cfg.database_url
         @ List.concat_map
             (fun (label, secret) -> secret_encodings label secret)
@@ -104,45 +104,6 @@ let leak_guard_of_config ?(extra_secrets = []) (cfg : Config.t) =
       in
       Camavel_http.Security.Response_leak_guard.create ~sensitive_literals:pairs
         ()
-
-let replace_all ~needle ~replacement haystack =
-  let nlen = String.length needle in
-  let hlen = String.length haystack in
-  if nlen = 0 || nlen > hlen then haystack
-  else
-    let buf = Buffer.create hlen in
-    let rec loop i =
-      if i > hlen - nlen then Buffer.add_substring buf haystack i (hlen - i)
-      else if String.sub haystack i nlen = needle then (
-        Buffer.add_string buf replacement;
-        loop (i + nlen))
-      else (
-        Buffer.add_char buf haystack.[i];
-        loop (i + 1))
-    in
-    loop 0;
-    Buffer.contents buf
-
-let is_uri_char = function
-  | ' ' | '\t' | '\r' | '\n' | '"' | '\'' | '<' | '>' | ')' | ']' | '}' | ',' ->
-      false
-  | c ->
-      let code = Char.code c in
-      code > 0x20 && code < 0x7f
-
-let uri_schemes =
-  [
-    "postgresql://";
-    "postgres://";
-    "sqlite3://";
-    "sqlite://";
-    "https://";
-    "http://";
-    "redis://";
-    "rediss://";
-    "amqp://";
-    "amqps://";
-  ]
 
 let matches_prefix_ci ~prefix s pos =
   let plen = String.length prefix in
@@ -156,40 +117,6 @@ let matches_prefix_ci ~prefix s pos =
     in
     loop 0
 
-let scrub_embedded_uris s =
-  let len = String.length s in
-  let buf = Buffer.create len in
-  let rec loop i =
-    if i >= len then ()
-    else
-      match
-        List.find_opt (fun sch -> matches_prefix_ci ~prefix:sch s i) uri_schemes
-      with
-      | None ->
-          Buffer.add_char buf s.[i];
-          loop (i + 1)
-      | Some _ ->
-          let j = ref i in
-          while !j < len && is_uri_char s.[!j] do
-            incr j
-          done;
-          (* Strip trailing colon/semicolon/period punctuation not part of URI *)
-          while
-            !j > i && (s.[!j - 1] = ':' || s.[!j - 1] = ';' || s.[!j - 1] = '.')
-          do
-            decr j
-          done;
-          let token = String.sub s i (!j - i) in
-          let redacted = Camavel_db.Database_url.redact_raw token in
-          Buffer.add_string buf redacted;
-          loop !j
-  in
-  loop 0;
-  Buffer.contents buf
-
-let sensitive_header_prefixes =
-  [ "set-cookie"; "cookie"; "authorization"; "x-csrf-token"; "x-xsrf-token" ]
-
 let is_word_char = function
   | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_' | '-' -> true
   | _ -> false
@@ -198,53 +125,6 @@ let is_escaped_ws_boundary s i =
   i >= 2
   && s.[i - 2] = '\\'
   && (s.[i - 1] = 'n' || s.[i - 1] = 'r' || s.[i - 1] = 't')
-
-let is_header_boundary s i =
-  i = 0 || (not (is_word_char s.[i - 1])) || is_escaped_ws_boundary s i
-
-let scrub_sensitive_headers s =
-  let len = String.length s in
-  let buf = Buffer.create len in
-  let rec loop i =
-    if i >= len then ()
-    else
-      let matched =
-        if is_header_boundary s i then
-          List.find_opt
-            (fun h ->
-              let hlen = String.length h in
-              matches_prefix_ci ~prefix:h s i
-              && i + hlen < len
-              && s.[i + hlen] = ':')
-            sensitive_header_prefixes
-        else None
-      in
-      match matched with
-      | None ->
-          Buffer.add_char buf s.[i];
-          loop (i + 1)
-      | Some h ->
-          let hlen = String.length h in
-          Buffer.add_substring buf s i (hlen + 1);
-          Buffer.add_string buf " <REDACTED>";
-          let j = ref (i + hlen + 1) in
-          while
-            !j < len
-            && s.[!j] <> '\n'
-            && s.[!j] <> '\r'
-            && s.[!j] <> '"'
-            && s.[!j] <> '}'
-            && not
-                 (s.[!j] = '\\'
-                 && !j + 1 < len
-                 && (s.[!j + 1] = 'n' || s.[!j + 1] = 'r'))
-          do
-            incr j
-          done;
-          loop !j
-  in
-  loop 0;
-  Buffer.contents buf
 
 let is_sql_word_boundary s i =
   i = 0 || (not (is_word_char s.[i - 1])) || is_escaped_ws_boundary s i
@@ -326,21 +206,18 @@ let scrub_sql_statements s =
   Buffer.contents buf
 
 let scrub_string scrubber raw =
-  let step1 =
-    List.fold_left
-      (fun acc lit -> replace_all ~needle:lit ~replacement:"<REDACTED>" acc)
-      raw scrubber.literals
-  in
-  let step2 = scrub_embedded_uris step1 in
-  let step3 = scrub_sensitive_headers step2 in
-  scrub_sql_statements step3
+  Telemetry.Redactor.scrub_string scrubber raw |> scrub_sql_statements
 
 let to_log_json entry =
   let base =
     [
       ("schemaVersion", `Int 1);
       ("level", `String "error");
-      ("errorId", `String entry.error_id);
+      ("errorRef", `String entry.error_ref);
+      ("correlationId", `String entry.correlation_id);
+      ( "traceId",
+        match entry.trace_id with Some t -> `String t | None -> `Null );
+      ("spanId", match entry.span_id with Some s -> `String s | None -> `Null);
       ("timestamp", `String entry.timestamp_rfc3339);
       ("method", `String entry.meth);
       ("path", `String entry.path);
@@ -356,15 +233,10 @@ let to_log_json entry =
   in
   `Assoc fields
 
-let new_error_id () =
-  Rng_init.ensure ();
-  let raw = Mirage_crypto_rng.generate 16 in
-  "err_" ^ hex_of_string raw
-
 let rfc3339_utc_of_float now_s =
   match Ptime.of_float_s now_s with
-  | Some pt -> Ptime.to_rfc3339 ~tz_offset_s:0 ~frac_s:0 pt
-  | None -> "1970-01-01T00:00:00Z"
+  | Some pt -> Ptime.to_rfc3339 ~tz_offset_s:0 ~frac_s:3 pt
+  | None -> "1970-01-01T00:00:00.000Z"
 
 let prefers_json_error = Camavel_http.Request.prefers_json
 
@@ -413,15 +285,15 @@ let not_found_response req =
   in
   Camavel_http.Response.with_header "Cache-Control" "no-store, private" resp
 
-let production_500_response req ~error_id =
+let production_500_response req ~error_ref ~correlation_id =
   let resp =
     if prefers_json_error req then
       Camavel_http.Response.json Camavel_http.Status.internal_server_error
         (`Assoc
            [
              ("error", `String "internal_server_error");
-             ("message", `String "An unexpected error occurred.");
-             ("errorId", `String error_id);
+             ("errorRef", `String error_ref);
+             ("correlationId", `String correlation_id);
            ])
     else
       let open Camavel_html in
@@ -441,7 +313,8 @@ let production_500_response req ~error_id =
                      [
                        h1 [] [ text "500 Internal Server Error" ];
                        p [] [ text "An unexpected error occurred." ];
-                       p [] [ text ("Error ID: " ^ error_id) ];
+                       p [] [ text ("Error reference: " ^ error_ref) ];
+                       p [] [ text ("Correlation ID: " ^ correlation_id) ];
                      ];
                  ];
              ])
@@ -449,7 +322,9 @@ let production_500_response req ~error_id =
       Camavel_http.Response.html Camavel_http.Status.internal_server_error doc
   in
   resp
-  |> Camavel_http.Response.with_header "X-Error-Id" error_id
+  |> Camavel_http.Response.with_header error_ref_header_name error_ref
+  |> Camavel_http.Response.with_header Telemetry.Correlation_id.header_name
+       correlation_id
   |> Camavel_http.Response.with_header "Cache-Control" "no-store, private"
 
 let diagnostic_500_response req (entry : scrubbed_log_entry) =
@@ -460,7 +335,8 @@ let diagnostic_500_response req (entry : scrubbed_log_entry) =
           ("error", `String "internal_server_error");
           ("message", `String entry.scrubbed_detail);
           ("exception", `String entry.exception_name);
-          ("errorId", `String entry.error_id);
+          ("errorRef", `String entry.error_ref);
+          ("correlationId", `String entry.correlation_id);
         ]
         @
         match entry.scrubbed_backtrace with
@@ -491,7 +367,9 @@ let diagnostic_500_response req (entry : scrubbed_log_entry) =
                    main []
                      ([
                         h1 [] [ text "500 Internal Server Error" ];
-                        p [] [ text ("Error ID: " ^ entry.error_id) ];
+                        p [] [ text ("Error reference: " ^ entry.error_ref) ];
+                        p []
+                          [ text ("Correlation ID: " ^ entry.correlation_id) ];
                         p []
                           [
                             text
@@ -506,10 +384,12 @@ let diagnostic_500_response req (entry : scrubbed_log_entry) =
       Camavel_http.Response.html Camavel_http.Status.internal_server_error doc
   in
   resp
-  |> Camavel_http.Response.with_header "X-Error-Id" entry.error_id
+  |> Camavel_http.Response.with_header error_ref_header_name entry.error_ref
+  |> Camavel_http.Response.with_header Telemetry.Correlation_id.header_name
+       entry.correlation_id
   |> Camavel_http.Response.with_header "Cache-Control" "no-store, private"
 
-let wrap ~app_env ~clock ~scrubber ?on_log handler req =
+let wrap ~app_env ~clock ~scrubber ?telemetry ?on_log handler req =
   try handler req with
   | Eio.Cancel.Cancelled _ as exn ->
       let bt = Printexc.get_raw_backtrace () in
@@ -523,30 +403,78 @@ let wrap ~app_env ~clock ~scrubber ?on_log handler req =
   | Gate.Forbidden err -> Gate.to_response req err
   | Camavel_db.Error.Record_not_found _ -> not_found_response req
   | exn ->
-      let raw_bt = Printexc.get_backtrace () in
-      let error_id = new_error_id () in
-      let timestamp_rfc3339 = rfc3339_utc_of_float (Eio.Time.now clock) in
+      let raw_bt = Printexc.get_raw_backtrace () in
+      let bt_str = Printexc.raw_backtrace_to_string raw_bt in
+      let error_ref = generate_error_ref () in
+      let trace_ctx_opt = Telemetry.Correlation_id.current_trace_context () in
+      let correlation_id, trace_id, span_id =
+        match trace_ctx_opt with
+        | Some ctx -> (ctx.correlation_id, Some ctx.trace_id, Some ctx.span_id)
+        | None ->
+            (Telemetry.Correlation_id.(to_string (generate ())), None, None)
+      in
+      let now_s =
+        try Eio.Time.now clock
+        with Stdlib.Effect.Unhandled _ -> Unix.gettimeofday ()
+      in
+      let timestamp_rfc3339 = rfc3339_utc_of_float now_s in
       let exception_name = exception_name_of exn in
       let scrubbed_detail = scrub_string scrubber (Printexc.to_string exn) in
       let scrubbed_backtrace =
-        let trimmed = String.trim raw_bt in
+        let trimmed = String.trim bt_str in
         if trimmed = "" then None else Some (scrub_string scrubber trimmed)
       in
+      let meth =
+        Camavel_http.Method.to_string (Camavel_http.Request.meth req)
+      in
+      let path = scrub_string scrubber (Camavel_http.Request.path req) in
       let entry =
         {
-          error_id;
+          error_ref;
+          correlation_id;
+          trace_id;
+          span_id;
           timestamp_rfc3339;
-          meth = Camavel_http.Method.to_string (Camavel_http.Request.meth req);
-          path = scrub_string scrubber (Camavel_http.Request.path req);
+          meth;
+          path;
           status = Camavel_http.Status.internal_server_error;
           exception_name;
           scrubbed_detail;
           scrubbed_backtrace;
         }
       in
-      (match on_log with
-      | Some log_fn -> log_fn entry
-      | None -> prerr_endline (Yojson.Safe.to_string (to_log_json entry)));
+      Option.iter
+        (fun t -> Telemetry.record_unhandled_exception t ~error_ref)
+        telemetry;
+      let log_fields =
+        [
+          ("method", `String meth);
+          ("path", `String path);
+          ("status", `Int Camavel_http.Status.internal_server_error);
+          ("exception", `String exception_name);
+          ("detail", `String scrubbed_detail);
+        ]
+        @
+        match scrubbed_backtrace with
+        | Some bt -> [ ("backtrace", `String bt) ]
+        | None -> []
+      in
+      let emit_structured_error () =
+        Telemetry.Log.error ~component:"http.error_boundary"
+          ~event:"http.unhandled_exception" ~error_ref ~fields:log_fields
+          (Printf.sprintf "Unhandled exception on %s %s" meth path)
+      in
+      (match trace_ctx_opt with
+      | Some _ -> emit_structured_error ()
+      | None -> (
+          match Telemetry.Correlation_id.of_header correlation_id with
+          | Ok cid -> (
+              try
+                Telemetry.Correlation_id.with_correlation_id cid
+                  emit_structured_error
+              with Stdlib.Effect.Unhandled _ -> emit_structured_error ())
+          | Error _ -> emit_structured_error ()));
+      Option.iter (fun log_fn -> log_fn entry) on_log;
       if Config.App_env.equal app_env Config.App_env.Production then
-        production_500_response req ~error_id
+        production_500_response req ~error_ref ~correlation_id
       else diagnostic_500_response req entry

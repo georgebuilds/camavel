@@ -8,6 +8,7 @@ let app =
 let canary_summary = Starter_shared.Canary.summary
 
 let register_queries () =
+  Camavel_db.Pool.ensure_registered ();
   Camavel_db.Jobs.ensure_registered ();
   Camavel_db.Failed_jobs.ensure_registered ();
   Camavel.Auth.ensure_registered ();

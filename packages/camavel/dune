@@ -28,4 +28,5 @@
   uri
   ptime
   ptime.clock.os
-  yojson))
+  yojson
+  logs))

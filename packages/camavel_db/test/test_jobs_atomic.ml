@@ -248,6 +248,23 @@ let expire_lease_sqlite_req =
     @@ "UPDATE jobs SET leased_until = '2020-01-01T00:00:00.000Z' WHERE id = ?")
 
 let test_jobs_retry_dead_letter_and_queue_validation dialect pool =
+  (* 0. Exponential backoff progression *)
+  let exp_backoff =
+    Camavel_db.Jobs.Exponential { base_s = 1.0; max_s = 10.0; jitter = false }
+  in
+  Alcotest.(check (float 0.001))
+    "backoff attempt 1 = 1s" 1.0
+    (Camavel_db.Jobs.backoff_seconds exp_backoff ~attempts:1);
+  Alcotest.(check (float 0.001))
+    "backoff attempt 2 = 2s" 2.0
+    (Camavel_db.Jobs.backoff_seconds exp_backoff ~attempts:2);
+  Alcotest.(check (float 0.001))
+    "backoff attempt 3 = 4s" 4.0
+    (Camavel_db.Jobs.backoff_seconds exp_backoff ~attempts:3);
+  Alcotest.(check (float 0.001))
+    "backoff capped at max_s" 10.0
+    (Camavel_db.Jobs.backoff_seconds exp_backoff ~attempts:6);
+
   (* 1. Queue name validation rejects commas, empty, uppercase *)
   List.iter
     (fun bad_q ->

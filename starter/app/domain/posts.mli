@@ -99,7 +99,12 @@ type validated_patch = {
 }
 
 val revision_seq_of_version : Starter_shared.Ids.Int32_count.t -> int64
-val new_post_id : unit -> Starter_shared.Ids.Post_id.t
+
+val new_post_id :
+  clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  unit ->
+  Starter_shared.Ids.Post_id.t
+
 val now_rfc3339_utc : float -> string
 val to_dto : post -> Starter_shared.Posts_contract.post_dto
 

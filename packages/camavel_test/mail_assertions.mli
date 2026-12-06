@@ -4,16 +4,20 @@ val assert_nothing_sent : Camavel.Mail.Fake.handle -> unit
 val assert_sent_count : int -> Camavel.Mail.Fake.handle -> unit
 
 val assert_sent_to :
+  ?include_cc_bcc:bool ->
   ?subject_contains:string ->
   email:string ->
   Camavel.Mail.Fake.handle ->
   Camavel.Mail.message
-(** Asserts at least one message includes [email] (case-folded ASCII) in [to_],
-    optionally matching [subject_contains], and returns the latest match. *)
+(** Asserts at least one message includes [email] (case-folded ASCII) in [to_]
+    (or in [to_], [cc], or [bcc] when [include_cc_bcc = true]), optionally
+    matching [subject_contains], and returns the latest match. *)
 
 val assert_not_sent_to : email:string -> Camavel.Mail.Fake.handle -> unit
+(** Asserts no message includes [email] in [to_], [cc], or [bcc]. *)
 
 val assert_mailable_sent :
+  ?include_cc_bcc:bool ->
   'a Camavel.Mail.Mailable.t ->
   ?to_email:string ->
   Camavel.Mail.Fake.handle ->

@@ -361,7 +361,8 @@ let serve_socket ~sw:_ ~clock ~(config : Config.t) ~socket ~stop ?on_ready
                                 try handler r
                                 with
                                 | Request.Payload_too_large { max_bytes; _ } ->
-                                  Response.content_too_large ~max_bytes ())
+                                  Response.content_too_large_for_request
+                                    ~max_bytes r)
                               req
                           in
                           Some resp

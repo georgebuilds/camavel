@@ -104,9 +104,14 @@ val session_ttl_policy : t -> Camavel_http.Session_store.ttl_policy
 
 val make_test :
   ?app_env:App_env.t ->
+  ?app_url:string ->
   ?database_url:string ->
   ?app_key_raw:string ->
   ?asset_version:string ->
+  ?storage_local_root:string ->
+  ?mail_capture_dir:string ->
+  ?mail_from_address:string ->
+  ?mail_from_name:string ->
   ?request_deadline_s:float ->
   ?shutdown_drain_s:float ->
   ?session_driver:Camavel_http.Session_store.driver_kind ->

@@ -5,15 +5,17 @@ type t
     expose [to_string] or a [Camavel_shared.Contract.t] codec so plaintext
     passwords cannot be serialized into logs, JSON, or Inertia props. *)
 
+val min_bytes : int
 val min_chars : int
 val max_chars : int
 val max_bytes : int
 
 val parse : string -> (t, string) result
 (** Preserves internal and leading/trailing spaces verbatim (per NIST SP
-    800-63B), validates UTF-8 encoding, rejects NUL bytes, and enforces [8..128]
-    Unicode scalar characters and [<= 1024] UTF-8 bytes so oversized inputs
-    cannot stall Argon2id workers. *)
+    800-63B), validates UTF-8 encoding, rejects NUL bytes, and enforces
+    [12..128] UTF-8 bytes matching [Camavel.Auth.Password.min_password_bytes]
+    and [Camavel.Auth.Password.max_password_bytes] so oversized inputs cannot
+    stall Argon2id workers. *)
 
 val validate : ?field:string -> string option -> t Camavel.Validation.t
 

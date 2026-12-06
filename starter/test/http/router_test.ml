@@ -302,10 +302,21 @@ let test_route_url_multi_param_and_validate_unique () =
       Alcotest.(check bool) "team matches" true (Ids.Team_slug.equal team t2);
       Alcotest.(check bool) "page matches" true (Ids.Int32_count.equal page p2)
   | None -> Alcotest.fail "multi-param match_path failed");
-  (* Starter routes are unique *)
+  (* Starter routes are unique and match mounted Router.meta *)
   let all_starter =
     Starter_shared.Web_paths.all_meta @ Starter_shared.Api_paths.all_meta
   in
+  let mounted_meta = Starter_app.Application.route_meta in
+  let meta_sig (m : Route.Meta.t) =
+    Printf.sprintf "%s:%s:%s:%s:%s" m.name
+      (Route.Group.to_string m.group)
+      (Route.Method.to_string m.meth)
+      m.access m.pattern
+  in
+  Alcotest.(check (list string))
+    "mounted Router.meta matches Web_paths.all_meta @ Api_paths.all_meta"
+    (List.map meta_sig all_starter)
+    (List.map meta_sig mounted_meta);
   Alcotest.(check int) "43 starter routes" 43 (List.length all_starter);
   Alcotest.(check bool)
     "starter routes unique" true

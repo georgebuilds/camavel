@@ -82,7 +82,8 @@ let make_version_conflict ~post_id ~expected_version ~actual_version ~latest :
 let index (ctx : Context.t) _principal () req =
   let session = Context.session_exn req in
   let posts =
-    Models.Publishing.list_posts_by_team ctx.env.db ctx.default_team_slug
+    Models.Publishing.list_posts_by_team ~limit:ctx.posts_per_page ctx.env.db
+      ctx.default_team_slug
     |> List.map Domain.Posts.to_dto
   in
   let total_count =
@@ -111,33 +112,40 @@ let create (ctx : Context.t) _principal () req =
 
 let perform_create (ctx : Context.t) (principal : Http.Session.Principal.t)
     (input : Domain.Posts.create_input) =
-  let post_id = Domain.Posts.new_post_id () in
-  let now_iso = Domain.Posts.now_rfc3339_utc (Eio.Time.now ctx.env.clock) in
-  let team_slug = default_team_domain ctx in
-  Camavel_db.Tx.transaction ctx.env.db (fun tx ->
+  let active_team = ctx.default_team_slug in
+  match
+    Camavel.Gate.authorize
+      (Policies.Post_policy.create ~principal ~active_team
+         ~target_team:active_team)
+  with
+  | Error err -> Error (`Forbidden err)
+  | Ok () -> (
+      let post_id = Domain.Posts.new_post_id ~clock:ctx.env.clock () in
+      let now_iso = Domain.Posts.now_rfc3339_utc (Eio.Time.now ctx.env.clock) in
+      let team_slug = default_team_domain ctx in
       match
-        Models.Publishing.create_post_tx tx ~now_iso ~id:post_id ~team_slug
-          ~author_id:principal.user_id input
+        Camavel_db.Tx.transaction ctx.env.db (fun tx ->
+            match
+              Models.Publishing.create_post_tx tx ~now_iso ~id:post_id
+                ~team_slug ~author_id:principal.user_id input
+            with
+            | Error errs -> Error errs
+            | Ok created ->
+                if input.publish_now then
+                  Services.Publishing_service.enqueue_post_published_mail_tx tx
+                    ~author_email:principal.email created;
+                Ok created)
       with
-      | Error errs -> Error errs
-      | Ok created ->
-          if input.publish_now then
-            ignore
-              (Camavel_db.Jobs.enqueue tx Jobs.Notify_post_published.spec
-                 {
-                   Jobs.Notify_post_published.post_id = created.id;
-                   author_id = principal.user_id;
-                   version =
-                     Starter_shared.Ids.Int32_count.to_int32 created.version;
-                 });
-          Ok created)
+      | Ok created -> Ok created
+      | Error errs -> Error (`Validation errs))
 
 let store (ctx : Context.t) principal () req =
   let session = Context.session_exn req in
   let fallback = Route.url Web_paths.posts_create () in
   match Requests.Store_post.decode_request req with
   | Error (`Payload_too_large _) ->
-      Http.Response.content_too_large ~max_bytes:max_post_body_bytes ()
+      Http.Response.content_too_large_for_request ~max_bytes:max_post_body_bytes
+        req
   | Error (`Unsupported_media_type _) ->
       Http.Response.text Http.Status.unsupported_media_type
         "Unsupported media type"
@@ -145,7 +153,8 @@ let store (ctx : Context.t) principal () req =
       Fr.invalid_response ~session ~fallback_url:fallback req errs
   | Ok input -> (
       match perform_create ctx principal input with
-      | Error errs ->
+      | Error (`Forbidden err) -> Camavel.Gate.to_response req err
+      | Error (`Validation errs) ->
           Fr.invalid_response ~session ~fallback_url:fallback req errs
       | Ok created ->
           Http.Session.put_flash_message session ~level:`Success "Post created.";
@@ -157,21 +166,25 @@ let edit (ctx : Context.t) principal post_id req =
   | None -> Http.Response.text Http.Status.not_found "Post not found"
   | Some post -> (
       match
-        Camavel.Gate.authorize (Policies.Post_policy.update ~principal post)
+        Camavel.Gate.authorize
+          (Policies.Post_policy.update ~principal
+             ~active_team:ctx.default_team_slug post)
       with
       | Error err -> Camavel.Gate.to_response req err
       | Ok () ->
           let dto = Domain.Posts.to_dto post in
-          let team =
-            Starter_shared.Ids.Team_slug.to_string ctx.default_team_slug
-          in
           let attachments =
             Models.Attachments.list_for_post ctx.env.db post_id
             |> List.filter (fun (att : Models.Attachments.record) ->
+                let subj =
+                  Policies.Attachment_policy.subject_of_post ~post
+                    ~attachment_id:att.id ~uploaded_by:att.uploaded_by
+                    ~visibility:att.visibility
+                in
                 Camavel.Gate.is_allowed
-                  (Policies.Attachment_policy.can_download
-                     ~principal_team_slug:team principal post
-                     ~visibility:att.visibility ~uploaded_by:att.uploaded_by))
+                  (Policies.Attachment_policy.download
+                     ~principal:(Some principal)
+                     ~active_team:ctx.default_team_slug subj))
             |> List.map Models.Attachments.to_dto
           in
           Inertia.render ~config:ctx.inertia ~session ~req
@@ -187,7 +200,7 @@ let edit (ctx : Context.t) principal post_id req =
 let perform_update (ctx : Context.t) (principal : Http.Session.Principal.t)
     post_id (patch : Domain.Posts.validated_patch) =
   Services.Publishing_service.update_post ~clock:ctx.env.clock ~db:ctx.env.db
-    ~principal ~post_id patch
+    ~principal ~active_team:ctx.default_team_slug ~post_id patch
 
 let update (ctx : Context.t) principal post_id req =
   let session = Context.session_exn req in
@@ -227,7 +240,7 @@ let publish (ctx : Context.t) verified post_id req =
   let session = Context.session_exn req in
   match
     Services.Publishing_service.publish_post ~clock:ctx.env.clock ~db:ctx.env.db
-      ~verified ~post_id
+      ~verified ~active_team:ctx.default_team_slug ~post_id
   with
   | Error `Not_found ->
       Http.Response.text Http.Status.not_found "Post not found"
@@ -240,7 +253,8 @@ let delete (ctx : Context.t) principal post_id req =
   let session = Context.session_exn req in
   match
     Services.Publishing_service.delete_post_with_storage
-      ~storage:ctx.env.storage ~db:ctx.env.db ~principal ~post_id
+      ~storage:ctx.env.storage ~db:ctx.env.db ~principal
+      ~active_team:ctx.default_team_slug ~post_id
   with
   | Error `Not_found ->
       Http.Response.text Http.Status.not_found "Post not found"
@@ -254,7 +268,8 @@ let make_index_vm (ctx : Context.t) ~principal ~session ?(title_value = "")
     ?(publish_now = false) ?(errors = Fe.empty) ?flash_success ?flash_error () :
     Views.Posts_html.index_vm =
   let posts =
-    Models.Publishing.list_posts_by_team ctx.env.db ctx.default_team_slug
+    Models.Publishing.list_posts_by_team ~limit:ctx.posts_per_page ctx.env.db
+      ctx.default_team_slug
     |> List.map Domain.Posts.to_dto
   in
   {
@@ -315,13 +330,15 @@ let html_store (ctx : Context.t) principal () req =
   in
   match Requests.Store_post.decode_request req with
   | Error (`Payload_too_large _) ->
-      Http.Response.content_too_large ~max_bytes:max_post_body_bytes ()
+      Http.Response.content_too_large_for_request ~max_bytes:max_post_body_bytes
+        req
   | Error (`Unsupported_media_type _) ->
       render_invalid (Fe.singleton "_body" "Unsupported media type.")
   | Error (`Invalid errs) -> render_invalid errs
   | Ok input -> (
       match perform_create ctx principal input with
-      | Error errs -> render_invalid errs
+      | Error (`Forbidden err) -> Camavel.Gate.to_response req err
+      | Error (`Validation errs) -> render_invalid errs
       | Ok created ->
           if Html.is_htmx_fragment req then
             let vm =
@@ -342,21 +359,25 @@ let html_edit (ctx : Context.t) principal post_id req =
   | None -> Http.Response.text Http.Status.not_found "Post not found"
   | Some post -> (
       match
-        Camavel.Gate.authorize (Policies.Post_policy.update ~principal post)
+        Camavel.Gate.authorize
+          (Policies.Post_policy.update ~principal
+             ~active_team:ctx.default_team_slug post)
       with
       | Error err -> Camavel.Gate.to_response req err
       | Ok () ->
           let dto = Domain.Posts.to_dto post in
-          let team =
-            Starter_shared.Ids.Team_slug.to_string ctx.default_team_slug
-          in
           let attachments =
             Models.Attachments.list_for_post ctx.env.db post_id
             |> List.filter (fun (att : Models.Attachments.record) ->
+                let subj =
+                  Policies.Attachment_policy.subject_of_post ~post
+                    ~attachment_id:att.id ~uploaded_by:att.uploaded_by
+                    ~visibility:att.visibility
+                in
                 Camavel.Gate.is_allowed
-                  (Policies.Attachment_policy.can_download
-                     ~principal_team_slug:team principal post
-                     ~visibility:att.visibility ~uploaded_by:att.uploaded_by))
+                  (Policies.Attachment_policy.download
+                     ~principal:(Some principal)
+                     ~active_team:ctx.default_team_slug subj))
             |> List.map Models.Attachments.to_dto
           in
           let flash_success = pop_flash_string session "success" in
@@ -400,7 +421,9 @@ let html_update (ctx : Context.t) principal post_id req =
   | None -> Http.Response.text Http.Status.not_found "Post not found"
   | Some existing -> (
       match
-        Camavel.Gate.authorize (Policies.Post_policy.update ~principal existing)
+        Camavel.Gate.authorize
+          (Policies.Post_policy.update ~principal
+             ~active_team:ctx.default_team_slug existing)
       with
       | Error err -> Camavel.Gate.to_response req err
       | Ok () -> (
@@ -444,7 +467,8 @@ let html_update (ctx : Context.t) principal post_id req =
           in
           match Requests.Update_post.decode_request req with
           | Error (`Payload_too_large _) ->
-              Http.Response.content_too_large ~max_bytes:max_post_body_bytes ()
+              Http.Response.content_too_large_for_request
+                ~max_bytes:max_post_body_bytes req
           | Error (`Unsupported_media_type _) ->
               respond_invalid (Fe.singleton "_body" "Unsupported media type.")
           | Error (`Invalid errs) -> respond_invalid errs
@@ -489,6 +513,24 @@ let html_update (ctx : Context.t) principal post_id req =
                     Http.Response.redirect ~status:Http.Status.see_other
                       (Route.url Web_paths.html_posts_edit updated.id)))))
 
+let index_api (ctx : Context.t) principal () req =
+  maybe_dev_work ctx req;
+  let posts =
+    Models.Publishing.list_posts_by_team ~limit:ctx.posts_per_page ctx.env.db
+      ctx.default_team_slug
+    |> List.filter (fun post ->
+        Camavel.Gate.is_allowed
+          (Policies.Post_policy.view ~principal:(Some principal)
+             ~active_team:ctx.default_team_slug post))
+    |> List.map (fun post ->
+        Http.Contract_yojson.encode Posts_contract.post_dto
+          (Domain.Posts.to_dto post))
+  in
+  Http.Response.json Http.Status.ok
+    (`Assoc
+       [ ("posts", `List posts); ("total_count", `Int (List.length posts)) ])
+  |> with_dev_revision
+
 let show_api (ctx : Context.t) principal post_id req =
   maybe_dev_work ctx req;
   match Models.Publishing.find_post ctx.env.db post_id with
@@ -498,7 +540,9 @@ let show_api (ctx : Context.t) principal post_id req =
       |> with_dev_revision
   | Some post -> (
       match
-        Camavel.Gate.authorize (Policies.Post_policy.update ~principal post)
+        Camavel.Gate.authorize
+          (Policies.Post_policy.view ~principal:(Some principal)
+             ~active_team:ctx.default_team_slug post)
       with
       | Error err -> Camavel.Gate.to_response req err |> with_dev_revision
       | Ok () ->
@@ -551,7 +595,7 @@ let publish_api (ctx : Context.t) verified post_id req =
   maybe_dev_work ctx req;
   match
     Services.Publishing_service.publish_post ~clock:ctx.env.clock ~db:ctx.env.db
-      ~verified ~post_id
+      ~verified ~active_team:ctx.default_team_slug ~post_id
   with
   | Error `Not_found ->
       Http.Response.json Http.Status.not_found
@@ -564,10 +608,6 @@ let publish_api (ctx : Context.t) verified post_id req =
       Http.Response.json Http.Status.ok
         (Http.Contract_yojson.encode Posts_contract.post_dto dto)
       |> with_dev_revision
-
-let login_show _ctx () _req =
-  Http.Response.html Http.Status.ok (Views.Posts_html.render_login_page ())
-  |> with_dev_revision
 
 let healthz ctx () req =
   maybe_dev_work ctx req;

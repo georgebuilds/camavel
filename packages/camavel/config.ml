@@ -958,10 +958,13 @@ let session_ttl_policy (cfg : t) : Camavel_http.Session_store.ttl_policy =
     remember_absolute_ttl_s = cfg.session_remember_ttl_s;
   }
 
-let make_test ?(app_env = App_env.Test) ?(database_url = "sqlite3::memory:")
+let make_test ?(app_env = App_env.Test) ?(app_url = "http://127.0.0.1:8000")
+    ?(database_url = "sqlite3::memory:")
     ?(app_key_raw = "0123456789abcdef0123456789abcdef")
-    ?(asset_version = "test") ?(request_deadline_s = 30.0)
-    ?(shutdown_drain_s = 5.0)
+    ?(asset_version = "test") ?(storage_local_root = "storage/app")
+    ?(mail_capture_dir = "storage/mail-capture")
+    ?(mail_from_address = "noreply@camavel.local") ?(mail_from_name = "Camavel")
+    ?(request_deadline_s = 30.0) ?(shutdown_drain_s = 5.0)
     ?(session_driver = Camavel_http.Session_store.Database)
     ?(trusted_proxies = Camavel_http.Trusted_proxy.none) ?hsts_max_age_s
     ?csp_override () =
@@ -989,7 +992,7 @@ let make_test ?(app_env = App_env.Test) ?(database_url = "sqlite3::memory:")
   {
     app_env;
     app_name = "Camavel";
-    app_url = "http://127.0.0.1:8000";
+    app_url;
     app_key;
     host = "127.0.0.1";
     port = 8000;
@@ -1007,10 +1010,10 @@ let make_test ?(app_env = App_env.Test) ?(database_url = "sqlite3::memory:")
     asset_version;
     dev_vite_origin = None;
     public_dir = "public";
-    storage_local_root = "storage/app";
-    mail_capture_dir = "storage/mail-capture";
-    mail_from_address = "noreply@camavel.local";
-    mail_from_name = "Camavel";
+    storage_local_root;
+    mail_capture_dir;
+    mail_from_address;
+    mail_from_name;
     request_deadline_s;
     header_read_timeout_s = 5.0;
     idle_keepalive_timeout_s = 30.0;
@@ -1027,10 +1030,14 @@ let pp fmt cfg =
     "@[<v>{ app_env = %a;@ app_name = %S;@ app_url = %S;@ app_key = %a;@ host \
      = %S;@ port = %d;@ database_url = %a;@ allow_sqlite_in_production = %b;@ \
      db_pool_max_size = %d;@ secure_cookies = %b;@ session_cookie_name = %S;@ \
-     session_ttl_s = %d;@ asset_version = %S;@ request_deadline_s = %.3f;@ \
-     shutdown_drain_s = %.3f;@ executor_pool_domains = %d }@]"
+     session_ttl_s = %d;@ asset_version = %S;@ storage_local_root = %S;@ \
+     mail_capture_dir = %S;@ mail_from_address = %S;@ mail_from_name = %S;@ \
+     request_deadline_s = %.3f;@ shutdown_drain_s = %.3f;@ \
+     executor_pool_domains = %d }@]"
     App_env.pp cfg.app_env cfg.app_name cfg.app_url Secret.pp cfg.app_key
     cfg.host cfg.port Camavel_db.Database_url.pp cfg.database_url
     cfg.allow_sqlite_in_production cfg.db_pool_max_size cfg.secure_cookies
     cfg.session_cookie_name cfg.session_ttl_s cfg.asset_version
-    cfg.request_deadline_s cfg.shutdown_drain_s cfg.executor_pool_domains
+    cfg.storage_local_root cfg.mail_capture_dir cfg.mail_from_address
+    cfg.mail_from_name cfg.request_deadline_s cfg.shutdown_drain_s
+    cfg.executor_pool_domains

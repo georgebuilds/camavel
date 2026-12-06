@@ -182,30 +182,10 @@ let revision_seq_of_version (v : Starter_shared.Ids.Int32_count.t) : int64 =
   Int64.add 9_007_199_254_740_992L
     (Int64.of_int32 (Starter_shared.Ids.Int32_count.to_int32 v))
 
-let uuid_counter = Atomic.make 1
-
-let new_post_id () =
-  let ms = Int64.of_float (Unix.gettimeofday () *. 1000.0) in
-  let seq = Atomic.fetch_and_add uuid_counter 1 in
-  let rand_a = seq lxor Hashtbl.hash (Unix.getpid (), ms) land 0x0fff in
-  let rand_b_hi = Hashtbl.hash ("b1", seq, ms) land 0x3fff lor 0x8000 in
-  let rand_b_lo =
-    Int64.logand
-      (Int64.logxor
-         (Int64.shift_left (Int64.of_int (Hashtbl.hash ("b2", seq))) 20)
-         (Int64.of_int (Hashtbl.hash ("b3", ms, seq))))
-      0xffffffffffffL
-  in
-  let time_hi =
-    Int64.to_int (Int64.shift_right_logical ms 16) land 0xffffffff
-  in
-  let time_lo = Int64.to_int ms land 0xffff in
-  let ver_rand_a = 0x7000 lor rand_a in
-  let raw =
-    Printf.sprintf "%08x-%04x-%04x-%04x-%012Lx" time_hi time_lo ver_rand_a
-      rand_b_hi rand_b_lo
-  in
-  Result.get_ok (Starter_shared.Ids.Post_id.of_string raw)
+let new_post_id ~clock () =
+  Result.get_ok
+    (Starter_shared.Ids.Post_id.of_string
+       (Camavel.Uuid_v7.generate_string ~clock ()))
 
 let now_rfc3339_utc (epoch_s : float) : string =
   match Ptime.of_float_s epoch_s with

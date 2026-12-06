@@ -21,18 +21,6 @@ let migrations_dir () =
   | Some d -> d
   | None -> failwith "Could not locate starter/database/migrations"
 
-let with_test_pool f =
-  let mdir = migrations_dir () in
-  match Sys.getenv_opt "DATABASE_URL" with
-  | Some url
-    when String.starts_with ~prefix:"postgres://" url
-         || String.starts_with ~prefix:"postgresql://" url ->
-      Camavel_test.Db_harness.with_postgres_pool ~admin_url:url
-        ~migrations_dir:mdir (fun pool _uri -> f pool)
-  | _ ->
-      Camavel_test.Db_harness.with_sqlite_pool ~migrations_dir:mdir
-        (fun pool _uri -> f pool)
-
 let with_temp_dir stdenv prefix fn =
   let root_fs = Eio.Stdenv.fs stdenv in
   let path_str =
@@ -72,10 +60,8 @@ let count_part_files dir_path =
 
 let make_env ~sw ~stdenv ~pool ~storage ~storage_root =
   let cfg =
-    {
-      (Camavel.Config.make_test ~asset_version:"test-v1" ()) with
-      storage_local_root = storage_root;
-    }
+    Camavel.Config.make_test ~asset_version:"test-v1"
+      ~storage_local_root:storage_root ()
   in
   let executor_pool =
     Eio.Executor_pool.create ~sw ~domain_count:1 stdenv#domain_mgr
@@ -104,10 +90,7 @@ let sample_png =
    \x1a\n\
    \x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
 
-(* 1. Pre-0006 incremental row backfill verification on SQLite 3 *)
-let test_migration_0006_backfill () =
-  Eio_main.run @@ fun stdenv ->
-  with_temp_dir stdenv "camavel_m0006_bf" @@ fun ~path_str ~dir:_ ->
+let prepare_0005_0006_dirs path_str =
   let mig_0005_dir = Filename.concat path_str "migs_0005" in
   let mig_0006_dir = Filename.concat path_str "migs_0006" in
   Unix.mkdir mig_0005_dir 0o700;
@@ -128,91 +111,108 @@ let test_migration_0006_backfill () =
         copy_file src (Filename.concat mig_0006_dir name);
       if String.compare name "0006_" < 0 then
         copy_file src (Filename.concat mig_0005_dir name));
+  (mig_0005_dir, mig_0006_dir)
+
+let assert_0006_backfill_on_uri ~sw ~stdenv ~mig_0005_dir ~mig_0006_dir db_uri =
+  let _ =
+    Result.get_ok
+      (Camavel_migrations.Runner.up ~sw
+         ~env:(stdenv :> Caqti_eio.stdenv)
+         ~database_url:db_uri
+         ~config:
+           {
+             Camavel_migrations.Runner.default_config with
+             migrations_dir = mig_0005_dir;
+           })
+  in
+  let pool_cfg = Camavel_db.Pool.default_config db_uri in
+  Camavel_db.Pool.with_pool ~sw ~clock:stdenv#clock ~stdenv ~config:pool_cfg
+    (fun pool ->
+      Camavel_db.Tx.transaction pool (fun tx ->
+          let exec sql =
+            let req =
+              Caqti_request.Infix.(Caqti_type.unit ->. Caqti_type.unit)
+                ~oneshot:true sql
+            in
+            Camavel_db.Query.exec tx req ()
+          in
+          exec
+            "INSERT INTO users (id, email, password_hash) VALUES \
+             ('01950000-0000-7000-8000-000000000111', 'bf@example.com', 'h')";
+          exec
+            "INSERT INTO posts (id, team_slug, author_id, slug, title, body, \
+             status) VALUES ('01950000-0000-7000-8000-000000000222', 'acme', \
+             '01950000-0000-7000-8000-000000000111', 'bf-post', 'Backfill \
+             Post', 'Body', 'draft')";
+          exec
+            "INSERT INTO post_attachments (id, post_id, storage_key, \
+             original_filename, mime_type, byte_size) VALUES \
+             ('01950000-0000-7000-8000-000000000333', \
+             '01950000-0000-7000-8000-000000000222', \
+             'attachments/aa/bb/legacy', 'legacy.txt', 'text/plain', 12)";
+          Ok ())
+      |> Result.get_ok);
+  let summary =
+    Result.get_ok
+      (Camavel_migrations.Runner.up ~sw
+         ~env:(stdenv :> Caqti_eio.stdenv)
+         ~database_url:db_uri
+         ~config:
+           {
+             Camavel_migrations.Runner.default_config with
+             migrations_dir = mig_0006_dir;
+           })
+  in
+  Alcotest.(check (list string))
+    "0006 applied incrementally" [ "0006" ]
+    (List.map
+       (fun (m : Camavel_migrations.Runner.applied_item) -> m.version)
+       summary.applied);
+  Camavel_db.Pool.with_pool ~sw ~clock:stdenv#clock ~stdenv ~config:pool_cfg
+    (fun pool ->
+      let post_id =
+        Result.get_ok
+          (Ids.Post_id.of_string "01950000-0000-7000-8000-000000000222")
+      in
+      let rows = Attachments.list_for_post pool post_id in
+      match rows with
+      | [ r ] ->
+          Alcotest.(check string)
+            "backfilled empty sha256_hex"
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            r.sha256_hex;
+          Alcotest.(check bool)
+            "backfilled visibility=Team" true
+            (r.visibility = Attachments.Team);
+          Alcotest.(check (option string))
+            "backfilled uploaded_by=posts.author_id"
+            (Some "01950000-0000-7000-8000-000000000111")
+            (Option.map Ids.User_id.to_string r.uploaded_by)
+      | _ -> Alcotest.fail "Expected 1 backfilled attachment row")
+
+(* 1. Pre-0006 incremental row backfill verification on SQLite 3 and PostgreSQL 16 *)
+let test_migration_0006_backfill_sqlite () =
+  Eio_main.run @@ fun stdenv ->
+  with_temp_dir stdenv "camavel_m0006_bf_sq" @@ fun ~path_str ~dir:_ ->
+  let mig_0005_dir, mig_0006_dir = prepare_0005_0006_dirs path_str in
   let db_path = Filename.concat path_str "backfill.sqlite3" in
   let db_uri = Uri.of_string ("sqlite3://" ^ db_path) in
   Eio.Switch.run (fun sw ->
-      let _ =
-        Result.get_ok
-          (Camavel_migrations.Runner.up ~sw
-             ~env:(stdenv :> Caqti_eio.stdenv)
-             ~database_url:db_uri
-             ~config:
-               {
-                 Camavel_migrations.Runner.default_config with
-                 migrations_dir = mig_0005_dir;
-               })
-      in
-      (* Insert pre-0006 user, post, and attachment row *)
-      let pool_cfg = Camavel_db.Pool.default_config db_uri in
-      Camavel_db.Pool.with_pool ~sw ~clock:stdenv#clock ~stdenv ~config:pool_cfg
-        (fun pool ->
-          Camavel_db.Tx.transaction pool (fun tx ->
-              let exec sql =
-                let req =
-                  Caqti_request.Infix.(Caqti_type.unit ->. Caqti_type.unit)
-                    ~oneshot:true sql
-                in
-                Camavel_db.Query.exec tx req ()
-              in
-              exec
-                "INSERT INTO users (id, email, password_hash) VALUES \
-                 ('01950000-0000-7000-8000-000000000111', 'bf@example.com', \
-                 'h')";
-              exec
-                "INSERT INTO posts (id, team_slug, author_id, slug, title, \
-                 body, status) VALUES ('01950000-0000-7000-8000-000000000222', \
-                 'acme', '01950000-0000-7000-8000-000000000111', 'bf-post', \
-                 'Backfill Post', 'Body', 'draft')";
-              exec
-                "INSERT INTO post_attachments (id, post_id, storage_key, \
-                 original_filename, mime_type, byte_size) VALUES \
-                 ('01950000-0000-7000-8000-000000000333', \
-                 '01950000-0000-7000-8000-000000000222', \
-                 'attachments/aa/bb/legacy', 'legacy.txt', 'text/plain', 12)";
-              Ok ())
-          |> Result.get_ok);
-      (* Now apply 0006 incrementally *)
-      let summary =
-        Result.get_ok
-          (Camavel_migrations.Runner.up ~sw
-             ~env:(stdenv :> Caqti_eio.stdenv)
-             ~database_url:db_uri
-             ~config:
-               {
-                 Camavel_migrations.Runner.default_config with
-                 migrations_dir = mig_0006_dir;
-               })
-      in
-      Alcotest.(check (list string))
-        "0006 applied incrementally" [ "0006" ]
-        (List.map
-           (fun (m : Camavel_migrations.Runner.applied_item) -> m.version)
-           summary.applied);
-      Camavel_db.Pool.with_pool ~sw ~clock:stdenv#clock ~stdenv ~config:pool_cfg
-        (fun pool ->
-          let post_id =
-            Result.get_ok
-              (Ids.Post_id.of_string "01950000-0000-7000-8000-000000000222")
-          in
-          let rows = Attachments.list_for_post pool post_id in
-          match rows with
-          | [ r ] ->
-              Alcotest.(check string)
-                "backfilled empty sha256_hex"
-                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-                r.sha256_hex;
-              Alcotest.(check bool)
-                "backfilled visibility=Team" true
-                (r.visibility = Attachments.Team);
-              Alcotest.(check (option string))
-                "backfilled uploaded_by=posts.author_id"
-                (Some "01950000-0000-7000-8000-000000000111")
-                (Option.map Ids.User_id.to_string r.uploaded_by)
-          | _ -> Alcotest.fail "Expected 1 backfilled attachment row"))
+      assert_0006_backfill_on_uri ~sw ~stdenv ~mig_0005_dir ~mig_0006_dir db_uri)
+
+let test_migration_0006_backfill_postgres () =
+  Camavel_test.Db_harness.skip_unless_postgres ();
+  Eio_main.run @@ fun stdenv ->
+  with_temp_dir stdenv "camavel_m0006_bf_pg" @@ fun ~path_str ~dir:_ ->
+  let mig_0005_dir, mig_0006_dir = prepare_0005_0006_dirs path_str in
+  Camavel_test.Db_harness.with_postgres_pool
+    ~isolation:Camavel_test.Db_harness.Disposable_database (fun _pool db_uri ->
+      Eio.Switch.run (fun sw ->
+          assert_0006_backfill_on_uri ~sw ~stdenv ~mig_0005_dir ~mig_0006_dir
+            db_uri))
 
 (* 2. N+1-free Batch_loader across 15 posts with 30 attachments *)
-let test_batch_loader_no_n_plus_1 () =
-  with_test_pool @@ fun pool ->
+let test_batch_loader_no_n_plus_1 _dialect pool =
   Starter_test_support.Factories.reset_sequences ();
   let author =
     Starter_test_support.Factories.User_factory.create
@@ -264,12 +264,12 @@ let test_batch_loader_no_n_plus_1 () =
   in
   Alcotest.(check int) "30 attachments batch-loaded" 30 total_atts
 
-(* 3. Policy enforcement (pre-intake 403 with 0 .part writes, private vs team), compensating rollback, and post-commit delete *)
-let test_policy_compensating_cleanup_and_post_commit_delete () =
-  with_test_pool @@ fun pool ->
+(* 3. Policy enforcement (pre-intake 403 with 0 .part writes, draft isolation, private vs team), concurrent 20-cap locking, compensating rollback, and post-commit delete *)
+let test_policy_compensating_cleanup_and_post_commit_delete _dialect pool =
   Eio_main.run @@ fun stdenv ->
   Eio.Switch.run @@ fun sw ->
   with_temp_dir stdenv "camavel_att_comp" @@ fun ~path_str ~dir ->
+  let team_acme = Result.get_ok (Ids.Team_slug.of_string "acme") in
   let storage_root = Filename.concat path_str "app" in
   let local_storage =
     Camavel.Storage.Local.make ~fs:dir ~clock:stdenv#clock ~root:"app"
@@ -289,7 +289,12 @@ let test_policy_compensating_cleanup_and_post_commit_delete () =
       ~slug:"policy-post" ~title:"Policy Post"
       ~status:(`Published "2026-12-05T10:00:00Z") pool
   in
+  let draft_post =
+    Starter_test_support.Factories.Post_factory.create ~author_id:author.id
+      ~slug:"draft-policy-post" ~title:"Draft Policy Post" ~status:`Draft pool
+  in
   let post_id_s = Ids.Post_id.to_string post.id in
+  let draft_id_s = Ids.Post_id.to_string draft_post.id in
   let author_p = make_principal author in
   let teammate_p = make_principal teammate in
 
@@ -307,13 +312,64 @@ let test_policy_compensating_cleanup_and_post_commit_delete () =
     |> Auth_harness.acting_as ~store:env.sessions ~clock:env.clock teammate_p
   in
 
-  (* 3a. Pure policy truth table for can_upload / can_view_list / can_download / can_delete *)
+  (* 3a. Pure policy truth table for canonical upload / view_list / download / delete *)
   Alcotest.(check bool)
-    "author can_upload" true
-    (Camavel.Gate.is_allowed (Attachment_policy.can_upload author_p post));
+    "author upload allowed" true
+    (Camavel.Gate.is_allowed
+       (Attachment_policy.upload ~principal:author_p ~active_team:team_acme post));
   Alcotest.(check bool)
-    "teammate denied can_upload" true
-    (Camavel.Gate.is_denied (Attachment_policy.can_upload teammate_p post));
+    "teammate upload denied" true
+    (Camavel.Gate.is_denied
+       (Attachment_policy.upload ~principal:teammate_p ~active_team:team_acme
+          post));
+
+  (* 3a-bis. Draft-post attachment isolation: workspace peer gets 403 on list AND Team download until published *)
+  let r_draft_up =
+    Client.post_multipart c_author
+      (Printf.sprintf "/api/posts/%s/attachments" draft_id_s)
+      [
+        Client.Field_part { name = "visibility"; value = "team" };
+        Client.File_part
+          {
+            name = "file";
+            filename = "draft-team.pdf";
+            content_type = Some "application/pdf";
+            content = sample_pdf;
+          };
+      ]
+  in
+  Client.assert_status 201 r_draft_up;
+  let draft_att_id =
+    Yojson.Safe.from_string r_draft_up.body
+    |> Yojson.Safe.Util.(fun j -> member "id" j |> to_string)
+  in
+  Client.assert_status 403
+    (Client.get c_teammate
+       (Printf.sprintf "/api/posts/%s/attachments" draft_id_s));
+  Client.assert_status 403
+    (Client.get c_teammate
+       (Printf.sprintf "/api/posts/%s/attachments/%s/download" draft_id_s
+          draft_att_id));
+  Client.assert_status 403
+    (Client.get c_teammate
+       (Printf.sprintf "/posts/%s/attachments/%s/download" draft_id_s
+          draft_att_id));
+  (* Once author publishes the draft, workspace peer can list and download the Team attachment *)
+  Client.assert_status 200
+    (Client.post_json c_author
+       (Printf.sprintf "/api/posts/%s/publish" draft_id_s)
+       (`Assoc []));
+  Client.assert_status 200
+    (Client.get c_teammate
+       (Printf.sprintf "/api/posts/%s/attachments" draft_id_s));
+  Client.assert_status 200
+    (Client.get c_teammate
+       (Printf.sprintf "/api/posts/%s/attachments/%s/download" draft_id_s
+          draft_att_id));
+  (* Clean up draft_post blob so subsequent blob counts start cleanly *)
+  Client.assert_status 204
+    (Client.delete c_author
+       (Printf.sprintf "/api/posts/%s/attachments/%s" draft_id_s draft_att_id));
 
   (* 3b. Pre-intake 403 upload rejection creates 0 .part files *)
   let tmp_native = Filename.concat storage_root ".tmp" in
@@ -426,21 +482,58 @@ let test_policy_compensating_cleanup_and_post_commit_delete () =
     in
     (key, key_s, validated)
   in
-  (* Fill 20 attachments *)
-  for _ = 1 to 20 do
+  (* Fill 19 attachments, then race two concurrent uploads for slot 20 under FOR UPDATE / BEGIN IMMEDIATE *)
+  for _ = 1 to 19 do
     let key, _, validated = make_fake_staged () in
     ignore
       (Result.get_ok
          (Post_attachments.persist_promoted_attachment ~env:fake_env
-            ~principal:author_p ~post_id:cap_post.id ~storage_key:key ~validated
-            ()))
+            ~principal:author_p ~active_team:team_acme ~post_id:cap_post.id
+            ~storage_key:key ~validated ()))
   done;
+  let key20a, key20a_s, val20a = make_fake_staged () in
+  let key20b, key20b_s, val20b = make_fake_staged () in
+  let race_a, race_b =
+    Eio.Fiber.pair
+      (fun () ->
+        Post_attachments.persist_promoted_attachment ~env:fake_env
+          ~principal:author_p ~active_team:team_acme ~post_id:cap_post.id
+          ~storage_key:key20a ~validated:val20a ())
+      (fun () ->
+        Post_attachments.persist_promoted_attachment ~env:fake_env
+          ~principal:author_p ~active_team:team_acme ~post_id:cap_post.id
+          ~storage_key:key20b ~validated:val20b ())
+  in
+  let ok_cnt, val_cnt =
+    List.fold_left
+      (fun (o, v) -> function
+        | Ok _ -> (o + 1, v)
+        | Error (`Validation _) -> (o, v + 1)
+        | Error _ ->
+            Alcotest.fail "Unexpected non-validation error in 20-cap race")
+      (0, 0) [ race_a; race_b ]
+  in
+  Alcotest.(check int) "concurrent 20-cap race admits exactly 1" 1 ok_cnt;
+  Alcotest.(check int) "concurrent 20-cap race rejects exactly 1" 1 val_cnt;
+  Alcotest.(check int)
+    "post attachment count is strictly 20" 20
+    (List.length (Attachments.list_for_post pool cap_post.id));
+  let rejected_key_s =
+    match (race_a, race_b) with
+    | Error (`Validation _), Ok _ -> key20a_s
+    | Ok _, Error (`Validation _) -> key20b_s
+    | _ -> Alcotest.fail "Expected one winner and one rejected key"
+  in
+  Alcotest.(check bool)
+    "rejected concurrent blob compensated" false
+    (Option.is_some (Camavel.Storage.Fake.inspect fake_h ~key:rejected_key_s));
+
   (* 21st attachment fails validation and triggers compensating delete outside Tx.t *)
   let key21, key21_s, val21 = make_fake_staged () in
   (match
      Post_attachments.persist_promoted_attachment ~env:fake_env
-       ~principal:author_p ~post_id:cap_post.id ~storage_key:key21
-       ~validated:val21 ()
+       ~principal:author_p ~active_team:team_acme ~post_id:cap_post.id
+       ~storage_key:key21 ~validated:val21 ()
    with
   | Error (`Validation _) -> ()
   | _ -> Alcotest.fail "Expected Validation error on 21st attachment");
@@ -462,8 +555,8 @@ let test_policy_compensating_cleanup_and_post_commit_delete () =
      ignore
        (Post_attachments.persist_promoted_attachment
           ~on_after_insert:(fun _tx -> failwith "simulated constraint failure")
-          ~env:fake_env ~principal:author_p ~post_id:fk_post.id
-          ~storage_key:key_fk ~validated:val_fk ())
+          ~env:fake_env ~principal:author_p ~active_team:team_acme
+          ~post_id:fk_post.id ~storage_key:key_fk ~validated:val_fk ())
    with Failure _ -> raised_fk := true);
   Alcotest.(check bool) "constraint failure raised" true !raised_fk;
   Alcotest.(check bool)
@@ -482,8 +575,9 @@ let test_policy_compensating_cleanup_and_post_commit_delete () =
          ignore
            (Post_attachments.persist_promoted_attachment
               ~on_after_insert:(fun _tx -> Eio.Time.sleep stdenv#clock 5.0)
-              ~env:fake_env ~principal:author_p ~post_id:fk_post.id
-              ~storage_key:key_cancel ~validated:val_cancel ()))
+              ~env:fake_env ~principal:author_p ~active_team:team_acme
+              ~post_id:fk_post.id ~storage_key:key_cancel ~validated:val_cancel
+              ()))
        (fun () ->
          Eio.Time.sleep stdenv#clock 0.02;
          cancelled_ok := true)
@@ -501,16 +595,16 @@ let test_policy_compensating_cleanup_and_post_commit_delete () =
   let att_rec =
     Result.get_ok
       (Post_attachments.persist_promoted_attachment ~env:fake_env
-         ~principal:author_p ~post_id:fk_post.id ~storage_key:key_del_ok
-         ~validated:val_del_ok ())
+         ~principal:author_p ~active_team:team_acme ~post_id:fk_post.id
+         ~storage_key:key_del_ok ~validated:val_del_ok ())
   in
   let rollback_raised = ref false in
   (try
      ignore
        (Post_attachments.delete_attachment_with_post_commit_unlink
           ~on_after_delete:(fun _tx -> failwith "simulated delete rollback")
-          ~env:fake_env ~principal:author_p ~post_id:fk_post.id
-          ~attachment_id:att_rec.id ())
+          ~env:fake_env ~principal:author_p ~active_team:team_acme
+          ~post_id:fk_post.id ~attachment_id:att_rec.id ())
    with Failure _ -> rollback_raised := true);
   Alcotest.(check bool) "rolled-back delete raised" true !rollback_raised;
   Alcotest.(check bool)
@@ -519,7 +613,8 @@ let test_policy_compensating_cleanup_and_post_commit_delete () =
   (* Now real committed delete removes both DB row and blob *)
   Result.get_ok
     (Post_attachments.delete_attachment_with_post_commit_unlink ~env:fake_env
-       ~principal:author_p ~post_id:fk_post.id ~attachment_id:att_rec.id ());
+       ~principal:author_p ~active_team:team_acme ~post_id:fk_post.id
+       ~attachment_id:att_rec.id ());
   Alcotest.(check bool)
     "committed delete removes blob" false
     (Option.is_some (Camavel.Storage.Fake.inspect fake_h ~key:key_del_ok_s));
@@ -538,9 +633,8 @@ let test_policy_compensating_cleanup_and_post_commit_delete () =
     "parent post cascade unlinked all child blobs post-commit" 0
     (count_regular_files_under storage_root)
 
-(* 4. Hardened RFC 5987 downloads + Inertia/HTMX/API full journeys *)
-let test_rfc5987_downloads_and_three_surfaces () =
-  with_test_pool @@ fun pool ->
+(* 4. Hardened RFC 5987 downloads + Inertia/HTMX/API full journeys + strict 65_536 default cap & non-HTMX 422 full page *)
+let test_rfc5987_downloads_and_three_surfaces _dialect pool =
   Eio_main.run @@ fun stdenv ->
   Eio.Switch.run @@ fun sw ->
   with_temp_dir stdenv "camavel_att_e2e" @@ fun ~path_str ~dir ->
@@ -753,8 +847,59 @@ let test_rfc5987_downloads_and_three_surfaces () =
       [ Client.Field_part { name = "visibility"; value = "invalid-vis" } ]
   in
   Client.assert_status 422 r_htmx_bad;
+  Client.assert_html_not_contains "<!DOCTYPE html>" r_htmx_bad;
   Client.assert_html_contains "id=\"post-attachments-panel\"" r_htmx_bad;
   Client.assert_html_contains "Please choose a file to upload." r_htmx_bad;
+
+  (* Non-HTMX 422 validation error renders full page layout (DOCTYPE + edit panel + attachments panel) *)
+  let r_non_htmx_422 =
+    Client.post_multipart client
+      (Printf.sprintf "/html/posts/%s/attachments" post_id_s)
+      [ Client.Field_part { name = "visibility"; value = "team" } ]
+  in
+  Client.assert_status 422 r_non_htmx_422;
+  Alcotest.(check bool)
+    "non-HTMX 422 starts with <!DOCTYPE html>" true
+    (String.starts_with ~prefix:"<!DOCTYPE html>" r_non_htmx_422.body);
+  Client.assert_html_contains "id=\"post-edit-panel\"" r_non_htmx_422;
+  Client.assert_html_contains "id=\"post-attachments-panel\"" r_non_htmx_422;
+  Client.assert_html_contains "Please choose a file to upload." r_non_htmx_422;
+
+  (* Strict 65_536-byte default cap rejects oversized non-upload API PATCH with JSON 413,
+     while the attachment upload route accepts payloads larger than 65_536 bytes *)
+  let r_413_json =
+    Client.patch_json client
+      (Printf.sprintf "/api/posts/%s" post_id_s)
+      (`Assoc
+         [ ("body", `String (String.make 70_000 'x')); ("version", `Int 1) ])
+  in
+  Client.assert_status 413 r_413_json;
+  Alcotest.(check string)
+    "413 on API returns structured JSON error" "payload_too_large"
+    Yojson.Safe.Util.(
+      Yojson.Safe.from_string r_413_json.body |> member "error" |> to_string);
+  let big_txt = String.make 80_000 'A' in
+  let r_big_upload =
+    Client.post_multipart client
+      (Printf.sprintf "/api/posts/%s/attachments" post_id_s)
+      [
+        Client.File_part
+          {
+            name = "file";
+            filename = "large-80k.txt";
+            content_type = Some "text/plain";
+            content = big_txt;
+          };
+      ]
+  in
+  Client.assert_status 201 r_big_upload;
+  let big_att_id =
+    Yojson.Safe.from_string r_big_upload.body
+    |> Yojson.Safe.Util.(fun j -> member "id" j |> to_string)
+  in
+  Client.assert_status 204
+    (Client.delete client
+       (Printf.sprintf "/api/posts/%s/attachments/%s" post_id_s big_att_id));
 
   let htmx_att = List.hd (Attachments.list_for_post pool post.id) in
   let r_htmx_del =
@@ -770,30 +915,28 @@ let test_rfc5987_downloads_and_three_surfaces () =
     (count_regular_files_under storage_root)
 
 let () =
+  let mdir = migrations_dir () in
   Alcotest.run "attachments_feature_test"
     [
       ( "Migration_0006_backfill",
         [
-          Alcotest.test_case "incremental 0006 row backfill on SQLite 3" `Quick
-            test_migration_0006_backfill;
+          Alcotest.test_case "incremental 0006 row backfill [sqlite]" `Quick
+            test_migration_0006_backfill_sqlite;
+          Alcotest.test_case "incremental 0006 row backfill [postgres]" `Quick
+            test_migration_0006_backfill_postgres;
         ] );
       ( "Batch_loader",
-        [
-          Alcotest.test_case "15 posts + 30 attachments within <= 2 SQL queries"
-            `Quick test_batch_loader_no_n_plus_1;
-        ] );
+        Camavel_test.Db_harness.dual_dialect_cases ~migrations_dir:mdir
+          "15 posts + 30 attachments within <= 2 SQL queries"
+          test_batch_loader_no_n_plus_1 );
       ( "Policy_and_lifecycle",
-        [
-          Alcotest.test_case
-            "pre-intake 403, visibility checks, compensating rollback, and \
-             post-commit delete"
-            `Quick test_policy_compensating_cleanup_and_post_commit_delete;
-        ] );
+        Camavel_test.Db_harness.dual_dialect_cases ~migrations_dir:mdir
+          "pre-intake 403, draft isolation, concurrent 20-cap lock, \
+           compensating rollback, and post-commit delete"
+          test_policy_compensating_cleanup_and_post_commit_delete );
       ( "Surfaces_and_downloads",
-        [
-          Alcotest.test_case
-            "RFC 5987 headers, Inertia/Vue, Camavel_html/HTMX, and JSON API \
-             journeys"
-            `Quick test_rfc5987_downloads_and_three_surfaces;
-        ] );
+        Camavel_test.Db_harness.dual_dialect_cases ~migrations_dir:mdir
+          "RFC 5987 headers, non-HTMX 422 full page, strict 65_536 cap, and \
+           Inertia/HTMX/API journeys"
+          test_rfc5987_downloads_and_three_surfaces );
     ]

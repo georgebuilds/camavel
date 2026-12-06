@@ -140,36 +140,7 @@ let verify ~allowed_origins ~session ?(policy = Enforce) ?form_token req =
                     else if constant_time_equal expected candidate then Ok ()
                     else Error `Invalid_token)))
 
-let contains_substring ~sub s =
-  let sub_len = String.length sub in
-  let s_len = String.length s in
-  if sub_len = 0 then true
-  else if sub_len > s_len then false
-  else
-    let rec loop i =
-      if i + sub_len > s_len then false
-      else if String.sub s i sub_len = sub then true
-      else loop (i + 1)
-    in
-    loop 0
-
-let wants_json req =
-  let path = Request.path req in
-  let is_api =
-    String.equal path "/api" || String.starts_with ~prefix:"/api/" path
-  in
-  let is_inertia =
-    match Request.header req "X-Inertia" with
-    | Some v -> String.equal (String.lowercase_ascii (String.trim v)) "true"
-    | None -> false
-  in
-  let accepts_json =
-    match Request.header req "Accept" with
-    | Some v ->
-        contains_substring ~sub:"application/json" (String.lowercase_ascii v)
-    | None -> false
-  in
-  is_api || is_inertia || accepts_json
+let wants_json = Request.prefers_json
 
 let html_escape s =
   let buf = Buffer.create (String.length s) in

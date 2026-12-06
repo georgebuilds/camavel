@@ -54,23 +54,29 @@ let test_password_plain_redaction_and_bounds () =
   Alcotest.(check string)
     "pp always prints <REDACTED>" "<REDACTED>"
     (Format.asprintf "%a" D.Password_plain.pp pwd);
+  Alcotest.(check int)
+    "min_bytes matches Camavel.Auth.Password.min_password_bytes"
+    Camavel.Auth.Password.min_password_bytes D.Password_plain.min_bytes;
   Alcotest.(check bool)
-    "rejects < 8 chars" true
-    (Result.is_error (D.Password_plain.parse "1234567"));
+    "rejects < 12 bytes" true
+    (Result.is_error (D.Password_plain.parse "12345678901"));
+  Alcotest.(check bool)
+    "accepts 12 bytes" true
+    (Result.is_ok (D.Password_plain.parse "123456789012"));
   Alcotest.(check bool)
     "rejects NUL byte" true
-    (Result.is_error (D.Password_plain.parse "abcd\x00efgh"));
+    (Result.is_error (D.Password_plain.parse "abcdef\x00ghijkl"));
   Alcotest.(check bool)
     "rejects invalid UTF-8" true
-    (Result.is_error (D.Password_plain.parse "abcdefgh\xFF"));
+    (Result.is_error (D.Password_plain.parse "abcdefghijkl\xFF"));
   Alcotest.(check bool)
-    "rejects > 128 chars" true
+    "rejects > 128 bytes" true
     (Result.is_error (D.Password_plain.parse (String.make 129 'a')));
   Alcotest.(check bool)
     "validate_confirmed matches and accumulates errors" true
     (Result.is_ok
-       (D.Password_plain.validate_confirmed ~password:(Some "secret1234")
-          ~confirmation:(Some "secret1234") ())
+       (D.Password_plain.validate_confirmed ~password:(Some "secret123456")
+          ~confirmation:(Some "secret123456") ())
     &&
     match
       D.Password_plain.validate_confirmed ~password:(Some "short")

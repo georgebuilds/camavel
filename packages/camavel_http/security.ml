@@ -178,8 +178,13 @@ type config = {
 
 let middleware cfg next req =
   let inner_handler =
-    if cfg.default_max_body_bytes > 0 then
-      Middleware.with_body_cap ~max_bytes:cfg.default_max_body_bytes next
+    if cfg.default_max_body_bytes > 0 then fun r ->
+      let capped_req =
+        Request.with_max_body_bytes cfg.default_max_body_bytes r
+      in
+      try next capped_req
+      with Request.Payload_too_large { max_bytes = limit; _ } ->
+        Response.content_too_large_for_request ~max_bytes:limit r
     else next
   in
   let with_headers r =

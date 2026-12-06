@@ -31,13 +31,18 @@ val find_post : Camavel_db.Pool.t -> Starter_shared.Ids.Post_id.t -> post option
 val find_post_tx :
   Camavel_db.Tx.t -> Starter_shared.Ids.Post_id.t -> post option
 
+val find_post_for_update_tx :
+  Camavel_db.Tx.t -> Starter_shared.Ids.Post_id.t -> post option
+(** Loads the post row inside [tx], acquiring a PostgreSQL [FOR UPDATE] row lock
+    (SQLite serializes writers via [BEGIN IMMEDIATE]). *)
+
 val find_post_or_fail :
   Camavel_db.Pool.t ->
   Starter_shared.Ids.Post_id.t ->
   (post, [> `Not_found of Camavel_db.Error.not_found ]) result
 
 val list_posts_by_team :
-  Camavel_db.Pool.t -> Starter_shared.Ids.Team_slug.t -> post list
+  ?limit:int -> Camavel_db.Pool.t -> Starter_shared.Ids.Team_slug.t -> post list
 
 val find_by_team_and_slug_tx :
   Camavel_db.Tx.t ->

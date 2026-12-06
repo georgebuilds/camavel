@@ -43,11 +43,12 @@ let _invalid_publish_mount =
 
 ```ocaml check
 let authorize_publish
-    (verified : Camavel_http.Session.Verified_principal.t)
+    ~(verified : Camavel_http.Session.Verified_principal.t)
+    ~(active_team : Starter_shared.Ids.Team_slug.t)
     (post : Starter_app.Domain.Posts.post) :
     (unit, Camavel.Gate.Error.t) result =
   Camavel.Gate.authorize
-    (Starter_app.Policies.Post_policy.publish ~verified post)
+    (Starter_app.Policies.Post_policy.publish ~verified ~active_team post)
 ```
 
 ### 3. Re-run `Camavel.Gate.authorize` inside `Publishing_service` transactions
@@ -59,9 +60,10 @@ let publish_through_service
     ~(clock : float Eio.Time.clock_ty Eio.Resource.t)
     ~(db : Camavel_db.Pool.t)
     ~(verified : Camavel_http.Session.Verified_principal.t)
+    ~(active_team : Starter_shared.Ids.Team_slug.t)
     ~(post_id : Starter_shared.Ids.Post_id.t) =
   Starter_app.Services.Publishing_service.publish_post ~clock ~db ~verified
-    ~post_id
+    ~active_team ~post_id
 ```
 
 ### 4. Configure `TRUSTED_PROXIES`, CSRF/CSP headers, and `Error_boundary`

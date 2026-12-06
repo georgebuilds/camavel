@@ -120,18 +120,21 @@ let resolve_assets (env : Camavel.Env.t) = function
             ()
       | Error err -> failwith (Inertia.Vite.error_to_string err))
 
+let route_meta : Camavel_shared.Route.Meta.t list =
+  Http_lib.Router.meta
+    [
+      Http_lib.Router.scope Routes.Web.bindings;
+      Http_lib.Router.scope Routes.Api.bindings;
+    ]
+
 let reset_req_counter = Atomic.make 1
 
-let default_notify_password_reset (env : Camavel.Env.t) ~email ~reset_url =
+let default_notify_password_reset (env : Camavel.Env.t) ~user_id ~email
+    ~reset_url =
   let uri = Uri.of_string reset_url in
   let token_opt = Uri.get_query_param uri "token" in
   match token_opt with
   | Some reset_token_plain -> (
-      let user_id =
-        Result.get_ok
-          (Starter_shared.Ids.User_id.of_string
-             "019398d1-4a10-7000-8000-000000000000")
-      in
       let expires_in_minutes =
         Result.get_ok (Starter_shared.Ids.Int32_count.of_int 60)
       in
@@ -153,8 +156,10 @@ let default_notify_password_reset (env : Camavel.Env.t) ~email ~reset_url =
           Mail.Password_reset_mail.mailable payload
       with
       | Ok _ -> ()
-      | Error _ -> ())
-  | None ->
+      | Error err ->
+          Printf.eprintf "[camavel] password reset mail delivery failed: %s\n%!"
+            (Format.asprintf "%a" Camavel.Mail.pp_error err))
+  | None -> (
       let text_body =
         Printf.sprintf
           "You requested a password reset for your %s account.\n\n\
@@ -202,11 +207,16 @@ let default_notify_password_reset (env : Camavel.Env.t) ~email ~reset_url =
           idempotency_key = None;
         }
       in
-      ignore (env.mail.send msg)
+      match env.mail.send msg with
+      | Ok _ -> ()
+      | Error err ->
+          Printf.eprintf "[camavel] password reset mail delivery failed: %s\n%!"
+            (Format.asprintf "%a" Camavel.Mail.pp_error err))
 
-let make_handler ?inertia_assets ?(default_team_slug = "acme") ?password_cost
-    ?throttle_policy ?notify_password_reset ?on_error_log (env : Camavel.Env.t)
-    : Http_lib.Middleware.handler =
+let make_handler ?inertia_assets ?(default_team_slug = "acme")
+    ?(posts_per_page = 20) ?password_cost ?throttle_policy
+    ?notify_password_reset ?on_error_log (env : Camavel.Env.t) :
+    Http_lib.Middleware.handler =
   let assets = resolve_assets env inertia_assets in
   let inertia =
     Inertia.Config.make
@@ -228,7 +238,14 @@ let make_handler ?inertia_assets ?(default_team_slug = "acme") ?password_cost
     | None -> default_notify_password_reset env
   in
   let ctx : Http.Context.t =
-    { env; inertia; default_team_slug = team_slug; auth; notify_password_reset }
+    {
+      env;
+      inertia;
+      default_team_slug = team_slug;
+      posts_per_page = max 1 posts_per_page;
+      auth;
+      notify_password_reset;
+    }
   in
   let ttl_policy = Camavel.Config.session_ttl_policy env.config in
   let load_principal req =
@@ -341,10 +358,10 @@ let make_handler ?inertia_assets ?(default_team_slug = "acme") ?password_cost
     @ Routes.Web.dev_entries ~config:env.config ~fs:env.fs
         ~load_session:Http.Context.session_exn ()
   in
+  let default_body_cap = min env.config.max_body_bytes max_form_body_bytes in
   let router_handler =
-    Http_lib.Router.dispatch ~env:ctx
-      ~default_max_body_bytes:env.config.max_body_bytes ~load_principal
-      ~on_unauthenticated ~on_unverified entries
+    Http_lib.Router.dispatch ~env:ctx ~default_max_body_bytes:default_body_cap
+      ~load_principal ~on_unauthenticated ~on_unverified entries
   in
   let headers_policy =
     let force_https_assumed =
@@ -362,13 +379,42 @@ let make_handler ?inertia_assets ?(default_team_slug = "acme") ?password_cost
     {
       trusted_proxies = env.config.trusted_proxies;
       headers = headers_policy;
-      default_max_body_bytes =
-        max env.config.max_body_bytes
-          Http.Requests.Upload_attachment.upload_limits.max_total_bytes;
+      default_max_body_bytes = default_body_cap;
       leak_guard = Camavel.Error_boundary.leak_guard_of_config env.config;
     }
   in
   let scrubber = Camavel.Error_boundary.make_scrubber env.config in
+  let form_and_router_handler req =
+    if
+      Route.Method.is_state_changing (Http_lib.Request.meth req)
+      && is_form_urlencoded req
+    then
+      match Http_lib.Request.read_body ~max_bytes:max_form_body_bytes req with
+      | Error (`Payload_too_large _) ->
+          Http_lib.Response.content_too_large_for_request
+            ~max_bytes:max_form_body_bytes req
+      | Ok body ->
+          let fields = Uri.query_of_encoded body in
+          let req_meth =
+            if Http_lib.Request.meth req = Route.Method.POST then
+              match List.assoc_opt "_method" fields with
+              | Some (raw :: _) -> (
+                  match parse_method_override raw with
+                  | Some m -> Http_lib.Request.with_method m req
+                  | None -> req)
+              | _ -> req
+            else req
+          in
+          router_handler
+            (Http_lib.Request.with_attr Http.Context.form_fields_key fields
+               req_meth)
+    else router_handler req
+  in
+  let sessioned_handler =
+    Http_lib.Session_store.Middleware.wrap ~store:env.sessions ~clock:env.clock
+      ~secure_cookies:env.config.secure_cookies ~policy:ttl_policy
+      form_and_router_handler
+  in
   let core_handler req =
     if
       Http_lib.Request.meth req = Route.Method.GET
@@ -377,97 +423,7 @@ let make_handler ?inertia_assets ?(default_team_slug = "acme") ?password_cost
     else
       match try_serve_static ~public_dir:env.config.public_dir req with
       | Some static_resp -> static_resp
-      | None -> (
-          let cookie_value =
-            Http_lib.Request.cookie req env.sessions.cookie_name
-          in
-          let session =
-            env.sessions.load_or_create ~clock:env.clock ~cookie_value
-          in
-          let req_with_session =
-            Http_lib.Request.with_attr Http.Context.session_key session req
-          in
-          let prepared_res =
-            if
-              Route.Method.is_state_changing (Http_lib.Request.meth req)
-              && is_form_urlencoded req
-            then
-              match
-                Http_lib.Request.read_body ~max_bytes:max_form_body_bytes
-                  req_with_session
-              with
-              | Error (`Payload_too_large _) ->
-                  Error
-                    (Http_lib.Response.content_too_large_for_request
-                       ~max_bytes:max_form_body_bytes req_with_session)
-              | Ok body ->
-                  let fields = Uri.query_of_encoded body in
-                  let req_meth =
-                    if Http_lib.Request.meth req = Route.Method.POST then
-                      match List.assoc_opt "_method" fields with
-                      | Some (raw :: _) -> (
-                          match parse_method_override raw with
-                          | Some m ->
-                              Http_lib.Request.with_method m req_with_session
-                          | None -> req_with_session)
-                      | _ -> req_with_session
-                    else req_with_session
-                  in
-                  Ok
-                    (Http_lib.Request.with_attr Http.Context.form_fields_key
-                       fields req_meth)
-            else Ok req_with_session
-          in
-          let resp =
-            match prepared_res with
-            | Error resp -> resp
-            | Ok final_req -> router_handler final_req
-          in
-          if not (Http_lib.Session.needs_persist session) then resp
-          else
-            let omit =
-              Http_lib.Session.is_invalidated session
-              && Option.is_none (Http_lib.Session.principal session)
-              && Http_lib.Session.peek_flash session = []
-              && Http_lib.Session.peek_errors session = []
-            in
-            let is_secure_cookie =
-              env.config.secure_cookies || Http_lib.Trusted_proxy.is_https req
-            in
-            match env.sessions.persist ~clock:env.clock session with
-            | Error _ ->
-                Http_lib.Response.text Http_lib.Status.internal_server_error
-                  "Failed to persist session"
-            | Ok cookie_val ->
-                let session_cookie =
-                  if omit || String.length cookie_val = 0 then
-                    Http_lib.Session.clear_cookie_header
-                      ~cookie_name:env.sessions.cookie_name
-                      ~secure:is_secure_cookie
-                  else
-                    let now_s = Eio.Time.now env.clock in
-                    let idle_ttl, abs_ttl =
-                      if Http_lib.Session.remember_me session then
-                        ( ttl_policy.remember_idle_ttl_s,
-                          ttl_policy.remember_absolute_ttl_s )
-                      else (ttl_policy.idle_ttl_s, ttl_policy.absolute_ttl_s)
-                    in
-                    let abs_remaining =
-                      int_of_float
-                        (Float.floor
-                           (Http_lib.Session.created_at_s session
-                           +. float_of_int abs_ttl -. now_s))
-                    in
-                    let max_age_s = max 1 (min idle_ttl abs_remaining) in
-                    Http_lib.Session.cookie_header
-                      ~cookie_name:env.sessions.cookie_name ~max_age_s
-                      ~secure:is_secure_cookie cookie_val
-                in
-                resp
-                |> Http_lib.Response.add_set_cookie session_cookie
-                |> Http_lib.Response.add_set_cookie
-                     (Http_lib.Csrf.xsrf_cookie_header ~secure:is_secure_cookie
-                        session))
+      | None -> sessioned_handler req
   in
   let secured_inner = Http_lib.Security.middleware security_cfg core_handler in
   let bounded =

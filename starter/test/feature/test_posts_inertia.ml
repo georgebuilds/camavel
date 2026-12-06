@@ -3,7 +3,10 @@
 module Http = Camavel_http
 module Inertia = Camavel_inertia
 module Client = Camavel_test.Test_client
+module Auth_harness = Camavel_test.Auth_harness
 module Ids = Starter_shared.Ids
+module Api_paths = Starter_shared.Api_paths
+module Web_paths = Starter_shared.Web_paths
 
 let migrations_dir () =
   let candidates =
@@ -24,18 +27,6 @@ let count_jobs pool =
   in
   Camavel_db.Query.On_pool.find ~name:"test.count_jobs" pool req ()
 
-let with_test_pool f =
-  let mdir = migrations_dir () in
-  match Sys.getenv_opt "DATABASE_URL" with
-  | Some url
-    when String.starts_with ~prefix:"postgres://" url
-         || String.starts_with ~prefix:"postgresql://" url ->
-      Camavel_test.Db_harness.with_postgres_pool ~admin_url:url
-        ~migrations_dir:mdir (fun pool _uri -> f pool)
-  | _ ->
-      Camavel_test.Db_harness.with_sqlite_pool ~migrations_dir:mdir
-        (fun pool _uri -> f pool)
-
 let make_env ~sw ~stdenv ~pool =
   let cfg = Camavel.Config.make_test ~asset_version:"test-v1" () in
   let executor_pool =
@@ -46,35 +37,12 @@ let make_env ~sw ~stdenv ~pool =
     ~net:(stdenv#net :> [ `Generic ] Eio.Net.ty Eio.Resource.t)
     ~executor_pool ~db:pool ~sessions ()
 
-let make_client_with_login ~sw env ~principal =
-  let app_handler =
-    Starter_app.Application.make_handler
-      ~inertia_assets:(Inertia.Vite.test_stub ~asset_version:"test-v1" ())
-      env
-  in
-  let wrapped (req : Http.Request.t) =
-    match (Http.Request.meth req, Http.Request.path req) with
-    | GET, "/__test/login" -> (
-        let session =
-          env.sessions.load_or_create ~clock:env.clock ~cookie_value:None
-        in
-        Http.Session.set_principal session (Some principal);
-        match env.sessions.persist ~clock:env.clock session with
-        | Error _ -> Http.Response.empty Http.Status.internal_server_error
-        | Ok raw_cookie ->
-            Http.Response.redirect ~status:Http.Status.found "/posts"
-            |> Http.Response.add_set_cookie
-                 (Http.Session.cookie_header
-                    ~cookie_name:env.sessions.cookie_name
-                    ~max_age_s:env.sessions.ttl_s ~secure:false raw_cookie)
-            |> Http.Response.add_set_cookie
-                 (Http.Csrf.xsrf_cookie_header ~secure:false session))
-    | _ -> app_handler req
-  in
-  Client.make ~sw wrapped
+let make_handler ?posts_per_page env =
+  Starter_app.Application.make_handler ?posts_per_page
+    ~inertia_assets:(Inertia.Vite.test_stub ~asset_version:"test-v1" ())
+    env
 
-let test_inertia_crud_and_api () =
-  with_test_pool @@ fun pool ->
+let test_inertia_crud_and_api _dialect pool =
   Eio_main.run @@ fun stdenv ->
   Eio.Switch.run @@ fun sw ->
   Starter_test_support.Factories.reset_sequences ();
@@ -101,21 +69,27 @@ let test_inertia_crud_and_api () =
     }
   in
   let env = make_env ~sw ~stdenv ~pool in
-  let client = make_client_with_login ~sw env ~principal:author_principal in
+  let handler = make_handler env in
+  let anon_client = Client.make ~sw handler in
 
-  (* 1. Unauthenticated /posts redirects to /login; /api/posts/:id returns 401 *)
-  let r_unauth = Client.get client "/posts" in
+  (* 1. Unauthenticated /posts redirects to /login; /api/posts and /api/posts/:id return 401 *)
+  let r_unauth = Client.get_route anon_client Web_paths.posts_index () in
   Client.assert_status 302 r_unauth;
   Client.assert_header "Location" "/login" r_unauth;
+  Client.assert_status 401
+    (Client.get_route anon_client Api_paths.api_posts_index ());
   let r_api_401 =
-    Client.get client "/api/posts/01950000-0000-7000-8000-000000000001"
+    Client.get anon_client "/api/posts/01950000-0000-7000-8000-000000000001"
   in
   Client.assert_status 401 r_api_401;
 
-  (* 2. Authenticate and verify empty Posts/Index initial HTML boot *)
-  let r_login = Client.get client "/__test/login" in
-  Client.assert_status 302 r_login;
-  let r_empty = Client.get client "/posts" in
+  (* 2. Authenticate via Auth_harness.acting_as and verify empty Posts/Index initial HTML boot *)
+  let client =
+    Client.make ~sw handler
+    |> Auth_harness.acting_as ~store:env.sessions ~clock:env.clock
+         author_principal
+  in
+  let r_empty = Client.get_route client Web_paths.posts_index () in
   Client.assert_status 200 r_empty;
   Client.assert_header "Vary" "X-Inertia" r_empty;
   Client.assert_html_contains "<div id=\"app\"></div>" r_empty;
@@ -321,8 +295,15 @@ let test_inertia_crud_and_api () =
   Client.assert_header "X-Inertia-Location" "/posts" r_409;
   Client.assert_header "Vary" "X-Inertia" r_409;
 
-  (* 14. GET /api/posts/:post_id emits $bigint, 404 on missing, 403 for other user *)
-  let r_api_ok = Client.get client ("/api/posts/" ^ post_id_str) in
+  (* 14. GET /api/posts and GET /api/posts/:post_id enforce Post_policy.view *)
+  let r_api_index = Client.get_route client Api_paths.api_posts_index () in
+  Client.assert_status 200 r_api_index;
+  let idx_json = Yojson.Safe.from_string r_api_index.body in
+  Alcotest.(check int)
+    "GET /api/posts lists 1 visible published post" 1
+    Yojson.Safe.Util.(member "total_count" idx_json |> to_int);
+
+  let r_api_ok = Client.get_route client Api_paths.api_posts_show pid in
   Client.assert_status 200 r_api_ok;
   let api_json = Yojson.Safe.from_string r_api_ok.body in
   Alcotest.(check string)
@@ -334,21 +315,74 @@ let test_inertia_crud_and_api () =
   in
   Client.assert_status 404 r_api_404;
 
+  (* Non-author teammate can view published post via GET /api/posts/:id (200),
+     but receives 403 on another author's unpublished draft post *)
   let other_client =
-    make_client_with_login ~sw env ~principal:other_principal
+    Client.make ~sw handler
+    |> Auth_harness.acting_as ~store:env.sessions ~clock:env.clock
+         other_principal
   in
-  ignore (Client.get other_client "/__test/login");
-  let r_api_403 = Client.get other_client ("/api/posts/" ^ post_id_str) in
-  Client.assert_status 403 r_api_403
+  let r_teammate_pub =
+    Client.get_route other_client Api_paths.api_posts_show pid
+  in
+  Client.assert_status 200 r_teammate_pub;
+
+  let draft_post =
+    Starter_test_support.Factories.Post_factory.create ~author_id:author.id
+      ~slug:"private-author-draft" ~title:"Author Draft" ~status:`Draft pool
+  in
+  let r_teammate_draft =
+    Client.get_route other_client Api_paths.api_posts_show draft_post.id
+  in
+  Client.assert_status 403 r_teammate_draft;
+  let r_teammate_list =
+    Client.get_route other_client Api_paths.api_posts_index ()
+  in
+  Client.assert_status 200 r_teammate_list;
+  Alcotest.(check int)
+    "GET /api/posts hides other author's draft from teammate" 1
+    Yojson.Safe.Util.(
+      Yojson.Safe.from_string r_teammate_list.body
+      |> member "total_count" |> to_int);
+
+  (* 15. POSTS_PER_PAGE limits GET /posts and GET /api/posts *)
+  ignore
+    (Starter_test_support.Factories.Post_factory.create ~author_id:author.id
+       ~slug:"extra-post-1" ~title:"Extra 1"
+       ~status:(`Published "2026-12-05T12:00:00Z") pool);
+  ignore
+    (Starter_test_support.Factories.Post_factory.create ~author_id:author.id
+       ~slug:"extra-post-2" ~title:"Extra 2"
+       ~status:(`Published "2026-12-05T13:00:00Z") pool);
+  let limited_handler = make_handler ~posts_per_page:2 env in
+  let limited_client =
+    Client.make ~sw limited_handler
+    |> Auth_harness.acting_as ~store:env.sessions ~clock:env.clock
+         author_principal
+  in
+  let r_lim =
+    Client.get_route_inertia limited_client Web_paths.posts_index ()
+  in
+  let lim_page = Client.assert_inertia_component "Posts/Index" r_lim in
+  Alcotest.(check int)
+    "POSTS_PER_PAGE=2 caps Inertia index to 2 posts" 2
+    Yojson.Safe.Util.(member "posts" lim_page.props |> to_list |> List.length);
+  let r_lim_api =
+    Client.get_route limited_client Api_paths.api_posts_index ()
+  in
+  Client.assert_status 200 r_lim_api;
+  Alcotest.(check int)
+    "POSTS_PER_PAGE=2 caps GET /api/posts to 2 posts" 2
+    Yojson.Safe.Util.(
+      Yojson.Safe.from_string r_lim_api.body |> member "total_count" |> to_int)
 
 let () =
+  let mdir = migrations_dir () in
   Alcotest.run "test_posts_inertia"
     [
       ( "inertia_and_api_crud",
-        [
-          Alcotest.test_case
-            "full Inertia v3 CRUD, 3-state Patch, optimistic lock, jobs, CSRF, \
-             and JSON API"
-            `Quick test_inertia_crud_and_api;
-        ] );
+        Camavel_test.Db_harness.dual_dialect_cases ~migrations_dir:mdir
+          "full Inertia v3 CRUD, 3-state Patch, optimistic lock, jobs, CSRF, \
+           POSTS_PER_PAGE, and JSON API"
+          test_inertia_crud_and_api );
     ]

@@ -10,9 +10,6 @@ module Posts_contract = Starter_shared.Posts_contract
 
 type surface = Web | Html_htmx | Api
 
-let principal_team_slug (ctx : Context.t) =
-  Starter_shared.Ids.Team_slug.to_string ctx.default_team_slug
-
 let not_found_response ~surface =
   match surface with
   | Api ->
@@ -20,63 +17,17 @@ let not_found_response ~surface =
         (`Assoc [ ("error", `String "not_found") ])
   | Web | Html_htmx -> Http.Response.text Http.Status.not_found "Not found"
 
-let payload_too_large_response ~surface (err : Http.Multipart.error) =
-  let max_bytes_opt =
-    match err with
-    | Http.Multipart.File_too_large { max_file_bytes; _ } ->
-        Some (Int64.to_int (min max_file_bytes (Int64.of_int max_int)))
-    | Http.Multipart.Total_bytes_exceeded { max_total_bytes } ->
-        Some max_total_bytes
-    | Http.Multipart.Field_too_large { max_field_bytes; _ } ->
-        Some max_field_bytes
-    | _ -> None
-  in
-  let resp =
-    match surface with
-    | Api ->
-        let fields =
-          [
-            ("error", `String "payload_too_large");
-            ("code", `String (Http.Multipart.error_to_code err));
-            ("message", `String (Http.Multipart.error_to_message err));
-          ]
-          @
-          match max_bytes_opt with
-          | Some n -> [ ("maxBytes", `Int n) ]
-          | None -> []
-        in
-        Http.Response.json Http.Status.content_too_large (`Assoc fields)
-    | Web | Html_htmx ->
-        Http.Response.text Http.Status.content_too_large
-          (Http.Multipart.error_to_message err)
-  in
-  resp
-  |> Http.Response.with_header "Connection" "close"
-  |> Http.Response.with_header "Cache-Control" "no-store, private"
-
-let bad_multipart_response ~surface (err : Http.Multipart.error) =
-  match surface with
-  | Api ->
-      Http.Response.json Http.Status.bad_request
-        (`Assoc
-           [
-             ("error", `String "malformed_multipart");
-             ("code", `String (Http.Multipart.error_to_code err));
-             ("message", `String (Http.Multipart.error_to_message err));
-           ])
-  | Web | Html_htmx ->
-      Http.Response.text Http.Status.bad_request
-        (Http.Multipart.error_to_message err)
-
 let visible_attachments_for_post (ctx : Context.t) ~principal
     (post : Domain.Posts.post) =
-  let team = principal_team_slug ctx in
   Models.Attachments.list_for_post ctx.env.db post.id
   |> List.filter (fun (att : Models.Attachments.record) ->
+      let subj =
+        Policies.Attachment_policy.subject_of_post ~post ~attachment_id:att.id
+          ~uploaded_by:att.uploaded_by ~visibility:att.visibility
+      in
       Camavel.Gate.is_allowed
-        (Policies.Attachment_policy.can_download ~principal_team_slug:team
-           principal post ~visibility:att.visibility
-           ~uploaded_by:att.uploaded_by))
+        (Policies.Attachment_policy.download ~principal:(Some principal)
+           ~active_team:ctx.default_team_slug subj))
   |> List.map Models.Attachments.to_dto
 
 let attachments_vm_for_post (ctx : Context.t) ~principal ~session
@@ -89,6 +40,118 @@ let attachments_vm_for_post (ctx : Context.t) ~principal ~session
     errors;
     flash_success;
   }
+
+let edit_vm_for_post (ctx : Context.t) ~principal ~session
+    (post : Domain.Posts.post) : Views.Posts_html.edit_vm =
+  let dto = Domain.Posts.to_dto post in
+  {
+    post = dto;
+    attachments = visible_attachments_for_post ctx ~principal post;
+    principal;
+    csrf_token = Http.Csrf.token session;
+    title_value = dto.title;
+    slug_value = dto.slug;
+    body_value = dto.body;
+    subtitle_state = Html.Forms.Keep dto.subtitle;
+    errors = Fe.empty;
+    flash_success = None;
+    conflict_message = None;
+  }
+
+let html_attachment_error_response (ctx : Context.t) ~principal ~post ~status
+    req errs =
+  let session = Context.session_exn req in
+  if Html.is_htmx_fragment req then
+    let vm =
+      attachments_vm_for_post ctx ~principal ~session ~errors:errs post
+    in
+    Http.Response.html status (Views.Posts_html.render_attachments_partial vm)
+    |> Html.Hx.with_reswap `Outer_html
+  else
+    let edit_vm = edit_vm_for_post ctx ~principal ~session post in
+    Http.Response.html status
+      (Views.Posts_html.render_edit_page ~attachment_errors:errs edit_vm)
+
+let payload_too_large_response ~surface (ctx : Context.t) ~principal ~post req
+    (err : Http.Multipart.error) =
+  let max_bytes_opt =
+    match err with
+    | Http.Multipart.File_too_large { max_file_bytes; _ } ->
+        Some (Int64.to_int (min max_file_bytes (Int64.of_int max_int)))
+    | Http.Multipart.Total_bytes_exceeded { max_total_bytes } ->
+        Some max_total_bytes
+    | Http.Multipart.Field_too_large { max_field_bytes; _ } ->
+        Some max_field_bytes
+    | _ -> None
+  in
+  let msg = Http.Multipart.error_to_message err in
+  let resp =
+    match surface with
+    | Api ->
+        let fields =
+          [
+            ("error", `String "payload_too_large");
+            ("code", `String (Http.Multipart.error_to_code err));
+            ("message", `String msg);
+          ]
+          @
+          match max_bytes_opt with
+          | Some n -> [ ("maxBytes", `Int n) ]
+          | None -> []
+        in
+        Http.Response.json Http.Status.content_too_large (`Assoc fields)
+    | Web ->
+        if Http.Request.prefers_json req then
+          let fields =
+            [
+              ("error", `String "payload_too_large");
+              ("code", `String (Http.Multipart.error_to_code err));
+              ("message", `String msg);
+            ]
+            @
+            match max_bytes_opt with
+            | Some n -> [ ("maxBytes", `Int n) ]
+            | None -> []
+          in
+          Http.Response.json Http.Status.content_too_large (`Assoc fields)
+        else
+          html_attachment_error_response ctx ~principal ~post
+            ~status:Http.Status.content_too_large req (Fe.singleton "file" msg)
+    | Html_htmx ->
+        html_attachment_error_response ctx ~principal ~post
+          ~status:Http.Status.content_too_large req (Fe.singleton "file" msg)
+  in
+  resp
+  |> Http.Response.with_header "Connection" "close"
+  |> Http.Response.with_header "Cache-Control" "no-store, private"
+
+let bad_multipart_response ~surface (ctx : Context.t) ~principal ~post req
+    (err : Http.Multipart.error) =
+  let msg = Http.Multipart.error_to_message err in
+  match surface with
+  | Api ->
+      Http.Response.json Http.Status.bad_request
+        (`Assoc
+           [
+             ("error", `String "malformed_multipart");
+             ("code", `String (Http.Multipart.error_to_code err));
+             ("message", `String msg);
+           ])
+  | Web ->
+      if Http.Request.prefers_json req then
+        Http.Response.json Http.Status.bad_request
+          (`Assoc
+             [
+               ("error", `String "malformed_multipart");
+               ("code", `String (Http.Multipart.error_to_code err));
+               ("message", `String msg);
+             ])
+      else
+        html_attachment_error_response ctx ~principal ~post
+          ~status:Http.Status.bad_request req (Fe.singleton "file" msg)
+  | Html_htmx ->
+      html_attachment_error_response ctx ~principal ~post
+        ~status:Http.Status.bad_request req (Fe.singleton "file" msg)
 
 let validation_error_response ~surface (ctx : Context.t) ~principal ~post req
     errs =
@@ -106,20 +169,20 @@ let validation_error_response ~surface (ctx : Context.t) ~principal ~post req
       Http.Response.redirect ~status:Http.Status.see_other fallback
       |> Http.Response.add_vary "X-Inertia"
   | Html_htmx ->
-      let session = Context.session_exn req in
-      let vm =
-        attachments_vm_for_post ctx ~principal ~session ~errors:errs post
-      in
       if Html.is_htmx_fragment req then
+        let session = Context.session_exn req in
+        let vm =
+          attachments_vm_for_post ctx ~principal ~session ~errors:errs post
+        in
         Fr.invalid_response
           ~htmx_render:(fun _ -> Views.Posts_html.attachments_panel_node vm)
           req errs
       else
-        Http.Response.html Http.Status.unprocessable
-          (Views.Posts_html.render_attachments_partial vm)
+        html_attachment_error_response ctx ~principal ~post
+          ~status:Http.Status.unprocessable req errs
 
 let persist_promoted_attachment ?on_after_insert ~(env : Camavel.Env.t)
-    ~principal ~post_id ~storage_key
+    ~principal ~active_team ~post_id ~storage_key
     ~(validated : Requests.Upload_attachment.validated) () =
   let compensate () =
     Eio.Cancel.protect (fun () ->
@@ -129,12 +192,13 @@ let persist_promoted_attachment ?on_after_insert ~(env : Camavel.Env.t)
   let tx_res =
     try
       Camavel_db.Tx.transaction env.db (fun tx ->
-          match Models.Publishing.find_post_tx tx post_id with
+          match Models.Publishing.find_post_for_update_tx tx post_id with
           | None -> Error `Not_found
           | Some fresh_post -> (
               match
                 Camavel.Gate.authorize
-                  (Policies.Attachment_policy.can_upload principal fresh_post)
+                  (Policies.Attachment_policy.upload ~principal ~active_team
+                     fresh_post)
               with
               | Error err -> Error (`Forbidden err)
               | Ok () ->
@@ -185,7 +249,8 @@ let handle_store ~surface (ctx : Context.t) principal post_id req =
   | Some post -> (
       match
         Camavel.Gate.authorize
-          (Policies.Attachment_policy.can_upload principal post)
+          (Policies.Attachment_policy.upload ~principal
+             ~active_team:ctx.default_team_slug post)
       with
       | Error err -> Camavel.Gate.to_response req err
       | Ok () -> (
@@ -201,7 +266,8 @@ let handle_store ~surface (ctx : Context.t) principal post_id req =
                   ~limits:Requests.Upload_attachment.upload_limits ~temp_dir req
               with
               | Error err when Http.Multipart.is_payload_too_large err ->
-                  payload_too_large_response ~surface err
+                  payload_too_large_response ~surface ctx ~principal ~post req
+                    err
               | Error
                   (Http.Multipart.Mime_rejected { field_name; rejection; _ }) ->
                   let field = if field_name = "" then "file" else field_name in
@@ -210,11 +276,12 @@ let handle_store ~surface (ctx : Context.t) principal post_id req =
                        (Http.Mime_sniff.rejection_to_user_message rejection))
               | Error (Http.Multipart.Missing_or_invalid_content_type _ as err)
               | Error (Http.Multipart.Malformed_multipart _ as err) ->
-                  bad_multipart_response ~surface err
+                  bad_multipart_response ~surface ctx ~principal ~post req err
               | Error (Http.Multipart.Storage_io_error _) ->
                   Http.Response.text Http.Status.internal_server_error
                     "Upload staging failed"
-              | Error err -> bad_multipart_response ~surface err
+              | Error err ->
+                  bad_multipart_response ~surface ctx ~principal ~post req err
               | Ok parsed -> (
                   match Requests.Upload_attachment.validate parsed with
                   | Error errs ->
@@ -228,7 +295,8 @@ let handle_store ~surface (ctx : Context.t) principal post_id req =
                       with
                       | Error (`Quota_exceeded limit) ->
                           Http.Multipart.cleanup_all parsed;
-                          payload_too_large_response ~surface
+                          payload_too_large_response ~surface ctx ~principal
+                            ~post req
                             (Http.Multipart.File_too_large
                                { field_name = "file"; max_file_bytes = limit })
                       | Error _ ->
@@ -238,7 +306,8 @@ let handle_store ~surface (ctx : Context.t) principal post_id req =
                       | Ok (storage_key, _meta) -> (
                           match
                             persist_promoted_attachment ~env:ctx.env ~principal
-                              ~post_id ~storage_key ~validated ()
+                              ~active_team:ctx.default_team_slug ~post_id
+                              ~storage_key ~validated ()
                           with
                           | Error `Not_found -> not_found_response ~surface
                           | Error (`Forbidden err) ->
@@ -294,11 +363,10 @@ let index_api (ctx : Context.t) principal post_id req =
   match Models.Publishing.find_post ctx.env.db post_id with
   | None -> not_found_response ~surface:Api
   | Some post -> (
-      let team = principal_team_slug ctx in
       match
         Camavel.Gate.authorize
-          (Policies.Attachment_policy.can_view_list ~principal_team_slug:team
-             principal post)
+          (Policies.Attachment_policy.view_list ~principal:(Some principal)
+             ~active_team:ctx.default_team_slug post)
       with
       | Error err -> Camavel.Gate.to_response req err
       | Ok () ->
@@ -316,7 +384,6 @@ let is_api_request req =
 
 let download (ctx : Context.t) principal (post_id, attachment_id) req =
   let surface = if is_api_request req then Api else Web in
-  let team = principal_team_slug ctx in
   let lookup =
     Camavel_db.Tx.transaction ctx.env.db (fun tx ->
         match Models.Publishing.find_post_tx tx post_id with
@@ -328,12 +395,17 @@ let download (ctx : Context.t) principal (post_id, attachment_id) req =
             with
             | Error (`Not_found _) -> Error `Not_found
             | Ok attachment -> (
+                let subj =
+                  Policies.Attachment_policy.subject_of_post ~post
+                    ~attachment_id:attachment.id
+                    ~uploaded_by:attachment.uploaded_by
+                    ~visibility:attachment.visibility
+                in
                 match
                   Camavel.Gate.authorize
-                    (Policies.Attachment_policy.can_download
-                       ~principal_team_slug:team principal post
-                       ~visibility:attachment.visibility
-                       ~uploaded_by:attachment.uploaded_by)
+                    (Policies.Attachment_policy.download
+                       ~principal:(Some principal)
+                       ~active_team:ctx.default_team_slug subj)
                 with
                 | Error err -> Error (`Forbidden err)
                 | Ok () -> Ok attachment)))
@@ -365,12 +437,21 @@ let download (ctx : Context.t) principal (post_id, attachment_id) req =
           let storage = ctx.env.storage in
           Http.Response.stream ~headers ~length:attachment.byte_size
             Http.Status.ok (fun sink ->
-              ignore
-                (storage.with_stream ~key:key_str (fun src _meta ->
-                     Eio.Flow.copy src sink))))
+              match
+                storage.with_stream ~key:key_str (fun src _meta ->
+                    Eio.Flow.copy src sink)
+              with
+              | Ok () -> ()
+              | Error err ->
+                  let msg = Format.asprintf "%a" Camavel.Storage.pp_error err in
+                  Printf.eprintf
+                    "[camavel] attachment download stream failed (key=%s): %s\n\
+                     %!"
+                    key_str msg;
+                  failwith ("Attachment stream error: " ^ msg)))
 
 let delete_attachment_with_post_commit_unlink ?on_after_delete
-    ~(env : Camavel.Env.t) ~principal ~post_id ~attachment_id () =
+    ~(env : Camavel.Env.t) ~principal ~active_team ~post_id ~attachment_id () =
   let tx_res =
     Camavel_db.Tx.transaction env.db (fun tx ->
         match Models.Publishing.find_post_tx tx post_id with
@@ -382,10 +463,16 @@ let delete_attachment_with_post_commit_unlink ?on_after_delete
             with
             | Error (`Not_found _) -> Error `Not_found
             | Ok attachment -> (
+                let subj =
+                  Policies.Attachment_policy.subject_of_post ~post
+                    ~attachment_id:attachment.id
+                    ~uploaded_by:attachment.uploaded_by
+                    ~visibility:attachment.visibility
+                in
                 match
                   Camavel.Gate.authorize
-                    (Policies.Attachment_policy.can_delete principal post
-                       ~uploaded_by:attachment.uploaded_by)
+                    (Policies.Attachment_policy.delete ~principal ~active_team
+                       subj)
                 with
                 | Error err -> Error (`Forbidden err)
                 | Ok () -> (
@@ -408,8 +495,8 @@ let delete_attachment_with_post_commit_unlink ?on_after_delete
 let handle_delete ~surface (ctx : Context.t) principal (post_id, attachment_id)
     req =
   match
-    delete_attachment_with_post_commit_unlink ~env:ctx.env ~principal ~post_id
-      ~attachment_id ()
+    delete_attachment_with_post_commit_unlink ~env:ctx.env ~principal
+      ~active_team:ctx.default_team_slug ~post_id ~attachment_id ()
   with
   | Error `Not_found -> not_found_response ~surface
   | Error (`Forbidden err) -> Camavel.Gate.to_response req err

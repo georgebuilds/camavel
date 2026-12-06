@@ -1,5 +1,4 @@
-let all_routes =
-  Starter_shared.Web_paths.all_meta @ Starter_shared.Api_paths.all_meta
+let all_routes = Starter_app.Application.route_meta
 
 let all_contracts =
   Starter_shared.Posts_contract.all @ Starter_shared.Auth_contract.all
@@ -304,6 +303,64 @@ let run_server () =
           Fun.protect
             ~finally:(fun () -> Camavel_db.Pool.drain env.db ~timeout_s:3.0)
             (fun () ->
+              (match
+                 Camavel.Storage.Local.sweep_stale_tmp ~fs:env.fs
+                   ~clock:env.clock ~root:cfg.storage_local_root ()
+               with
+              | Ok _ -> ()
+              | Error err ->
+                  Format.eprintf
+                    "warning: failed to sweep stale upload temp files (%a)@."
+                    Camavel.Storage.pp_error err);
+              let job_registry = Camavel_db.Jobs.Registry.create () in
+              Camavel_db.Jobs.Registry.register job_registry
+                Starter_app.Jobs.Notify_post_published.spec;
+              Starter_app.Mail.Mail_registry.register_all job_registry
+                ~config:cfg ~mail:env.mail;
+              if
+                Camavel.Config.App_env.equal cfg.app_env
+                  Camavel.Config.App_env.Development
+              then
+                Eio.Fiber.fork ~sw (fun () ->
+                    let worker_id = Printf.sprintf "dev-%d" (Unix.getpid ()) in
+                    let rec loop () =
+                      if Eio.Promise.is_resolved stop_p then ()
+                      else
+                        let had_work =
+                          try
+                            match
+                              Camavel_db.Jobs.claim_next env.db ~worker_id
+                                ~queues:[ "default"; "mail" ] ~lease_s:30.0
+                            with
+                            | None -> false
+                            | Some rec_ ->
+                                (match
+                                   Camavel_db.Jobs.run_record env.db
+                                     job_registry rec_
+                                 with
+                                | Ok () -> ()
+                                | Error err_msg ->
+                                    Printf.eprintf
+                                      "[camavel] dev queue worker job %Ld (%s) \
+                                       failed: %s\n\
+                                       %!"
+                                      rec_.id rec_.job_name err_msg);
+                                true
+                          with
+                          | Eio.Cancel.Cancelled _ as exn -> raise exn
+                          | exn ->
+                              Printf.eprintf
+                                "[camavel] dev queue worker error: %s\n%!"
+                                (Printexc.to_string exn);
+                              false
+                        in
+                        if not had_work then
+                          Eio.Fiber.first
+                            (fun () -> Eio.Promise.await stop_p)
+                            (fun () -> Eio.Time.sleep env.clock 0.5);
+                        loop ()
+                    in
+                    loop ());
               let inertia_assets =
                 match
                   Camavel_inertia.Vite.resolve ~public_dir:cfg.public_dir
@@ -322,7 +379,8 @@ let run_server () =
               in
               let handler =
                 Starter_app.Application.make_handler ~inertia_assets
-                  ~default_team_slug:starter_cfg.default_team_slug env
+                  ~default_team_slug:starter_cfg.default_team_slug
+                  ~posts_per_page:starter_cfg.posts_per_page env
               in
               let server_config : Camavel_http.Server.Config.t =
                 {

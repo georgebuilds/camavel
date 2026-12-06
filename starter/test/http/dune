@@ -8,6 +8,7 @@
   camavel_shared
   camavel_http
   starter_shared
+  starter_app
   eio
   eio.unix
   eio_main

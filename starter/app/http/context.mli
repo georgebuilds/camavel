@@ -4,8 +4,13 @@ type t = {
   env : Camavel.Env.t;
   inertia : Camavel_inertia.Config.t;
   default_team_slug : Starter_shared.Ids.Team_slug.t;
+  posts_per_page : int;
   auth : Camavel.Auth.t;
-  notify_password_reset : email:string -> reset_url:string -> unit;
+  notify_password_reset :
+    user_id:Starter_shared.Ids.User_id.t ->
+    email:string ->
+    reset_url:string ->
+    unit;
 }
 
 val session_key : Camavel_http.Session.t Camavel_http.Request.Attr.key

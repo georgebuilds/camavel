@@ -356,6 +356,144 @@ let test_dev_with_tx_sqlite_and_postgres () =
       Alcotest.(check int) "zero leaked camavel_tinker PG sessions" 0 count
   | Error msg -> Alcotest.fail ("pg_count_backends error: " ^ msg)
 
+let test_make_pluralizer_pascal_and_cli_defaults () =
+  (* 1. Pluralizer handles vowel+y, consonant+y, sibilants, and irregulars *)
+  let cases =
+    [
+      ("api_key", "api_keys");
+      ("survey", "surveys");
+      ("category", "categories");
+      ("address", "addresses");
+      ("billing_address", "billing_addresses");
+      ("box", "boxes");
+      ("watch", "watches");
+      ("dish", "dishes");
+      ("quiz", "quizzes");
+      ("status", "statuses");
+      ("person", "people");
+      ("child", "children");
+      ("post", "posts");
+      ("posts", "posts");
+    ]
+  in
+  List.iter
+    (fun (input, expected) ->
+      Alcotest.(check string)
+        ("pluralize " ^ input) expected
+        (Camavel_cli.Cmd_make.pluralize input))
+    cases;
+
+  (* 2. Idiomatic PascalCase TypeScript / Inertia identifiers *)
+  Alcotest.(check string)
+    "to_ts_pascal blog_post" "BlogPost"
+    (Camavel_cli.Cmd_make.to_ts_pascal "blog_post");
+  Alcotest.(check string)
+    "to_ts_pascal send_welcome_email" "SendWelcomeEmail"
+    (Camavel_cli.Cmd_make.to_ts_pascal "send_welcome_email");
+
+  (* 3. Isolated project: make:controller BlogPost & make:model ApiKey --migration & project-root .env *)
+  let tmp =
+    Filename.concat
+      (Filename.get_temp_dir_name ())
+      (Printf.sprintf "camavel_cli_make_test_%d" (Unix.getpid ()))
+  in
+  let rec rm_rf path =
+    if Sys.file_exists path then
+      if Sys.is_directory path then (
+        Array.iter (fun n -> rm_rf (Filename.concat path n)) (Sys.readdir path);
+        Unix.rmdir path)
+      else Unix.unlink path
+  in
+  let mkdir_p p =
+    let rec loop d =
+      if d = "" || d = "." || d = "/" || Sys.file_exists d then ()
+      else (
+        loop (Filename.dirname d);
+        Unix.mkdir d 0o755)
+    in
+    loop p
+  in
+  let write_file p s =
+    mkdir_p (Filename.dirname p);
+    let oc = open_out_bin p in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr oc)
+      (fun () -> output_string oc s)
+  in
+  rm_rf tmp;
+  Fun.protect
+    ~finally:(fun () -> try rm_rf tmp with _ -> ())
+    (fun () ->
+      write_file
+        (Filename.concat tmp "dune-project")
+        "(lang dune 3.25)\n(name acme_blog)\n";
+      write_file
+        (Filename.concat tmp "app/dune")
+        "(library (name acme_blog_app))\n";
+      write_file (Filename.concat tmp "bin/dune") "(executable (name main))\n";
+      write_file
+        (Filename.concat tmp "shared/dune")
+        "(library (name acme_blog_shared))\n";
+      write_file
+        (Filename.concat tmp ".env")
+        "DATABASE_URL=sqlite3:///tmp/acme_from_dotenv.sqlite3\n";
+      mkdir_p (Filename.concat tmp "database/migrations");
+      mkdir_p (Filename.concat tmp "app/http/controllers");
+
+      (* Project-root .env resolves from nested subdirectory *)
+      Alcotest.(check (option string))
+        "read_dotenv_var from app/http/controllers finds root .env"
+        (Some "sqlite3:///tmp/acme_from_dotenv.sqlite3")
+        (Camavel_cli.Project_context.read_dotenv_var
+           ~start_dir:(Filename.concat tmp "app/http/controllers")
+           ~key:"DATABASE_URL" ());
+
+      (* make:controller BlogPost emits BlogPostIndexProps and BlogPost/Index *)
+      let code_c, _env_c, _ =
+        Camavel_cli.Cmd_make.run_make ~root_override:tmp
+          ~kind:
+            (Camavel_cli.Cmd_make.Controller { resource = false; html = false })
+          ~raw_name:"BlogPost" ~force:true ~json:true ()
+      in
+      Alcotest.(check int)
+        "make:controller BlogPost exits 0" 0
+        (Camavel_cli.Exit_code.to_int code_c);
+      let ctrl_ml =
+        In_channel.with_open_bin
+          (Filename.concat tmp "app/http/controllers/blog_post.ml")
+          In_channel.input_all
+      in
+      Alcotest.(check bool)
+        "controller uses BlogPostIndexProps" true
+        (contains_sub ctrl_ml "BlogPostIndexProps");
+      Alcotest.(check bool)
+        "controller uses BlogPost/Index" true
+        (contains_sub ctrl_ml "BlogPost/Index");
+
+      (* make:model ApiKey --migration creates create_api_keys migration & api_keys table *)
+      let code_m, _env_m, _ =
+        Camavel_cli.Cmd_make.run_make ~root_override:tmp
+          ~kind:(Camavel_cli.Cmd_make.Model { with_migration = true })
+          ~raw_name:"ApiKey" ~force:true ~json:true ()
+      in
+      Alcotest.(check int)
+        "make:model ApiKey --migration exits 0" 0
+        (Camavel_cli.Exit_code.to_int code_m);
+      let model_ml =
+        In_channel.with_open_bin
+          (Filename.concat tmp "app/models/api_key.ml")
+          In_channel.input_all
+      in
+      Alcotest.(check bool)
+        "model queries FROM api_keys" true
+        (contains_sub model_ml "FROM api_keys");
+      let mig_files =
+        Sys.readdir (Filename.concat tmp "database/migrations") |> Array.to_list
+      in
+      Alcotest.(check bool)
+        "migration filename contains create_api_keys" true
+        (List.exists (fun f -> contains_sub f "create_api_keys") mig_files))
+
 let () =
   Alcotest.run "camavel_cli_unit"
     [
@@ -375,6 +513,9 @@ let () =
             test_make_name_validation;
           Alcotest.test_case "new package slug validation" `Quick
             test_new_package_slug_validation;
+          Alcotest.test_case
+            "make:* pluralizer, PascalCase TS/Inertia names, and root .env"
+            `Quick test_make_pluralizer_pascal_and_cli_defaults;
         ] );
       ( "dev_supervisor",
         [

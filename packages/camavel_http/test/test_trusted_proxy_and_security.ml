@@ -952,7 +952,34 @@ let test_headers_crlf_and_request_body_cache () =
   in
   Alcotest.(check bool)
     "Request.body enforces max_body_bytes on buffered Request.make" true
-    raised_413
+    raised_413;
+
+  (* Canonical Request.prefers_json + Deadline 408 JSON on /api/* with Accept: */* *)
+  let api_req_star =
+    Http.Request.make ~meth:GET ~target:"/api/slow"
+      ~headers:[ ("Accept", "*/*") ]
+      ()
+  in
+  Alcotest.(check bool)
+    "Request.prefers_json true for /api/* with Accept: */*" true
+    (Http.Request.prefers_json api_req_star);
+  let r_413_api = Http.Response.content_too_large_for_request api_req_star in
+  Alcotest.(check int) "413 status" 413 (Http.Response.status r_413_api);
+  Alcotest.(check (option string))
+    "413 on /api/* is application/json" (Some "application/json; charset=utf-8")
+    (Http.Response.header r_413_api "Content-Type");
+  Eio_main.run @@ fun stdenv ->
+  let slow_handler =
+    Http.Deadline.with_deadline ~clock:stdenv#clock ~timeout_s:0.01 (fun _req ->
+        Eio.Time.sleep stdenv#clock 0.5;
+        Http.Response.text Http.Status.ok "late")
+  in
+  let r_408_api = slow_handler api_req_star in
+  Alcotest.(check int) "408 status" 408 (Http.Response.status r_408_api);
+  Alcotest.(check (option string))
+    "Deadline 408 on /api/slow with Accept: */* is application/json"
+    (Some "application/json; charset=utf-8")
+    (Http.Response.header r_408_api "Content-Type")
 
 let () =
   Alcotest.run "test_trusted_proxy_and_security"

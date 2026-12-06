@@ -210,7 +210,8 @@ let test_starter_mailables () =
   in
   Alcotest.(check string)
     "Password_reset_mail link derived strictly from Config.app_url"
-    ("https://editorial.camavel.test/reset-password?token=" ^ valid_token)
+    ("https://editorial.camavel.test/reset-password?token=" ^ valid_token
+   ^ "&email=ada@example.com")
     reset_link;
   Alcotest.(check bool)
     "Password_reset_mail rejects short/malformed reset token" true
@@ -842,17 +843,18 @@ let run_outbox_worker_and_idempotency _dialect pool =
     (Option.is_some failed_row.last_error)
 
 (* 8. Mail_assertions_journey *)
-let test_mail_assertions_journey () =
+let test_mail_assertions_journey _dialect pool =
   Eio_main.run @@ fun stdenv ->
   Eio.Switch.run @@ fun sw ->
-  with_sqlite_in_eio ~stdenv ~sw @@ fun pool ->
   let mock_clock = Eio_mock.Clock.make () in
   Eio_mock.Clock.set_time mock_clock 1_796_510_000.0;
   let clock = (mock_clock :> float Eio.Time.clock_ty Eio.Resource.t) in
   let fake_h = Mail.Fake.make ~clock () in
-  let env =
-    make_env ~sw ~stdenv ~clock ~pool ~mail:(Mail.Fake.service fake_h) ()
-  in
+  let fake = Mail.Fake.service fake_h in
+  let env = make_env ~sw ~stdenv ~clock ~pool ~mail:fake () in
+  let registry = Camavel_db.Jobs.Registry.create () in
+  Starter_app.Mail.Mail_registry.register_all registry ~config:env.config
+    ~mail:fake;
   let handler =
     Starter_app.Application.make_handler
       ~inertia_assets:(Inertia.Vite.test_stub ~asset_version:"test-v1" ())
@@ -860,7 +862,7 @@ let test_mail_assertions_journey () =
   in
   let client = Client.make ~sw handler in
 
-  (* 1. Register user; no password reset email yet *)
+  (* 1. Register user; Welcome_mail is queued in outbox (0 sync sends yet) and delivered via worker *)
   ignore (Client.get_inertia client "/register");
   let r_reg =
     Client.post_inertia client ~error_bag:"authRegister" "/register"
@@ -873,6 +875,41 @@ let test_mail_assertions_journey () =
   in
   Client.assert_status 302 r_reg;
   Mail_assert.assert_nothing_sent fake_h;
+  Alcotest.(check int64)
+    "registration queued 1 Welcome_mail job" 1L (count_table pool "jobs");
+  let welcome_job =
+    Option.get
+      (Camavel_db.Jobs.claim_next pool ~worker_id:"journey-w" ~queues:[ "mail" ]
+         ~lease_s:30.0)
+  in
+  Result.get_ok (Camavel_db.Jobs.run_record pool registry welcome_job);
+  ignore
+    (Mail_assert.assert_mailable_sent Starter_app.Mail.Welcome_mail.mailable
+       ~to_email:"ada@example.com" fake_h);
+
+  (* 1b. Creating a post with publish_now=true queues Post_published_mail cleanly *)
+  let r_pub_now =
+    Client.post_inertia client ~error_bag:"postCreate" "/posts"
+      (`Assoc
+         [
+           ("title", `String "Published On Create");
+           ("slug", `String "published-on-create");
+           ("subtitle", `Null);
+           ("body", `String "Published immediately.");
+           ("publish_now", `Bool true);
+         ])
+  in
+  Client.assert_status 302 r_pub_now;
+  let pub_job =
+    Option.get
+      (Camavel_db.Jobs.claim_next pool ~worker_id:"journey-w" ~queues:[ "mail" ]
+         ~lease_s:30.0)
+  in
+  Result.get_ok (Camavel_db.Jobs.run_record pool registry pub_job);
+  ignore
+    (Mail_assert.assert_mailable_sent
+       Starter_app.Mail.Post_published_mail.mailable ~to_email:"ada@example.com"
+       fake_h);
 
   (* 2. Request password reset with forged Host header *)
   let c2 = Client.make ~sw handler in
@@ -892,7 +929,7 @@ let test_mail_assertions_journey () =
   Client.assert_status 302 r_fp;
 
   (* 3. Inspect via Camavel_test.Mail_assertions *)
-  Mail_assert.assert_sent_count 1 fake_h;
+  Mail_assert.assert_sent_count 3 fake_h;
   let msg =
     Mail_assert.assert_sent_to ~subject_contains:"Reset your password"
       ~email:"ADA@EXAMPLE.COM" fake_h
@@ -914,6 +951,9 @@ let test_mail_assertions_journey () =
     "reset link uses Config.app_url (ignores forged Host)" true
     (String.starts_with ~prefix:"http://127.0.0.1:8000/reset-password?token="
        reset_link);
+  Alcotest.(check (option string))
+    "reset link preserves email query parameter" (Some "ada@example.com")
+    (Uri.get_query_param (Uri.of_string reset_link) "email");
   Alcotest.(check bool)
     "reset link does not contain forged host" false
     (contains_sub ~needle:"evil.example" reset_link);
@@ -932,7 +972,40 @@ let test_mail_assertions_journey () =
          ])
   in
   Client.assert_status 302 r_rp;
-  Client.assert_header "Location" "/login" r_rp
+  Client.assert_header "Location" "/login" r_rp;
+
+  (* 5. Mail_assertions checks cc and bcc in assert_not_sent_to and assert_sent_to ~include_cc_bcc:true *)
+  let cc_fake_h = Mail.Fake.make ~clock () in
+  let cc_fake = Mail.Fake.service cc_fake_h in
+  ignore
+    (Result.get_ok
+       (cc_fake.send
+          {
+            from_ = { name = Some "Camavel"; email = "noreply@camavel.local" };
+            to_ = [ { name = None; email = "primary@example.com" } ];
+            cc = [ { name = None; email = "copied@example.com" } ];
+            bcc = [ { name = None; email = "secret-bcc@example.com" } ];
+            reply_to = None;
+            subject = "CC/BCC check";
+            html_body = Some "<!DOCTYPE html><p>Hi</p>";
+            text_body = "Hi";
+            headers = [];
+            idempotency_key = None;
+          }));
+  ignore
+    (Mail_assert.assert_sent_to ~include_cc_bcc:true ~email:"copied@example.com"
+       cc_fake_h);
+  ignore
+    (Mail_assert.assert_sent_to ~include_cc_bcc:true
+       ~email:"secret-bcc@example.com" cc_fake_h);
+  let bcc_caught =
+    try
+      Mail_assert.assert_not_sent_to ~email:"secret-bcc@example.com" cc_fake_h;
+      false
+    with _ -> true
+  in
+  Alcotest.(check bool)
+    "assert_not_sent_to catches bcc recipients" true bcc_caught
 
 (* 9. Outbox_hardening_dual_db *)
 let run_outbox_hardening dialect pool =
@@ -1192,12 +1265,10 @@ let () =
           "Outbox.job_spec send outside Tx, audit status, and idempotency"
           run_outbox_worker_and_idempotency );
       ( "Mail_assertions_journey",
-        [
-          Alcotest.test_case
-            "end-to-end forgot-password with Mail_assertions and forged Host \
-             defense"
-            `Quick test_mail_assertions_journey;
-        ] );
+        Db_harness.dual_dialect_cases ~migrations_dir
+          "end-to-end Welcome_mail, publish_now Post_published_mail, \
+           forgot-password, and cc/bcc Mail_assertions"
+          test_mail_assertions_journey );
       ( "Outbox_hardening_dual_db",
         Db_harness.dual_dialect_cases ~migrations_dir
           "eager render_text check, sealed sensitive outbox, exact job_id \

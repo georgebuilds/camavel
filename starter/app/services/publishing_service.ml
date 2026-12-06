@@ -7,8 +7,22 @@ type mutation_error =
   | `Version_conflict of Models.Publishing.version_conflict
   | `Duplicate_slug ]
 
+let enqueue_post_published_mail_tx tx ~author_email (post : Domain.Posts.post) =
+  ignore
+    (Camavel.Mail.queue tx Mail.Post_published_mail.mailable
+       {
+         Mail.Post_published_mail.post_id = post.id;
+         team_slug = Domain.Team_slug.to_shared_id post.team_slug;
+         post_title = Domain.Posts.Post_title.to_string post.title;
+         post_subtitle =
+           Option.map Domain.Posts.Post_subtitle.to_string post.subtitle;
+         author_email;
+         recipient_email = author_email;
+         version = post.version;
+       })
+
 let update_post ~clock ~db ~(principal : Camavel_http.Session.Principal.t)
-    ~post_id patch =
+    ~active_team ~post_id patch =
   let now_iso = Domain.Posts.now_rfc3339_utc (Eio.Time.now clock) in
   Camavel_db.Tx.transaction db (fun tx ->
       match Models.Publishing.find_post_tx tx post_id with
@@ -16,7 +30,7 @@ let update_post ~clock ~db ~(principal : Camavel_http.Session.Principal.t)
       | Some existing -> (
           match
             Camavel.Gate.authorize
-              (Policies.Post_policy.update ~principal existing)
+              (Policies.Post_policy.update ~principal ~active_team existing)
           with
           | Error err -> Error (`Forbidden err)
           | Ok () -> (
@@ -24,22 +38,26 @@ let update_post ~clock ~db ~(principal : Camavel_http.Session.Principal.t)
                 Models.Publishing.update_post_tx tx ~now_iso ~post_id patch
               with
               | Ok updated ->
-                  ignore
-                    (Camavel_db.Jobs.enqueue tx Jobs.Notify_post_published.spec
-                       {
-                         Jobs.Notify_post_published.post_id = updated.id;
-                         author_id = principal.user_id;
-                         version =
-                           Starter_shared.Ids.Int32_count.to_int32
-                             updated.version;
-                       });
+                  (match updated.status with
+                  | Domain.Posts.Post_status.Published _ ->
+                      ignore
+                        (Camavel_db.Jobs.enqueue tx
+                           Jobs.Notify_post_published.spec
+                           {
+                             Jobs.Notify_post_published.post_id = updated.id;
+                             author_id = principal.user_id;
+                             version =
+                               Starter_shared.Ids.Int32_count.to_int32
+                                 updated.version;
+                           })
+                  | Domain.Posts.Post_status.Draft -> ());
                   Ok updated
               | Error (`Not_found _) -> Error `Not_found
               | Error (`Version_conflict c) -> Error (`Version_conflict c)
               | Error `Duplicate_slug -> Error `Duplicate_slug
               | Error `Cannot_clear_required -> Error `Cannot_clear_required)))
 
-let publish_post ~clock ~db ~verified ~post_id =
+let publish_post ~clock ~db ~verified ~active_team ~post_id =
   let now_iso = Domain.Posts.now_rfc3339_utc (Eio.Time.now clock) in
   Camavel_db.Tx.transaction db (fun tx ->
       match Models.Publishing.find_post_tx tx post_id with
@@ -47,7 +65,7 @@ let publish_post ~clock ~db ~verified ~post_id =
       | Some existing -> (
           match
             Camavel.Gate.authorize
-              (Policies.Post_policy.publish ~verified existing)
+              (Policies.Post_policy.publish ~verified ~active_team existing)
           with
           | Error err -> Error (`Forbidden err)
           | Ok () -> (
@@ -57,25 +75,11 @@ let publish_post ~clock ~db ~verified ~post_id =
                   let author_email =
                     Camavel_http.Session.Verified_principal.email verified
                   in
-                  ignore
-                    (Camavel.Mail.queue tx Mail.Post_published_mail.mailable
-                       {
-                         Mail.Post_published_mail.post_id = published.id;
-                         team_slug =
-                           Domain.Team_slug.to_shared_id published.team_slug;
-                         post_title =
-                           Domain.Posts.Post_title.to_string published.title;
-                         post_subtitle =
-                           Option.map Domain.Posts.Post_subtitle.to_string
-                             published.subtitle;
-                         author_email;
-                         recipient_email = author_email;
-                         version = published.version;
-                       });
+                  enqueue_post_published_mail_tx tx ~author_email published;
                   Ok published)))
 
 let delete_post_impl ~storage_opt ~db
-    ~(principal : Camavel_http.Session.Principal.t) ~post_id =
+    ~(principal : Camavel_http.Session.Principal.t) ~active_team ~post_id =
   match
     Camavel_db.Tx.transaction db (fun tx ->
         match Models.Publishing.find_post_tx tx post_id with
@@ -83,7 +87,7 @@ let delete_post_impl ~storage_opt ~db
         | Some existing -> (
             match
               Camavel.Gate.authorize
-                (Policies.Post_policy.delete ~principal existing)
+                (Policies.Post_policy.delete ~principal ~active_team existing)
             with
             | Error err -> Error (`Forbidden err)
             | Ok () ->
@@ -104,8 +108,9 @@ let delete_post_impl ~storage_opt ~db
         storage_opt;
       Ok ()
 
-let delete_post ~db ~principal ~post_id =
-  delete_post_impl ~storage_opt:None ~db ~principal ~post_id
+let delete_post ~db ~principal ~active_team ~post_id =
+  delete_post_impl ~storage_opt:None ~db ~principal ~active_team ~post_id
 
-let delete_post_with_storage ~storage ~db ~principal ~post_id =
-  delete_post_impl ~storage_opt:(Some storage) ~db ~principal ~post_id
+let delete_post_with_storage ~storage ~db ~principal ~active_team ~post_id =
+  delete_post_impl ~storage_opt:(Some storage) ~db ~principal ~active_team
+    ~post_id

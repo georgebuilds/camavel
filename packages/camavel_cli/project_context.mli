@@ -18,3 +18,7 @@ type t = {
 }
 
 val detect : ?start_dir:string -> unit -> (t, string) result
+
+val read_dotenv_var : ?start_dir:string -> key:string -> unit -> string option
+(** Reads a non-empty trimmed variable from the detected project's [.env] file
+    (searching [<app_root>/.env], [<dune_root>/.env], and ["./.env"]). *)

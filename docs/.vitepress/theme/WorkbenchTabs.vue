@@ -57,12 +57,12 @@ let posts_update =
     path: 'starter/app/services/publishing_service.ml',
     summary:
       'Direct-style Eio services re-verify Camavel.Gate policies inside Tx.t, apply constant-shape Patch_sql updates with 409 version checks, and enqueue jobs atomically.',
-    code: `let update_post ~clock ~db ~principal ~post_id (patch : Domain.Posts.validated_patch) =
+    code: `let update_post ~clock ~db ~principal ~active_team ~post_id (patch : Domain.Posts.validated_patch) =
   Camavel_db.Tx.transaction db (fun tx ->
       match Models.Publishing.find_post_tx tx post_id with
       | None -> Error \`Not_found
       | Some post -> (
-          match Camavel.Gate.authorize (Policies.Post_policy.update ~principal post) with
+          match Camavel.Gate.authorize (Policies.Post_policy.update ~principal ~active_team post) with
           | Error err -> Error (\`Forbidden err)
           | Ok () ->
               let now_iso = Domain.Posts.now_rfc3339_utc (Eio.Time.now clock) in

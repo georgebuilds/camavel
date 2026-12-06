@@ -223,13 +223,53 @@ let strip_suffix_if ~suffix s =
     String.sub s 0 (String.length s - String.length suffix)
   else s
 
+let to_ts_pascal snake =
+  snake |> String.split_on_char '_'
+  |> List.filter (fun seg -> String.length seg > 0)
+  |> List.map String.capitalize_ascii
+  |> String.concat ""
+
+let is_ascii_vowel = function 'a' | 'e' | 'i' | 'o' | 'u' -> true | _ -> false
+
+let pluralize_word word =
+  match word with
+  | "" -> ""
+  | "person" -> "people"
+  | "child" -> "children"
+  | "man" -> "men"
+  | "woman" -> "women"
+  | "foot" -> "feet"
+  | "tooth" -> "teeth"
+  | "mouse" -> "mice"
+  | "index" -> "indices"
+  | "quiz" -> "quizzes"
+  | "status" | "bus" | "alias" | "campus" | "virus" | "lens" | "gas" | "canvas"
+    ->
+      word ^ "es"
+  | _ ->
+      let len = String.length word in
+      if
+        String.ends_with ~suffix:"ss" word
+        || String.ends_with ~suffix:"sh" word
+        || String.ends_with ~suffix:"ch" word
+        || String.ends_with ~suffix:"x" word
+        || String.ends_with ~suffix:"z" word
+      then word ^ "es"
+      else if String.ends_with ~suffix:"s" word then word
+      else if len > 1 && word.[len - 1] = 'y' then
+        if is_ascii_vowel word.[len - 2] then word ^ "s"
+        else String.sub word 0 (len - 1) ^ "ies"
+      else word ^ "s"
+
 let pluralize snake =
-  if String.ends_with ~suffix:"s" snake then snake
-  else if String.ends_with ~suffix:"y" snake && String.length snake > 1 then
-    String.sub snake 0 (String.length snake - 1) ^ "ies"
-  else snake ^ "s"
+  let parts = String.split_on_char '_' snake in
+  match List.rev parts with
+  | [] -> ""
+  | last :: rev_prefix ->
+      String.concat "_" (List.rev (pluralize_word last :: rev_prefix))
 
 let render_controller ~pascal ~snake ~resource ~html =
+  let ts_pascal = to_ts_pascal snake in
   let mli, ml =
     if html then
       let mli =
@@ -295,7 +335,7 @@ let render_controller ~pascal ~snake ~resource ~html =
            let index (_ctx : Context.t) _principal () _req =\n\
           \  Http.Response.html Http.Status.ok\n\
           \    (render_page ~title:%S %S)\n"
-          pascal pascal
+          ts_pascal ts_pascal
       in
       let ml_extra =
         if not resource then ""
@@ -315,7 +355,8 @@ let render_controller ~pascal ~snake ~resource ~html =
             \    (Printf.sprintf \"/%s/%%s/edit\" id)\n\n\
              let destroy (_ctx : Context.t) _principal _id _req =\n\
             \  Http.Response.redirect ~status:Http.Status.see_other \"/%s\"\n"
-            ("Create " ^ pascal) ("Create " ^ pascal) snake pascal snake snake
+            ("Create " ^ ts_pascal) ("Create " ^ ts_pascal) snake ts_pascal
+            snake snake
       in
       (mli, ml_base ^ ml_extra)
     else
@@ -382,7 +423,7 @@ let render_controller ~pascal ~snake ~resource ~html =
           \  Inertia.render ~config:ctx.inertia ~session ~req ~title:%S \
            index_page\n\
           \    { heading = %S }\n"
-          (pascal ^ "IndexProps") (pascal ^ "/Index") pascal pascal
+          (ts_pascal ^ "IndexProps") (ts_pascal ^ "/Index") ts_pascal ts_pascal
       in
       let ml_extra =
         if not resource then ""
@@ -406,7 +447,8 @@ let render_controller ~pascal ~snake ~resource ~html =
              \"/%s/%%s/edit\" id)\n\n\
              let destroy (_ctx : Context.t) _principal _id req =\n\
             \  Inertia.redirect ~req ~location:\"/%s\"\n"
-            ("Create " ^ pascal) ("Create " ^ pascal) snake pascal snake snake
+            ("Create " ^ ts_pascal) ("Create " ^ ts_pascal) snake ts_pascal
+            snake snake
       in
       (mli, ml_base ^ ml_extra)
   in
@@ -530,6 +572,7 @@ let render_model ~app_module ~pascal ~snake =
   (Printf.sprintf "app/models/%s" snake, mli, ml, snippets)
 
 let render_job ~pascal ~snake ~queue =
+  let ts_pascal = to_ts_pascal snake in
   let mli =
     "type payload = { subject_id : string }\n\n\
      val contract : payload Camavel_shared.Contract.t\n\
@@ -569,7 +612,7 @@ let render_job ~pascal ~snake ~queue =
        = false };\n\
       \    handler;\n\
       \  }\n"
-      (pascal ^ "Payload") ("jobs." ^ snake) queue
+      (ts_pascal ^ "Payload") ("jobs." ^ snake) queue
   in
   let snippets =
     [
@@ -642,10 +685,11 @@ let render_policy ~pascal ~snake =
   in
   (Printf.sprintf "app/policies/%s" file_stem, mli, ml, snippets)
 
-let render_mail ~pascal ~snake =
+let render_mail ~pascal:_ ~snake =
   let base_snake = strip_suffix_if ~suffix:"_mail" snake in
   let file_stem = base_snake ^ "_mail" in
   let mod_name = String.capitalize_ascii file_stem in
+  let ts_base = to_ts_pascal base_snake in
   let mli =
     "type payload = {\n\
     \  recipient_email : string;\n\
@@ -713,8 +757,8 @@ let render_mail ~pascal ~snake =
       \      Printf.sprintf \"%s\\n\\nReference %%s is ready in %%s.\\n\"\n\
       \        p.reference_id ctx.app_name)\n\
       \    ()\n"
-      (pascal ^ "MailPayload") ("mail." ^ base_snake) base_snake pascal pascal
-      pascal pascal
+      (ts_base ^ "MailPayload") ("mail." ^ base_snake) base_snake ts_base
+      ts_base ts_base ts_base
   in
   let snippets =
     [

@@ -36,7 +36,7 @@ type config = {
   ready_timeout_s : float;  (** Default: [10.0] *)
   swap_park_timeout_s : float;  (** Default: [10.0] *)
   vite_enabled : bool;  (** Default: [true]; [false] under [--no-vite] *)
-  vite_port : int;  (** Default: [5173] *)
+  vite_port : int;  (** Default: [18350] *)
   json_events : bool;  (** Emit NDJSON lifecycle telemetry to stderr *)
 }
 

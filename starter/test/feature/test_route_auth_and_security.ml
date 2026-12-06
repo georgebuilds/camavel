@@ -308,13 +308,23 @@ let run_service_policy_recheck _dialect pool =
     }
   in
 
+  let team_acme = must_ok (Ids.Team_slug.of_string "acme") in
+  let team_beta = must_ok (Ids.Team_slug.of_string "beta") in
+
   (* 1. Non-author calling update_post directly gets Error (`Forbidden _), version unchanged, 0 jobs *)
   (match
      Starter_app.Services.Publishing_service.update_post ~clock ~db:pool
-       ~principal:intruder_ver ~post_id:post.id patch
+       ~principal:intruder_ver ~active_team:team_acme ~post_id:post.id patch
    with
   | Error (`Forbidden _) -> ()
   | _ -> Alcotest.fail "Expected Error (`Forbidden _) on non-author update_post");
+  (* Cross-team author calling update_post gets Error (`Forbidden _) *)
+  (match
+     Starter_app.Services.Publishing_service.update_post ~clock ~db:pool
+       ~principal:author_ver ~active_team:team_beta ~post_id:post.id patch
+   with
+  | Error (`Forbidden _) -> ()
+  | _ -> Alcotest.fail "Expected Error (`Forbidden _) on cross-team update_post");
   let after_upd =
     Option.get (Starter_app.Models.Publishing.find_post pool post.id)
   in
@@ -327,19 +337,51 @@ let run_service_policy_recheck _dialect pool =
   Alcotest.(check int64)
     "0 jobs enqueued after forbidden update" 0L (count_jobs pool);
 
-  (* 2. Verified non-author calling publish_post gets Error (`Forbidden _), status still Draft, 0 jobs *)
+  (* 1b. Author editing a Draft post succeeds without enqueuing Notify_post_published *)
+  let draft_patch : D.Posts.validated_patch =
+    {
+      title = Patch.Set (must_ok (D.Posts.Post_title.parse "Draft Revision"));
+      slug = Patch.Keep;
+      subtitle = Patch.Keep;
+      body = Patch.Keep;
+      expected_version = post.version;
+    }
+  in
+  let draft_updated =
+    match
+      Starter_app.Services.Publishing_service.update_post ~clock ~db:pool
+        ~principal:author_unver ~active_team:team_acme ~post_id:post.id
+        draft_patch
+    with
+    | Ok p -> p
+    | Error _ -> Alcotest.fail "Expected author draft edit to succeed"
+  in
+  Alcotest.(check int32)
+    "draft edit bumped version to 2" 2l
+    (Ids.Int32_count.to_int32 draft_updated.version);
+  Alcotest.(check int64)
+    "draft edit enqueues 0 notify_post_published jobs" 0L (count_jobs pool);
+
+  (* 2. Verified non-author or cross-team author calling publish_post gets Error (`Forbidden _), status still Draft, 0 jobs *)
   (match
      Starter_app.Services.Publishing_service.publish_post ~clock ~db:pool
-       ~verified:vp_intruder ~post_id:post.id
+       ~verified:vp_intruder ~active_team:team_acme ~post_id:post.id
    with
   | Error (`Forbidden _) -> ()
   | _ ->
       Alcotest.fail "Expected Error (`Forbidden _) on non-author publish_post");
+  (match
+     Starter_app.Services.Publishing_service.publish_post ~clock ~db:pool
+       ~verified:vp_author ~active_team:team_beta ~post_id:post.id
+   with
+  | Error (`Forbidden _) -> ()
+  | _ ->
+      Alcotest.fail "Expected Error (`Forbidden _) on cross-team publish_post");
   let after_pub_deny =
     Option.get (Starter_app.Models.Publishing.find_post pool post.id)
   in
   Alcotest.(check int32)
-    "version still 1 after forbidden publish" 1l
+    "version still 2 after forbidden publish" 2l
     (Ids.Int32_count.to_int32 after_pub_deny.version);
   Alcotest.(check bool)
     "status still Draft" true
@@ -348,29 +390,35 @@ let run_service_policy_recheck _dialect pool =
     | _ -> false);
   Alcotest.(check int64) "0 jobs after forbidden publish" 0L (count_jobs pool);
 
-  (* 3. Non-author calling delete_post gets Error (`Forbidden _), post still exists *)
+  (* 3. Non-author or cross-team author calling delete_post gets Error (`Forbidden _), post still exists *)
   (match
      Starter_app.Services.Publishing_service.delete_post ~db:pool
-       ~principal:intruder_ver ~post_id:post.id
+       ~principal:intruder_ver ~active_team:team_acme ~post_id:post.id
    with
   | Error (`Forbidden _) -> ()
   | _ -> Alcotest.fail "Expected Error (`Forbidden _) on non-author delete_post");
+  (match
+     Starter_app.Services.Publishing_service.delete_post ~db:pool
+       ~principal:author_ver ~active_team:team_beta ~post_id:post.id
+   with
+  | Error (`Forbidden _) -> ()
+  | _ -> Alcotest.fail "Expected Error (`Forbidden _) on cross-team delete_post");
   Alcotest.(check bool)
     "post still exists after forbidden delete" true
     (Option.is_some (Starter_app.Models.Publishing.find_post pool post.id));
 
-  (* 4. Verified author publish_post succeeds, bumps version to 2, enqueues 1 job *)
+  (* 4. Verified author publish_post succeeds, bumps version to 3, enqueues 1 job *)
   let published =
     match
       Starter_app.Services.Publishing_service.publish_post ~clock ~db:pool
-        ~verified:vp_author ~post_id:post.id
+        ~verified:vp_author ~active_team:team_acme ~post_id:post.id
     with
     | Ok p -> p
     | Error _ ->
         Alcotest.fail "Expected verified author publish_post to succeed"
   in
   Alcotest.(check int32)
-    "published version = 2" 2l
+    "published version = 3" 3l
     (Ids.Int32_count.to_int32 published.version);
   Alcotest.(check bool)
     "status is Published" true
@@ -382,7 +430,7 @@ let run_service_policy_recheck _dialect pool =
   (* 5. Unverified author cannot delete a published post; verified author can *)
   (match
      Starter_app.Services.Publishing_service.delete_post ~db:pool
-       ~principal:author_unver ~post_id:post.id
+       ~principal:author_unver ~active_team:team_acme ~post_id:post.id
    with
   | Error (`Forbidden _) -> ()
   | _ ->
@@ -394,7 +442,7 @@ let run_service_policy_recheck _dialect pool =
 
   (match
      Starter_app.Services.Publishing_service.delete_post ~db:pool
-       ~principal:author_ver ~post_id:post.id
+       ~principal:author_ver ~active_team:team_acme ~post_id:post.id
    with
   | Ok () -> ()
   | Error _ -> Alcotest.fail "Expected verified author delete_post to succeed");

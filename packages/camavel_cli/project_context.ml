@@ -173,3 +173,32 @@ let detect ?start_dir () =
               Camavel application layout (expected starter/app/dune or \
               app/dune + bin/dune)."
              dune_root)
+
+let read_dotenv_var ?start_dir ~key () =
+  let candidates =
+    match detect ?start_dir () with
+    | Ok ctx ->
+        [
+          Filename.concat ctx.app_root ".env";
+          Filename.concat ctx.dune_root ".env";
+          ".env";
+        ]
+    | Error _ -> [ ".env" ]
+  in
+  let rec try_paths seen = function
+    | [] -> None
+    | path :: rest -> (
+        if List.mem path seen then try_paths seen rest
+        else
+          match read_file_opt path with
+          | None -> try_paths (path :: seen) rest
+          | Some contents -> (
+              match Camavel.Dotenv.parse_string contents with
+              | Error _ -> try_paths (path :: seen) rest
+              | Ok pairs -> (
+                  match List.assoc_opt key pairs with
+                  | Some v when String.length (String.trim v) > 0 ->
+                      Some (String.trim v)
+                  | _ -> try_paths (path :: seen) rest)))
+  in
+  try_paths [] candidates

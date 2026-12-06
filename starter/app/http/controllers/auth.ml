@@ -38,30 +38,20 @@ let reset_password_page =
   Inertia.Page.make ~component:"Auth/ResetPassword"
     ~props:Auth_contract.reset_password_page_contract
 
-let uuid_counter = Atomic.make 1
+let new_user_id ~clock () = Camavel.Uuid_v7.generate_user_id ~clock ()
 
-let new_user_id () =
-  let ms = Int64.of_float (Unix.gettimeofday () *. 1000.0) in
-  let seq = Atomic.fetch_and_add uuid_counter 1 in
-  let rand_a = seq lxor Hashtbl.hash (Unix.getpid (), ms) land 0x0fff in
-  let rand_b_hi = Hashtbl.hash ("u1", seq, ms) land 0x3fff lor 0x8000 in
-  let rand_b_lo =
-    Int64.logand
-      (Int64.logxor
-         (Int64.shift_left (Int64.of_int (Hashtbl.hash ("u2", seq))) 20)
-         (Int64.of_int (Hashtbl.hash ("u3", ms, seq))))
-      0xffffffffffffL
-  in
-  let time_hi =
-    Int64.to_int (Int64.shift_right_logical ms 16) land 0xffffffff
-  in
-  let time_lo = Int64.to_int ms land 0xffff in
-  let ver_rand_a = 0x7000 lor rand_a in
-  let raw =
-    Printf.sprintf "%08x-%04x-%04x-%04x-%012Lx" time_hi time_lo ver_rand_a
-      rand_b_hi rand_b_lo
-  in
-  Result.get_ok (Ids.User_id.of_string raw)
+let enqueue_welcome_mail (ctx : Context.t)
+    (principal : Http.Session.Principal.t) =
+  ignore
+    (Camavel_db.Tx.transaction ctx.env.db (fun tx ->
+         ignore
+           (Camavel.Mail.queue tx Mail.Welcome_mail.mailable
+              {
+                Mail.Welcome_mail.user_id = principal.user_id;
+                recipient_email = principal.email;
+                display_name = None;
+              });
+         Ok ()))
 
 let int32_count_of_int n =
   match Ids.Int32_count.of_int (max 0 n) with
@@ -203,13 +193,15 @@ let register_store (ctx : Context.t) () req =
   in
   match input_res with
   | Error `Payload_too_large ->
-      Http.Response.content_too_large ~max_bytes:max_auth_body_bytes ()
+      Http.Response.content_too_large_for_request ~max_bytes:max_auth_body_bytes
+        req
   | Error (`Validation errs) ->
       Inertia.redirect_with_errors ~session ~req ~fallback (Fe.to_assoc errs)
   | Ok input -> (
       let client_ip = Camavel.Auth.client_ip ctx.auth req in
       match
-        Camavel.Auth.register ctx.auth ~session ~client_ip ~new_user_id
+        Camavel.Auth.register ctx.auth ~session ~client_ip
+          ~new_user_id:(new_user_id ~clock:ctx.env.clock)
           ~email:input.email ~password:input.password
           ~password_confirmation:input.password_confirmation
       with
@@ -223,7 +215,8 @@ let register_store (ctx : Context.t) () req =
       | Error (`Validation errs) ->
           Inertia.redirect_with_errors ~session ~req ~fallback
             (Fe.to_assoc errs)
-      | Ok _principal ->
+      | Ok principal ->
+          enqueue_welcome_mail ctx principal;
           let dest =
             resolve_post_auth_destination
               ~default:(Route.url Web_paths.posts_index ())
@@ -254,7 +247,8 @@ let login_store (ctx : Context.t) () req =
   in
   match input_res with
   | Error `Payload_too_large ->
-      Http.Response.content_too_large ~max_bytes:max_auth_body_bytes ()
+      Http.Response.content_too_large_for_request ~max_bytes:max_auth_body_bytes
+        req
   | Error (`Validation errs) ->
       Inertia.redirect_with_errors ~session ~req ~fallback (Fe.to_assoc errs)
   | Ok input -> (
@@ -310,7 +304,8 @@ let forgot_password_store (ctx : Context.t) () req =
   in
   match input_res with
   | Error `Payload_too_large ->
-      Http.Response.content_too_large ~max_bytes:max_auth_body_bytes ()
+      Http.Response.content_too_large_for_request ~max_bytes:max_auth_body_bytes
+        req
   | Error (`Validation errs) ->
       Inertia.redirect_with_errors ~session ~req ~fallback (Fe.to_assoc errs)
   | Ok input -> (
@@ -344,7 +339,8 @@ let forgot_password_store (ctx : Context.t) () req =
               let reset_url =
                 build_reset_url ~ctx ~email:norm_email ~raw_token
               in
-              ctx.notify_password_reset ~email:norm_email ~reset_url);
+              ctx.notify_password_reset ~user_id:issued.user_id
+                ~email:norm_email ~reset_url);
           Http.Session.put_flash_message session ~level:`Success
             forgot_password_flash_message;
           Inertia.redirect_to ~req Web_paths.forgot_password_show ())
@@ -373,7 +369,8 @@ let reset_password_store (ctx : Context.t) () req =
   in
   match input_res with
   | Error `Payload_too_large ->
-      Http.Response.content_too_large ~max_bytes:max_auth_body_bytes ()
+      Http.Response.content_too_large_for_request ~max_bytes:max_auth_body_bytes
+        req
   | Error (`Validation errs) ->
       Inertia.redirect_with_errors ~session ~req ~fallback (Fe.to_assoc errs)
   | Ok input -> (
@@ -450,7 +447,8 @@ let html_register_store (ctx : Context.t) () req =
   in
   let client_ip = Camavel.Auth.client_ip ctx.auth req in
   match
-    Camavel.Auth.register ctx.auth ~session ~client_ip ~new_user_id
+    Camavel.Auth.register ctx.auth ~session ~client_ip
+      ~new_user_id:(new_user_id ~clock:ctx.env.clock)
       ~email:input.email ~password:input.password
       ~password_confirmation:input.password_confirmation
   with
@@ -460,7 +458,8 @@ let html_register_store (ctx : Context.t) () req =
       |> Camavel.Auth.Throttle.with_retry_after_headers rl
   | Error (`Validation errs) ->
       Http.Response.html Http.Status.unprocessable (render_vm ~errors:errs ())
-  | Ok _principal ->
+  | Ok principal ->
+      enqueue_welcome_mail ctx principal;
       let dest =
         resolve_post_auth_destination
           ~default:(Route.url Web_paths.html_posts_index ())
@@ -600,7 +599,8 @@ let html_forgot_password_store (ctx : Context.t) () req =
             Camavel.Auth.Reset_token.expose_for_url issued.raw_token
           in
           let reset_url = build_reset_url ~ctx ~email:norm_email ~raw_token in
-          ctx.notify_password_reset ~email:norm_email ~reset_url);
+          ctx.notify_password_reset ~user_id:issued.user_id ~email:norm_email
+            ~reset_url);
       if Html.is_htmx req then
         Http.Response.html Http.Status.ok
           (render_vm ~flash_success:forgot_password_flash_message ())

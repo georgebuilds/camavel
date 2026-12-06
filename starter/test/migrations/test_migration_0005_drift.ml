@@ -276,11 +276,11 @@ let test_migration_0005_drift_and_db_check () =
 let () =
   Alcotest.run "test_migration_0005_drift"
     [
-      ( "Migration_0005_and_db_check",
+      ( "Migrations_0001_0007_and_db_check",
         [
           Alcotest.test_case
-            "0005 PG 16 + SQLite 3 drift parity and db:check for all auth \
-             queries"
+            "0001..0007 PG 16 + SQLite 3 drift parity and db:check for all \
+             starter queries"
             `Quick test_migration_0005_drift_and_db_check;
         ] );
     ]

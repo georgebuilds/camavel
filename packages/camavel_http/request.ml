@@ -101,6 +101,42 @@ let query_param t name =
 let headers t = t.headers
 let header t name = Headers.get t.headers name
 
+let contains_ci ~sub s =
+  let sub_l = String.lowercase_ascii sub in
+  let s_l = String.lowercase_ascii s in
+  let sub_len = String.length sub_l in
+  let s_len = String.length s_l in
+  if sub_len = 0 then true
+  else if sub_len > s_len then false
+  else
+    let rec loop i =
+      if i + sub_len > s_len then false
+      else if String.sub s_l i sub_len = sub_l then true
+      else loop (i + 1)
+    in
+    loop 0
+
+let prefers_json t =
+  let is_api =
+    String.equal t.path "/api" || String.starts_with ~prefix:"/api/" t.path
+  in
+  let is_inertia =
+    match header t "X-Inertia" with
+    | Some v -> String.equal (String.lowercase_ascii (String.trim v)) "true"
+    | None -> false
+  in
+  let accepts_json =
+    match header t "Accept" with
+    | Some v -> contains_ci ~sub:"application/json" v
+    | None -> false
+  in
+  let content_type_json =
+    match header t "Content-Type" with
+    | Some v -> contains_ci ~sub:"application/json" v
+    | None -> false
+  in
+  is_api || is_inertia || accepts_json || content_type_json
+
 let cookie t name =
   let cookie_headers = Headers.get_all t.headers "Cookie" in
   let parse_pairs raw =

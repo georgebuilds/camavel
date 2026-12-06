@@ -753,6 +753,86 @@ let test_shutdown_sigterm_and_drain () =
               (Camavel.Shutdown.reason sd = Camavel.Shutdown.Manual)))
   done
 
+let test_uuid_v7_and_config_test_client_hardening () =
+  Eio_main.run @@ fun _stdenv ->
+  Eio.Switch.run @@ fun sw ->
+  let mock_clock = Eio_mock.Clock.make () in
+  Eio_mock.Clock.set_time mock_clock 1_700_000_000.123;
+  let clock = (mock_clock :> float Eio.Time.clock_ty Eio.Resource.t) in
+  let id1 = Camavel.Uuid_v7.generate_string ~clock () in
+  Alcotest.(check int) "UUIDv7 length 36" 36 (String.length id1);
+  Alcotest.(check char) "UUIDv7 version nibble 7" '7' id1.[14];
+  Alcotest.(check bool)
+    "UUIDv7 variant nibble in 8/9/a/b" true
+    (match id1.[19] with '8' | '9' | 'a' | 'b' -> true | _ -> false);
+  Eio_mock.Clock.set_time mock_clock 1_700_000_001.500;
+  let id2 = Camavel.Uuid_v7.generate_string ~clock () in
+  Alcotest.(check bool)
+    "UUIDv7 sorts monotonically across millisecond ticks" true
+    (String.compare id1 id2 < 0);
+  (* 10,000 IDs at an identical frozen timestamp are all distinct *)
+  let seen = Hashtbl.create 10_000 in
+  for _ = 1 to 10_000 do
+    let u = Camavel.Uuid_v7.generate_string ~clock () in
+    if Hashtbl.mem seen u then
+      Alcotest.fail ("Duplicate UUIDv7 generated at frozen timestamp: " ^ u);
+    Hashtbl.add seen u ()
+  done;
+
+  (* Config.make_test and Config.pp include storage/mail fields while redacting secrets *)
+  let cfg =
+    Camavel.Config.make_test ~app_url:"https://app.example.test"
+      ~storage_local_root:"custom/storage"
+      ~mail_capture_dir:"custom/mail-capture"
+      ~mail_from_address:"team@example.test" ~mail_from_name:"Acme Team" ()
+  in
+  let rendered = Format.asprintf "%a" Camavel.Config.pp cfg in
+  Alcotest.(check bool)
+    "Config.pp includes storage_local_root" true
+    (contains_substring ~sub:"custom/storage" rendered);
+  Alcotest.(check bool)
+    "Config.pp includes mail_capture_dir" true
+    (contains_substring ~sub:"custom/mail-capture" rendered);
+  Alcotest.(check bool)
+    "Config.pp includes mail_from_address" true
+    (contains_substring ~sub:"team@example.test" rendered);
+  Alcotest.(check bool)
+    "Config.pp redacts app_key" false
+    (contains_substring ~sub:"0123456789abcdef0123456789abcdef" rendered);
+
+  (* Test_client decodes percent-encoded XSRF-TOKEN cookies and strips CR/LF in multipart content_type *)
+  let seen_xsrf = ref None in
+  let echo_handler req =
+    match Camavel_http.Request.path req with
+    | "/seed" ->
+        Camavel_http.Response.empty Camavel_http.Status.ok
+        |> Camavel_http.Response.add_set_cookie "XSRF-TOKEN=tok%2B1%2F2; Path=/"
+    | _ ->
+        seen_xsrf := Camavel_http.Request.header req "X-XSRF-Token";
+        Camavel_http.Response.empty Camavel_http.Status.ok
+  in
+  let client = Camavel_test.Test_client.make ~sw echo_handler in
+  ignore (Camavel_test.Test_client.get client "/seed");
+  ignore (Camavel_test.Test_client.post_json client "/submit" (`Assoc []));
+  Alcotest.(check (option string))
+    "Test_client sends URL-decoded X-XSRF-Token header" (Some "tok+1/2")
+    !seen_xsrf;
+  let _ct, mp_body =
+    Camavel_test.Test_client.encode_multipart
+      [
+        Camavel_test.Test_client.File_part
+          {
+            name = "file";
+            filename = "doc.txt";
+            content_type = Some "text/plain\r\nX-Injected: evil";
+            content = "hello";
+          };
+      ]
+  in
+  Alcotest.(check bool)
+    "encode_multipart strips CR/LF from content_type" false
+    (contains_substring ~sub:"\r\nX-Injected" mp_body)
+
 let () =
   Alcotest.run "camavel_core"
     [
@@ -762,6 +842,13 @@ let () =
             test_secret_decode_and_redaction;
           Alcotest.test_case "HKDF-SHA256 subkey derivation" `Quick
             test_secret_hkdf_subkeys;
+        ] );
+      ( "Uuid_v7_and_config_pp",
+        [
+          Alcotest.test_case
+            "RFC 9562 CSPRNG UUIDv7, Config.pp storage/mail, Test_client XSRF \
+             & multipart"
+            `Quick test_uuid_v7_and_config_test_client_hardening;
         ] );
       ( "Config_loader",
         [

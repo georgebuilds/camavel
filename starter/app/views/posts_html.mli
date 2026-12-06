@@ -42,6 +42,8 @@ val attachments_panel_node : attachments_vm -> Camavel_html.node
 val render_index_partial : index_vm -> string
 val render_index_page : index_vm -> string
 val render_edit_partial : edit_vm -> string
-val render_edit_page : edit_vm -> string
+
+val render_edit_page :
+  ?attachment_errors:Camavel_http.Field_errors.t -> edit_vm -> string
+
 val render_attachments_partial : attachments_vm -> string
-val render_login_page : unit -> string

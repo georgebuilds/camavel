@@ -509,6 +509,7 @@ module Middleware = struct
     if not (Session.needs_persist session) then resp
     else
       let omit = should_omit_persist session in
+      let is_secure = secure_cookies || Trusted_proxy.is_https req in
       match store.persist ~clock session with
       | Error _ ->
           Response.text Status.internal_server_error "Failed to persist session"
@@ -516,17 +517,17 @@ module Middleware = struct
           let session_cookie =
             if omit || String.length cookie_val = 0 then
               Session.clear_cookie_header ~cookie_name:store.cookie_name
-                ~secure:secure_cookies
+                ~secure:is_secure
             else
               let now_s = Eio.Time.now clock in
               let max_age_s =
                 max 1 (effective_remaining_ttl_s policy ~now_s session)
               in
               Session.cookie_header ~cookie_name:store.cookie_name ~max_age_s
-                ~secure:secure_cookies cookie_val
+                ~secure:is_secure cookie_val
           in
           resp
           |> Response.add_set_cookie session_cookie
           |> Response.add_set_cookie
-               (Csrf.xsrf_cookie_header ~secure:secure_cookies session)
+               (Csrf.xsrf_cookie_header ~secure:is_secure session)
 end

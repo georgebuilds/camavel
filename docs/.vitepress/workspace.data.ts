@@ -136,9 +136,9 @@ export function loadWorkspaceData(): WorkspaceData {
     packages.push(...smtpParsed.packages)
   }
 
-  if (packages.length < 11) {
+  if (packages.length < 12) {
     throw new Error(
-      `Expected 9 default packages + 2 optional driver overlay packages, found ${packages.length}`,
+      `Expected 10 default packages + 2 optional driver overlay packages, found ${packages.length}`,
     )
   }
 

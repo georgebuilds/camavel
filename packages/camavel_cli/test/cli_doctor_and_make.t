@@ -1,9 +1,11 @@
 Tests for camavel doctor --json and camavel make:* security, overwrite, and formatting guards:
 
-1. camavel doctor --json succeeds with schemaVersion 1 and 9 checks:
+1. camavel doctor --json succeeds with schemaVersion 1 and 11 checks:
 
-  $ camavel doctor --json | python3 -c 'import json, sys; d = json.load(sys.stdin); assert d["schemaVersion"] == 1 and d["ok"] is True and d["command"] == "doctor" and len(d["data"]["checks"]) == 9 and d["data"]["summary"]["failed"] == 0; print("doctor_ok", len(d["data"]["checks"]))'
-  doctor_ok 9
+  $ unset CLICOLOR_FORCE OCAML_COLOR
+  $ export OCAML_COLOR=never
+  $ camavel doctor --json | python3 -c 'import json, sys; d = json.load(sys.stdin); ids = [c["id"] for c in d["data"]["checks"]]; assert d["schemaVersion"] == 1 and d["ok"] is True and d["command"] == "doctor" and len(d["data"]["checks"]) == 11 and d["data"]["summary"]["failed"] == 0 and "melange_compiler" in ids and "mlx_react_ppx" in ids; print("doctor_ok", len(d["data"]["checks"]))'
+  doctor_ok 11
 
 2. Scaffold a temporary project workspace to test make:* generators and guards:
 

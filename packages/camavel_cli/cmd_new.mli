@@ -4,6 +4,7 @@ type options = {
   target_dir : string;
   package_name : string option;
   db : db_profile;
+  melange : bool;
   framework_path : string option;
   force : bool;
   json : bool;

@@ -2,3 +2,8 @@
  (name gen_starter_bundle)
  (modules gen_starter_bundle)
  (libraries unix))
+
+(executable
+ (name gen_starter_melange_bundle)
+ (modules gen_starter_melange_bundle)
+ (libraries unix))

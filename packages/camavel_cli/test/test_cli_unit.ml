@@ -83,6 +83,8 @@ let healthy_mock_runner : Camavel_cli.Cmd_doctor.probe_runner =
     | "npm" -> Some "11.0.0"
     | "sqlite3" -> Some "3.54.1 2026-01-01"
     | "psql" -> Some "psql (PostgreSQL) 16.16"
+    | "melc" -> Some "Melange 7.0.1-55 (Using OCaml:5.5.2+Melange)"
+    | "ocamlfind" -> Some "/mock/lib/reason-react-ppx"
     | _ -> None
   in
   {
@@ -160,7 +162,79 @@ let test_doctor_healthy_and_missing () =
   let rendered = Camavel_cli.Cli_json.to_string_deterministic env_fmt in
   Alcotest.(check bool)
     "remediation mentions ocamlformat 0.30.0" true
-    (contains_sub rendered "ocamlformat.0.30.0")
+    (contains_sub rendered "ocamlformat.0.30.0");
+
+  (* Melange checks: warn when require_melange=false, fail when require_melange=true *)
+  let no_melc_runner =
+    {
+      healthy_mock_runner with
+      which =
+        (fun cmd -> if cmd = "mlx-pp" then None else Some ("/usr/bin/" ^ cmd));
+      capture_line =
+        (fun prog args ->
+          if prog = "melc" || prog = "ocamlfind" then None
+          else healthy_mock_runner.capture_line prog args);
+    }
+  in
+  let code_mel_warn, env_mel_warn, _ =
+    Camavel_cli.Cmd_doctor.evaluate_for_project ~require_melange:false
+      ~runner:no_melc_runner ~require_postgres:false
+  in
+  Alcotest.(check int)
+    "missing melc optional exit 0" 0
+    (Camavel_cli.Exit_code.to_int code_mel_warn);
+  Alcotest.(check bool) "missing melc optional ok=true" true env_mel_warn.ok;
+  let code_mel_req, env_mel_req, _ =
+    Camavel_cli.Cmd_doctor.evaluate_for_project ~require_melange:true
+      ~runner:no_melc_runner ~require_postgres:false
+  in
+  Alcotest.(check int)
+    "missing melc required exit 1" 1
+    (Camavel_cli.Exit_code.to_int code_mel_req);
+  Alcotest.(check bool) "missing melc required ok=false" false env_mel_req.ok;
+  let code_mel_ok, env_mel_ok, _ =
+    Camavel_cli.Cmd_doctor.evaluate_for_project ~require_melange:true
+      ~runner:healthy_mock_runner ~require_postgres:false
+  in
+  Alcotest.(check int)
+    "healthy melange doctor exit 0" 0
+    (Camavel_cli.Exit_code.to_int code_mel_ok);
+  Alcotest.(check bool) "healthy melange doctor ok=true" true env_mel_ok.ok
+
+let test_contract_generate_melange_direct () =
+  let fixtures_dir =
+    let candidates =
+      [
+        "../../../starter/test/fixtures/contracts";
+        "starter/test/fixtures/contracts";
+      ]
+    in
+    match List.find_opt Sys.file_exists candidates with
+    | Some d -> d
+    | None -> Alcotest.fail "Could not locate starter/test/fixtures/contracts"
+  in
+  let all_contracts =
+    Starter_shared.Posts_contract.all @ Starter_shared.Auth_contract.all
+  in
+  let code, env, _ =
+    Camavel_cli.Cmd_contract_generate.run_in_process_melange_direct
+      ~fixtures_dir ~contracts:all_contracts
+  in
+  Alcotest.(check int)
+    "melange_direct exit 0" 0
+    (Camavel_cli.Exit_code.to_int code);
+  Alcotest.(check bool) "melange_direct ok=true" true env.ok;
+  let open Yojson.Safe.Util in
+  let data = env.data in
+  Alcotest.(check string)
+    "status melange_direct" "melange_direct"
+    (member "status" data |> to_string);
+  Alcotest.(check bool)
+    "codegenSkipped true" true
+    (member "codegenSkipped" data |> to_bool);
+  Alcotest.(check bool)
+    "customFixturesVerified >= 1" true
+    (member "customFixturesVerified" data |> to_int >= 1)
 
 let test_make_name_validation () =
   Alcotest.(check bool)
@@ -557,6 +631,8 @@ let () =
         [
           Alcotest.test_case "healthy, optional postgres, missing required"
             `Quick test_doctor_healthy_and_missing;
+          Alcotest.test_case "contract:generate melange_direct mode" `Quick
+            test_contract_generate_melange_direct;
         ] );
       ( "generators",
         [

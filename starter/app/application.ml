@@ -110,11 +110,11 @@ let shared_props_resolver _req session =
   in
   [ ("auth", `Assoc [ ("user", user_json) ]) ]
 
-let resolve_assets (env : Camavel.Env.t) = function
+let resolve_assets ?entry_key (env : Camavel.Env.t) = function
   | Some assets -> assets
   | None -> (
       match
-        Inertia.Vite.resolve ~public_dir:env.config.public_dir
+        Inertia.Vite.resolve ?entry_key ~public_dir:env.config.public_dir
           ~dev_vite_origin:env.config.dev_vite_origin ()
       with
       | Ok assets ->
@@ -219,13 +219,13 @@ let default_notify_password_reset (env : Camavel.Env.t) ~user_id ~email
           Printf.eprintf "[camavel] password reset mail delivery failed: %s\n%!"
             (Format.asprintf "%a" Camavel.Mail.pp_error err))
 
-let make_handler ?inertia_assets ?(default_team_slug = "acme")
-    ?(posts_per_page = 20) ?password_cost ?throttle_policy
-    ?notify_password_reset ?on_error_log ?web_rate_limits ?api_rate_limits
-    (env : Camavel.Env.t) : Http_lib.Middleware.handler =
-  let assets = resolve_assets env inertia_assets in
+let make_handler ?inertia_assets ?entry_key ?(react_refresh = false)
+    ?(default_team_slug = "acme") ?(posts_per_page = 20) ?password_cost
+    ?throttle_policy ?notify_password_reset ?on_error_log ?web_rate_limits
+    ?api_rate_limits (env : Camavel.Env.t) : Http_lib.Middleware.handler =
+  let assets = resolve_assets ?entry_key env inertia_assets in
   let inertia =
-    Inertia.Config.make
+    Inertia.Config.make ~react_refresh
       ~asset_version:(fun () -> Camavel.Env.current_asset_version env)
       ~shared_props:shared_props_resolver assets
   in

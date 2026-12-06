@@ -11,12 +11,29 @@ let find_project_root () =
   walk (Sys.getcwd ())
 
 let candidate_paths root =
-  [
-    Filename.concat root "_build/default/bin/main.exe";
-    Filename.concat root "_build/default/bin/main.bc";
-    Filename.concat root "_build/default/starter/bin/main.exe";
-    Filename.concat root "_build/default/starter/bin/main.bc";
-  ]
+  let melange_preferred =
+    match Project_context.detect () with
+    | Ok ctx ->
+        ctx.layout = Project_context.Monorepo_starter
+        && ctx.frontend = Project_context.Melange_react
+    | Error _ -> false
+  in
+  if melange_preferred then
+    [
+      Filename.concat root "_build/default/starter-melange/bin/main.exe";
+      Filename.concat root "_build/default/starter-melange/bin/main.bc";
+      Filename.concat root "_build/default/starter/bin/main.exe";
+      Filename.concat root "_build/default/starter/bin/main.bc";
+    ]
+  else
+    [
+      Filename.concat root "_build/default/bin/main.exe";
+      Filename.concat root "_build/default/bin/main.bc";
+      Filename.concat root "_build/default/starter/bin/main.exe";
+      Filename.concat root "_build/default/starter/bin/main.bc";
+      Filename.concat root "_build/default/starter-melange/bin/main.exe";
+      Filename.concat root "_build/default/starter-melange/bin/main.bc";
+    ]
 
 let container_fallback_paths =
   [ "./bin/main.exe"; "/usr/local/bin/camavel-web" ]

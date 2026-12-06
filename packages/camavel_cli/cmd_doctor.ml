@@ -509,7 +509,93 @@ let check_to_yojson (c : check_result) : Yojson.Safe.t =
         match c.remediation with Some s -> `String s | None -> `Null );
     ]
 
-let evaluate ~runner ~require_postgres =
+let check_melange_compiler ~require_melange (r : probe_runner) : check_result =
+  let expected = "7.0.1-55" in
+  let fail_status = if require_melange then Fail else Warn in
+  let remediation =
+    "Install Melange 7.0.1-55 via 'opam install melange.7.0.1-55'."
+  in
+  match r.capture_line "melc" [ "--version" ] with
+  | None ->
+      {
+        id = "melange_compiler";
+        label = "Melange compiler (melc)";
+        required = require_melange;
+        status = fail_status;
+        detected = None;
+        expected;
+        remediation = Some remediation;
+      }
+  | Some raw ->
+      let has_pin =
+        let needle = "7.0.1" in
+        let nlen = String.length needle in
+        let rlen = String.length raw in
+        let rec scan i =
+          if i + nlen > rlen then false
+          else if String.sub raw i nlen = needle then true
+          else scan (i + 1)
+        in
+        scan 0
+      in
+      if has_pin then
+        {
+          id = "melange_compiler";
+          label = "Melange compiler (melc)";
+          required = require_melange;
+          status = Pass;
+          detected = Some raw;
+          expected;
+          remediation = None;
+        }
+      else
+        {
+          id = "melange_compiler";
+          label = "Melange compiler (melc)";
+          required = require_melange;
+          status = fail_status;
+          detected = Some raw;
+          expected;
+          remediation = Some remediation;
+        }
+
+let check_mlx_react_ppx ~require_melange (r : probe_runner) : check_result =
+  let expected = "mlx-pp and reason-react-ppx" in
+  let fail_status = if require_melange then Fail else Warn in
+  let remediation =
+    "Install mlx and reason-react-ppx via 'opam install mlx reason-react \
+     reason-react-ppx'."
+  in
+  let mlx_opt = r.which "mlx-pp" in
+  let ppx_opt = r.capture_line "ocamlfind" [ "query"; "reason-react-ppx" ] in
+  match (mlx_opt, ppx_opt) with
+  | Some mlx_path, Some ppx_dir when String.length (String.trim ppx_dir) > 0 ->
+      {
+        id = "mlx_react_ppx";
+        label = "MLX dialect and reason-react-ppx";
+        required = require_melange;
+        status = Pass;
+        detected =
+          Some (Printf.sprintf "mlx-pp (%s), reason-react-ppx" mlx_path);
+        expected;
+        remediation = None;
+      }
+  | _ ->
+      let missing =
+        (if Option.is_none mlx_opt then [ "mlx-pp" ] else [])
+        @ if Option.is_none ppx_opt then [ "reason-react-ppx" ] else []
+      in
+      {
+        id = "mlx_react_ppx";
+        label = "MLX dialect and reason-react-ppx";
+        required = require_melange;
+        status = fail_status;
+        detected = Some ("missing: " ^ String.concat ", " missing);
+        expected;
+        remediation = Some remediation;
+      }
+
+let evaluate_for_project ~require_melange ~runner ~require_postgres =
   let command = "doctor" in
   let checks =
     [
@@ -522,6 +608,8 @@ let evaluate ~runner ~require_postgres =
       check_sqlite3 runner;
       check_postgres_client ~require_postgres runner;
       check_native_c_env runner;
+      check_melange_compiler ~require_melange runner;
+      check_mlx_react_ppx ~require_melange runner;
     ]
   in
   let passed = List.length (List.filter (fun c -> c.status = Pass) checks) in
@@ -599,6 +687,9 @@ let evaluate ~runner ~require_postgres =
     let envelope = Cli_json.error_envelope ~command ~data ~errors () in
     (Exit_code.Validation_failed, envelope, human_lines)
 
+let evaluate ~runner ~require_postgres =
+  evaluate_for_project ~require_melange:false ~runner ~require_postgres
+
 let subcommand : Subcommand_registry.entry =
   let name = "doctor" in
   let synopsis =
@@ -619,8 +710,13 @@ let subcommand : Subcommand_registry.entry =
              1).")
   in
   let action _json require_postgres =
+    let require_melange =
+      match Project_context.detect () with
+      | Ok ctx -> ctx.frontend = Project_context.Melange_react
+      | Error _ -> false
+    in
     let runner = default_probe_runner () in
-    evaluate ~runner ~require_postgres
+    evaluate_for_project ~require_melange ~runner ~require_postgres
   in
   let info = Cmdliner.Cmd.info name ~doc:synopsis in
   let cmd =

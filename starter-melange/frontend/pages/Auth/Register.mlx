@@ -1,0 +1,187 @@
+(* MIT License. Registration page in Melange + reason-react. *)
+
+open Camavel_inertia_melange
+module Contract = Camavel_shared.Contract
+module Route = Camavel_shared.Route
+module Web_paths = Starter_shared.Web_paths
+module Auth_contract = Starter_shared.Auth_contract
+module Ids = Starter_shared.Ids
+
+type register_form = {
+  email : string;
+  password : string;
+  password_confirmation : string;
+}
+
+let register_form_contract : register_form Contract.t =
+  Contract.object_ ~name:"RegisterFormInput"
+    (Contract.Obj.make (fun email password password_confirmation ->
+         { email; password; password_confirmation })
+    |> Contract.Obj.field "email" Contract.string (fun f -> f.email)
+    |> Contract.Obj.field "password" Contract.string (fun f -> f.password)
+    |> Contract.Obj.field "password_confirmation" Contract.string (fun f ->
+        f.password_confirmation))
+
+let input_class ~has_error base = if has_error then base ^ " is-invalid" else base
+
+let render ~(props : Auth_contract.register_page_props)
+    ~(page : Auth_contract.register_page_props Page.t) =
+  let initial : register_form =
+    { email = ""; password = ""; password_confirmation = "" }
+  in
+  let form =
+    use_form ~error_bag:"authRegister" ~contract:register_form_contract ~initial
+      ()
+  in
+  let err field =
+    match Page.field_error ~bag:"authRegister" page field with
+    | Some _ as e -> e
+    | None -> form.field_error field
+  in
+  let email_err = err "email" in
+  let password_err = err "password" in
+  let confirm_err = err "password_confirmation" in
+  let on_submit ev =
+    React.Event.Form.preventDefault ev;
+    form.submit ~method_:Route.Method.POST ~preserve_scroll:true
+      ~on_finish:(fun () ->
+        form.set_data (fun d ->
+            { d with password = ""; password_confirmation = "" }))
+      props.action_url
+  in
+  let nav_links =
+    <nav className="cm-nav" ariaLabel="Authentication">
+      <Link href=props.login_url class_name="cm-nav-link">
+        (React.string "Sign in")
+      </Link>
+      <Link
+        href=(Route.url Web_paths.register_show ())
+        class_name="cm-nav-link is-active">
+        (React.string "Create account")
+      </Link>
+      <a href=(Route.url Web_paths.html_register_show ()) className="cm-nav-link">
+        (React.string "HTMX Companion")
+      </a>
+    </nav>
+  in
+  let min_bytes = Ids.Int32_count.to_int32 props.min_password_bytes in
+  Dom_attrs.with_data [ ("data-page-component", "Auth/Register") ]
+    <div>
+      <Head title="Create account" />
+      <Components.Layout_shell
+        badge="Inertia v3 + Melange"
+        brand_text="Camavel"
+        brand_href=(Route.url Web_paths.login_show ())
+        nav_links page>
+        <section className="cm-card cm-auth-card">
+          <h1>(React.string "Create account")</h1>
+          (match Page.flash_string page "warning" with
+          | Some msg ->
+              Dom_attrs.with_testid "flash-warning"
+                <div role="alert" className="cm-alert-warn">
+                  (React.string msg)
+                </div>
+          | None -> React.null)
+          <p className="cm-post-meta">
+            (React.string
+               (Printf.sprintf "Passwords must be at least %ld bytes long."
+                  min_bytes))
+          </p>
+          (Dom_attrs.with_testid "register-form"
+             <form onSubmit=on_submit noValidate=true>
+               <div className="cm-field">
+                 <label htmlFor="register-email" className="cm-label">
+                   (React.string "Email")
+                 </label>
+                 (Dom_attrs.with_testid "input-email"
+                    <input
+                      id="register-email"
+                      type_="email"
+                      autoComplete="username"
+                      placeholder="ada@example.com"
+                      className=(input_class ~has_error:(Option.is_some email_err)
+                                   "cm-input")
+                      value=form.data.email
+                      onChange=(fun ev ->
+                        let v = (React.Event.Form.target ev)##value in
+                        form.set_data (fun d -> { d with email = v }))
+                    />)
+                 (match email_err with
+                 | Some msg ->
+                     Dom_attrs.with_testid "error-email"
+                       <p role="alert" className="cm-field-errors">
+                         (React.string msg)
+                       </p>
+                 | None -> React.null)
+               </div>
+               <div className="cm-field">
+                 <label htmlFor="register-password" className="cm-label">
+                   (React.string "Password")
+                 </label>
+                 (Dom_attrs.with_testid "input-password"
+                    <input
+                      id="register-password"
+                      type_="password"
+                      autoComplete="new-password"
+                      className=(input_class
+                                   ~has_error:(Option.is_some password_err)
+                                   "cm-input")
+                      value=form.data.password
+                      onChange=(fun ev ->
+                        let v = (React.Event.Form.target ev)##value in
+                        form.set_data (fun d -> { d with password = v }))
+                    />)
+                 (match password_err with
+                 | Some msg ->
+                     Dom_attrs.with_testid "error-password"
+                       <p role="alert" className="cm-field-errors">
+                         (React.string msg)
+                       </p>
+                 | None -> React.null)
+               </div>
+               <div className="cm-field">
+                 <label
+                   htmlFor="register-password-confirmation"
+                   className="cm-label">
+                   (React.string "Confirm password")
+                 </label>
+                 (Dom_attrs.with_testid "input-password-confirmation"
+                    <input
+                      id="register-password-confirmation"
+                      type_="password"
+                      autoComplete="new-password"
+                      className=(input_class
+                                   ~has_error:(Option.is_some confirm_err)
+                                   "cm-input")
+                      value=form.data.password_confirmation
+                      onChange=(fun ev ->
+                        let v = (React.Event.Form.target ev)##value in
+                        form.set_data (fun d ->
+                            { d with password_confirmation = v }))
+                    />)
+                 (match confirm_err with
+                 | Some msg ->
+                     Dom_attrs.with_testid "error-password-confirmation"
+                       <p role="alert" className="cm-field-errors">
+                         (React.string msg)
+                       </p>
+                 | None -> React.null)
+               </div>
+               <div className="cm-actions">
+                 (Dom_attrs.with_testid "submit-register"
+                    <button
+                      type_="submit"
+                      className="cm-btn cm-btn-primary"
+                      disabled=form.processing>
+                      (React.string "Create account")
+                    </button>)
+                 <Link
+                   href=props.login_url
+                   class_name="cm-btn cm-btn-secondary">
+                   (React.string "Back to sign in")
+                 </Link>
+               </div>
+             </form>)
+        </section>
+      </Components.Layout_shell>
+    </div>

@@ -456,6 +456,7 @@ let test_vite_manifest_and_dev_mode () =
             entry_js = res.entry_js;
             entry_css = res.entry_css;
             dev_vite_origin = res.dev_vite_origin;
+            react_refresh = false;
             lang = "en";
             body_class = "cm-body";
           }
@@ -465,7 +466,81 @@ let test_vite_manifest_and_dev_mode () =
         (contains_substring ~haystack:html
            ~needle:"http://127.0.0.1:18350/@vite/client"
         && contains_substring ~haystack:html
-             ~needle:"http://127.0.0.1:18350/resources/js/app.ts")
+             ~needle:"http://127.0.0.1:18350/resources/js/app.ts");
+      Alcotest.(check bool)
+        "react_refresh=false omits @react-refresh" false
+        (contains_substring ~haystack:html ~needle:"/@react-refresh");
+      let html_react =
+        Inertia.Root_view.render
+          {
+            app_id = "app";
+            escaped_page_json = "{}";
+            title = "Dev React";
+            entry_js = "resources/js/app.js";
+            entry_css = [];
+            dev_vite_origin = res.dev_vite_origin;
+            react_refresh = true;
+            lang = "en";
+            body_class = "cm-body";
+          }
+      in
+      let find_idx ~haystack ~needle =
+        let hlen = String.length haystack and nlen = String.length needle in
+        let rec scan i =
+          if i + nlen > hlen then None
+          else if String.sub haystack i nlen = needle then Some i
+          else scan (i + 1)
+        in
+        scan 0
+      in
+      let idx_refresh =
+        find_idx ~haystack:html_react
+          ~needle:"http://127.0.0.1:18350/@react-refresh"
+      in
+      let idx_vite =
+        find_idx ~haystack:html_react
+          ~needle:"http://127.0.0.1:18350/@vite/client"
+      in
+      Alcotest.(check bool)
+        "react_refresh=true injects preamble before @vite/client" true
+        (match (idx_refresh, idx_vite) with
+        | Some a, Some b -> a < b
+        | _ -> false);
+      Alcotest.(check bool)
+        "react_refresh preamble sets global flag" true
+        (contains_substring ~haystack:html_react
+           ~needle:"window.__vite_plugin_react_preamble_installed__ = true;");
+      let prod_no_refresh =
+        Inertia.Root_view.render
+          {
+            app_id = "app";
+            escaped_page_json = "{}";
+            title = "Prod";
+            entry_js = "/build/assets/app.js";
+            entry_css = [ "/build/assets/app.css" ];
+            dev_vite_origin = None;
+            react_refresh = false;
+            lang = "en";
+            body_class = "cm-body";
+          }
+      in
+      let prod_with_refresh =
+        Inertia.Root_view.render
+          {
+            app_id = "app";
+            escaped_page_json = "{}";
+            title = "Prod";
+            entry_js = "/build/assets/app.js";
+            entry_css = [ "/build/assets/app.css" ];
+            dev_vite_origin = None;
+            react_refresh = true;
+            lang = "en";
+            body_class = "cm-body";
+          }
+      in
+      Alcotest.(check string)
+        "production HTML byte parity regardless of react_refresh"
+        prod_no_refresh prod_with_refresh
   | Error err -> Alcotest.fail (Inertia.Vite.error_to_string err));
   (* Invalid dev origin fails closed *)
   (match

@@ -56,7 +56,7 @@ jobs:
             ~/.opam
             ~/.local/bin/opam
             _opam
-          key: v1-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
+          key: v2-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
 
       - name: Activate cached opam switch
         if: steps.opam-cache.outputs.cache-hit == 'true'
@@ -82,7 +82,7 @@ jobs:
           mkdir -p "${HOME}/.local/bin"
           cp "$(command -v opam)" "${HOME}/.local/bin/opam"
           opam exec -- opam install ./camavel.opam.locked --deps-only --locked --with-test --assume-depexts --yes
-          opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 ocamlformat.0.30.0 --assume-depexts --yes
+          opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 mlx.0.12 reason-react.0.17.0 reason-react-ppx.0.17.0 ocamlformat.0.30.0 --assume-depexts --yes
           opam exec -- dune --version | grep -q '^3\.25\.'
           opam clean --download-cache --logs --untracked
 
@@ -125,7 +125,7 @@ jobs:
             ~/.opam
             ~/.local/bin/opam
             _opam
-          key: v1-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
+          key: v2-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
 
       - name: Activate cached opam switch
         if: steps.opam-cache.outputs.cache-hit == 'true'
@@ -151,7 +151,7 @@ jobs:
           mkdir -p "${HOME}/.local/bin"
           cp "$(command -v opam)" "${HOME}/.local/bin/opam"
           opam exec -- opam install ./camavel.opam.locked --deps-only --locked --with-test --assume-depexts --yes
-          opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 ocamlformat.0.30.0 --assume-depexts --yes
+          opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 mlx.0.12 reason-react.0.17.0 reason-react-ppx.0.17.0 ocamlformat.0.30.0 --assume-depexts --yes
           opam clean --download-cache --logs --untracked
 
       - name: Restore Dune build cache
@@ -216,7 +216,7 @@ jobs:
             ~/.opam
             ~/.local/bin/opam
             _opam
-          key: v1-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
+          key: v2-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
 
       - name: Activate cached opam switch
         if: steps.opam-cache.outputs.cache-hit == 'true'
@@ -242,7 +242,7 @@ jobs:
           mkdir -p "${HOME}/.local/bin"
           cp "$(command -v opam)" "${HOME}/.local/bin/opam"
           opam exec -- opam install ./camavel.opam.locked --deps-only --locked --with-test --assume-depexts --yes
-          opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 ocamlformat.0.30.0 --assume-depexts --yes
+          opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 mlx.0.12 reason-react.0.17.0 reason-react-ppx.0.17.0 ocamlformat.0.30.0 --assume-depexts --yes
           opam clean --download-cache --logs --untracked
 
       - name: Restore Dune build cache
@@ -296,7 +296,7 @@ jobs:
             ~/.opam
             ~/.local/bin/opam
             _opam
-          key: v1-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
+          key: v2-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
 
       - name: Activate cached opam switch
         if: steps.opam-cache.outputs.cache-hit == 'true'
@@ -322,7 +322,7 @@ jobs:
           mkdir -p "${HOME}/.local/bin"
           cp "$(command -v opam)" "${HOME}/.local/bin/opam"
           opam exec -- opam install ./camavel.opam.locked --deps-only --locked --with-test --assume-depexts --yes
-          opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 ocamlformat.0.30.0 --assume-depexts --yes
+          opam exec -- opam install dune-rpc.3.25.0 melange.7.0.1-55 mlx.0.12 reason-react.0.17.0 reason-react-ppx.0.17.0 ocamlformat.0.30.0 --assume-depexts --yes
           opam clean --download-cache --logs --untracked
 
       - name: Restore Dune build cache
@@ -358,6 +358,9 @@ jobs:
             npm --prefix starter run typecheck
             npm --prefix starter run build
             test -f starter/public/build/.vite/manifest.json
+            npm --prefix starter-melange ci
+            npm --prefix starter-melange run build
+            test -f starter-melange/public/build/.vite/manifest.json
           ) &
           PID_FRONTEND=$!
 

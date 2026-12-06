@@ -7,27 +7,40 @@ let default_output_dir () =
 
 let default_fixtures_dir () =
   if Sys.file_exists "starter/test" then "starter/test/fixtures/contracts"
-  else "test/fixtures/contracts"
+  else
+    match Project_context.detect () with
+    | Ok ctx when ctx.layout = Project_context.Monorepo_starter ->
+        Filename.concat ctx.dune_root "starter/test/fixtures/contracts"
+    | _ -> "test/fixtures/contracts"
 
-let format_manifest_data ~output_dir ~status ~custom_fixtures_verified
-    ~drifted_files ~files =
+let format_manifest_data ?codegen_skipped ~output_dir ~status
+    ~custom_fixtures_verified ~drifted_files ~files () =
+  let skipped_field =
+    match codegen_skipped with
+    | Some b -> [ ("codegenSkipped", `Bool b) ]
+    | None -> []
+  in
+  let out_field =
+    if String.length output_dir > 0 then [ ("outputDir", `String output_dir) ]
+    else []
+  in
   `Assoc
-    [
-      ("status", `String status);
-      ("outputDir", `String output_dir);
-      ("customFixturesVerified", `Int custom_fixtures_verified);
-      ("driftedFiles", `List (List.map (fun f -> `String f) drifted_files));
-      ( "files",
-        `Assoc
-          (List.map
-             (fun (name, hash) ->
-               let formatted =
-                 if String.starts_with ~prefix:"sha256:" hash then hash
-                 else "sha256:" ^ hash
-               in
-               (name, `String formatted))
-             files) );
-    ]
+    ([ ("status", `String status) ]
+    @ skipped_field @ out_field
+    @ [
+        ("customFixturesVerified", `Int custom_fixtures_verified);
+        ("driftedFiles", `List (List.map (fun f -> `String f) drifted_files));
+        ( "files",
+          `Assoc
+            (List.map
+               (fun (name, hash) ->
+                 let formatted =
+                   if String.starts_with ~prefix:"sha256:" hash then hash
+                   else "sha256:" ^ hash
+                 in
+                 (name, `String formatted))
+               files) );
+      ])
 
 let fixture_error_to_yojson (e : Contract_yojson.fixture_error) : Yojson.Safe.t
     =
@@ -37,6 +50,54 @@ let fixture_error_to_yojson (e : Contract_yojson.fixture_error) : Yojson.Safe.t
       ("fixture", `String e.fixture);
       ("reason", `String e.reason);
     ]
+
+let run_in_process_melange_direct ~fixtures_dir ~contracts =
+  let command = "contract:generate" in
+  match Contract_yojson.verify_custom_fixtures ~fixtures_dir contracts with
+  | Ok verified ->
+      let data =
+        format_manifest_data ~codegen_skipped:true ~output_dir:""
+          ~status:"melange_direct" ~custom_fixtures_verified:verified
+          ~drifted_files:[] ~files:[] ()
+      in
+      let envelope = Cli_json.ok_envelope ~command ~data in
+      let human =
+        [
+          Printf.sprintf
+            "contract:generate melange_direct (TypeScript codegen skipped; %d \
+             custom fixture(s) verified)"
+            verified;
+        ]
+      in
+      (Exit_code.Ok, envelope, human)
+  | Error errs ->
+      let data =
+        `Assoc
+          [
+            ("status", `String "fixture_error");
+            ("codegenSkipped", `Bool true);
+            ("customFixturesVerified", `Int 0);
+            ("driftedFiles", `List []);
+            ("files", `Assoc []);
+            ("fixtureErrors", `List (List.map fixture_error_to_yojson errs));
+          ]
+      in
+      let error_items =
+        List.map
+          (fun (e : Contract_yojson.fixture_error) ->
+            {
+              Cli_json.code = "custom_fixture_invalid";
+              message =
+                Printf.sprintf "%s (%s): %s" e.contract_name e.fixture e.reason;
+              details = Some (fixture_error_to_yojson e);
+            })
+          errs
+      in
+      let human = List.map (fun e -> e.Cli_json.message) error_items in
+      let envelope =
+        Cli_json.error_envelope ~command ~data ~errors:error_items ()
+      in
+      (Exit_code.Validation_failed, envelope, human)
 
 let run_in_process ~output_dir ~fixtures_dir ~check ~contracts ~routes =
   let command = "contract:generate" in
@@ -48,7 +109,7 @@ let run_in_process ~output_dir ~fixtures_dir ~check ~contracts ~routes =
       let data =
         format_manifest_data ~output_dir ~status
           ~custom_fixtures_verified:manifest.custom_fixtures_verified
-          ~drifted_files:[] ~files:manifest.files
+          ~drifted_files:[] ~files:manifest.files ()
       in
       let envelope = Cli_json.ok_envelope ~command ~data in
       let human =
@@ -65,7 +126,7 @@ let run_in_process ~output_dir ~fixtures_dir ~check ~contracts ~routes =
   | Error (Contract_ts.Drift drifted) ->
       let data =
         format_manifest_data ~output_dir ~status:"drift"
-          ~custom_fixtures_verified:0 ~drifted_files:drifted ~files:[]
+          ~custom_fixtures_verified:0 ~drifted_files:drifted ~files:[] ()
       in
       let msg =
         "Generated TypeScript artifacts are out of date: "
@@ -140,7 +201,7 @@ let run_in_process ~output_dir ~fixtures_dir ~check ~contracts ~routes =
       in
       (Exit_code.Usage_error, envelope, [ msg ])
 
-let run_via_app ~app_bin ~output_dir ~fixtures_dir ~check =
+let run_via_app ~melange_direct ~app_bin ~output_dir ~fixtures_dir ~check =
   let command = "contract:generate" in
   match App_introspect.resolve_app_binary ?app_bin () with
   | Error msg ->
@@ -159,14 +220,23 @@ let run_via_app ~app_bin ~output_dir ~fixtures_dir ~check =
       (Exit_code.Usage_error, envelope, [ msg ])
   | Ok bin -> (
       let args =
-        [
-          "--camavel-contract-generate";
-          "--out";
-          output_dir;
-          "--fixtures-dir";
-          fixtures_dir;
-        ]
-        @ if check then [ "--check" ] else []
+        if melange_direct then
+          [
+            "--camavel-contract-generate";
+            "--melange-direct";
+            "--fixtures-dir";
+            fixtures_dir;
+          ]
+          @ if check then [ "--check" ] else []
+        else
+          [
+            "--camavel-contract-generate";
+            "--out";
+            output_dir;
+            "--fixtures-dir";
+            fixtures_dir;
+          ]
+          @ if check then [ "--check" ] else []
       in
       match App_introspect.run_app_json ~app_bin:bin ~args with
       | Error msg ->
@@ -188,6 +258,9 @@ let run_via_app ~app_bin ~output_dir ~fixtures_dir ~check =
           let status =
             try member "status" json |> to_string with _ -> "error"
           in
+          let codegen_skipped =
+            try Some (member "codegenSkipped" json |> to_bool) with _ -> None
+          in
           let drifted =
             try member "driftedFiles" json |> to_list |> List.map to_string
             with _ -> []
@@ -205,14 +278,22 @@ let run_via_app ~app_bin ~output_dir ~fixtures_dir ~check =
             try member "messages" json |> to_list |> List.map to_string
             with _ -> []
           in
+          let eff_out = if melange_direct then "" else output_dir in
           if rc = 0 then
             let data =
-              format_manifest_data ~output_dir ~status
-                ~custom_fixtures_verified:verified ~drifted_files:[] ~files
+              format_manifest_data ?codegen_skipped ~output_dir:eff_out ~status
+                ~custom_fixtures_verified:verified ~drifted_files:[] ~files ()
             in
             let envelope = Cli_json.ok_envelope ~command ~data in
             let human =
               if messages <> [] then messages
+              else if String.equal status "melange_direct" then
+                [
+                  Printf.sprintf
+                    "contract:generate melange_direct (TypeScript codegen \
+                     skipped; %d custom fixture(s) verified)"
+                    verified;
+                ]
               else
                 [
                   Printf.sprintf
@@ -228,8 +309,9 @@ let run_via_app ~app_bin ~output_dir ~fixtures_dir ~check =
               else Exit_code.Usage_error
             in
             let data =
-              format_manifest_data ~output_dir ~status
+              format_manifest_data ?codegen_skipped ~output_dir:eff_out ~status
                 ~custom_fixtures_verified:verified ~drifted_files:drifted ~files
+                ()
             in
             let err_code =
               match status with
@@ -289,6 +371,12 @@ let entry ?contracts ?routes () : Subcommand_registry.entry =
             "Path to built application executable for contract introspection.")
   in
   let action _json out_opt fixtures_opt check app_bin =
+    let is_melange_project =
+      match Project_context.detect () with
+      | Ok ctx -> ctx.frontend = Project_context.Melange_react
+      | Error _ -> false
+    in
+    let melange_direct = is_melange_project && Option.is_none out_opt in
     let output_dir =
       match out_opt with Some d -> d | None -> default_output_dir ()
     in
@@ -297,8 +385,12 @@ let entry ?contracts ?routes () : Subcommand_registry.entry =
     in
     match (contracts, routes) with
     | Some cs, Some rs ->
-        run_in_process ~output_dir ~fixtures_dir ~check ~contracts:cs ~routes:rs
-    | _ -> run_via_app ~app_bin ~output_dir ~fixtures_dir ~check
+        if melange_direct then
+          run_in_process_melange_direct ~fixtures_dir ~contracts:cs
+        else
+          run_in_process ~output_dir ~fixtures_dir ~check ~contracts:cs
+            ~routes:rs
+    | _ -> run_via_app ~melange_direct ~app_bin ~output_dir ~fixtures_dir ~check
   in
   let info = Cmdliner.Cmd.info name ~doc:synopsis in
   let cmd =

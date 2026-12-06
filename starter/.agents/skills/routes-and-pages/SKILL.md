@@ -26,8 +26,23 @@ let _bad_mount =
 ## Streaming uploads and hardened downloads (`Multipart`, `Mime_sniff`, `Content_disposition`)
 - Authorize `Attachment_policy.upload` before reading multipart bodies, stream with `Camavel_http.Multipart.parse_request` (512-byte magic-byte `Mime_sniff`, early `413` caps, `0o600` `.tmp/*.part` staging), and serve authorized downloads with `Camavel_http.Content_disposition.download_headers` (RFC 5987 `filename*=UTF-8''...`, `nosniff`, `Content-Security-Policy: sandbox`).
 
-## Inertia v3 and zero-PPX `Camavel_html` + HTMX
-- Render typed `Inertia.Page.t` values from Vue controllers (importing URL builders from `resources/js/generated/routes.ts`) and build escaped HTMX companion views with `Camavel_html` and `Hx.*`.
+## Inertia v3 (Vue 3 or Melange + `reason-react`) and `Camavel_html` + HTMX
+- Render typed `Inertia.Page.t` values from the same server controllers regardless of frontend: Vue 3 SFCs import URL builders from `resources/js/generated/routes.ts`, while Melange + `reason-react` `.mlx` pages (`camavel new <dir> --melange`) call `Camavel_shared.Route.url` directly in OCaml and mount pages with `Camavel_inertia_melange.{App,Page,Link,Head,Dom_attrs,use_form}`.
+- Enable Vite React Fast Refresh in development on Melange apps via `Camavel_inertia.Config.make ~react_refresh:true ...`; the server omits the preamble in production manifests and when `react_refresh:false` on Vue 3 apps.
+- Build escaped HTMX companion views with zero-PPX `Camavel_html` and `Hx.*`.
+- Keep all server packages (`packages/camavel*`, `app/`) free of PPX preprocessing; isolate `mlx` and `reason-react-ppx` strictly inside `(modes melange)` frontend stanzas.
+
+```mlx
+let render_posts_header ~(title : string) ~(create_href : string) () =
+  let open Camavel_inertia_melange in
+  <section className="page-header">
+    <Head title />
+    <h1>(React.string title)</h1>
+    <Link href=create_href testid="create-post-link">
+      (React.string "New Post")
+    </Link>
+  </section>
+```
 
 ```ocaml
 let authorize_and_render_download_headers
@@ -44,4 +59,4 @@ let authorize_and_render_download_headers
 ```
 
 ## Verification
-- Run `camavel route:list --json`, `camavel contract:generate --check --json`, and `npm run typecheck && npm run build`.
+- Run `camavel route:list --json`, `camavel contract:generate --check --json` (checks TypeScript drift on Vue 3 apps or reports `melange_direct` on Melange apps), and `npm run build` (plus `npm run typecheck` on Vue 3 or `dune build @melange` on Melange).

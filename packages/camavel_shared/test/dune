@@ -1,0 +1,4 @@
+(test
+ (name test_ids_int64)
+ (package camavel_shared)
+ (libraries camavel_shared))

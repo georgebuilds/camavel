@@ -6,7 +6,10 @@ type finding = {
   detail : string;
 }
 
+type snippet_lang = Ocaml | Mlx
+
 type snippet = {
+  lang : snippet_lang;
   skill : string;
   source : string;
   start_line : int;

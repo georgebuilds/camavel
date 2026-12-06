@@ -39,6 +39,8 @@ depends: [
   "qcheck-core" {with-test & >= "0.21"}
   "melange" {with-dev-setup & = "7.0.1-55"}
   "reason-react" {with-dev-setup & >= "0.17"}
+  "reason-react-ppx" {with-dev-setup & >= "0.17"}
+  "mlx" {with-dev-setup & >= "0.12"}
   "ocaml-lsp-server" {with-dev-setup}
   "ocamlformat" {with-dev-setup & = "0.30.0"}
   "utop" {with-dev-setup}

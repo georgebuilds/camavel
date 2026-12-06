@@ -7,6 +7,8 @@ val route_meta : Camavel_shared.Route.Meta.t list
 
 val make_handler :
   ?inertia_assets:Camavel_inertia.Vite.resolved_assets ->
+  ?entry_key:string ->
+  ?react_refresh:bool ->
   ?default_team_slug:string ->
   ?posts_per_page:int ->
   ?password_cost:Camavel.Auth.Password.cost ->

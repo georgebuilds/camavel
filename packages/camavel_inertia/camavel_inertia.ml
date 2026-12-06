@@ -24,21 +24,23 @@ module Config = struct
     entry_js : string;
     entry_css : string list;
     dev_vite_origin : string option;
+    react_refresh : bool;
     shared_props : shared_resolver;
     render_root : Root_view.props -> string;
   }
 
   let default_shared_props _req _session = []
 
-  let make ?(app_id = "app") ?(shared_props = default_shared_props)
-      ?(render_root = Root_view.render) ~asset_version
-      (assets : Vite.resolved_assets) =
+  let make ?(app_id = "app") ?(react_refresh = false)
+      ?(shared_props = default_shared_props) ?(render_root = Root_view.render)
+      ~asset_version (assets : Vite.resolved_assets) =
     {
       app_id;
       asset_version;
       entry_js = assets.entry_js;
       entry_css = assets.entry_css;
       dev_vite_origin = assets.dev_vite_origin;
+      react_refresh;
       shared_props;
       render_root;
     }
@@ -208,6 +210,7 @@ let render ~(config : Config.t) ~session ~req ~title ?(shared = [])
           entry_js = config.entry_js;
           entry_css = config.entry_css;
           dev_vite_origin = config.dev_vite_origin;
+          react_refresh = config.react_refresh;
           lang = "en";
           body_class = "cm-body";
         }

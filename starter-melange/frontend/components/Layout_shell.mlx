@@ -1,0 +1,43 @@
+(* MIT License. Shared navigation shell for Melange + reason-react publishing pages. *)
+
+open Camavel_inertia_melange
+module Contract = Camavel_shared.Contract
+module Route = Camavel_shared.Route
+module Web_paths = Starter_shared.Web_paths
+module Auth_contract = Starter_shared.Auth_contract
+
+type shared_auth = { user : Auth_contract.shared_user_dto option }
+
+let shared_auth_contract : shared_auth Contract.t =
+  Contract.object_ ~name:"SharedAuth"
+    (Contract.Obj.make (fun user -> { user })
+    |> Contract.Obj.field "user"
+         (Contract.option Auth_contract.shared_user_contract) (fun a -> a.user))
+
+let[@react.component] make ~badge ?(brand_text = "Camavel Publishing")
+    ?(brand_href = Route.url Web_paths.posts_index ()) ?nav_links ~page
+    ~children () =
+  let auth_email =
+    match Page.decode_shared page ~key:"auth" shared_auth_contract with
+    | Ok (Some { user = Some u }) -> Some u.email
+    | _ -> None
+  in
+  <div>
+    <header className="cm-topbar">
+      <div className="cm-topbar-inner">
+        <div className="cm-brand-group">
+          <Link href=brand_href class_name="cm-brand">
+            (React.string brand_text)
+          </Link>
+          <span className="cm-badge">(React.string badge)</span>
+        </div>
+        (match nav_links with Some nav -> nav | None -> React.null)
+        (match auth_email with
+        | Some email ->
+            Dom_attrs.with_testid "auth-email"
+              <span className="cm-principal">(React.string email)</span>
+        | None -> React.null)
+      </div>
+    </header>
+    <main className="cm-shell">children</main>
+  </div>

@@ -35,6 +35,47 @@
    ../../.env.production.example
    %{target})))
 
+(rule
+ (target starter_melange_bundle.ml)
+ (deps
+  (:gen ./gen/gen_starter_melange_bundle.exe)
+  (source_tree ../../starter/app)
+  (source_tree ../../starter/bin)
+  (source_tree ../../starter/database)
+  (source_tree ../../starter/public/assets)
+  (source_tree ../../starter/resources/css)
+  (source_tree ../../starter/shared)
+  (source_tree ../../starter/test)
+  (source_tree ../../starter-melange/frontend)
+  ../../starter-melange/resources/js/app.js
+  ../../starter-melange/package.json
+  ../../starter-melange/package-lock.json
+  ../../starter-melange/vite.config.js
+  ../../starter-melange/bin/main.ml
+  ../../starter-melange/bin/conformance_server.ml
+  ../../starter/.agents/skills/env-and-tx/SKILL.md
+  ../../starter/.agents/skills/contracts-and-ts/SKILL.md
+  ../../starter/.agents/skills/migrations-and-schema/SKILL.md
+  ../../starter/.agents/skills/models-and-queries/SKILL.md
+  ../../starter/.agents/skills/routes-and-pages/SKILL.md
+  ../../starter/.agents/skills/testing-and-cli/SKILL.md
+  ../../.ocamlformat
+  ../../LICENSE
+  ../../Caddyfile
+  ../../compose.prod.yaml
+  ../../.env.production.example)
+ (action
+  (run
+   %{gen}
+   ../../starter
+   ../../starter-melange
+   ../../.ocamlformat
+   ../../LICENSE
+   ../../Caddyfile
+   ../../compose.prod.yaml
+   ../../.env.production.example
+   %{target})))
+
 (library
  (name camavel_cli)
  (public_name camavel_cli)

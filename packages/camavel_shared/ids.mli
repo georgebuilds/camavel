@@ -18,6 +18,21 @@ module Make_string_id (_ : sig
   val max_length : int
 end) : BRANDED_ID
 
+(** Parses canonical base-10 signed 64-bit integers (rejecting leading zeros on
+    non-zero numbers, whitespace, '+' prefixes, overflow outside
+    [Int64.min_int .. Int64.max_int], and [n <= 0L] when
+    [allow_non_positive = false]) and formats via [Int64.to_string] so URL path
+    params and JSON strings round-trip without 53-bit IEEE-754 truncation. *)
+module Make_int64_id (_ : sig
+  val brand : string
+  val allow_non_positive : bool
+end) : sig
+  include BRANDED_ID
+
+  val of_int64 : int64 -> (t, string) result
+  val to_int64 : t -> int64
+end
+
 module User_id : BRANDED_ID
 module Post_id : BRANDED_ID
 module Team_slug : BRANDED_ID

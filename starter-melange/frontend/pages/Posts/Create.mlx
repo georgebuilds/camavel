@@ -1,0 +1,184 @@
+(* MIT License. Create Post page in Melange + reason-react. *)
+
+open Camavel_inertia_melange
+module Ids = Starter_shared.Ids
+module Route = Camavel_shared.Route
+module Web_paths = Starter_shared.Web_paths
+module Posts_contract = Starter_shared.Posts_contract
+
+let input_class ~has_error base = if has_error then base ^ " is-invalid" else base
+
+let render ~(props : Posts_contract.posts_create_props)
+    ~(page : Posts_contract.posts_create_props Page.t) =
+  let initial : Posts_contract.create_post_input =
+    { title = ""; slug = ""; subtitle = None; body = ""; publish_now = false }
+  in
+  let form =
+    use_form ~error_bag:"postCreate" ~contract:Posts_contract.create_post_input
+      ~initial ()
+  in
+  let subtitle_text, set_subtitle_text = React.useState (fun () -> "") in
+  let err field =
+    match Page.field_error ~bag:"postCreate" page field with
+    | Some _ as e -> e
+    | None -> form.field_error field
+  in
+  let title_err = err "title" in
+  let slug_err = err "slug" in
+  let subtitle_err = err "subtitle" in
+  let body_err = err "body" in
+  let on_submit ev =
+    React.Event.Form.preventDefault ev;
+    form.post ~preserve_scroll:true ~preserve_state:true props.store_url
+  in
+  let nav_links =
+    <nav className="cm-nav" ariaLabel="Primary">
+      <Link
+        href=(Route.url Web_paths.posts_index ())
+        class_name="cm-nav-link"
+        testid="back-to-index">
+        (React.string "Back to posts")
+      </Link>
+    </nav>
+  in
+  Dom_attrs.with_data [ ("data-page-component", "Posts/Create") ]
+    <div>
+      <Head title="Create Post" />
+      <Components.Layout_shell
+        badge=("Team: " ^ Ids.Team_slug.to_string props.team_slug)
+        nav_links page>
+        <div className="cm-header-row"><h1>(React.string "Create Post")</h1></div>
+        <section className="cm-card">
+          (Dom_attrs.with_testid "create-post-form"
+             <form onSubmit=on_submit noValidate=true>
+               <div className="cm-field">
+                 <label htmlFor="title" className="cm-label">
+                   (React.string "Title")
+                 </label>
+                 (Dom_attrs.with_testid "input-title"
+                    <input
+                      id="title"
+                      type_="text"
+                      className=(input_class ~has_error:(Option.is_some title_err)
+                                   "cm-input")
+                      value=form.data.title
+                      onChange=(fun ev ->
+                        let v = (React.Event.Form.target ev)##value in
+                        form.set_data (fun d -> { d with title = v }))
+                    />)
+                 (match title_err with
+                 | Some msg ->
+                     Dom_attrs.with_testid "error-title"
+                       <p role="alert" className="cm-field-errors">
+                         (React.string msg)
+                       </p>
+                 | None -> React.null)
+               </div>
+               <div className="cm-field">
+                 <label htmlFor="slug" className="cm-label">
+                   (React.string "Slug")
+                 </label>
+                 (Dom_attrs.with_testid "input-slug"
+                    <input
+                      id="slug"
+                      type_="text"
+                      placeholder="hello-camavel"
+                      className=(input_class ~has_error:(Option.is_some slug_err)
+                                   "cm-input")
+                      value=form.data.slug
+                      onChange=(fun ev ->
+                        let v = (React.Event.Form.target ev)##value in
+                        form.set_data (fun d -> { d with slug = v }))
+                    />)
+                 (match slug_err with
+                 | Some msg ->
+                     Dom_attrs.with_testid "error-slug"
+                       <p role="alert" className="cm-field-errors">
+                         (React.string msg)
+                       </p>
+                 | None -> React.null)
+               </div>
+               <div className="cm-field">
+                 <label htmlFor="subtitle" className="cm-label">
+                   (React.string "Subtitle (optional, max 180 chars)")
+                 </label>
+                 (Dom_attrs.with_testid "input-subtitle"
+                    <input
+                      id="subtitle"
+                      type_="text"
+                      className=(input_class
+                                   ~has_error:(Option.is_some subtitle_err)
+                                   "cm-input")
+                      value=subtitle_text
+                      onChange=(fun ev ->
+                        let v = (React.Event.Form.target ev)##value in
+                        set_subtitle_text (fun _ -> v);
+                        let sub_opt =
+                          if String.equal (String.trim v) "" then None
+                          else Some v
+                        in
+                        form.set_data (fun d -> { d with subtitle = sub_opt }))
+                    />)
+                 (match subtitle_err with
+                 | Some msg ->
+                     Dom_attrs.with_testid "error-subtitle"
+                       <p role="alert" className="cm-field-errors">
+                         (React.string msg)
+                       </p>
+                 | None -> React.null)
+               </div>
+               <div className="cm-field">
+                 <label htmlFor="body" className="cm-label">
+                   (React.string "Body")
+                 </label>
+                 (Dom_attrs.with_testid "input-body"
+                    <textarea
+                      id="body"
+                      rows=6
+                      className=(input_class ~has_error:(Option.is_some body_err)
+                                   "cm-textarea")
+                      value=form.data.body
+                      onChange=(fun ev ->
+                        let v = (React.Event.Form.target ev)##value in
+                        form.set_data (fun d -> { d with body = v }))
+                    />)
+                 (match body_err with
+                 | Some msg ->
+                     Dom_attrs.with_testid "error-body"
+                       <p role="alert" className="cm-field-errors">
+                         (React.string msg)
+                       </p>
+                 | None -> React.null)
+               </div>
+               <label className="cm-checkbox-row">
+                 (Dom_attrs.with_testid "input-publish-now"
+                    <input
+                      type_="checkbox"
+                      checked=form.data.publish_now
+                      onChange=(fun ev ->
+                        let checked = (React.Event.Form.target ev)##checked in
+                        form.set_data (fun d -> { d with publish_now = checked }))
+                    />)
+                 <span>
+                   (React.string
+                      "Publish immediately and enqueue notification job")
+                 </span>
+               </label>
+               <div className="cm-actions">
+                 (Dom_attrs.with_testid "submit-create"
+                    <button
+                      type_="submit"
+                      className="cm-btn cm-btn-primary"
+                      disabled=form.processing>
+                      (React.string "Create post")
+                    </button>)
+                 <Link
+                   href=(Route.url Web_paths.posts_index ())
+                   class_name="cm-btn cm-btn-secondary">
+                   (React.string "Cancel")
+                 </Link>
+               </div>
+             </form>)
+        </section>
+      </Components.Layout_shell>
+    </div>

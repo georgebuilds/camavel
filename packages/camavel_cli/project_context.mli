@@ -1,10 +1,15 @@
 type layout = Monorepo_starter | Standalone_app
+type frontend = Vue_ts | Melange_react
+
+val frontend_to_string : frontend -> string
 
 type t = {
   layout : layout;
+  frontend : frontend;
   dune_root : string;  (** Directory containing root dune-project *)
   app_root : string;
-      (** [<dune_root>/starter] in monorepo; [<dune_root>] in standalone *)
+      (** [<dune_root>/starter] or [<dune_root>/starter-melange] in monorepo;
+          [<dune_root>] in standalone *)
   package_slug : string;
       (** ["camavel"] in monorepo; e.g. ["acme-blog"] in standalone *)
   shared_lib : string;  (** ["starter_shared"] or ["<snake>_shared"] *)
@@ -12,6 +17,10 @@ type t = {
   app_lib : string;  (** ["starter_app"] or ["<snake>_app"] *)
   app_module : string;  (** ["Starter_app"] or ["<Pascal>_app"] *)
   worker_target : string;  (** ["starter/bin/main.bc"] or ["bin/main.bc"] *)
+  melange_watch_target : string option;
+      (** [Some "@frontend/melange"] or
+          [Some "@starter-melange/frontend/melange"] in Melange projects; [None]
+          in Vue 3 projects *)
   utop_target : string;  (** ["starter/app"] or ["app"] *)
   migrations_dir : string;  (** [<app_root>/database/migrations] *)
   skills_dir : string;  (** [<app_root>/.agents/skills] *)

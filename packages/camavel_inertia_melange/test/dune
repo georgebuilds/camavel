@@ -1,0 +1,28 @@
+(melange.emit
+ (target test_output)
+ (alias melange)
+ (modules test_contract_melange)
+ (libraries
+  camavel_shared
+  camavel_inertia_melange
+  melange.js
+  melange.dom
+  reason-react)
+ (preprocess
+  (pps melange.ppx reason-react-ppx))
+ (module_systems
+  (esm mjs)))
+
+(rule
+ (alias runtest)
+ (package camavel_inertia_melange)
+ (deps
+  test_loader.mjs
+  (alias melange)
+  ./test_output/packages/camavel_inertia_melange/test/test_contract_melange.mjs)
+ (action
+  (run
+   node
+   --import
+   ./test_loader.mjs
+   ./test_output/packages/camavel_inertia_melange/test/test_contract_melange.mjs)))

@@ -7,6 +7,7 @@ type props = {
   entry_js : string;
   entry_css : string list;
   dev_vite_origin : string option;
+  react_refresh : bool;
   lang : string;
   body_class : string;
 }

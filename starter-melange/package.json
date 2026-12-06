@@ -1,0 +1,19 @@
+{
+  "name": "camavel-starter-melange",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 18351 --strictPort",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@inertiajs/react": "3.11.0",
+    "react": "19.1.10",
+    "react-dom": "19.1.10"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "4.4.1",
+    "vite": "6.4.6"
+  }
+}

@@ -23,9 +23,9 @@ The workspace locks exact compiler, build, and runtime versions in `camavel.opam
 | Caqti | `{{ pins.caqti }}` | Parameterized SQLite 3 and PostgreSQL 16 drivers |
 | `cohttp-eio` | `{{ pins.cohttpEio }}` | Default HTTP/1.1 streaming server engine |
 | `ocamlformat` | `{{ pins.ocamlformat }}` | Canonical OCaml code formatting |
-| Melange | `{{ pins.melange }}` | Dual-mode JS emission for `camavel_shared` |
-| Node.js | `{{ pins.node }}+` | Vite 6, Vue 3, and `vue-tsc` toolchain |
-| `@inertiajs/vue3` | `{{ pins.inertiaVue }}` (`{{ pins.inertia }}`) | Inertia v3 Vue 3 client adapter |
+| Melange | `{{ pins.melange }}` | Dual-mode JS emission for `camavel_shared` and `--melange` frontends |
+| Node.js | `{{ pins.node }}+` | Vite 6, Vue 3 / React 19, and `vue-tsc` toolchain |
+| `@inertiajs/vue3` / `@inertiajs/react` | `{{ pins.inertiaVue }}` (`{{ pins.inertia }}`) | Inertia v3 Vue 3 and Melange + `reason-react` client adapters |
 | PostgreSQL | `{{ pins.postgres }}` | Canonical production and `db:check` database |
 
 ## Install system libraries
@@ -63,16 +63,23 @@ opam install . --deps-only --locked --with-test --with-dev-setup --yes
 dune exec camavel -- doctor
 ```
 
-`camavel doctor` checks your OCaml compiler, Dune version, `ocamlformat`, Node.js, native C libraries (`libpq`, `sqlite3`, `libargon2`, `libffi`), and optional PostgreSQL connectivity. Pass `--json` for machine-readable output or `--require-postgres` when validating a PostgreSQL 16 setup.
+`camavel doctor` checks your OCaml compiler, Dune version, `ocamlformat`, Node.js, Melange (`melc`, `mlx-pp`), native C libraries (`libpq`, `sqlite3`, `libargon2`, `libffi`), and optional PostgreSQL connectivity. Pass `--json` for machine-readable output or `--require-postgres` when validating a PostgreSQL 16 setup.
 
 ## Scaffold a new application (zero Docker)
 
-Install the `camavel` binary into your active opam switch (or invoke it via `dune exec camavel --`) and scaffold a SQLite-backed project:
+Install the `camavel` binary into your active opam switch (or invoke it via `dune exec camavel --`) and scaffold a SQLite-backed project (defaults to Inertia v3 + Vue 3 + TypeScript):
 
 ```bash
 dune build @install && dune install
 camavel new ./my-app --db sqlite
 cd my-app
+```
+
+To scaffold an end-to-end OCaml frontend with Melange, `reason-react`, `mlx`, and `@inertiajs/react` instead of Vue 3 and TypeScript, pass `--melange`:
+
+```bash
+camavel new ./my-melange-app --melange --db sqlite
+cd my-melange-app
 ```
 
 When working against a local Camavel monorepo checkout without installing packages globally, pass `--framework-path /path/to/camavel` so `camavel new` symlinks `vendor/camavel` automatically.
@@ -85,7 +92,7 @@ camavel new ./my-app --db postgres
 
 ## Apply migrations and verify the schema
 
-The generated application includes four ordered SQL migrations (`0001` through `0004`) plus matching `.sqlite.sql` companions:
+The generated application includes eight ordered SQL migrations (`0001` through `0008`) plus matching `.sqlite.sql` companions:
 
 ```bash
 camavel migrate
@@ -104,7 +111,7 @@ npm ci
 camavel dev
 ```
 
-`camavel dev` binds the HTTP port once, connects to Dune's watch RPC socket, rebuilds bytecode workers via direct `ocamlrun`, runs Vite 6 HMR alongside the OCaml app, and serves live HTML/JSON `500` compile overlays when a source file does not compile. Pass `--no-vite` for a backend-only loop.
+`camavel dev` binds the HTTP port once, connects to Dune's watch RPC socket, rebuilds bytecode workers via direct `ocamlrun` (and watches `@melange` in the same Dune RPC daemon on `--melange` apps without restarting the server on frontend-only edits), runs Vite 6 HMR alongside the OCaml app, and serves live HTML/JSON `500` compile overlays when a source file does not compile. Pass `--no-vite` for a backend-only loop.
 
 ## Open the interactive REPL
 
@@ -118,15 +125,16 @@ Inside `tinker`, `Camavel.Dev.with_env` and `Camavel.Dev.with_tx` are preloaded.
 
 ## Run tests and contract checks
 
-Verify OCaml compilation, tests, TypeScript contracts, and Vue 3 types:
+Verify OCaml compilation, tests, contracts, and frontend bundles:
 
 ```bash
 dune build --profile ci @all @melange @check @fmt
 dune runtest
 camavel contract:generate --check --json
-npm run typecheck
 npm run build
 ```
+
+On Vue 3 projects, also run `npm run typecheck` to verify TypeScript and Vue SFC types. On Melange projects, `camavel contract:generate --check --json` reports `status: "melange_direct"` because `Contract_melange` interprets `Contract.t` directly without TypeScript codegen.
 
 ## Next steps
 

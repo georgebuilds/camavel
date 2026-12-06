@@ -1,7 +1,13 @@
 type layout = Monorepo_starter | Standalone_app
+type frontend = Vue_ts | Melange_react
+
+let frontend_to_string = function
+  | Vue_ts -> "vue-ts"
+  | Melange_react -> "melange-react"
 
 type t = {
   layout : layout;
+  frontend : frontend;
   dune_root : string;
   app_root : string;
   package_slug : string;
@@ -10,6 +16,7 @@ type t = {
   app_lib : string;
   app_module : string;
   worker_target : string;
+  melange_watch_target : string option;
   utop_target : string;
   migrations_dir : string;
   skills_dir : string;
@@ -26,6 +33,59 @@ let read_file_opt path =
           let len = in_channel_length ic in
           Some (really_input_string ic len))
     with _ -> None
+
+let extract_top_level_sexp_field ~field content =
+  let needle = "(" ^ field in
+  let nlen = String.length needle in
+  let clen = String.length content in
+  let is_ws c = c = ' ' || c = '\t' || c = '\n' || c = '\r' in
+  let rec find i depth in_string in_comment =
+    if i >= clen then None
+    else if in_comment then find (i + 1) depth false (content.[i] <> '\n')
+    else if in_string then
+      if content.[i] = '\\' && i + 1 < clen then find (i + 2) depth true false
+      else find (i + 1) depth (content.[i] <> '"') false
+    else
+      match content.[i] with
+      | ';' -> find (i + 1) depth false true
+      | '"' -> find (i + 1) depth true false
+      | ')' -> find (i + 1) (max 0 (depth - 1)) false false
+      | '(' ->
+          if
+            depth = 0
+            && i + nlen < clen
+            && String.sub content i nlen = needle
+            && is_ws content.[i + nlen]
+          then (
+            let j = ref (i + nlen) in
+            while !j < clen && is_ws content.[!j] do
+              incr j
+            done;
+            let start = !j in
+            while
+              !j < clen
+              && (not (is_ws content.[!j]))
+              && content.[!j] <> ')'
+              && content.[!j] <> '('
+            do
+              incr j
+            done;
+            if !j > start then
+              let raw = String.sub content start (!j - start) in
+              let cleaned =
+                if
+                  String.length raw >= 2
+                  && raw.[0] = '"'
+                  && raw.[String.length raw - 1] = '"'
+                then String.sub raw 1 (String.length raw - 2)
+                else raw
+              in
+              Some cleaned
+            else find (i + 1) (depth + 1) false false)
+          else find (i + 1) (depth + 1) false false
+      | _ -> find (i + 1) depth false false
+  in
+  find 0 0 false false
 
 let extract_sexp_field ~field content =
   let needle = "(" ^ field in
@@ -104,7 +164,7 @@ let detect ?start_dir () =
       let package_slug =
         Option.value
           ~default:(Filename.basename dune_root)
-          (extract_sexp_field ~field:"name" dune_project_content)
+          (extract_top_level_sexp_field ~field:"name" dune_project_content)
       in
       let is_monorepo =
         String.equal package_slug "camavel"
@@ -112,22 +172,51 @@ let detect ?start_dir () =
         && Sys.file_exists (Filename.concat dune_root "starter/app/dune")
       in
       if is_monorepo then
-        let app_root = Filename.concat dune_root "starter" in
-        Ok
-          {
-            layout = Monorepo_starter;
-            dune_root;
-            app_root;
-            package_slug = "camavel";
-            shared_lib = "starter_shared";
-            shared_module = "Starter_shared";
-            app_lib = "starter_app";
-            app_module = "Starter_app";
-            worker_target = "starter/bin/main.bc";
-            utop_target = "starter/app";
-            migrations_dir = Filename.concat app_root "database/migrations";
-            skills_dir = Filename.concat app_root ".agents/skills";
-          }
+        let starter_melange_dir = Filename.concat dune_root "starter-melange" in
+        let is_melange_subdir =
+          Sys.file_exists (Filename.concat starter_melange_dir "frontend/dune")
+          && (String.equal resolved_start starter_melange_dir
+             || String.starts_with
+                  ~prefix:(starter_melange_dir ^ "/")
+                  resolved_start)
+        in
+        let starter_dir = Filename.concat dune_root "starter" in
+        if is_melange_subdir then
+          Ok
+            {
+              layout = Monorepo_starter;
+              frontend = Melange_react;
+              dune_root;
+              app_root = starter_melange_dir;
+              package_slug = "camavel";
+              shared_lib = "starter_shared";
+              shared_module = "Starter_shared";
+              app_lib = "starter_app";
+              app_module = "Starter_app";
+              worker_target = "starter-melange/bin/main.bc";
+              melange_watch_target = Some "@starter-melange/frontend/melange";
+              utop_target = "starter/app";
+              migrations_dir = Filename.concat starter_dir "database/migrations";
+              skills_dir = Filename.concat starter_dir ".agents/skills";
+            }
+        else
+          Ok
+            {
+              layout = Monorepo_starter;
+              frontend = Vue_ts;
+              dune_root;
+              app_root = starter_dir;
+              package_slug = "camavel";
+              shared_lib = "starter_shared";
+              shared_module = "Starter_shared";
+              app_lib = "starter_app";
+              app_module = "Starter_app";
+              worker_target = "starter/bin/main.bc";
+              melange_watch_target = None;
+              utop_target = "starter/app";
+              migrations_dir = Filename.concat starter_dir "database/migrations";
+              skills_dir = Filename.concat starter_dir ".agents/skills";
+            }
       else if
         Sys.file_exists (Filename.concat dune_root "app/dune")
         && Sys.file_exists (Filename.concat dune_root "bin/dune")
@@ -151,9 +240,13 @@ let detect ?start_dir () =
           Option.value ~default:(snake_slug ^ "_shared")
             (extract_sexp_field ~field:"name" shared_dune)
         in
+        let is_melange =
+          Sys.file_exists (Filename.concat dune_root "frontend/dune")
+        in
         Ok
           {
             layout = Standalone_app;
+            frontend = (if is_melange then Melange_react else Vue_ts);
             dune_root;
             app_root = dune_root;
             package_slug;
@@ -162,6 +255,8 @@ let detect ?start_dir () =
             app_lib;
             app_module = module_name_of_lib app_lib;
             worker_target = "bin/main.bc";
+            melange_watch_target =
+              (if is_melange then Some "@frontend/melange" else None);
             utop_target = "app";
             migrations_dir = Filename.concat dune_root "database/migrations";
             skills_dir = Filename.concat dune_root ".agents/skills";

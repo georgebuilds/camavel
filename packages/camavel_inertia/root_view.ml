@@ -9,20 +9,42 @@ type props = {
   entry_js : string;
   entry_css : string list;
   dev_vite_origin : string option;
+  react_refresh : bool;
   lang : string;
   body_class : string;
 }
+
+let react_refresh_script origin =
+  let safe_url =
+    Yojson.Safe.to_string (`String (origin ^ "/@react-refresh"))
+    |> H.escape_json_for_script
+  in
+  let body =
+    Printf.sprintf
+      "\n\
+       import RefreshRuntime from %s;\n\
+       RefreshRuntime.injectIntoGlobalHook(window);\n\
+       window.$RefreshReg$ = () => {};\n\
+       window.$RefreshSig$ = () => (type) => type;\n\
+       window.__vite_plugin_react_preamble_installed__ = true;\n"
+      safe_url
+  in
+  H.script [ H.type_ "module" ] [ H.raw_trusted body ]
 
 let render (props : props) : string =
   let asset_tags =
     match props.dev_vite_origin with
     | Some origin ->
-        [
-          H.script [ H.type_ "module"; H.src (origin ^ "/@vite/client") ] [];
-          H.script
-            [ H.type_ "module"; H.src (origin ^ "/" ^ props.entry_js) ]
-            [];
-        ]
+        let preamble =
+          if props.react_refresh then [ react_refresh_script origin ] else []
+        in
+        preamble
+        @ [
+            H.script [ H.type_ "module"; H.src (origin ^ "/@vite/client") ] [];
+            H.script
+              [ H.type_ "module"; H.src (origin ^ "/" ^ props.entry_js) ]
+              [];
+          ]
     | None ->
         let css_links =
           List.map

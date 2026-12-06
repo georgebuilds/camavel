@@ -26,10 +26,14 @@ type rpc_backend = Dune_rpc_v1 | Direct_csexp_fallback
 type config = {
   dune_root : string;
   app_root : string;
+  frontend : Project_context.frontend;
   host : string;  (** Default: ["127.0.0.1"] *)
   port : int;  (** Default: [8000] *)
   mode : transport_mode;  (** Default: [Proxy_unix_fd] *)
   worker_target : string;  (** Default from [Project_context.worker_target] *)
+  extra_watch_targets : string list;
+      (** Additional Dune targets watched inside the same [dune build --watch]
+          process (for example, [["@frontend/melange"]]). *)
   socket_dir : string;
       (** Default: ["<app_root>/storage/dev"] (<= 92-byte guard) *)
   drain_timeout_s : float;  (** Default: [5.0] *)

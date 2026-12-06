@@ -156,6 +156,25 @@ module Request = struct
     with Payload_too_large { observed_bytes; _ } ->
       Error (`Payload_too_large observed_bytes)
 
+  let make ~meth ~raw_target ~headers ~content_length ~client_addr ~sw ~body_source =
+    let uri = Uri.of_string raw_target in
+    let path =
+      let p = Uri.path uri in
+      if String.equal p "" then "/" else p
+    in
+    let query = Uri.query uri in
+    {
+      meth;
+      raw_target;
+      path;
+      query;
+      headers;
+      content_length;
+      client_addr;
+      sw;
+      body_source;
+    }
+
   let make_test ~sw ?(headers = []) ?(body = "") meth raw_target =
     let uri = Uri.of_string raw_target in
     let path =
@@ -270,6 +289,88 @@ module type ENGINE = sig
     unit
 end
 
+module Cohttp_engine : ENGINE = struct
+  let name = Http_cohttp.name
+
+  let body_to_raw : Body.t -> Http_cohttp.body = function
+    | Body.Empty -> Http_cohttp.Empty
+    | Body.String s -> Http_cohttp.String s
+    | Body.Stream { length; write } -> Http_cohttp.Stream { length; write }
+
+  let serve_socket ~sw ~clock ~(config : Server_config.t) ~socket ~stop ?on_ready handler =
+    let raw_handler (raw : Http_cohttp.raw_request) : Http_cohttp.raw_response =
+      let req =
+        Request.make ~meth:raw.meth ~raw_target:raw.raw_target
+          ~headers:(Headers.of_list raw.headers)
+          ~content_length:raw.content_length ~client_addr:raw.client_addr
+          ~sw:raw.sw ~body_source:raw.body_source
+      in
+      let resp =
+        try handler req
+        with Payload_too_large _ -> Response.empty Status.payload_too_large
+      in
+      {
+        Http_cohttp.status = resp.status;
+        headers = Headers.to_list resp.headers;
+        body = body_to_raw resp.body;
+      }
+    in
+    Http_cohttp.serve_socket ~sw ~clock
+      ~header_read_timeout_s:config.header_read_timeout_s
+      ~idle_keepalive_timeout_s:config.idle_keepalive_timeout_s
+      ~request_deadline_s:config.request_deadline_s
+      ~max_connections:config.max_connections
+      ~shutdown_drain_s:config.shutdown_drain_s
+      ~socket ~stop ?on_ready raw_handler
+end
+
+module Httpun_engine : ENGINE = struct
+  let name = Http_httpun.name
+
+  let body_to_raw : Body.t -> Http_httpun.body = function
+    | Body.Empty -> Http_httpun.Empty
+    | Body.String s -> Http_httpun.String s
+    | Body.Stream { length; write } -> Http_httpun.Stream { length; write }
+
+  let serve_socket ~sw ~clock ~(config : Server_config.t) ~socket ~stop ?on_ready handler =
+    let raw_handler (raw : Http_httpun.raw_request) : Http_httpun.raw_response =
+      let req =
+        Request.make ~meth:raw.meth ~raw_target:raw.raw_target
+          ~headers:(Headers.of_list raw.headers)
+          ~content_length:raw.content_length ~client_addr:raw.client_addr
+          ~sw:raw.sw ~body_source:raw.body_source
+      in
+      let resp =
+        try handler req
+        with Payload_too_large _ -> Response.empty Status.payload_too_large
+      in
+      {
+        Http_httpun.status = resp.status;
+        headers = Headers.to_list resp.headers;
+        body = body_to_raw resp.body;
+      }
+    in
+    Http_httpun.serve_socket ~sw ~clock
+      ~header_read_timeout_s:config.header_read_timeout_s
+      ~idle_keepalive_timeout_s:config.idle_keepalive_timeout_s
+      ~request_deadline_s:config.request_deadline_s
+      ~max_connections:config.max_connections
+      ~shutdown_drain_s:config.shutdown_drain_s
+      ~socket ~stop ?on_ready raw_handler
+end
+
+let cohttp_engine : (module ENGINE) = (module Cohttp_engine)
+let httpun_engine : (module ENGINE) = (module Httpun_engine)
+
+let default_engine () : (module ENGINE) =
+  match Sys.getenv_opt "LARAVEL_ML_HTTP_ENGINE" with
+  | Some s -> (
+      match String.lowercase_ascii (String.trim s) with
+      | "httpun" | "httpun-eio" -> httpun_engine
+      | "cohttp" | "cohttp-eio" -> cohttp_engine
+      | _ -> cohttp_engine)
+  | None -> cohttp_engine
+
 let serve ?engine ~sw ~env ~config ~bind ~stop ?on_ready handler =
   let net = (env#net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t) in
   let clock = (env#clock : float Eio.Time.clock_ty Eio.Resource.t) in
@@ -290,12 +391,12 @@ let serve ?engine ~sw ~env ~config ~bind ~stop ?on_ready handler =
         in
         Eio.Net.listen net ~sw ~backlog:128 ~reuse_addr:true (`Tcp (ip, port))
   in
-  match engine with
-  | Some (module E : ENGINE) ->
-      E.serve_socket ~sw ~clock ~config ~socket:listen_sock ~stop ?on_ready handler
-  | None ->
-      Option.iter (fun f -> f ()) on_ready;
-      Eio.Promise.await stop
+  let (module E : ENGINE) =
+    match engine with
+    | Some e -> e
+    | None -> default_engine ()
+  in
+  E.serve_socket ~sw ~clock ~config ~socket:listen_sock ~stop ?on_ready handler
 
 module Router = struct
   type 'env binding =

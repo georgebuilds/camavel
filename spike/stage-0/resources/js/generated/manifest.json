@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "files": {
+    "patch.ts": "7da23f46884100070719814bf79a43f8b930a1c87bb1da9b2c1d267aed0e73d6",
+    "routes.ts": "baef40edf1c13ec309b6672245b104cf1ed8d606310aa3c5af6d4cc4e81ce4f5",
+    "scalars.ts": "6477baeb6801cc8280f13afcd97499b9cbe867915e45371ed7d6c0407f1a87ac",
+    "types.ts": "d4751038b6f28185889bbffe5d4eafece7e48a2cbfeeeb57d3f0b28ed0ec2336"
+  }
+}

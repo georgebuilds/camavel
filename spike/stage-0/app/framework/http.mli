@@ -67,6 +67,16 @@ module Request : sig
     t ->
     (string, [ `Payload_too_large of int ]) result
 
+  val make :
+    meth:Method.t ->
+    raw_target:string ->
+    headers:Headers.t ->
+    content_length:int64 option ->
+    client_addr:string ->
+    sw:Eio.Switch.t ->
+    body_source:(unit -> Eio.Flow.source_ty Eio.Resource.t) ->
+    t
+
   val make_test :
     sw:Eio.Switch.t ->
     ?headers:(string * string) list ->
@@ -136,6 +146,10 @@ module type ENGINE = sig
     handler ->
     unit
 end
+
+val cohttp_engine : (module ENGINE)
+val httpun_engine : (module ENGINE)
+val default_engine : unit -> (module ENGINE)
 
 val serve :
   ?engine:(module ENGINE) ->

@@ -35,14 +35,15 @@ let escape_raw_json_for_script (s : string) : string =
       ()
     else
       let c = s.[i] in
-      if c = '<' && i + 1 < len && s.[i + 1] = '/' then (
-        Buffer.add_string buf "<\\/";
-        loop (i + 2))
-      else if
-        c = '<' && i + 3 < len && s.[i + 1] = '!' && s.[i + 2] = '-' && s.[i + 3] = '-'
-      then (
-        Buffer.add_string buf "<\\!--";
-        loop (i + 4))
+      if c = '<' then (
+        Buffer.add_string buf "\\u003c";
+        loop (i + 1))
+      else if c = '>' then (
+        Buffer.add_string buf "\\u003e";
+        loop (i + 1))
+      else if c = '&' then (
+        Buffer.add_string buf "\\u0026";
+        loop (i + 1))
       else if
         c = '\xe2' && i + 2 < len && s.[i + 1] = '\x80'
         && (s.[i + 2] = '\xa8' || s.[i + 2] = '\xa9')
@@ -93,6 +94,17 @@ let errors_to_yojson bags =
   | [ ("default", errs) ] -> bag_to_obj errs
   | many -> `Assoc (List.map (fun (bag, errs) -> (bag, bag_to_obj errs)) many)
 
+let parse_csv_header req name =
+  match Http.Request.header req name with
+  | None -> None
+  | Some s ->
+      let items =
+        String.split_on_char ',' s
+        |> List.map String.trim
+        |> List.filter (fun x -> String.length x > 0)
+      in
+      Some items
+
 let render ~(config : Config.t) ~session ~req ~title ?(shared = [])
     (spec : 'props Page.spec) (props_val : 'props) =
   let encoded_props =
@@ -102,9 +114,14 @@ let render ~(config : Config.t) ~session ~req ~title ?(shared = [])
   in
   let popped_errors = Session.pop_errors session in
   let errors_json = errors_to_yojson popped_errors in
-  let all_props =
-    ("errors", errors_json) :: shared @ encoded_props
+  let shared_without_errors =
+    List.filter (fun (k, _) -> not (String.equal k "errors")) shared
   in
+  let shared_with_errors = shared_without_errors @ [ ("errors", errors_json) ] in
+  let shared_prop_names =
+    List.map (fun (k, _) -> `String k) shared_with_errors
+  in
+  let all_props = shared_with_errors @ encoded_props in
   let filtered_props =
     let is_partial =
       match Http.Request.header req "X-Inertia-Partial-Component" with
@@ -114,26 +131,16 @@ let render ~(config : Config.t) ~session ~req ~title ?(shared = [])
     if not is_partial then
       all_props
     else
-      let only_opt =
-        Http.Request.header req "X-Inertia-Partial-Data"
-        |> Option.map (fun s ->
-             String.split_on_char ',' s |> List.map String.trim
-             |> List.filter (fun x -> String.length x > 0))
-      in
-      let except_list =
-        match Http.Request.header req "X-Inertia-Partial-Except" with
-        | None -> []
-        | Some s ->
-            String.split_on_char ',' s |> List.map String.trim
-            |> List.filter (fun x -> String.length x > 0)
-      in
+      let only_opt = parse_csv_header req "X-Inertia-Partial-Data" in
+      let except_list = Option.value (parse_csv_header req "X-Inertia-Partial-Except") ~default:[] in
+      let reset_list = Option.value (parse_csv_header req "X-Inertia-Reset") ~default:[] in
       let step1 =
         match only_opt with
         | None -> all_props
         | Some only_keys ->
             List.filter
               (fun (k, _) ->
-                String.equal k "errors" || List.mem k only_keys)
+                String.equal k "errors" || List.mem k only_keys || List.mem k reset_list)
               all_props
       in
       List.filter (fun (k, _) -> not (List.mem k except_list)) step1
@@ -143,6 +150,7 @@ let render ~(config : Config.t) ~session ~req ~title ?(shared = [])
     [
       ("component", `String spec.component);
       ("props", `Assoc filtered_props);
+      ("sharedProps", `List shared_prop_names);
       ("url", `String (Http.Request.raw_target req));
       ("version", `String (config.asset_version ()));
     ]
@@ -155,7 +163,7 @@ let render ~(config : Config.t) ~session ~req ~title ?(shared = [])
   in
   let with_bigint =
     if Shared.Contract.uses_bigint spec.props then
-      with_flash @ [ ("bigIntegers", `Bool true) ]
+      with_flash @ [ ("bigIntegers", `Bool true); ("preserveBigIntegers", `Bool true) ]
     else
       with_flash
   in

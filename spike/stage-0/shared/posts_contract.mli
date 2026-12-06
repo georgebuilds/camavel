@@ -15,6 +15,10 @@ type post_dto = {
   updated_at : string;
 }
 
+module Post_dto : sig
+  type t = post_dto
+end
+
 type posts_index_props = {
   posts : post_dto list;
   total_count : Ids.Int32_count.t;

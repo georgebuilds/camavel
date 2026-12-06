@@ -32,13 +32,19 @@
   caqti-driver-postgresql
   caqti-driver-sqlite3
   postgresql
+  uri
+  digestif.c
+  http
+  cohttp
   cohttp-eio
+  httpun
   httpun-eio
   routes
   yojson
   ptime
   ptime.clock.os
   html_of_jsx
+  multipart_form
   multipart_form-eio
   mirage-crypto-rng
   mirage-crypto-rng.unix

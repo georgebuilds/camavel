@@ -19,13 +19,19 @@ const BUILD_DEFAULT = join(REPO_ROOT, '_build', 'default')
 const STARTER_DIR = join(REPO_ROOT, 'starter')
 const STARTER_RESOURCES_JS = join(STARTER_DIR, 'resources', 'js')
 const VUE_TSC_BIN = join(STARTER_DIR, 'node_modules', '.bin', 'vue-tsc')
+const STARTER_REACT_DIR = join(REPO_ROOT, 'starter-react')
+const STARTER_REACT_RESOURCES_JS = join(STARTER_REACT_DIR, 'resources', 'js')
+const REACT_TSC_BIN = join(STARTER_REACT_DIR, 'node_modules', '.bin', 'tsc')
 
 const MIN_OCAML_POSITIVE = 24
 const MIN_OCAML_COMPILE_FAIL = 4
 const MIN_TS_VUE_TOTAL = 8
+const MIN_TSX_TOTAL = 4
+const MIN_TSX_POSITIVE = 3
+const MIN_TSX_COMPILE_FAIL = 1
 const MIN_MELANGE_POSITIVE = 6
 
-const VALID_SURFACES = new Set(['all', 'ocaml', 'ts-vue', 'melange'])
+const VALID_SURFACES = new Set(['all', 'ocaml', 'ts-vue', 'tsx', 'melange'])
 const VERSION_DIR_RE = /^v\d+\.\d+$/
 
 function parseCliArgs(argv) {
@@ -58,7 +64,7 @@ function parseCliArgs(argv) {
 
   if (!VALID_SURFACES.has(surface)) {
     throw new Error(
-      `Invalid --surface "${surface}". Expected one of: all, ocaml, ts-vue, melange.`,
+      `Invalid --surface "${surface}". Expected one of: all, ocaml, ts-vue, tsx, melange.`,
     )
   }
 
@@ -133,6 +139,9 @@ function classifyFence(tokens) {
   }
   if (head === 'vue' && rest.includes('check')) {
     return { surface: 'ts-vue', kind: 'vue', expectCompileFail }
+  }
+  if (head === 'tsx' && rest.includes('check')) {
+    return { surface: 'tsx', kind: 'tsx', expectCompileFail }
   }
   return null
 }
@@ -609,6 +618,168 @@ function runTsVueSurface(snippets, workDir) {
   return { stats, failures }
 }
 
+function runTsxSurface(snippets, workDir) {
+  const stats = { positive: 0, compileFail: 0, failed: 0 }
+  const failures = []
+  if (snippets.length === 0) return { stats, failures }
+
+  if (!existsSync(REACT_TSC_BIN)) {
+    throw new Error(
+      `Missing tsc binary at ${REACT_TSC_BIN}. Run "npm --prefix starter-react ci" first.`,
+    )
+  }
+
+  const tsxDir = join(workDir, 'tsx')
+  const snippetsDir = join(tsxDir, 'snippets')
+  mkdirSync(snippetsDir, { recursive: true })
+  symlinkSync(join(STARTER_REACT_DIR, 'node_modules'), join(tsxDir, 'node_modules'), 'dir')
+
+  const fileMap = new Map()
+  for (let i = 0; i < snippets.length; i += 1) {
+    const snip = snippets[i]
+    if (snip.expectCompileFail) stats.compileFail += 1
+    else stats.positive += 1
+
+    const baseName = `tsx_snippet_${i + 1}.tsx`
+    const fullPath = join(snippetsDir, baseName)
+    const contents = snip.code.endsWith('\n') ? snip.code : `${snip.code}\n`
+    writeFileSync(fullPath, contents, 'utf8')
+    fileMap.set(`snippets/${baseName}`, { snip, fullPath, baseName })
+  }
+
+  const tsconfig = {
+    compilerOptions: {
+      target: 'ES2022',
+      useDefineForClassFields: true,
+      module: 'ESNext',
+      lib: ['ES2022', 'DOM', 'DOM.Iterable'],
+      jsx: 'react-jsx',
+      skipLibCheck: true,
+      moduleResolution: 'bundler',
+      allowImportingTsExtensions: true,
+      isolatedModules: true,
+      moduleDetection: 'force',
+      noEmit: true,
+      strict: true,
+      noUnusedLocals: false,
+      noUnusedParameters: false,
+      noFallthroughCasesInSwitch: true,
+      baseUrl: '.',
+      paths: {
+        '@/generated/*': [`${STARTER_REACT_RESOURCES_JS}/generated/*`],
+        '@/*': [`${STARTER_REACT_RESOURCES_JS}/*`],
+        './generated/*': [`${STARTER_REACT_RESOURCES_JS}/generated/*`],
+      },
+      types: ['vite/client'],
+    },
+    include: [
+      'snippets/**/*.tsx',
+      join(STARTER_REACT_RESOURCES_JS, 'env.d.ts'),
+    ],
+  }
+  const tsconfigPath = join(tsxDir, 'tsconfig.json')
+  writeFileSync(tsconfigPath, `${JSON.stringify(tsconfig, null, 2)}\n`, 'utf8')
+
+  const res = spawnSync(
+    REACT_TSC_BIN,
+    ['--project', tsconfigPath, '--noEmit', '--pretty', 'false'],
+    { cwd: tsxDir, encoding: 'utf8', env: cleanCompilerEnv() },
+  )
+
+  const combinedOut = `${res.stdout || ''}\n${res.stderr || ''}`.trim()
+  const diagnosticsByKey = new Map()
+  const unmatchedLines = []
+
+  const diagRe = /^([^\s(]+)\((\d+),(\d+)\):\s*error\s+(TS\d+):\s*(.+)$/
+  let lastKey = null
+  for (const rawLine of combinedOut.split('\n')) {
+    const line = rawLine.replace(/\r$/, '')
+    if (!line.trim()) continue
+    const m = line.match(diagRe)
+    if (m) {
+      const rawFile = m[1].replace(/\\/g, '/')
+      const normalizedKey = rawFile.includes('snippets/')
+        ? rawFile.slice(rawFile.indexOf('snippets/'))
+        : rawFile
+      const relLine = Number.parseInt(m[2], 10)
+      const col = Number.parseInt(m[3], 10)
+      const code = m[4]
+      const msg = m[5]
+      if (fileMap.has(normalizedKey)) {
+        if (!diagnosticsByKey.has(normalizedKey)) diagnosticsByKey.set(normalizedKey, [])
+        diagnosticsByKey.get(normalizedKey).push({ relLine, col, code, msg })
+        lastKey = normalizedKey
+      } else {
+        unmatchedLines.push(line)
+        lastKey = null
+      }
+    } else if (lastKey && /^\s+/.test(line)) {
+      const list = diagnosticsByKey.get(lastKey)
+      if (list && list.length > 0) {
+        list[list.length - 1].msg += `\n${line}`
+      }
+    } else if (res.status !== 0) {
+      unmatchedLines.push(line)
+    }
+  }
+
+  for (const [key, { snip }] of fileMap.entries()) {
+    const errs = diagnosticsByKey.get(key) ?? []
+    if (!snip.expectCompileFail) {
+      if (errs.length > 0) {
+        stats.failed += 1
+        for (const err of errs) {
+          failures.push({
+            surface: 'tsx',
+            file: snip.displayFile,
+            line: snip.startLine + err.relLine - 1,
+            column: err.col,
+            expectCompileFail: false,
+            diagnostic: `error ${err.code}: ${err.msg}`,
+          })
+        }
+      }
+    } else if (errs.length === 0) {
+      stats.failed += 1
+      failures.push({
+        surface: 'tsx',
+        file: snip.displayFile,
+        line: snip.startLine,
+        column: 1,
+        expectCompileFail: true,
+        diagnostic: 'Snippet marked "tsx check compile-fail" unexpectedly typechecked without error.',
+      })
+    } else if (snip.expectError) {
+      const joined = collapseWhitespace(errs.map((e) => `${e.code}: ${e.msg}`).join(' '))
+      if (!joined.includes(collapseWhitespace(snip.expectError))) {
+        stats.failed += 1
+        failures.push({
+          surface: 'tsx',
+          file: snip.displayFile,
+          line: snip.startLine,
+          column: 1,
+          expectCompileFail: true,
+          diagnostic: `Expected error containing ${JSON.stringify(snip.expectError)}, got:\n${joined}`,
+        })
+      }
+    }
+  }
+
+  if (res.status !== 0 && failures.length === 0 && unmatchedLines.length > 0) {
+    stats.failed += 1
+    failures.push({
+      surface: 'tsx',
+      file: snippets[0].displayFile,
+      line: snippets[0].startLine,
+      column: 1,
+      expectCompileFail: false,
+      diagnostic: unmatchedLines.join('\n'),
+    })
+  }
+
+  return { stats, failures }
+}
+
 function runMelangeSurface(snippets, workDir, { allowPreMelangeStarter }) {
   const stats = { positive: 0, compileFail: 0, failed: 0 }
   const failures = []
@@ -746,10 +917,12 @@ function main() {
   const allSnippets = markdownFiles.flatMap(extractCheckedSnippets)
   const wantOcaml = opts.surface === 'all' || opts.surface === 'ocaml'
   const wantTsVue = opts.surface === 'all' || opts.surface === 'ts-vue'
+  const wantTsx = opts.surface === 'all' || opts.surface === 'tsx'
   const wantMelange = opts.surface === 'all' || opts.surface === 'melange'
 
   const ocamlSnips = wantOcaml ? allSnippets.filter((s) => s.surface === 'ocaml') : []
   const tsVueSnips = wantTsVue ? allSnippets.filter((s) => s.surface === 'ts-vue') : []
+  const tsxSnips = wantTsx ? allSnippets.filter((s) => s.surface === 'tsx') : []
   const melangeSnips = wantMelange ? allSnippets.filter((s) => s.surface === 'melange') : []
 
   const workDir = join(
@@ -760,12 +933,14 @@ function main() {
 
   let ocamlRes = { stats: { positive: 0, compileFail: 0, failed: 0 }, failures: [] }
   let tsVueRes = { stats: { positive: 0, compileFail: 0, failed: 0 }, failures: [] }
+  let tsxRes = { stats: { positive: 0, compileFail: 0, failed: 0 }, failures: [] }
   let melangeRes = { stats: { positive: 0, compileFail: 0, failed: 0 }, failures: [] }
   const floorErrors = []
 
   try {
     if (wantOcaml) ocamlRes = runOcamlSurface(ocamlSnips, workDir)
     if (wantTsVue) tsVueRes = runTsVueSurface(tsVueSnips, workDir)
+    if (wantTsx) tsxRes = runTsxSurface(tsxSnips, workDir)
     if (wantMelange) {
       melangeRes = runMelangeSurface(melangeSnips, workDir, {
         allowPreMelangeStarter: opts.allowPreMelangeStarter,
@@ -806,6 +981,36 @@ function main() {
         diagnostic: `Expected at least ${MIN_TS_VUE_TOTAL} checked "ts check"/"vue check" snippets, found ${tsVueRes.stats.positive + tsVueRes.stats.compileFail}.`,
       })
     }
+    if (wantTsx && tsxRes.stats.positive + tsxRes.stats.compileFail < MIN_TSX_TOTAL) {
+      floorErrors.push({
+        surface: 'tsx',
+        file: 'docs/',
+        line: 1,
+        column: 1,
+        expectCompileFail: false,
+        diagnostic: `Expected at least ${MIN_TSX_TOTAL} checked "tsx check" snippets, found ${tsxRes.stats.positive + tsxRes.stats.compileFail}.`,
+      })
+    }
+    if (wantTsx && tsxRes.stats.positive < MIN_TSX_POSITIVE) {
+      floorErrors.push({
+        surface: 'tsx',
+        file: 'docs/',
+        line: 1,
+        column: 1,
+        expectCompileFail: false,
+        diagnostic: `Expected at least ${MIN_TSX_POSITIVE} positive "tsx check" snippets, found ${tsxRes.stats.positive}.`,
+      })
+    }
+    if (wantTsx && tsxRes.stats.compileFail < MIN_TSX_COMPILE_FAIL) {
+      floorErrors.push({
+        surface: 'tsx',
+        file: 'docs/',
+        line: 1,
+        column: 1,
+        expectCompileFail: false,
+        diagnostic: `Expected at least ${MIN_TSX_COMPILE_FAIL} negative "tsx check compile-fail" snippets, found ${tsxRes.stats.compileFail}.`,
+      })
+    }
     if (
       wantMelange &&
       !opts.allowPreMelangeStarter &&
@@ -825,6 +1030,7 @@ function main() {
   const failures = [
     ...ocamlRes.failures,
     ...tsVueRes.failures,
+    ...tsxRes.failures,
     ...melangeRes.failures,
     ...floorErrors,
   ].sort(
@@ -837,6 +1043,8 @@ function main() {
     ocamlRes.stats.compileFail +
     tsVueRes.stats.positive +
     tsVueRes.stats.compileFail +
+    tsxRes.stats.positive +
+    tsxRes.stats.compileFail +
     melangeRes.stats.positive +
     melangeRes.stats.compileFail
 
@@ -851,6 +1059,7 @@ function main() {
       surfaces: {
         ocaml: ocamlRes.stats,
         tsVue: tsVueRes.stats,
+        tsx: tsxRes.stats,
         melange: melangeRes.stats,
       },
       totalSnippets,
@@ -863,7 +1072,7 @@ function main() {
     console.log(JSON.stringify(envelope, null, 2))
   } else if (ok) {
     console.log(
-      `verify:snippets passed (${opts.surface}): ocaml=${ocamlRes.stats.positive}+${ocamlRes.stats.compileFail}cf | ts-vue=${tsVueRes.stats.positive}+${tsVueRes.stats.compileFail}cf | melange=${melangeRes.stats.positive}+${melangeRes.stats.compileFail}cf across ${markdownFiles.length} Markdown files`,
+      `verify:snippets passed (${opts.surface}): ocaml=${ocamlRes.stats.positive}+${ocamlRes.stats.compileFail}cf | ts-vue=${tsVueRes.stats.positive}+${tsVueRes.stats.compileFail}cf | tsx=${tsxRes.stats.positive}+${tsxRes.stats.compileFail}cf | melange=${melangeRes.stats.positive}+${melangeRes.stats.compileFail}cf across ${markdownFiles.length} Markdown files`,
     )
   } else {
     console.error(`verify:snippets failed (${failures.length} failure(s)):`)

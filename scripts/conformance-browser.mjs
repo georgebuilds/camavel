@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // MIT License. Live headless Chromium Inertia v3 conformance harness for
-// starter (Vue 3) and starter-melange (Melange + reason-react).
+// starter (Vue 3), starter-melange (Melange + reason-react), and starter-react (TypeScript React).
 
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -14,17 +14,36 @@ const DEFAULT_DB_URL =
   process.env.DATABASE_URL ||
   'postgresql://postgres:postgres@127.0.0.1:55432/camavel_test'
 
+const VALID_TARGETS = new Set(['vue', 'melange', 'react'])
+
 function parseArgs(argv) {
-  let stack = 'both'
+  let targets = ['vue', 'melange', 'react']
   let json = false
   let databaseUrl = DEFAULT_DB_URL
+  let portBase = 18360
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
-    if (arg === '--stack' && argv[i + 1]) {
-      stack = argv[i + 1]
+    if (arg === '--targets' && argv[i + 1]) {
+      targets = argv[i + 1].split(',').map((s) => s.trim()).filter(Boolean)
       i += 1
+    } else if (arg.startsWith('--targets=')) {
+      targets = arg.slice('--targets='.length).split(',').map((s) => s.trim()).filter(Boolean)
+    } else if (arg === '--stack' && argv[i + 1]) {
+      const stack = argv[i + 1]
+      i += 1
+      if (stack === 'both') targets = ['vue', 'melange']
+      else if (stack === 'all') targets = ['vue', 'melange', 'react']
+      else targets = [stack]
     } else if (arg.startsWith('--stack=')) {
-      stack = arg.slice('--stack='.length)
+      const stack = arg.slice('--stack='.length)
+      if (stack === 'both') targets = ['vue', 'melange']
+      else if (stack === 'all') targets = ['vue', 'melange', 'react']
+      else targets = [stack]
+    } else if (arg === '--port-base' && argv[i + 1]) {
+      portBase = Number.parseInt(argv[i + 1], 10)
+      i += 1
+    } else if (arg.startsWith('--port-base=')) {
+      portBase = Number.parseInt(arg.slice('--port-base='.length), 10)
     } else if (arg === '--json') {
       json = true
     } else if (arg === '--database-url' && argv[i + 1]) {
@@ -34,17 +53,20 @@ function parseArgs(argv) {
       databaseUrl = arg.slice('--database-url='.length)
     } else if (arg === '--help' || arg === '-h') {
       console.log(
-        'Usage: node scripts/conformance-browser.mjs [--stack vue|melange|both] [--database-url <uri>] [--json]',
+        'Usage: node scripts/conformance-browser.mjs [--targets vue,melange,react] [--stack vue|melange|react|both|all] [--port-base <port>] [--database-url <uri>] [--json]',
       )
       process.exit(0)
     } else {
       throw new Error(`Unknown argument: ${arg}`)
     }
   }
-  if (stack !== 'vue' && stack !== 'melange' && stack !== 'both') {
-    throw new Error(`Unsupported --stack value ${JSON.stringify(stack)} (expected vue, melange, or both)`)
+  const deduped = [...new Set(targets)]
+  if (deduped.length === 0 || deduped.some((t) => !VALID_TARGETS.has(t))) {
+    throw new Error(
+      `Unsupported targets ${JSON.stringify(targets)} (expected comma-separated subset of vue,melange,react)`,
+    )
   }
-  return { stack, json, databaseUrl }
+  return { targets: deduped, json, databaseUrl, portBase }
 }
 
 async function loadPlaywright() {
@@ -556,25 +578,29 @@ async function runStackConformance(browser, spec, databaseUrl) {
 }
 
 async function main() {
-  const { stack, json, databaseUrl } = parseArgs(process.argv.slice(2))
+  const { targets, json, databaseUrl, portBase } = parseArgs(process.argv.slice(2))
   const playwright = await loadPlaywright()
-  const specs = []
-  if (stack === 'vue' || stack === 'both') {
-    specs.push({
+  const allSpecs = {
+    vue: {
       name: 'vue',
       exePath: join(REPO_ROOT, '_build', 'default', 'starter', 'bin', 'conformance_server.exe'),
       publicDir: join(REPO_ROOT, 'starter', 'public'),
-      port: 18360,
-    })
-  }
-  if (stack === 'melange' || stack === 'both') {
-    specs.push({
+      port: portBase,
+    },
+    melange: {
       name: 'melange',
       exePath: join(REPO_ROOT, '_build', 'default', 'starter-melange', 'bin', 'conformance_server.exe'),
       publicDir: join(REPO_ROOT, 'starter-melange', 'public'),
-      port: 18361,
-    })
+      port: portBase + 1,
+    },
+    react: {
+      name: 'react',
+      exePath: join(REPO_ROOT, '_build', 'default', 'starter-react', 'bin', 'conformance_server.exe'),
+      publicDir: join(REPO_ROOT, 'starter-react', 'public'),
+      port: portBase + 2,
+    },
   }
+  const specs = targets.map((t) => allSpecs[t])
 
   const browser = await playwright.chromium.launch({ headless: true })
   const stackResults = []

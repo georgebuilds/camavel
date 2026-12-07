@@ -283,7 +283,49 @@ function main() {
       }),
     )
 
-    // 7. snapshot-version.mjs --check tamper detection + exit code 2 on invalid version
+    // 7. tsx check deliberate type error on line 8
+    results.push(
+      assertSnippetFailureCase({
+        name: 'tsx_check_exact_line',
+        surface: 'tsx',
+        fixturePath: resolve(workDir, 'tsx-err.md'),
+        expectedLine: 8,
+        markdown: [
+          '# TSX negative fixture',
+          '',
+          '```tsx check',
+          "import { Link } from '@inertiajs/react'",
+          "import { routes } from '@/generated/routes'",
+          '',
+          'export function BadLink() {',
+          '  return <Link href={routes.postsEdit("unbranded-id")}>Edit</Link>',
+          '}',
+          '```',
+          '',
+        ].join('\n'),
+      }),
+    )
+
+    // 8. tsx check compile-fail unexpected pass on line 4
+    results.push(
+      assertSnippetFailureCase({
+        name: 'tsx_compile_fail_unexpected_pass',
+        surface: 'tsx',
+        fixturePath: resolve(workDir, 'tsx-cf-pass.md'),
+        expectedLine: 4,
+        expectCompileFail: true,
+        markdown: [
+          '# TSX compile-fail unexpected pass',
+          '',
+          '```tsx check compile-fail',
+          'export function ValidChip() { return <span>ok</span> }',
+          '```',
+          '',
+        ].join('\n'),
+      }),
+    )
+
+    // 9. snapshot-version.mjs --check tamper detection + exit code 2 on invalid version
     results.push(runSnapshotTamperCase(workDir))
   } finally {
     rmSync(workDir, { recursive: true, force: true })

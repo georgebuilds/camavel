@@ -1,9 +1,10 @@
 type layout = Monorepo_starter | Standalone_app
-type frontend = Vue_ts | Melange_react
+type frontend = Vue_ts | Melange_react | React_ts
 
 let frontend_to_string = function
   | Vue_ts -> "vue-ts"
   | Melange_react -> "melange-react"
+  | React_ts -> "react-ts"
 
 type t = {
   layout : layout;
@@ -180,6 +181,14 @@ let detect ?start_dir () =
                   ~prefix:(starter_melange_dir ^ "/")
                   resolved_start)
         in
+        let starter_react_dir = Filename.concat dune_root "starter-react" in
+        let is_react_subdir =
+          Sys.file_exists
+            (Filename.concat starter_react_dir "resources/js/app.tsx")
+          && (String.equal resolved_start starter_react_dir
+             || String.starts_with ~prefix:(starter_react_dir ^ "/")
+                  resolved_start)
+        in
         let starter_dir = Filename.concat dune_root "starter" in
         if is_melange_subdir then
           Ok
@@ -195,6 +204,24 @@ let detect ?start_dir () =
               app_module = "Starter_app";
               worker_target = "starter-melange/bin/main.bc";
               melange_watch_target = Some "@starter-melange/frontend/melange";
+              utop_target = "starter/app";
+              migrations_dir = Filename.concat starter_dir "database/migrations";
+              skills_dir = Filename.concat starter_dir ".agents/skills";
+            }
+        else if is_react_subdir then
+          Ok
+            {
+              layout = Monorepo_starter;
+              frontend = React_ts;
+              dune_root;
+              app_root = starter_react_dir;
+              package_slug = "camavel";
+              shared_lib = "starter_shared";
+              shared_module = "Starter_shared";
+              app_lib = "starter_app";
+              app_module = "Starter_app";
+              worker_target = "starter-react/bin/main.bc";
+              melange_watch_target = None;
               utop_target = "starter/app";
               migrations_dir = Filename.concat starter_dir "database/migrations";
               skills_dir = Filename.concat starter_dir ".agents/skills";
@@ -243,10 +270,19 @@ let detect ?start_dir () =
         let is_melange =
           Sys.file_exists (Filename.concat dune_root "frontend/dune")
         in
+        let is_react =
+          (not is_melange)
+          && Sys.file_exists (Filename.concat dune_root "resources/js/app.tsx")
+        in
+        let frontend =
+          if is_melange then Melange_react
+          else if is_react then React_ts
+          else Vue_ts
+        in
         Ok
           {
             layout = Standalone_app;
-            frontend = (if is_melange then Melange_react else Vue_ts);
+            frontend;
             dune_root;
             app_root = dune_root;
             package_slug;

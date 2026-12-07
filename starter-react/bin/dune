@@ -1,0 +1,34 @@
+(executable
+ (name main)
+ (modules main)
+ (modes byte exe)
+ (libraries
+  starter_app
+  starter_shared
+  camavel
+  camavel_db
+  camavel_http
+  camavel_inertia
+  unix
+  yojson
+  eio
+  eio_main))
+
+(executable
+ (name conformance_server)
+ (modules conformance_server)
+ (modes exe)
+ (libraries
+  starter_app
+  starter_shared
+  camavel
+  camavel_db
+  camavel_migrations
+  camavel_http
+  camavel_html
+  camavel_inertia
+  caqti
+  yojson
+  unix
+  eio
+  eio_main))

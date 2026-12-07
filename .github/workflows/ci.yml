@@ -132,7 +132,7 @@ jobs:
       - name: Verify opam-repository release tarballs, strict opam lint, and unpacked builds
         run: |
           opam exec -- python3 scripts/verify-opam-release.py --selftest --json > /tmp/opam-release-selftest.json || { cat /tmp/opam-release-selftest.json; exit 1; }
-          opam exec -- python3 scripts/verify-opam-release.py --version 0.1.0 --lint-warnings=+all --json > /tmp/opam-release-verify.json || { cat /tmp/opam-release-verify.json; exit 1; }
+          opam exec -- python3 scripts/verify-opam-release.py --version 0.1.1 --lint-warnings=+all --json > /tmp/opam-release-verify.json || { cat /tmp/opam-release-verify.json; exit 1; }
 
       - name: Trim Dune cache
         if: always()
@@ -373,6 +373,7 @@ jobs:
           cache: "npm"
           cache-dependency-path: |
             starter/package-lock.json
+            starter-react/package-lock.json
             docs/package-lock.json
 
       - name: Build workspace and verify contracts, starter frontend, CLI scaffold, skills, odoc, and doc snippets
@@ -383,11 +384,14 @@ jobs:
           set -euo pipefail
           npm --prefix starter ci &
           PID_NPM=$!
+          npm --prefix starter-react ci &
+          PID_REACT_NPM=$!
           npm --prefix docs ci &
           PID_DOCS_NPM=$!
           opam exec -- dune build --profile ci @all @melange @install @check @doc &
           PID_DUNE=$!
           wait "$PID_NPM"
+          wait "$PID_REACT_NPM"
           wait "$PID_DOCS_NPM"
           wait "$PID_DUNE"
 
@@ -409,6 +413,11 @@ jobs:
             npm --prefix starter-melange ci
             npm --prefix starter-melange run build
             test -f starter-melange/public/build/.vite/manifest.json
+            npm --prefix starter-react run typecheck
+            npm --prefix starter-react run test:unit
+            npm --prefix starter-react run build
+            test -f starter-react/public/build/.vite/manifest.json
+            (cd starter-react && opam exec -- "$CAMAVEL_BIN" contract:generate --check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['status']=='up_to_date' and d['data']['target']=='react'")
           ) &
           PID_FRONTEND=$!
 

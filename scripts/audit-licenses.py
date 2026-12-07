@@ -151,6 +151,7 @@ SERVER_RUNTIME_SOURCE_PREFIXES: Tuple[str, ...] = (
     "packages/camavel",
     "starter/",
     "starter-melange/bin",
+    "starter-react/",
 )
 
 # Melange and React frontend packages permitted strictly in (modes melange) / melange.emit
@@ -178,6 +179,7 @@ SERVER_ZERO_PPX_DIRS: Tuple[str, ...] = (
     "packages/camavel",
     "packages/camavel_test",
     "packages/camavel_cli",
+    "starter-react/bin",
 )
 
 # Explicit, audited non-linked build-time and with-dev-setup tools permitted in

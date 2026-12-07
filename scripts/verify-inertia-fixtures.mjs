@@ -347,6 +347,26 @@ async function verifyRepository(repoDir) {
     }
   }
 
+  const reactStarterPkgPath = join(repoDir, 'starter-react', 'package.json')
+  if (!existsSync(reactStarterPkgPath)) {
+    errors.push({
+      code: 'missing_starter_react_package_json',
+      message: `Missing ${reactStarterPkgPath}`,
+    })
+  } else {
+    const reactPkg = JSON.parse(readFileSync(reactStarterPkgPath, 'utf8'))
+    const reactPin = reactPkg?.dependencies?.['@inertiajs/react'] ?? null
+    if (reactPin !== '3.11.0') {
+      errors.push({
+        code: 'inertia_react_starter_pin_mismatch',
+        message: `Expected starter-react/package.json to pin "@inertiajs/react": "3.11.0", found ${JSON.stringify(reactPin)}`,
+      })
+    }
+    if (!starterReactPin) {
+      starterReactPin = reactPin
+    }
+  }
+
   // 2. Load and verify manifest.json + 01..08.json
   const fixturesDir = join(
     repoDir,
@@ -557,10 +577,10 @@ async function verifyRepository(repoDir) {
       }
     }
 
-    if (supportedCapabilities !== 12) {
+    if (supportedCapabilities < 13) {
       errors.push({
         code: 'unexpected_supported_count',
-        message: `Expected 12 Supported rows in docs/reference/inertia-compatibility.md, found ${supportedCapabilities}`,
+        message: `Expected at least 13 Supported rows in docs/reference/inertia-compatibility.md, found ${supportedCapabilities}`,
       })
     }
 
@@ -634,6 +654,13 @@ function stageSelftestRepo(srcRepo, dstDir) {
     cpSync(
       join(srcRepo, 'starter-melange', 'package.json'),
       join(dstDir, 'starter-melange', 'package.json'),
+    )
+  }
+  if (existsSync(join(srcRepo, 'starter-react', 'package.json'))) {
+    mkdirSync(join(dstDir, 'starter-react'), { recursive: true })
+    cpSync(
+      join(srcRepo, 'starter-react', 'package.json'),
+      join(dstDir, 'starter-react', 'package.json'),
     )
   }
   const relFixtures = join(

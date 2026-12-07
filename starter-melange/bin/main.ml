@@ -112,7 +112,7 @@ let handle_contract_generate argv =
     let output_dir = Option.get out_opt in
     match
       Camavel_http.Contract_ts.generate ~output_dir ~fixtures_dir ~check
-        ~contracts:all_contracts ~routes:all_routes
+        ~contracts:all_contracts ~routes:all_routes ()
     with
     | Ok manifest ->
         let status = if check then "up_to_date" else "generated" in

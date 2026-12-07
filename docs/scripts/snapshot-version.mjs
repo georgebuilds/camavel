@@ -53,6 +53,7 @@ const MODULE_API_OVERRIDES = {
     Cmd_config_check: '/api/camavel_cli/Camavel_cli/index.html',
     Cmd_healthcheck: '/api/camavel_cli/Camavel_cli/index.html',
     Starter_melange_bundle: '/api/camavel_cli/Camavel_cli/index.html',
+    Starter_react_bundle: '/api/camavel_cli/Camavel_cli/index.html',
   },
 }
 

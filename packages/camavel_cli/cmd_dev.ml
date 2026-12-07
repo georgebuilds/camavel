@@ -86,7 +86,7 @@ let subcommand : Subcommand_registry.entry =
       & info [ "vite-port" ] ~docv:"PORT"
           ~doc:
             "Port for the companion Vite dev server (defaults to 18350 for Vue \
-             3 or 18351 for Melange).")
+             3, 18351 for Melange, or 18352 for TypeScript React).")
   in
   let json_events_arg =
     Arg.(
@@ -130,6 +130,7 @@ let subcommand : Subcommand_registry.entry =
           | None -> (
               match ctx.frontend with
               | Project_context.Melange_react -> 18351
+              | Project_context.React_ts -> 18352
               | Project_context.Vue_ts -> 18350)
         in
         let socket_dir =

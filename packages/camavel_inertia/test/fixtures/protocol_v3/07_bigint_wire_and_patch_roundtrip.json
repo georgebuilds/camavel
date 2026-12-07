@@ -5,6 +5,9 @@
     {
       "id": "PV3-07A",
       "capabilityId": "bigint-preservation",
+      "additionalCapabilityIds": [
+        "typescript-react-starter"
+      ],
       "description": "Contracts using Contract.int64_bigint emit top-level bigIntegers and preserveBigIntegers flags and encode values beyond 2^53 as $bigint objects.",
       "operation": "render",
       "contractFixture": "bigint_edit_props",
@@ -201,6 +204,9 @@
     {
       "id": "PV3-07D",
       "capabilityId": "tri-state-patch-forms",
+      "additionalCapabilityIds": [
+        "typescript-react-starter"
+      ],
       "description": "3-state Patch.t payload decodes omitted keys as Keep, null as Clear, and values including 64-bit $bigint as Set symmetrically across Contract_yojson and Contract_melange.",
       "operation": "patch_roundtrip",
       "contractFixture": "post_patch_input",

@@ -76,6 +76,47 @@
    ../../.env.production.example
    %{target})))
 
+(rule
+ (target starter_react_bundle.ml)
+ (deps
+  (:gen ./gen/gen_starter_react_bundle.exe)
+  (source_tree ../../starter/app)
+  (source_tree ../../starter/bin)
+  (source_tree ../../starter/database)
+  (source_tree ../../starter/public/assets)
+  (source_tree ../../starter/shared)
+  (source_tree ../../starter/test)
+  (source_tree ../../starter-react/resources/js)
+  ../../starter-react/resources/css/app.css
+  ../../starter-react/package.json
+  ../../starter-react/package-lock.json
+  ../../starter-react/tsconfig.json
+  ../../starter-react/vite.config.ts
+  ../../starter-react/bin/main.ml
+  ../../starter-react/bin/conformance_server.ml
+  ../../starter/.agents/skills/env-and-tx/SKILL.md
+  ../../starter/.agents/skills/contracts-and-ts/SKILL.md
+  ../../starter/.agents/skills/migrations-and-schema/SKILL.md
+  ../../starter/.agents/skills/models-and-queries/SKILL.md
+  ../../starter/.agents/skills/routes-and-pages/SKILL.md
+  ../../starter/.agents/skills/testing-and-cli/SKILL.md
+  ../../.ocamlformat
+  ../../LICENSE
+  ../../Caddyfile
+  ../../compose.prod.yaml
+  ../../.env.production.example)
+ (action
+  (run
+   %{gen}
+   ../../starter
+   ../../starter-react
+   ../../.ocamlformat
+   ../../LICENSE
+   ../../Caddyfile
+   ../../compose.prod.yaml
+   ../../.env.production.example
+   %{target})))
+
 (library
  (name camavel_cli)
  (public_name camavel_cli)
@@ -86,7 +127,9 @@
    --exclude-files
    starter_bundle.ml
    --exclude-files
-   starter_melange_bundle.ml))
+   starter_melange_bundle.ml
+   --exclude-files
+   starter_react_bundle.ml))
  (libraries
   camavel_db.pg_bytecode_shim
   camavel

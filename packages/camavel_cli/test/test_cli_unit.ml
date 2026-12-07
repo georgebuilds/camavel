@@ -85,6 +85,7 @@ let healthy_mock_runner : Camavel_cli.Cmd_doctor.probe_runner =
     | "psql" -> Some "psql (PostgreSQL) 16.16"
     | "melc" -> Some "Melange 7.0.1-55 (Using OCaml:5.5.2+Melange)"
     | "ocamlfind" -> Some "/mock/lib/reason-react-ppx"
+    | "tsc" -> Some "Version 5.9.3"
     | _ -> None
   in
   {
@@ -199,7 +200,38 @@ let test_doctor_healthy_and_missing () =
   Alcotest.(check int)
     "healthy melange doctor exit 0" 0
     (Camavel_cli.Exit_code.to_int code_mel_ok);
-  Alcotest.(check bool) "healthy melange doctor ok=true" true env_mel_ok.ok
+  Alcotest.(check bool) "healthy melange doctor ok=true" true env_mel_ok.ok;
+
+  (* TypeScript compiler check: pass on >= 5.9.0, warn when missing *)
+  let find_check_status env id =
+    let open Yojson.Safe.Util in
+    let checks = member "checks" env.Camavel_cli.Cli_json.data |> to_list in
+    let item = List.find (fun c -> member "id" c |> to_string = id) checks in
+    (member "status" item |> to_string, member "required" item |> to_bool)
+  in
+  Alcotest.(check (pair string bool))
+    "healthy tsc passes and is non-fatal" ("pass", false)
+    (find_check_status env_ok "typescript_compiler");
+  let no_tsc_runner =
+    {
+      healthy_mock_runner with
+      capture_line =
+        (fun prog args ->
+          if prog = "tsc" || Filename.basename prog = "tsc" then None
+          else healthy_mock_runner.capture_line prog args);
+    }
+  in
+  let code_no_tsc, env_no_tsc, _ =
+    Camavel_cli.Cmd_doctor.evaluate_for_project ~require_melange:false
+      ~runner:no_tsc_runner ~require_postgres:false
+  in
+  Alcotest.(check int)
+    "missing tsc stays exit 0" 0
+    (Camavel_cli.Exit_code.to_int code_no_tsc);
+  Alcotest.(check bool) "missing tsc ok=true" true env_no_tsc.ok;
+  Alcotest.(check (pair string bool))
+    "missing tsc warns and is non-fatal" ("warn", false)
+    (find_check_status env_no_tsc "typescript_compiler")
 
 let test_doctor_version_floors () =
   let with_override prog value =
@@ -690,6 +722,261 @@ let test_make_pluralizer_pascal_and_cli_defaults () =
         "migration filename contains create_api_keys" true
         (List.exists (fun f -> contains_sub f "create_api_keys") mig_files))
 
+let test_react_new_conflict_detect_and_contract_gen () =
+  let rec rm_rf path =
+    if Sys.file_exists path then
+      let st = Unix.lstat path in
+      match st.st_kind with
+      | Unix.S_DIR ->
+          Array.iter
+            (fun n -> rm_rf (Filename.concat path n))
+            (Sys.readdir path);
+          Unix.rmdir path
+      | _ -> Unix.unlink path
+  in
+  let read_file path = In_channel.with_open_bin path In_channel.input_all in
+  let tmp =
+    Filename.concat
+      (Filename.get_temp_dir_name ())
+      (Printf.sprintf "camavel_cli_react_unit_%d_%d" (Unix.getpid ())
+         (Random.int 1_000_000))
+  in
+  if Sys.file_exists tmp then rm_rf tmp;
+  Unix.mkdir tmp 0o755;
+  Fun.protect
+    ~finally:(fun () -> try rm_rf tmp with _ -> ())
+    (fun () ->
+      (* 1. Conflicting --react --melange exits 2 with conflicting_frontend_flags *)
+      let conflict_dir = Filename.concat tmp "conflict-app" in
+      let rc_conflict, env_conflict, _ =
+        Camavel_cli.Cmd_new.run_new
+          {
+            target_dir = conflict_dir;
+            package_name = None;
+            db = Camavel_cli.Cmd_new.Sqlite;
+            melange = true;
+            react = true;
+            framework_path = None;
+            force = false;
+            json = true;
+          }
+      in
+      Alcotest.(check int)
+        "conflicting --react --melange exits 2" 2
+        (Camavel_cli.Exit_code.to_int rc_conflict);
+      Alcotest.(check bool) "conflict ok=false" false env_conflict.ok;
+      Alcotest.(check string)
+        "conflict error code" "conflicting_frontend_flags"
+        (List.hd env_conflict.errors).code;
+      Alcotest.(check bool)
+        "conflict did not create target dir" false
+        (Sys.file_exists conflict_dir);
+
+      (* 2. camavel new --react scaffolds standalone React_ts project with zero Melange/PPX deps *)
+      let react_dir = Filename.concat tmp "acme-react" in
+      let rc_react, env_react, _ =
+        Camavel_cli.Cmd_new.run_new
+          {
+            target_dir = react_dir;
+            package_name = None;
+            db = Camavel_cli.Cmd_new.Sqlite;
+            melange = false;
+            react = true;
+            framework_path = None;
+            force = false;
+            json = true;
+          }
+      in
+      Alcotest.(check int)
+        "new --react exits 0" 0
+        (Camavel_cli.Exit_code.to_int rc_react);
+      Alcotest.(check bool) "new --react ok=true" true env_react.ok;
+      Alcotest.(check string)
+        "frontend is react-ts" "react-ts"
+        Yojson.Safe.Util.(member "frontend" env_react.data |> to_string);
+      let dp = read_file (Filename.concat react_dir "dune-project") in
+      let opam = read_file (Filename.concat react_dir "acme-react.opam") in
+      List.iter
+        (fun forbidden ->
+          Alcotest.(check bool)
+            ("dune-project excludes " ^ forbidden)
+            false
+            (contains_sub dp forbidden);
+          Alcotest.(check bool)
+            ("opam excludes " ^ forbidden)
+            false
+            (contains_sub opam forbidden))
+        [
+          "melange";
+          "mlx";
+          "reason-react";
+          "camavel_inertia_melange";
+          "preprocess";
+        ];
+
+      (* 3. Project_context.detect identifies React_ts, Vue_ts, and Melange_react *)
+      let ctx_react =
+        Result.get_ok
+          (Camavel_cli.Project_context.detect ~start_dir:react_dir ())
+      in
+      Alcotest.(check string)
+        "standalone React_ts detected" "react-ts"
+        (Camavel_cli.Project_context.frontend_to_string ctx_react.frontend);
+      Alcotest.(check (option string))
+        "standalone React_ts has no melange watch target" None
+        ctx_react.melange_watch_target;
+
+      let vue_dir = Filename.concat tmp "acme-vue" in
+      let rc_vue, _, _ =
+        Camavel_cli.Cmd_new.run_new
+          {
+            target_dir = vue_dir;
+            package_name = None;
+            db = Camavel_cli.Cmd_new.Sqlite;
+            melange = false;
+            react = false;
+            framework_path = None;
+            force = false;
+            json = true;
+          }
+      in
+      Alcotest.(check int)
+        "new Vue exits 0" 0
+        (Camavel_cli.Exit_code.to_int rc_vue);
+      let ctx_vue =
+        Result.get_ok (Camavel_cli.Project_context.detect ~start_dir:vue_dir ())
+      in
+      Alcotest.(check string)
+        "standalone Vue_ts detected" "vue-ts"
+        (Camavel_cli.Project_context.frontend_to_string ctx_vue.frontend);
+
+      let mel_dir = Filename.concat tmp "acme-melange" in
+      let rc_mel, _, _ =
+        Camavel_cli.Cmd_new.run_new
+          {
+            target_dir = mel_dir;
+            package_name = None;
+            db = Camavel_cli.Cmd_new.Sqlite;
+            melange = true;
+            react = false;
+            framework_path = None;
+            force = false;
+            json = true;
+          }
+      in
+      Alcotest.(check int)
+        "new Melange exits 0" 0
+        (Camavel_cli.Exit_code.to_int rc_mel);
+      let ctx_mel =
+        Result.get_ok (Camavel_cli.Project_context.detect ~start_dir:mel_dir ())
+      in
+      Alcotest.(check string)
+        "standalone Melange_react detected" "melange-react"
+        (Camavel_cli.Project_context.frontend_to_string ctx_mel.frontend);
+
+      (* Monorepo detection when running inside the Camavel repo *)
+      let repo_root_opt =
+        let rec walk d =
+          if
+            Sys.file_exists
+              (Filename.concat d "starter-react/resources/js/app.tsx")
+            && Sys.file_exists (Filename.concat d "packages/camavel/dune")
+          then Some d
+          else
+            let p = Filename.dirname d in
+            if String.equal p d then None else walk p
+        in
+        walk (Sys.getcwd ())
+      in
+      (match repo_root_opt with
+      | None -> ()
+      | Some repo_root ->
+          let m_react =
+            Result.get_ok
+              (Camavel_cli.Project_context.detect
+                 ~start_dir:(Filename.concat repo_root "starter-react")
+                 ())
+          in
+          Alcotest.(check string)
+            "monorepo starter-react -> react-ts" "react-ts"
+            (Camavel_cli.Project_context.frontend_to_string m_react.frontend);
+          Alcotest.(check string)
+            "monorepo starter-react worker_target" "starter-react/bin/main.bc"
+            m_react.worker_target;
+          let m_vue =
+            Result.get_ok
+              (Camavel_cli.Project_context.detect
+                 ~start_dir:(Filename.concat repo_root "starter")
+                 ())
+          in
+          Alcotest.(check string)
+            "monorepo starter -> vue-ts" "vue-ts"
+            (Camavel_cli.Project_context.frontend_to_string m_vue.frontend);
+          let m_mel =
+            Result.get_ok
+              (Camavel_cli.Project_context.detect
+                 ~start_dir:(Filename.concat repo_root "starter-melange")
+                 ())
+          in
+          Alcotest.(check string)
+            "monorepo starter-melange -> melange-react" "melange-react"
+            (Camavel_cli.Project_context.frontend_to_string m_mel.frontend);
+          (* App_introspect prefers starter-react/bin/main.exe inside starter-react/ *)
+          let built_react_exe =
+            Filename.concat repo_root
+              "_build/default/starter-react/bin/main.exe"
+          in
+          if Sys.file_exists built_react_exe then (
+            let orig_cwd = Sys.getcwd () in
+            Sys.chdir (Filename.concat repo_root "starter-react");
+            Fun.protect
+              ~finally:(fun () -> Sys.chdir orig_cwd)
+              (fun () ->
+                let resolved =
+                  Result.get_ok
+                    (Camavel_cli.App_introspect.resolve_app_binary ())
+                in
+                Alcotest.(check bool)
+                  "App_introspect resolves starter-react/bin/main.exe" true
+                  (contains_sub resolved "starter-react/bin/main."))));
+
+      (* 4. Cmd_contract_generate.run_in_process_for_target ~target:React *)
+      let fixtures_dir =
+        let candidates =
+          [
+            "../../../starter/test/fixtures/contracts";
+            "starter/test/fixtures/contracts";
+          ]
+        in
+        match List.find_opt Sys.file_exists candidates with
+        | Some d -> d
+        | None ->
+            Alcotest.fail "Could not locate starter/test/fixtures/contracts"
+      in
+      let gen_out = Filename.concat tmp "react_gen" in
+      let all_contracts =
+        Starter_shared.Posts_contract.all @ Starter_shared.Auth_contract.all
+      in
+      let all_routes = Starter_app.Application.route_meta in
+      let rc_gen, env_gen, _ =
+        Camavel_cli.Cmd_contract_generate.run_in_process_for_target
+          ~target:Camavel_http.Contract_ts.React ~output_dir:gen_out
+          ~fixtures_dir ~check:false ~contracts:all_contracts ~routes:all_routes
+      in
+      Alcotest.(check int)
+        "react contract:generate exits 0" 0
+        (Camavel_cli.Exit_code.to_int rc_gen);
+      Alcotest.(check string)
+        "react contract:generate target" "react"
+        Yojson.Safe.Util.(member "target" env_gen.data |> to_string);
+      let patch_ts = read_file (Filename.concat gen_out "patch.ts") in
+      Alcotest.(check bool)
+        "react patch.ts has zero vue imports" false
+        (contains_sub patch_ts "from \"vue\"");
+      Alcotest.(check bool)
+        "react patch.ts exports buildPatchPayload" true
+        (contains_sub patch_ts "export function buildPatchPayload"))
+
 let () =
   Alcotest.run "camavel_cli_unit"
     [
@@ -719,6 +1006,10 @@ let () =
           Alcotest.test_case
             "make:* pluralizer, PascalCase TS/Inertia names, and root .env"
             `Quick test_make_pluralizer_pascal_and_cli_defaults;
+          Alcotest.test_case
+            "new --react, conflict exit 2, Project_context, App_introspect, \
+             and React contract:generate"
+            `Quick test_react_new_conflict_detect_and_contract_gen;
         ] );
       ( "dev_supervisor",
         [

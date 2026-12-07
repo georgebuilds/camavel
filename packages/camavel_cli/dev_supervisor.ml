@@ -1163,6 +1163,7 @@ let run ~sw:_ ~env ~(config : config) : unit =
       ("rpcBackend", `String (rpc_backend_to_string rpc_backend));
       ("host", `String config.host);
       ("port", `Int config.port);
+      ("vitePort", `Int config.vite_port);
       ("socketDir", `String socket_dir);
       ("duneRoot", `String dune_root);
       ("appRoot", `String app_root);
@@ -1792,8 +1793,11 @@ let run ~sw:_ ~env ~(config : config) : unit =
                 | None -> []
               in
               let stub_override =
-                if stublibs_path <> "" then
-                  [ ("CAML_LD_LIBRARY_PATH", Some stublibs_path) ]
+                let live_stublibs = resolve_stublibs_path ~dune_root () in
+                let path =
+                  if live_stublibs <> "" then live_stublibs else stublibs_path
+                in
+                if path <> "" then [ ("CAML_LD_LIBRARY_PATH", Some path) ]
                 else []
               in
               let app_name_override =

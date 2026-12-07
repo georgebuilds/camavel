@@ -790,6 +790,7 @@
           "Project_context",
           "Starter_bundle",
           "Starter_melange_bundle",
+          "Starter_react_bundle",
           "Subcommand_registry"
         ],
         "moduleLinks": [
@@ -887,6 +888,10 @@
           },
           {
             "name": "Starter_melange_bundle",
+            "apiHref": "/api/camavel_cli/Camavel_cli/index.html"
+          },
+          {
+            "name": "Starter_react_bundle",
             "apiHref": "/api/camavel_cli/Camavel_cli/index.html"
           },
           {

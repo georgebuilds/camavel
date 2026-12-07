@@ -6,7 +6,7 @@ type finding = {
   detail : string;
 }
 
-type snippet_lang = Ocaml | Mlx
+type snippet_lang = Ocaml | Mlx | Tsx
 
 type snippet = {
   lang : snippet_lang;
@@ -103,18 +103,25 @@ let split_lines content =
   match List.rev lines with "" :: rest -> List.rev rest | _ -> lines
 
 let extract_expect_error lines =
-  let prefix = "(* expect-error:" in
-  let plen = String.length prefix in
+  let ocaml_prefix = "(* expect-error:" in
+  let ocaml_plen = String.length ocaml_prefix in
+  let ts_prefix = "// expect-error:" in
+  let ts_plen = String.length ts_prefix in
   List.find_map
     (fun line ->
       let t = String.trim line in
       let tlen = String.length t in
       if
-        tlen >= plen + 2
-        && String.starts_with ~prefix t
+        tlen >= ocaml_plen + 2
+        && String.starts_with ~prefix:ocaml_prefix t
         && String.ends_with ~suffix:"*)" t
       then
-        let inner = String.trim (String.sub t plen (tlen - plen - 2)) in
+        let inner =
+          String.trim (String.sub t ocaml_plen (tlen - ocaml_plen - 2))
+        in
+        if inner = "" then None else Some inner
+      else if tlen > ts_plen && String.starts_with ~prefix:ts_prefix t then
+        let inner = String.trim (String.sub t ts_plen (tlen - ts_plen)) in
         if inner = "" then None else Some inner
       else None)
     lines
@@ -143,9 +150,12 @@ let extract_ocaml_snippets ?source ?(require_check_tag = false) ~skill content =
               |> List.filter (fun s -> String.length s > 0)
             in
             match tokens with
-            | ("ocaml" | "mlx") :: rest ->
+            | ("ocaml" | "mlx" | "tsx") :: rest ->
                 let lang =
-                  match List.hd tokens with "mlx" -> Mlx | _ -> Ocaml
+                  match List.hd tokens with
+                  | "mlx" -> Mlx
+                  | "tsx" -> Tsx
+                  | _ -> Ocaml
                 in
                 if require_check_tag then
                   if List.mem "check" rest then (
@@ -161,9 +171,9 @@ let extract_ocaml_snippets ?source ?(require_check_tag = false) ~skill content =
                       line = line_no;
                       rule = "disallowed_ignore_tag";
                       detail =
-                        "Fenced 'ocaml ignore' or 'mlx ignore' blocks are \
-                         disallowed; every snippet must compile or be tagged \
-                         'compile-fail'.";
+                        "Fenced 'ocaml ignore', 'mlx ignore', or 'tsx ignore' \
+                         blocks are disallowed; every snippet must compile or \
+                         be tagged 'compile-fail'.";
                     }
                     :: !findings;
                   in_block := Some (`Skip, line_no))
@@ -823,8 +833,188 @@ let compile_mlx_snippet ~env ~(mel_env : melange_env) ~tmp_dir ~idx
           evaluate_compiler_result ~rule_on_fail:"mlx_typecheck_failed" ~snip rc
             err_s)
 
-let compile_snippet ~env ~include_args ~mel_env ~tmp_dir ~idx (snip : snippet) =
+type tsx_env = { tsc_bin : string; react_root : string }
+
+let resolve_tsx_env (ctx : Project_context.t) : tsx_env option =
+  let candidates =
+    match ctx.layout with
+    | Project_context.Monorepo_starter ->
+        [ Filename.concat ctx.dune_root "starter-react"; ctx.app_root ]
+    | Project_context.Standalone_app -> [ ctx.app_root; ctx.dune_root ]
+  in
+  List.find_map
+    (fun root ->
+      let tsc_bin = Filename.concat root "node_modules/.bin/tsc" in
+      let inertia_react =
+        Filename.concat root "node_modules/@inertiajs/react"
+      in
+      if Sys.file_exists tsc_bin && Sys.file_exists inertia_react then
+        Some { tsc_bin; react_root = root }
+      else None)
+    candidates
+
+let parse_tsc_line_number ~filename ~start_line output =
+  let needle = filename ^ "(" in
+  let nlen = String.length needle in
+  let olen = String.length output in
+  let rec find i =
+    if i + nlen > olen then start_line
+    else if String.sub output i nlen = needle then (
+      let j = ref (i + nlen) in
+      while !j < olen && output.[!j] >= '0' && output.[!j] <= '9' do
+        incr j
+      done;
+      if !j > i + nlen then
+        match
+          int_of_string_opt (String.sub output (i + nlen) (!j - i - nlen))
+        with
+        | Some rel_line -> start_line + rel_line - 1
+        | None -> start_line
+      else start_line)
+    else find (i + 1)
+  in
+  find 0
+
+let first_tsc_error_detail output =
+  let lines =
+    split_lines output |> List.map String.trim |> List.filter (fun s -> s <> "")
+  in
+  match List.find_opt (fun l -> contains_sub l "error TS") lines with
+  | Some l -> l
+  | None -> (
+      match lines with
+      | [] -> "TypeScript TSX typecheck failed."
+      | _ -> String.concat " | " (List.filteri (fun i _ -> i < 3) lines))
+
+let compile_tsx_snippet ~env ~(tsx_env : tsx_env) ~tmp_dir ~idx (snip : snippet)
+    =
+  let nm_link = Filename.concat tmp_dir "node_modules" in
+  if not (Sys.file_exists nm_link) then
+    Unix.symlink (Filename.concat tsx_env.react_root "node_modules") nm_link;
+  let fname = Printf.sprintf "snippet_%d.tsx" idx in
+  let tsx_path = Filename.concat tmp_dir fname in
+  let tsconfig_path =
+    Filename.concat tmp_dir (Printf.sprintf "tsconfig_%d.json" idx)
+  in
+  let oc = open_out_bin tsx_path in
+  Fun.protect
+    ~finally:(fun () -> close_out_noerr oc)
+    (fun () ->
+      output_string oc snip.code;
+      output_char oc '\n');
+  let gen_glob =
+    Filename.concat tsx_env.react_root "resources/js/generated/*"
+  in
+  let js_glob = Filename.concat tsx_env.react_root "resources/js/*" in
+  let env_dts = Filename.concat tsx_env.react_root "resources/js/env.d.ts" in
+  let tsconfig_json =
+    `Assoc
+      [
+        ( "compilerOptions",
+          `Assoc
+            [
+              ("target", `String "ES2022");
+              ("module", `String "ESNext");
+              ( "lib",
+                `List
+                  [ `String "ES2022"; `String "DOM"; `String "DOM.Iterable" ] );
+              ("jsx", `String "react-jsx");
+              ("moduleResolution", `String "bundler");
+              ("allowImportingTsExtensions", `Bool true);
+              ("isolatedModules", `Bool true);
+              ("moduleDetection", `String "force");
+              ("strict", `Bool true);
+              ("skipLibCheck", `Bool true);
+              ("noEmit", `Bool true);
+              ("baseUrl", `String tmp_dir);
+              ("types", `List [ `String "vite/client" ]);
+              ( "paths",
+                `Assoc
+                  [
+                    ("@/generated/*", `List [ `String gen_glob ]);
+                    ("@/*", `List [ `String js_glob ]);
+                  ] );
+            ] );
+        ("include", `List [ `String tsx_path; `String env_dts ]);
+      ]
+    |> Yojson.Safe.pretty_to_string
+  in
+  let oc_cfg = open_out_bin tsconfig_path in
+  Fun.protect
+    ~finally:(fun () -> close_out_noerr oc_cfg)
+    (fun () ->
+      output_string oc_cfg tsconfig_json;
+      output_char oc_cfg '\n');
+  match
+    run_process_capture ~env tsx_env.tsc_bin
+      [ "--project"; tsconfig_path; "--noEmit"; "--pretty"; "false" ]
+  with
+  | Error msg ->
+      Some
+        {
+          skill = snip.skill;
+          source = snip.source;
+          line = snip.start_line;
+          rule = "tsx_compiler_exec_failed";
+          detail = msg;
+        }
+  | Ok (rc, out_s, err_s) -> (
+      let combined = String.trim (out_s ^ "\n" ^ err_s) in
+      match (snip.expect_compile_fail, rc = 0) with
+      | false, true -> None
+      | true, false -> (
+          let normalized_err = collapse_whitespace combined in
+          match snip.expect_error with
+          | Some expected ->
+              let norm_expected = collapse_whitespace expected in
+              if contains_sub normalized_err norm_expected then None
+              else
+                Some
+                  {
+                    skill = snip.skill;
+                    source = snip.source;
+                    line = snip.start_line;
+                    rule = "compile_fail_error_mismatch";
+                    detail =
+                      Printf.sprintf
+                        "TSX snippet marked 'compile-fail' did not emit \
+                         expected error %S (got: %s)."
+                        expected
+                        (first_tsc_error_detail combined);
+                  }
+          | None -> None)
+      | true, true ->
+          Some
+            {
+              skill = snip.skill;
+              source = snip.source;
+              line = snip.start_line;
+              rule = "compile_fail_unexpected_pass";
+              detail =
+                "TSX snippet marked 'compile-fail' unexpectedly typechecked \
+                 without error.";
+            }
+      | false, false ->
+          let err_line =
+            parse_tsc_line_number ~filename:fname ~start_line:snip.start_line
+              combined
+          in
+          Some
+            {
+              skill = snip.skill;
+              source = snip.source;
+              line = err_line;
+              rule = "tsx_typecheck_failed";
+              detail = first_tsc_error_detail combined;
+            })
+
+let compile_snippet ~env ~include_args ~mel_env ~tsx_env ~tmp_dir ~idx
+    (snip : snippet) =
   match snip.lang with
+  | Tsx -> (
+      match tsx_env with
+      | Some te -> compile_tsx_snippet ~env ~tsx_env:te ~tmp_dir ~idx snip
+      | None -> None)
   | Mlx -> compile_mlx_snippet ~env ~mel_env ~tmp_dir ~idx snip
   | Ocaml -> (
       let ml_path =
@@ -1044,6 +1234,13 @@ let run_skills_check ?root_override ?(include_docs = false) ?docs_dir
       let mlx_snippets_count =
         List.length (List.filter (fun s -> s.lang = Mlx) all_snippets)
       in
+      let tsx_env = resolve_tsx_env ctx in
+      let tsx_snippets_count =
+        match tsx_env with
+        | None -> 0
+        | Some _ ->
+            List.length (List.filter (fun s -> s.lang = Tsx) all_snippets)
+      in
       let include_dirs = resolve_include_dirs ~env ctx in
       let include_args = List.concat_map (fun d -> [ "-I"; d ]) include_dirs in
       let mel_env =
@@ -1064,7 +1261,8 @@ let run_skills_check ?root_override ?(include_docs = false) ?docs_dir
           List.iteri
             (fun idx snip ->
               match
-                compile_snippet ~env ~include_args ~mel_env ~tmp_dir ~idx snip
+                compile_snippet ~env ~include_args ~mel_env ~tsx_env ~tmp_dir
+                  ~idx snip
               with
               | None ->
                   if snip.expect_compile_fail then incr compile_fail_verified
@@ -1080,6 +1278,7 @@ let run_skills_check ?root_override ?(include_docs = false) ?docs_dir
           ("snippetsChecked", `Int (List.length all_snippets));
           ("compiledSnippets", `Int (List.length all_snippets));
           ("mlxSnippetsChecked", `Int mlx_snippets_count);
+          ("tsxSnippetsChecked", `Int tsx_snippets_count);
           ("compiledSkillSnippets", `Int (List.length skill_snippets_list));
           ("compileFailVerified", `Int !compile_fail_verified);
         ]

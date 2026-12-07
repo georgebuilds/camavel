@@ -52,7 +52,7 @@ services:
     volumes:
       - pg_data:/var/lib/postgresql/data
     networks:
-      - camavel_internal
+      - camavel_db_net
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER:-camavel}\" -d \"$${POSTGRES_DB:-camavel}\""]
       interval: 2s
@@ -76,7 +76,7 @@ services:
       - public_assets:/var/www/public
       - app_storage:/srv/camavel/storage
     networks:
-      - camavel_internal
+      - camavel_db_net
 
   web:
     <<: *app-common
@@ -92,7 +92,8 @@ services:
       - app_storage:/srv/camavel/storage
     networks:
       - camavel_edge
-      - camavel_internal
+      - camavel_db_net
+      - camavel_egress
     healthcheck:
       test: ["CMD", "/usr/local/bin/camavel", "healthcheck", "--probe", "readiness"]
       interval: 2s
@@ -115,7 +116,8 @@ services:
     volumes:
       - app_storage:/srv/camavel/storage
     networks:
-      - camavel_internal
+      - camavel_db_net
+      - camavel_egress
 
   scheduler:
     <<: *app-common
@@ -132,7 +134,7 @@ services:
     volumes:
       - app_storage:/srv/camavel/storage
     networks:
-      - camavel_internal
+      - camavel_db_net
 
   caddy:
     image: caddy:2.9-alpine
@@ -168,6 +170,8 @@ networks:
     ipam:
       config:
         - subnet: ${CAMAVEL_EDGE_SUBNET:-172.28.0.0/24}
-  camavel_internal:
+  camavel_db_net:
     driver: bridge
     internal: true
+  camavel_egress:
+    driver: bridge

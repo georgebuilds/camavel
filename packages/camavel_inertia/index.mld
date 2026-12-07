@@ -21,5 +21,6 @@ with Vite 6 development server and production manifest resolution.
 - {!Camavel_inertia.Vite}: Vite 6 dev server and hashed production manifest
   resolver.
 - {!Camavel_inertia.Root_view}: Escaped root HTML shell powered by
-  [Camavel_html].
+  [Camavel_html] with server-rendered [<head>] nodes, dynamic [lang], and
+  customizable [body_class].
 - [Camavel_http]: Underlying HTTP request, response, and session primitives.

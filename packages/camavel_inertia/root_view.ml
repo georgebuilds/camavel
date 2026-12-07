@@ -14,6 +14,7 @@ type props = {
   react_refresh : bool;
   lang : string;
   body_class : string;
+  head : Camavel_html.node list;
   ssr : ssr_payload option;
 }
 
@@ -78,17 +79,19 @@ let render (props : props) : string =
             H.script [ H.type_ "module"; H.defer true; H.src props.entry_js ] [];
           ]
   in
-  let title_and_ssr_head, mount_node =
+  let title_nodes, ssr_head_nodes, mount_node =
     match props.ssr with
     | None ->
-        ([ H.title [] [ H.txt props.title ] ], H.div [ H.id props.app_id ] [])
+        ( [ H.title [] [ H.txt props.title ] ],
+          [],
+          H.div [ H.id props.app_id ] [] )
     | Some { head; body_html } ->
         let title_nodes =
           if head_has_title head then []
           else [ H.title [] [ H.txt props.title ] ]
         in
         let ssr_head_nodes = List.map H.raw_trusted head in
-        (title_nodes @ ssr_head_nodes, H.raw_trusted body_html)
+        (title_nodes, ssr_head_nodes, H.raw_trusted body_html)
   in
   H.document
     (H.html
@@ -103,7 +106,7 @@ let render (props : props) : string =
                   H.content "width=device-width, initial-scale=1";
                 ];
             ]
-           @ title_and_ssr_head @ asset_tags);
+           @ title_nodes @ props.head @ ssr_head_nodes @ asset_tags);
          H.body
            [ H.class_ props.body_class ]
            [

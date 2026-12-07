@@ -459,6 +459,7 @@ let test_vite_manifest_and_dev_mode () =
             react_refresh = false;
             lang = "en";
             body_class = "cm-body";
+            head = [];
             ssr = None;
           }
       in
@@ -483,6 +484,7 @@ let test_vite_manifest_and_dev_mode () =
             react_refresh = true;
             lang = "en";
             body_class = "cm-body";
+            head = [];
             ssr = None;
           }
       in
@@ -524,6 +526,7 @@ let test_vite_manifest_and_dev_mode () =
             react_refresh = false;
             lang = "en";
             body_class = "cm-body";
+            head = [];
             ssr = None;
           }
       in
@@ -539,6 +542,7 @@ let test_vite_manifest_and_dev_mode () =
             react_refresh = true;
             lang = "en";
             body_class = "cm-body";
+            head = [];
             ssr = None;
           }
       in
@@ -1040,6 +1044,356 @@ let test_ssr_live_tcp_and_unix_roundtrips () =
 let test_ssr_live_tcp_and_unix_wrapped () =
   try test_ssr_live_tcp_and_unix_roundtrips () with Exit -> ()
 
+let find_substring_index ~haystack ~needle =
+  let hlen = String.length haystack and nlen = String.length needle in
+  let rec scan i =
+    if i + nlen > hlen then None
+    else if String.sub haystack i nlen = needle then Some i
+    else scan (i + 1)
+  in
+  scan 0
+
+let test_head_lang_body_class_defaults_and_overrides () =
+  Eio_main.run @@ fun stdenv ->
+  let session = make_session stdenv in
+  let assets =
+    Inertia.Vite.test_stub ~asset_version:"v1-head"
+      ~entry_js:"/build/assets/app.js"
+      ~entry_css:[ "/build/assets/app.css" ]
+      ()
+  in
+  let config =
+    Inertia.Config.make ~asset_version:(fun () -> assets.asset_version) assets
+  in
+  let spec = Inertia.Page.make ~component:"Games/Show" ~props:sample_contract in
+  let req = Http.Request.make_test GET "/games/scroller" in
+  (* 1. Defaults remain lang="en", body_class="cm-body", head=[] *)
+  let resp_default =
+    Inertia.render ~config ~session ~req ~title:"Scroller" spec
+      { title = "Scroller"; count = 1l }
+  in
+  let html_default = Http.Response.body_string resp_default in
+  Alcotest.(check bool)
+    "default lang is en" true
+    (contains_substring ~haystack:html_default ~needle:"<html lang=\"en\">");
+  Alcotest.(check bool)
+    "default body_class is cm-body" true
+    (contains_substring ~haystack:html_default
+       ~needle:"<body class=\"cm-body\">");
+  Alcotest.(check bool)
+    "default head puts css directly after title" true
+    (contains_substring ~haystack:html_default
+       ~needle:
+         "<title>Scroller</title><link rel=\"stylesheet\" \
+          href=\"/build/assets/app.css\">");
+  (* 2. Per-request lang, body_class, and head nodes (OG, Twitter, canonical, JSON-LD) *)
+  let module H = Camavel_html in
+  let ld_json =
+    `Assoc
+      [
+        ("@context", `String "https://schema.org");
+        ("@type", `String "WebSite");
+        ("name", `String "Hash Browns");
+      ]
+  in
+  let custom_head =
+    [
+      H.meta
+        [ H.attr "property" "og:title"; H.content "Play Scroller Showdown" ];
+      H.meta [ H.name "twitter:card"; H.content "summary_large_image" ];
+      H.link
+        [
+          H.rel "canonical"; H.attr "href" "https://example.test/games/scroller";
+        ];
+      H.script
+        [ H.type_ "application/ld+json" ]
+        [ H.raw_trusted (Inertia.escape_json_for_script ld_json) ];
+    ]
+  in
+  let resp_custom =
+    Inertia.render ~config ~session ~req ~title:"Scroller" ~lang:"fr"
+      ~body_class:"cm-body theme-dark" ~head:custom_head spec
+      { title = "Scroller"; count = 2l }
+  in
+  let html_custom = Http.Response.body_string resp_custom in
+  Alcotest.(check bool)
+    "custom lang applied" true
+    (contains_substring ~haystack:html_custom ~needle:"<html lang=\"fr\">");
+  Alcotest.(check bool)
+    "custom body_class applied" true
+    (contains_substring ~haystack:html_custom
+       ~needle:"<body class=\"cm-body theme-dark\">");
+  Alcotest.(check bool)
+    "og:title rendered in head" true
+    (contains_substring ~haystack:html_custom
+       ~needle:"<meta property=\"og:title\" content=\"Play Scroller Showdown\">");
+  Alcotest.(check bool)
+    "twitter:card rendered in head" true
+    (contains_substring ~haystack:html_custom
+       ~needle:"<meta name=\"twitter:card\" content=\"summary_large_image\">");
+  Alcotest.(check bool)
+    "canonical link rendered in head" true
+    (contains_substring ~haystack:html_custom
+       ~needle:
+         "<link rel=\"canonical\" href=\"https://example.test/games/scroller\">");
+  Alcotest.(check bool)
+    "JSON-LD script rendered in head" true
+    (contains_substring ~haystack:html_custom
+       ~needle:
+         "<script \
+          type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"WebSite\",\"name\":\"Hash \
+          Browns\"}</script>");
+  let idx_title =
+    find_substring_index ~haystack:html_custom ~needle:"<title>Scroller</title>"
+  in
+  let idx_og =
+    find_substring_index ~haystack:html_custom ~needle:"property=\"og:title\""
+  in
+  let idx_css =
+    find_substring_index ~haystack:html_custom
+      ~needle:"<link rel=\"stylesheet\" href=\"/build/assets/app.css\">"
+  in
+  let idx_head_close =
+    find_substring_index ~haystack:html_custom ~needle:"</head>"
+  in
+  Alcotest.(check bool)
+    "head nodes appear after title and before asset tags inside head" true
+    (match (idx_title, idx_og, idx_css, idx_head_close) with
+    | Some t, Some o, Some c, Some h -> t < o && o < c && c < h
+    | _ -> false)
+
+let test_default_head_and_default_lang_resolvers () =
+  Eio_main.run @@ fun stdenv ->
+  let session = make_session stdenv in
+  Http.Session.put session ~key:"locale" "es";
+  let assets =
+    Inertia.Vite.test_stub ~asset_version:"v1-resolvers"
+      ~entry_js:"/build/assets/app.js"
+      ~entry_css:[ "/build/assets/app.css" ]
+      ()
+  in
+  let lang_calls = ref 0 in
+  let head_calls = ref 0 in
+  let module H = Camavel_html in
+  let config =
+    Inertia.Config.make
+      ~asset_version:(fun () -> assets.asset_version)
+      ~default_lang:(fun req sess ->
+        incr lang_calls;
+        match Http.Session.get sess ~key:"locale" with
+        | Some l -> l
+        | None -> (
+            match Http.Request.header req "Accept-Language" with
+            | Some h -> h
+            | None -> "en"))
+      ~default_head:(fun req ->
+        incr head_calls;
+        [
+          H.link [ H.rel "icon"; H.attr "href" "/favicon.ico" ];
+          H.link
+            [
+              H.rel "canonical";
+              H.attr "href" ("https://example.test" ^ Http.Request.path req);
+            ];
+        ])
+      assets
+  in
+  let spec = Inertia.Page.make ~component:"Home" ~props:sample_contract in
+  let req = Http.Request.make_test GET "/catalog" in
+  let per_request_head =
+    [ H.meta [ H.attr "property" "og:type"; H.content "website" ] ]
+  in
+  (* 1. default_lang reads session and default_head precedes per-request head *)
+  let resp =
+    Inertia.render ~config ~session ~req ~title:"Catalog" ~head:per_request_head
+      spec
+      { title = "Catalog"; count = 3l }
+  in
+  let html = Http.Response.body_string resp in
+  Alcotest.(check int) "default_lang invoked once" 1 !lang_calls;
+  Alcotest.(check int) "default_head invoked once" 1 !head_calls;
+  Alcotest.(check bool)
+    "resolved session lang es" true
+    (contains_substring ~haystack:html ~needle:"<html lang=\"es\">");
+  let idx_favicon =
+    find_substring_index ~haystack:html
+      ~needle:"<link rel=\"icon\" href=\"/favicon.ico\">"
+  in
+  let idx_canonical =
+    find_substring_index ~haystack:html
+      ~needle:"<link rel=\"canonical\" href=\"https://example.test/catalog\">"
+  in
+  let idx_og =
+    find_substring_index ~haystack:html
+      ~needle:"<meta property=\"og:type\" content=\"website\">"
+  in
+  Alcotest.(check bool)
+    "default_head nodes precede per-request head nodes" true
+    (match (idx_favicon, idx_canonical, idx_og) with
+    | Some f, Some c, Some o -> f < c && c < o
+    | _ -> false);
+  (* 2. Explicit per-request ~lang overrides default_lang without invoking it *)
+  let resp_override =
+    Inertia.render ~config ~session ~req ~title:"Catalog" ~lang:"ja" spec
+      { title = "Catalog"; count = 4l }
+  in
+  let html_override = Http.Response.body_string resp_override in
+  Alcotest.(check int)
+    "default_lang not called when explicit ~lang passed" 1 !lang_calls;
+  Alcotest.(check int) "default_head still called for HTML render" 2 !head_calls;
+  Alcotest.(check bool)
+    "explicit lang overrides default_lang" true
+    (contains_substring ~haystack:html_override ~needle:"<html lang=\"ja\">");
+  (* 3. Root_view.props.head composes cleanly with SSR head nodes *)
+  let ssr_html =
+    Inertia.Root_view.render
+      {
+        app_id = "app";
+        escaped_page_json = "{}";
+        title = "Fallback";
+        entry_js = "/build/assets/app.js";
+        entry_css = [ "/build/assets/app.css" ];
+        dev_vite_origin = None;
+        react_refresh = false;
+        lang = "de";
+        body_class = "cm-body ssr-page";
+        head =
+          [ H.meta [ H.attr "property" "og:site_name"; H.content "Camavel" ] ];
+        ssr =
+          Some
+            {
+              head =
+                [
+                  "<title>SSR Title</title>";
+                  "<meta name=\"ssr-meta\" content=\"1\">";
+                ];
+              body_html =
+                "<div data-server-rendered=\"true\" id=\"app\"><p>Hi</p></div>";
+            };
+      }
+  in
+  Alcotest.(check bool)
+    "SSR title omits fallback title" false
+    (contains_substring ~haystack:ssr_html ~needle:"<title>Fallback</title>");
+  Alcotest.(check bool)
+    "SSR preserves server head and ssr head" true
+    (contains_substring ~haystack:ssr_html
+       ~needle:"<meta property=\"og:site_name\" content=\"Camavel\">"
+    && contains_substring ~haystack:ssr_html ~needle:"<title>SSR Title</title>"
+    && contains_substring ~haystack:ssr_html
+         ~needle:"<meta name=\"ssr-meta\" content=\"1\">"
+    && contains_substring ~haystack:ssr_html ~needle:"<html lang=\"de\">"
+    && contains_substring ~haystack:ssr_html
+         ~needle:"<body class=\"cm-body ssr-page\">")
+
+let test_head_lang_body_class_escaping_and_xhr_isolation () =
+  Eio_main.run @@ fun stdenv ->
+  let session = make_session stdenv in
+  let assets =
+    Inertia.Vite.test_stub ~asset_version:"v1-escape"
+      ~entry_js:"/build/assets/app.js"
+      ~entry_css:[ "/build/assets/app.css" ]
+      ()
+  in
+  let default_head_calls = ref 0 in
+  let default_lang_calls = ref 0 in
+  let module H = Camavel_html in
+  let config =
+    Inertia.Config.make
+      ~asset_version:(fun () -> assets.asset_version)
+      ~default_head:(fun _req ->
+        incr default_head_calls;
+        [ H.meta [ H.name "default-tag"; H.content "a&b" ] ])
+      ~default_lang:(fun _req _sess ->
+        incr default_lang_calls;
+        "en-US")
+      assets
+  in
+  let spec = Inertia.Page.make ~component:"Share/Show" ~props:sample_contract in
+  let hostile_lang = "en\" onclick=\"alert(1)" in
+  let hostile_body_class = "cm-body\"><script>alert(2)</script>" in
+  let hostile_head =
+    [
+      H.meta
+        [
+          H.attr "property" "og:description";
+          H.content "Gift for \"Alice\" & <Bob> 'quoted'";
+        ];
+      H.script
+        [ H.type_ "application/ld+json" ]
+        [
+          H.raw_trusted
+            (Inertia.escape_json_for_script
+               (`Assoc
+                  [ ("note", `String "</script><script>alert(3)</script>") ]));
+        ];
+    ]
+  in
+  (* 1. Initial HTML properly escapes hostile lang, body_class, and head nodes *)
+  let req_html = Http.Request.make_test GET "/share/abc" in
+  let resp_html =
+    Inertia.render ~config ~session ~req:req_html ~title:"Share"
+      ~lang:hostile_lang ~body_class:hostile_body_class ~head:hostile_head spec
+      { title = "Gift"; count = 1l }
+  in
+  let html = Http.Response.body_string resp_html in
+  Alcotest.(check bool)
+    "hostile lang attribute escaped" true
+    (contains_substring ~haystack:html
+       ~needle:"<html lang=\"en&quot; onclick=&quot;alert(1)\">");
+  Alcotest.(check bool)
+    "hostile body_class attribute escaped" true
+    (contains_substring ~haystack:html
+       ~needle:
+         "<body \
+          class=\"cm-body&quot;&gt;&lt;script&gt;alert(2)&lt;/script&gt;\">");
+  Alcotest.(check bool)
+    "hostile og:description escaped" true
+    (contains_substring ~haystack:html
+       ~needle:
+         "<meta property=\"og:description\" content=\"Gift for \
+          &quot;Alice&quot; &amp; &lt;Bob&gt; &#39;quoted&#39;\">");
+  Alcotest.(check bool)
+    "no raw </script> tag breakout inside JSON-LD head node" false
+    (contains_substring ~haystack:html ~needle:"</script><script>alert(3)");
+  Alcotest.(check bool)
+    "JSON-LD closing script tag escaped as <\\/script>" true
+    (contains_substring ~haystack:html
+       ~needle:"{\"note\":\"<\\/script><script>alert(3)<\\/script>\"}");
+  (* 2. XHR Inertia JSON visit does not mutate JSON payload or invoke HTML-only resolvers *)
+  default_head_calls := 0;
+  default_lang_calls := 0;
+  let req_xhr =
+    Http.Request.make_test ~headers:[ ("X-Inertia", "true") ] GET "/share/abc"
+  in
+  let resp_xhr_plain =
+    Inertia.render ~config ~session ~req:req_xhr ~title:"Share" spec
+      { title = "Gift"; count = 1l }
+  in
+  let resp_xhr_with_head =
+    Inertia.render ~config ~session ~req:req_xhr ~title:"Share" ~lang:"fr"
+      ~body_class:"custom-body" ~head:hostile_head spec
+      { title = "Gift"; count = 1l }
+  in
+  Alcotest.(check int)
+    "default_head not invoked on XHR Inertia visits" 0 !default_head_calls;
+  Alcotest.(check int)
+    "default_lang not invoked on XHR Inertia visits" 0 !default_lang_calls;
+  let json_plain = Http.Response.body_string resp_xhr_plain in
+  let json_with_head = Http.Response.body_string resp_xhr_with_head in
+  Alcotest.(check string)
+    "XHR JSON body identical regardless of lang/body_class/head" json_plain
+    json_with_head;
+  let parsed = Yojson.Safe.from_string json_with_head in
+  let keys =
+    match parsed with
+    | `Assoc kvs -> List.map fst kvs
+    | _ -> Alcotest.fail "Expected JSON object"
+  in
+  Alcotest.(check bool)
+    "XHR JSON has no lang, body_class, or head keys" false
+    (List.mem "lang" keys || List.mem "body_class" keys || List.mem "head" keys)
+
 let () =
   Alcotest.run "test_camavel_inertia"
     [
@@ -1056,6 +1410,17 @@ let () =
             "HTTPS :443 authority, dropped Origin fallback, HTML boot partial \
              guard"
             `Quick test_authority_https_and_non_inertia_partial;
+          Alcotest.test_case
+            "per-request head nodes, lang, and body_class defaults and \
+             overrides"
+            `Quick test_head_lang_body_class_defaults_and_overrides;
+          Alcotest.test_case
+            "Config default_head and default_lang resolvers and SSR head \
+             composition"
+            `Quick test_default_head_and_default_lang_resolvers;
+          Alcotest.test_case
+            "head, lang, and body_class HTML escaping and XHR JSON isolation"
+            `Quick test_head_lang_body_class_escaping_and_xhr_isolation;
         ] );
       ( "ssr",
         [

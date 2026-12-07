@@ -27,6 +27,11 @@ module Config : sig
     Camavel_http.Session.t ->
     (string * Yojson.Safe.t) list
 
+  type head_resolver = Camavel_http.Request.t -> Camavel_html.node list
+
+  type lang_resolver =
+    Camavel_http.Request.t -> Camavel_http.Session.t -> string
+
   type t = {
     app_id : string;
     asset_version : unit -> string;
@@ -37,6 +42,8 @@ module Config : sig
     encrypt_history : bool;
     ssr : Ssr.config option;
     shared_props : shared_resolver;
+    default_head : head_resolver;
+    default_lang : lang_resolver;
     render_root : Root_view.props -> string;
   }
 
@@ -46,6 +53,8 @@ module Config : sig
     ?encrypt_history:bool ->
     ?ssr:Ssr.config option ->
     ?shared_props:shared_resolver ->
+    ?default_head:head_resolver ->
+    ?default_lang:lang_resolver ->
     ?render_root:(Root_view.props -> string) ->
     asset_version:(unit -> string) ->
     Vite.resolved_assets ->
@@ -95,6 +104,9 @@ val render :
   session:Camavel_http.Session.t ->
   req:Camavel_http.Request.t ->
   title:string ->
+  ?lang:string ->
+  ?body_class:string ->
+  ?head:Camavel_html.node list ->
   ?shared:(string * Yojson.Safe.t) list ->
   ?lazy_props:(string * (unit -> Yojson.Safe.t)) list ->
   ?props:(string * Prop.t) list ->
@@ -103,6 +115,14 @@ val render :
   'props Page.spec ->
   'props ->
   Camavel_http.Response.t
+(** Renders an Inertia v3 response. On [X-Inertia: true] XHR visits, returns the
+    JSON page object without invoking [config.default_head] or
+    [config.default_lang] and without mutating the JSON payload with [lang],
+    [body_class], or [head]. On initial HTML requests, resolves [lang] (falling
+    back to [config.default_lang req session], default ["en"]), [body_class]
+    (default ["cm-body"]), and [head] (appending per-request [head] nodes after
+    [config.default_head req], default [[]]), then renders the HTML5 root shell
+    via [config.render_root]. *)
 
 val redirect :
   req:Camavel_http.Request.t -> location:string -> Camavel_http.Response.t

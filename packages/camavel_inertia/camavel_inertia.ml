@@ -23,6 +23,11 @@ module Config = struct
     Camavel_http.Session.t ->
     (string * Yojson.Safe.t) list
 
+  type head_resolver = Camavel_http.Request.t -> Camavel_html.node list
+
+  type lang_resolver =
+    Camavel_http.Request.t -> Camavel_http.Session.t -> string
+
   type t = {
     app_id : string;
     asset_version : unit -> string;
@@ -33,15 +38,20 @@ module Config = struct
     encrypt_history : bool;
     ssr : Ssr.config option;
     shared_props : shared_resolver;
+    default_head : head_resolver;
+    default_lang : lang_resolver;
     render_root : Root_view.props -> string;
   }
 
   let default_shared_props _req _session = []
+  let default_head_nodes _req = []
+  let default_lang_resolver _req _session = "en"
 
   let make ?(app_id = "app") ?(react_refresh = false) ?(encrypt_history = false)
       ?(ssr = None) ?(shared_props = default_shared_props)
-      ?(render_root = Root_view.render) ~asset_version
-      (assets : Vite.resolved_assets) =
+      ?(default_head = default_head_nodes)
+      ?(default_lang = default_lang_resolver) ?(render_root = Root_view.render)
+      ~asset_version (assets : Vite.resolved_assets) =
     {
       app_id;
       asset_version;
@@ -52,6 +62,8 @@ module Config = struct
       encrypt_history;
       ssr;
       shared_props;
+      default_head;
+      default_lang;
       render_root;
     }
 end
@@ -157,9 +169,10 @@ let scroll_merge_intent_of_request req =
       Prop.Prepend
   | _ -> Prop.Append
 
-let render ~(config : Config.t) ~session ~req ~title ?(shared = [])
-    ?(lazy_props = []) ?(props = []) ?encrypt_history ?clear_history
-    (spec : 'props Page.spec) (props_val : 'props) =
+let render ~(config : Config.t) ~session ~req ~title ?lang
+    ?(body_class = "cm-body") ?(head = []) ?(shared = []) ?(lazy_props = [])
+    ?(props = []) ?encrypt_history ?clear_history (spec : 'props Page.spec)
+    (props_val : 'props) =
   let encoded_props =
     match Camavel_http.Contract_yojson.encode spec.props props_val with
     | `Assoc fields -> fields
@@ -434,6 +447,10 @@ let render ~(config : Config.t) ~session ~req ~title ?(shared = [])
           | Ssr.Rendered payload -> Some payload
           | Ssr.Skipped | Ssr.Fallback _ -> None)
     in
+    let resolved_lang =
+      match lang with Some l -> l | None -> config.default_lang req session
+    in
+    let resolved_head = config.default_head req @ head in
     let html =
       config.render_root
         {
@@ -444,8 +461,9 @@ let render ~(config : Config.t) ~session ~req ~title ?(shared = [])
           entry_css = config.entry_css;
           dev_vite_origin = config.dev_vite_origin;
           react_refresh = config.react_refresh;
-          lang = "en";
-          body_class = "cm-body";
+          lang = resolved_lang;
+          body_class;
+          head = resolved_head;
           ssr = ssr_payload;
         }
     in

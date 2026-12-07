@@ -36,10 +36,11 @@ docker run --rm --entrypoint /bin/sh camavel-app:release -ec '
 
 ## 3. Understand the six-service Compose topology
 
-`compose.prod.yaml` isolates traffic across two Docker bridge networks:
+`compose.prod.yaml` isolates traffic across three Docker bridge networks:
 
-- **`camavel_edge` (`172.28.0.0/24`):** Connects only `caddy` and `web` so `TRUSTED_PROXIES=172.28.0.0/24` matches Caddy's exact bridge subnet and ignores spoofed `X-Forwarded-*` headers from untrusted peers.
-- **`camavel_internal` (`internal: true`):** Connects `postgres`, `migrate`, `web`, `worker`, and `scheduler` with no external host port bindings.
+- **`camavel_edge` (`172.28.0.0/24`):** Connects only `caddy` and `web` so `TRUSTED_PROXIES=172.28.0.0/24` matches Caddy's exact bridge subnet and ignores spoofed `X-Forwarded-*` headers from untrusted peers (including `worker`).
+- **`camavel_db_net` (`internal: true`):** Connects `postgres`, `migrate`, `web`, `worker`, and `scheduler` with no outbound internet routing and no external host port bindings, keeping PostgreSQL strictly isolated from public ingress and external egress.
+- **`camavel_egress` (bridge with outbound NAT):** Connects `web` and `worker` without `internal: true` so background mail and job workers (`camavel queue:work --queue default,mail`) and web handlers can open outbound TCP and TLS connections to external SMTP relays, Resend/Postmark HTTPS APIs, payment gateways, or S3 object storage without exposing PostgreSQL or widening `camavel_edge`.
 
 All application containers (`migrate`, `web`, `worker`, `scheduler`) run with `user: "10001:10001"`, `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, and a bounded `noexec,nosuid` `/tmp` tmpfs mount.
 

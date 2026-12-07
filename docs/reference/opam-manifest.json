@@ -1619,7 +1619,7 @@
         {
           "module": "Camavel_inertia",
           "mliPath": "packages/camavel_inertia/camavel_inertia.mli",
-          "normalizedSha256": "fffa19d83762e117e190e0d2ef6d9afca5ce7425fa289a6fc0a5e257a38f9542",
+          "normalizedSha256": "6653ad781e481839340ae038a61c431dda15b1d2a94277fd20811615435c128c",
           "declarations": [
             "module Vite = Vite",
             "module Root_view = Root_view",
@@ -1635,7 +1635,7 @@
             "val location : req:Camavel_http.Request.t -> string -> Camavel_http.Response.t",
             "val mark_clear_history : Camavel_http.Session.t -> unit",
             "val clear_history_on_logout : session_of_req:(Camavel_http.Request.t -> Camavel_http.Session.t option) -> Camavel_http.Middleware.t",
-            "val render : config:Config.t -> session:Camavel_http.Session.t -> req:Camavel_http.Request.t -> title:string -> ?shared:(string * Yojson.Safe.t) list -> ?lazy_props:(string * (unit -> Yojson.Safe.t)) list -> ?props:(string * Prop.t) list -> ?encrypt_history:bool -> ?clear_history:bool -> 'props Page.spec -> 'props -> Camavel_http.Response.t",
+            "val render : config:Config.t -> session:Camavel_http.Session.t -> req:Camavel_http.Request.t -> title:string -> ?lang:string -> ?body_class:string -> ?head:Camavel_html.node list -> ?shared:(string * Yojson.Safe.t) list -> ?lazy_props:(string * (unit -> Yojson.Safe.t)) list -> ?props:(string * Prop.t) list -> ?encrypt_history:bool -> ?clear_history:bool -> 'props Page.spec -> 'props -> Camavel_http.Response.t",
             "val redirect : req:Camavel_http.Request.t -> location:string -> Camavel_http.Response.t",
             "val redirect_to : req:Camavel_http.Request.t -> ('params, _) Camavel_shared.Route.t -> 'params -> Camavel_http.Response.t",
             "val redirect_with_errors : session:Camavel_http.Session.t -> req:Camavel_http.Request.t -> fallback:string -> (string * string list) list -> Camavel_http.Response.t"
@@ -1683,10 +1683,10 @@
         {
           "module": "Camavel_inertia.Root_view",
           "mliPath": "packages/camavel_inertia/root_view.mli",
-          "normalizedSha256": "e39be62b4ad5e191ca42763e3f53670096989fab19f2745f7227803e7b7eb297",
+          "normalizedSha256": "a5d2e2c0bf2ff4389731e7031f0160d5cee83cb888e7e5504ebe831956c72bf5",
           "declarations": [
             "type ssr_payload = { head : string list; body_html : string }",
-            "type props = { app_id : string; escaped_page_json : string; title : string; entry_js : string; entry_css : string list; dev_vite_origin : string option; react_refresh : bool; lang : string; body_class : string; ssr : ssr_payload option; }",
+            "type props = { app_id : string; escaped_page_json : string; title : string; entry_js : string; entry_css : string list; dev_vite_origin : string option; react_refresh : bool; lang : string; body_class : string; head : Camavel_html.node list; ssr : ssr_payload option; }",
             "val render : props -> string"
           ]
         },

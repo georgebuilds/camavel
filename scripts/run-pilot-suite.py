@@ -248,6 +248,7 @@ def validate_report_schema(doc: dict[str, Any]) -> list[str]:
         else:
             for req_k in (
                 "ok",
+                "composeNetworkTopologyOk",
                 "configCheckPreflightOk",
                 "unflaggedChaosProbeRejected",
                 "errorRef",
@@ -405,6 +406,176 @@ def correlate_ndjson_logs(
     }
 
 
+def _strip_yaml_comment(line: str) -> str:
+    in_single = False
+    in_double = False
+    for idx, ch in enumerate(line):
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == "#" and not in_single and not in_double:
+            if idx == 0 or line[idx - 1].isspace():
+                return line[:idx]
+    return line
+
+
+def parse_compose_networks(compose_text: str) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Parse services' networks/ports and top-level networks from a Docker Compose file using stdlib only."""
+    services: dict[str, dict[str, Any]] = {}
+    networks: dict[str, dict[str, Any]] = {}
+
+    section: str | None = None
+    cur_service: str | None = None
+    cur_service_sub: str | None = None
+    cur_network: str | None = None
+    cur_network_sub: str | None = None
+
+    for raw_line in compose_text.splitlines():
+        cleaned = _strip_yaml_comment(raw_line).rstrip()
+        if not cleaned.strip():
+            continue
+        indent = len(cleaned) - len(cleaned.lstrip(" "))
+        stripped = cleaned.strip()
+
+        if indent == 0:
+            cur_service = None
+            cur_service_sub = None
+            cur_network = None
+            cur_network_sub = None
+            if stripped.startswith("services:"):
+                section = "services"
+            elif stripped.startswith("networks:"):
+                section = "networks"
+            else:
+                section = None
+            continue
+
+        if section == "services":
+            if indent == 2 and stripped.endswith(":"):
+                cur_service = stripped[:-1].strip()
+                cur_service_sub = None
+                services.setdefault(cur_service, {"networks": [], "ports": []})
+            elif indent == 4 and cur_service is not None:
+                key = stripped.split(":", 1)[0].strip()
+                if key in ("networks", "ports"):
+                    cur_service_sub = key
+                else:
+                    cur_service_sub = None
+            elif indent >= 6 and cur_service is not None and cur_service_sub is not None:
+                if cur_service_sub == "networks":
+                    if indent == 6 and stripped.startswith("- "):
+                        net_name = stripped[2:].strip().strip("'\"")
+                        if net_name:
+                            services[cur_service]["networks"].append(net_name)
+                    elif indent == 6 and stripped.endswith(":"):
+                        net_name = stripped[:-1].strip().strip("'\"")
+                        if net_name:
+                            services[cur_service]["networks"].append(net_name)
+                elif cur_service_sub == "ports":
+                    if indent == 6 and stripped.startswith("- "):
+                        services[cur_service]["ports"].append(stripped[2:].strip().strip("'\""))
+        elif section == "networks":
+            if indent == 2 and stripped.endswith(":"):
+                cur_network = stripped[:-1].strip()
+                cur_network_sub = None
+                networks.setdefault(cur_network, {"driver": None, "internal": False})
+            elif indent == 4 and cur_network is not None:
+                if ":" in stripped:
+                    key, val = stripped.split(":", 1)
+                    key = key.strip()
+                    val = val.strip().strip("'\"")
+                    cur_network_sub = key
+                    if key == "driver":
+                        networks[cur_network]["driver"] = val
+                    elif key == "internal":
+                        networks[cur_network]["internal"] = val.lower() == "true"
+                else:
+                    cur_network_sub = None
+            elif indent > 4 and cur_network is not None and cur_network_sub is not None:
+                pass
+
+    return services, networks
+
+
+def verify_prod_compose_network_topology(compose_text: str) -> dict[str, Any]:
+    """Verify compose.prod.yaml separates internal DB networking from worker/web outbound egress."""
+    services, networks = parse_compose_networks(compose_text)
+    issues: list[str] = []
+
+    if "camavel_internal" in networks:
+        issues.append("legacy network 'camavel_internal' must be split into 'camavel_db_net' and 'camavel_egress'")
+
+    required_networks = {
+        "camavel_edge": {"driver": "bridge", "internal": False},
+        "camavel_db_net": {"driver": "bridge", "internal": True},
+        "camavel_egress": {"driver": "bridge", "internal": False},
+    }
+    for net_name, expected in required_networks.items():
+        if net_name not in networks:
+            issues.append(f"missing network definition '{net_name}'")
+            continue
+        net_cfg = networks[net_name]
+        if net_cfg.get("driver") != expected["driver"]:
+            issues.append(
+                f"network '{net_name}' must use driver {expected['driver']!r}, got {net_cfg.get('driver')!r}"
+            )
+        if bool(net_cfg.get("internal")) is not expected["internal"]:
+            issues.append(
+                f"network '{net_name}' must have internal={expected['internal']}, got {net_cfg.get('internal')!r}"
+            )
+
+    expected_service_nets: dict[str, set[str]] = {
+        "postgres": {"camavel_db_net"},
+        "migrate": {"camavel_db_net"},
+        "web": {"camavel_edge", "camavel_db_net", "camavel_egress"},
+        "worker": {"camavel_db_net", "camavel_egress"},
+        "scheduler": {"camavel_db_net"},
+        "caddy": {"camavel_edge"},
+    }
+
+    for svc_name, expected_nets in expected_service_nets.items():
+        if svc_name not in services:
+            issues.append(f"missing service definition '{svc_name}'")
+            continue
+        actual_nets = set(services[svc_name].get("networks", []))
+        if actual_nets != expected_nets:
+            issues.append(
+                f"service '{svc_name}' networks must be {sorted(expected_nets)}, got {sorted(actual_nets)}"
+            )
+        if svc_name != "caddy" and services[svc_name].get("ports"):
+            issues.append(
+                f"service '{svc_name}' must not publish host ports, got {services[svc_name]['ports']!r}"
+            )
+
+    # Explicit semantic checks for egress vs isolation.
+    pg_nets = set(services.get("postgres", {}).get("networks", []))
+    pg_egress_nets = [n for n in pg_nets if n in networks and not bool(networks[n].get("internal"))]
+    if pg_egress_nets:
+        issues.append(f"postgres must remain strictly on internal networks, found non-internal {pg_egress_nets}")
+
+    for egress_svc in ("web", "worker"):
+        svc_nets = set(services.get(egress_svc, {}).get("networks", []))
+        has_egress = any(n in networks and not bool(networks[n].get("internal")) for n in svc_nets)
+        if not has_egress:
+            issues.append(f"service '{egress_svc}' has no non-internal egress network for outbound SMTP/HTTPS/S3")
+
+    edge_peers = sorted(
+        svc_name for svc_name, cfg in services.items() if "camavel_edge" in cfg.get("networks", [])
+    )
+    if edge_peers != ["caddy", "web"]:
+        issues.append(
+            f"network 'camavel_edge' must connect only ['caddy', 'web'] to preserve TRUSTED_PROXIES, got {edge_peers}"
+        )
+
+    return {
+        "ok": len(issues) == 0,
+        "issues": issues,
+        "services": {k: sorted(v.get("networks", [])) for k, v in services.items()},
+        "networks": networks,
+    }
+
+
 def run_selftest() -> dict[str, Any]:
     checks: list[dict[str, Any]] = []
 
@@ -521,6 +692,74 @@ def run_selftest() -> dict[str, Any]:
         {
             "name": "ndjson_log_correlator",
             "ok": bool(corr_ok.get("ok")) and (not bool(corr_bad.get("ok"))),
+        }
+    )
+
+    # 5. Production compose.prod.yaml worker/web egress vs Postgres isolation check.
+    prod_compose_path = REPO_ROOT / "compose.prod.yaml"
+    prod_compose_text = prod_compose_path.read_text(encoding="utf-8")
+    topo_ok = verify_prod_compose_network_topology(prod_compose_text)
+
+    # Negative regression cases:
+    # (a) Worker attached only to internal DB network (blocks SMTP/Resend/Postmark/Stripe/S3 egress).
+    mut_worker_no_egress = prod_compose_text.replace(
+        "    networks:\n      - camavel_db_net\n      - camavel_egress\n\n  scheduler:",
+        "    networks:\n      - camavel_db_net\n\n  scheduler:",
+        1,
+    )
+    # (b) camavel_egress accidentally marked internal: true.
+    mut_egress_internal = prod_compose_text.replace(
+        "  camavel_egress:\n    driver: bridge",
+        "  camavel_egress:\n    driver: bridge\n    internal: true",
+        1,
+    )
+    # (c) postgres attached to camavel_egress (violating strict DB isolation).
+    mut_pg_egress = prod_compose_text.replace(
+        "    networks:\n      - camavel_db_net\n    healthcheck:",
+        "    networks:\n      - camavel_db_net\n      - camavel_egress\n    healthcheck:",
+        1,
+    )
+    # (d) camavel_db_net missing internal: true.
+    mut_db_not_internal = prod_compose_text.replace(
+        "  camavel_db_net:\n    driver: bridge\n    internal: true",
+        "  camavel_db_net:\n    driver: bridge",
+        1,
+    )
+    # (e) worker attached to camavel_edge (widening TRUSTED_PROXIES peer set).
+    mut_worker_on_edge = prod_compose_text.replace(
+        "    networks:\n      - camavel_db_net\n      - camavel_egress\n\n  scheduler:",
+        "    networks:\n      - camavel_edge\n      - camavel_db_net\n      - camavel_egress\n\n  scheduler:",
+        1,
+    )
+    # (f) web missing camavel_egress.
+    mut_web_no_egress = prod_compose_text.replace(
+        "    networks:\n      - camavel_edge\n      - camavel_db_net\n      - camavel_egress\n    healthcheck:",
+        "    networks:\n      - camavel_edge\n      - camavel_db_net\n    healthcheck:",
+        1,
+    )
+    # (g) postgres exposing host port.
+    mut_pg_ports = prod_compose_text.replace(
+        "    volumes:\n      - pg_data:/var/lib/postgresql/data",
+        "    ports:\n      - \"5432:5432\"\n    volumes:\n      - pg_data:/var/lib/postgresql/data",
+        1,
+    )
+    negative_mutations = [
+        mut_worker_no_egress,
+        mut_egress_internal,
+        mut_pg_egress,
+        mut_db_not_internal,
+        mut_worker_on_edge,
+        mut_web_no_egress,
+        mut_pg_ports,
+    ]
+    all_mutations_changed = all(m != prod_compose_text for m in negative_mutations)
+    all_mutations_rejected = all(
+        not bool(verify_prod_compose_network_topology(m).get("ok")) for m in negative_mutations
+    )
+    checks.append(
+        {
+            "name": "prod_compose_network_topology",
+            "ok": bool(topo_ok.get("ok")) and all_mutations_changed and all_mutations_rejected,
         }
     )
 
@@ -1161,6 +1400,14 @@ def run_prod_drill(
             cwd=REPO_ROOT,
         )
         shutil.copytree(REPO_ROOT / "pilots" / "helpdesk-vue" / "overlay", app_dir, dirs_exist_ok=True)
+        compose_topo = verify_prod_compose_network_topology(
+            (app_dir / "compose.prod.yaml").read_text(encoding="utf-8")
+        )
+        compose_topology_ok = bool(compose_topo.get("ok"))
+        if not compose_topology_ok:
+            raise RuntimeError(
+                f"Scaffolded compose.prod.yaml failed network topology verification: {compose_topo.get('issues')}"
+            )
         run_cmd(["dune", "build", "--profile", "release", "bin/main.exe"], cwd=app_dir)
         run_cmd([str(camavel_exe), "contract:generate", "--json"], cwd=app_dir)
         run_cmd(["npm", "ci", "--no-audit", "--no-fund"], cwd=app_dir)
@@ -1360,7 +1607,8 @@ def run_prod_drill(
                 and readyz_recovery_body.get("status") == "ok"
             )
             ok = (
-                preflight_ok
+                compose_topology_ok
+                and preflight_ok
                 and unflagged_rejected
                 and len(all_leaks) == 0
                 and bool(corr_res.get("ok"))
@@ -1370,6 +1618,7 @@ def run_prod_drill(
             )
             return {
                 "ok": ok,
+                "composeNetworkTopologyOk": compose_topology_ok,
                 "configCheckPreflightOk": preflight_ok,
                 "unflaggedChaosProbeRejected": unflagged_rejected,
                 "errorRef": last_error_ref,

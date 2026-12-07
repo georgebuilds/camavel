@@ -257,6 +257,7 @@ function resolveOcamlIncludeArgs() {
     join(BUILD_DRIVERS, 'smtp', 'lib'),
     join(BUILD_DRIVERS, 'redis', 'lib'),
     join(BUILD_DRIVERS, 'oauth', 'lib'),
+    join(BUILD_DRIVERS, 'tls', 'lib'),
   ]
   const localDirs = []
   for (const r of localRoots) {
@@ -294,6 +295,11 @@ function resolveOcamlIncludeArgs() {
     'base64',
     'qcheck-core',
     'logs',
+    'tls',
+    'tls-eio',
+    'x509',
+    'ca-certs',
+    'domain-name',
   ]
   const baseDirs = queryOcamlfindPkgs(basePkgs)
   if (baseDirs === null) {

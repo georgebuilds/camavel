@@ -88,6 +88,7 @@ FORBIDDEN_MELANGE_DEPS: Set[str] = {
     "camavel_driver_smtp",
     "camavel_driver_redis",
     "camavel_driver_oauth",
+    "camavel_driver_tls",
 }
 
 
@@ -490,6 +491,12 @@ def discover_packages(repo: Path) -> Tuple[List[PackageInfo], Dict[str, Dict[str
             ("oauth-overlay", oauth_dp, repo / "drivers" / "oauth" / "camavel_driver_oauth.opam.locked")
         )
 
+    tls_dp = repo / "drivers" / "tls" / "dune-project"
+    if tls_dp.is_file():
+        projects.append(
+            ("tls-overlay", tls_dp, repo / "drivers" / "tls" / "camavel_driver_tls.opam.locked")
+        )
+
     pkgs: List[PackageInfo] = []
     project_metas: Dict[str, Dict[str, Any]] = {}
     for ws, dp, lock_path in projects:
@@ -508,6 +515,9 @@ def discover_packages(repo: Path) -> Tuple[List[PackageInfo], Dict[str, Dict[str
             elif ws == "oauth-overlay":
                 opam_path = repo / "drivers" / "oauth" / f"{name}.opam"
                 src_dir = repo / "drivers" / "oauth"
+            elif ws == "tls-overlay":
+                opam_path = repo / "drivers" / "tls" / f"{name}.opam"
+                src_dir = repo / "drivers" / "tls"
             else:
                 opam_path = repo / "drivers" / "smtp" / f"{name}.opam"
                 src_dir = repo / "drivers" / "smtp"
@@ -970,6 +980,7 @@ def check_lockfiles(repo: Path, pkgs: List[PackageInfo]) -> Tuple[Dict[str, Any]
         "drivers-overlay": 0,
         "redis-overlay": 0,
         "oauth-overlay": 0,
+        "tls-overlay": 0,
     }
     for ws, lp in lock_paths.items():
         if not lp.is_file():
@@ -1676,12 +1687,14 @@ def check_installability(
         smtp_stage = tmp_path / "smtp"
         redis_stage = tmp_path / "redis"
         oauth_stage = tmp_path / "oauth"
+        tls_stage = tmp_path / "tls"
         root_stage.mkdir()
 
         has_s3 = False
         has_smtp = False
         has_redis = False
         has_oauth = False
+        has_tls = False
         for pkg in pkgs:
             if not pkg.opam_path.is_file():
                 continue
@@ -1703,6 +1716,10 @@ def check_installability(
                 oauth_stage.mkdir(exist_ok=True)
                 shutil.copy2(pkg.opam_path, oauth_stage / pkg.opam_path.name)
                 has_oauth = True
+            elif pkg.workspace == "tls-overlay":
+                tls_stage.mkdir(exist_ok=True)
+                shutil.copy2(pkg.opam_path, tls_stage / pkg.opam_path.name)
+                has_tls = True
 
         plan_specs: List[Tuple[str, List[str]]] = [
             (
@@ -1783,6 +1800,22 @@ def check_installability(
                     ],
                 )
             )
+        if has_tls:
+            plan_specs.append(
+                (
+                    "tls-overlay",
+                    [
+                        "opam",
+                        "install",
+                        str(root_stage),
+                        str(tls_stage),
+                        "--deps-only",
+                        "--with-test",
+                        "--dry-run",
+                        "--yes",
+                    ],
+                )
+            )
 
         ro_env = {"OPAMREADONLY": "1"}
         if not os.environ.get("OPAMSWITCH"):
@@ -1848,6 +1881,7 @@ def run_matrix(
         "drivers-overlay": 0,
         "redis-overlay": 0,
         "oauth-overlay": 0,
+        "tls-overlay": 0,
     }
     shared_mismatches = 0
     mli_file_count = 0
@@ -1859,6 +1893,7 @@ def run_matrix(
         "drivers-overlay": repo / "drivers" / "smtp" / "camavel_driver_smtp.opam.locked",
         "redis-overlay": repo / "drivers" / "redis" / "camavel_driver_redis.opam.locked",
         "oauth-overlay": repo / "drivers" / "oauth" / "camavel_driver_oauth.opam.locked",
+        "tls-overlay": repo / "drivers" / "tls" / "camavel_driver_tls.opam.locked",
     }.items():
         if lp.is_file():
             lock_counts[ws] = len(parse_lockfile(lp))
@@ -1924,6 +1959,7 @@ def run_matrix(
             "lockedSmtpCount": lock_counts.get("drivers-overlay", 0),
             "lockedRedisCount": lock_counts.get("redis-overlay", 0),
             "lockedOauthCount": lock_counts.get("oauth-overlay", 0),
+            "lockedTlsCount": lock_counts.get("tls-overlay", 0),
             "sharedLockParityMismatches": shared_mismatches,
             "mliFileCount": mli_file_count,
             "findingCount": len(all_findings),

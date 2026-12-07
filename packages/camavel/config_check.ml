@@ -20,6 +20,15 @@ type report = {
   boot_issues : Config.Boot_error.issue list;
 }
 
+type tls_preflight_result = Tls_pem_check.preflight_result
+
+type tls_verifier =
+  cert_path:string ->
+  key_path:string ->
+  min_days:int ->
+  now:Ptime.t ->
+  tls_preflight_result
+
 let severity_to_string = function
   | Pass -> "pass"
   | Warn -> "warn"
@@ -749,9 +758,166 @@ let check_production_drivers_and_probes ~allow_chaos_probes src =
           remediation = None;
         }
 
+let parse_sni_map_entries raw =
+  let parts =
+    String.split_on_char ',' raw
+    |> List.map String.trim
+    |> List.filter (fun s -> String.length s > 0)
+  in
+  let rec loop acc = function
+    | [] -> Ok (List.rev acc)
+    | entry :: rest -> (
+        match String.index_opt entry '=' with
+        | None ->
+            Error
+              (Printf.sprintf
+                 "Malformed TLS_SNI_MAP entry %S (expected host=cert:key)."
+                 entry)
+        | Some eq -> (
+            let host = String.trim (String.sub entry 0 eq) in
+            let paths =
+              String.trim
+                (String.sub entry (eq + 1) (String.length entry - eq - 1))
+            in
+            match String.index_opt paths ':' with
+            | None ->
+                Error
+                  (Printf.sprintf
+                     "Malformed TLS_SNI_MAP entry %S (expected host=cert:key)."
+                     entry)
+            | Some colon ->
+                let cert_p = String.trim (String.sub paths 0 colon) in
+                let key_p =
+                  String.trim
+                    (String.sub paths (colon + 1)
+                       (String.length paths - colon - 1))
+                in
+                if host = "" || cert_p = "" || key_p = "" then
+                  Error
+                    (Printf.sprintf
+                       "Empty field in TLS_SNI_MAP entry %S (expected \
+                        host=cert:key)."
+                       entry)
+                else loop ((host, cert_p, key_p) :: acc) rest))
+  in
+  loop [] parts
+
+let check_tls_certificate_preflight ~tls_min_days ~now ~tls_verifier src =
+  let id = "tls_certificate_preflight" in
+  let cert_opt = Config.Source.optional_nonempty src ~key:"TLS_CERT_PATH" in
+  let key_opt = Config.Source.optional_nonempty src ~key:"TLS_KEY_PATH" in
+  let sni_opt = Config.Source.optional_nonempty src ~key:"TLS_SNI_MAP" in
+  match (cert_opt, key_opt) with
+  | None, None ->
+      {
+        id;
+        key = "TLS_CERT_PATH";
+        status = Pass;
+        code = "tls_not_configured";
+        message =
+          "In-app TLS is not configured (reverse-proxy TLS termination \
+           expected).";
+        remediation = None;
+      }
+  | Some _, None ->
+      {
+        id;
+        key = "TLS_KEY_PATH";
+        status = Fail;
+        code = "tls_config_incomplete";
+        message = "TLS_CERT_PATH is set but TLS_KEY_PATH is missing.";
+        remediation =
+          Some
+            "Set both TLS_CERT_PATH and TLS_KEY_PATH for in-app TLS, or unset \
+             both when terminating TLS at a reverse proxy.";
+      }
+  | None, Some _ ->
+      {
+        id;
+        key = "TLS_CERT_PATH";
+        status = Fail;
+        code = "tls_config_incomplete";
+        message = "TLS_KEY_PATH is set but TLS_CERT_PATH is missing.";
+        remediation =
+          Some
+            "Set both TLS_CERT_PATH and TLS_KEY_PATH for in-app TLS, or unset \
+             both when terminating TLS at a reverse proxy.";
+      }
+  | Some cert_path, Some key_path -> (
+      match tls_verifier ~cert_path ~key_path ~min_days:tls_min_days ~now with
+      | Tls_pem_check.Error e ->
+          {
+            id;
+            key = e.key;
+            status = Fail;
+            code = e.code;
+            message = e.message;
+            remediation = e.remediation;
+          }
+      | Tls_pem_check.Ok { not_after; _ } -> (
+          let sni_res =
+            match sni_opt with
+            | None -> Ok ()
+            | Some raw -> (
+                match parse_sni_map_entries raw with
+                | Error msg ->
+                    Error
+                      {
+                        id;
+                        key = "TLS_SNI_MAP";
+                        status = Fail;
+                        code = "tls_pem_invalid";
+                        message = msg;
+                        remediation =
+                          Some
+                            "Format TLS_SNI_MAP as \
+                             host1=cert1:key1,host2=cert2:key2.";
+                      }
+                | Ok entries ->
+                    let rec check_all = function
+                      | [] -> Ok ()
+                      | (host, c_p, k_p) :: rest -> (
+                          match
+                            tls_verifier ~cert_path:c_p ~key_path:k_p
+                              ~min_days:tls_min_days ~now
+                          with
+                          | Tls_pem_check.Ok _ -> check_all rest
+                          | Tls_pem_check.Error e ->
+                              Error
+                                {
+                                  id;
+                                  key = "TLS_SNI_MAP";
+                                  status = Fail;
+                                  code = e.code;
+                                  message =
+                                    Printf.sprintf "SNI host %S: %s" host
+                                      e.message;
+                                  remediation = e.remediation;
+                                })
+                    in
+                    check_all entries)
+          in
+          match sni_res with
+          | Error fail_item -> fail_item
+          | Ok () ->
+              {
+                id;
+                key = "TLS_CERT_PATH";
+                status = Pass;
+                code = "tls_cert_ok";
+                message =
+                  Printf.sprintf
+                    "TLS certificate and private key verified (notAfter: %s, \
+                     >= %d days remaining)."
+                    (Ptime.to_rfc3339 ~tz_offset_s:0 not_after)
+                    tls_min_days;
+                remediation = None;
+              }))
+
 let evaluate ?target_env ?public_dir_override ?allow_local_https
-    ?allow_direct_http_edge ?(allow_chaos_probes = false) ~source ~file_exists
-    ~file_size () =
+    ?allow_direct_http_edge ?(allow_chaos_probes = false) ?(tls_min_days = 14)
+    ?(now = Ptime_clock.now ()) ?(tls_verifier = Tls_pem_check.verify) ~source
+    ~file_exists ~file_size () =
   let effective_env =
     match target_env with
     | Some e -> e
@@ -793,12 +959,19 @@ let evaluate ?target_env ?public_dir_override ?allow_local_https
         parse_bool_flag eff_source ~key:"CAMAVEL_ALLOW_LOCAL_HTTPS"
           ~default:false
   in
+  let has_in_app_tls =
+    Option.is_some
+      (Config.Source.optional_nonempty eff_source ~key:"TLS_CERT_PATH")
+    && Option.is_some
+         (Config.Source.optional_nonempty eff_source ~key:"TLS_KEY_PATH")
+  in
   let eff_allow_direct_edge =
     match allow_direct_http_edge with
-    | Some b -> b
+    | Some b -> b || has_in_app_tls
     | None ->
         parse_bool_flag eff_source ~key:"CAMAVEL_DIRECT_HTTP_EDGE"
           ~default:false
+        || has_in_app_tls
   in
   let checks =
     match effective_env with
@@ -813,6 +986,8 @@ let evaluate ?target_env ?public_dir_override ?allow_local_https
           check_trusted_proxies ~allow_direct_http_edge:eff_allow_direct_edge
             eff_source;
           check_production_drivers_and_probes ~allow_chaos_probes eff_source;
+          check_tls_certificate_preflight ~tls_min_days ~now ~tls_verifier
+            eff_source;
         ]
     | Config.App_env.Development | Config.App_env.Test ->
         let key_item =

@@ -33,7 +33,7 @@ CLI verification for camavel config:check and camavel healthcheck:
   > d = json.loads(raw)
   > assert d["schemaVersion"] == 1 and d["ok"] is True and d["command"] == "config:check"
   > assert d["data"]["targetEnv"] == "production"
-  > assert d["data"]["summary"] == {"passed": 6, "warnings": 0, "failed": 0}
+  > assert d["data"]["summary"] == {"passed": 7, "warnings": 0, "failed": 0}
   > assert isinstance(d["data"]["fingerprint"], str) and len(d["data"]["fingerprint"]) == 64
   > print("config_check_ok")
   > '
@@ -136,3 +136,36 @@ CLI verification for camavel config:check and camavel healthcheck:
   > print("healthcheck_all_codes_ok")
   > '
   healthcheck_all_codes_ok
+
+5. Verify camavel config:check --env production --tls-min-days 14 rejects incomplete and missing TLS files with exit 3:
+
+  $ env -i PATH="$PATH" \
+  >   APP_ENV=production \
+  >   APP_URL=https://app.example.com \
+  >   APP_KEY="$GOOD_KEY" \
+  >   DATABASE_URL="postgresql://app:pw@db.internal:5432/prod" \
+  >   TRUSTED_PROXIES="172.28.0.0/24" \
+  >   PUBLIC_DIR="$PWD/pub" \
+  >   TLS_CERT_PATH="$PWD/missing.crt" \
+  >   camavel config:check --env production --tls-min-days 14 --json > cfg_tls_incomplete.json 2>/dev/null
+  [3]
+  $ env -i PATH="$PATH" \
+  >   APP_ENV=production \
+  >   APP_URL=https://app.example.com \
+  >   APP_KEY="$GOOD_KEY" \
+  >   DATABASE_URL="postgresql://app:pw@db.internal:5432/prod" \
+  >   TRUSTED_PROXIES="" \
+  >   PUBLIC_DIR="$PWD/pub" \
+  >   TLS_CERT_PATH="$PWD/missing.crt" \
+  >   TLS_KEY_PATH="$PWD/missing.key" \
+  >   camavel config:check --env production --tls-min-days 14 --json > cfg_tls_missing.json 2>/dev/null
+  [3]
+  $ python3 -c '
+  > import json
+  > inc = json.load(open("cfg_tls_incomplete.json"))
+  > mis = json.load(open("cfg_tls_missing.json"))
+  > assert inc["ok"] is False and any(e["code"] == "tls_config_incomplete" for e in inc["errors"])
+  > assert mis["ok"] is False and any(e["code"] == "tls_cert_missing" for e in mis["errors"])
+  > print("config_check_tls_cli_ok")
+  > '
+  config_check_tls_cli_ok

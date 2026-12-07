@@ -40,6 +40,7 @@ DRIVER_PACKAGES = [
     ("camavel_driver_smtp", "drivers/smtp"),
     ("camavel_driver_redis", "drivers/redis"),
     ("camavel_driver_oauth", "drivers/oauth"),
+    ("camavel_driver_tls", "drivers/tls"),
 ]
 
 EXPECTED_ALL_PACKAGES = CORE_PACKAGES + [name for name, _ in DRIVER_PACKAGES]
@@ -1353,6 +1354,9 @@ def stage_selftest_fixture(src_repo: pathlib.Path, dst_repo: pathlib.Path) -> No
         "drivers/oauth/dune-project",
         "drivers/oauth/camavel_driver_oauth.opam",
         "drivers/oauth/camavel_driver_oauth.opam.template",
+        "drivers/tls/dune-project",
+        "drivers/tls/camavel_driver_tls.opam",
+        "drivers/tls/camavel_driver_tls.opam.template",
     ):
         src = src_repo / rel
         if src.is_file():

@@ -116,6 +116,17 @@
    (run mkdir -p %{target})
    (bash "cp ../../../starter/database/migrations/* %{target}/"))))
 
+(rule
+ (target workflow_migrations)
+ (enabled_if
+  (<> %{profile} release))
+ (deps
+  (source_tree ../../camavel_db/migrations/workflows))
+ (action
+  (progn
+   (run mkdir -p %{target})
+   (bash "cp ../../camavel_db/migrations/workflows/* %{target}/"))))
+
 (cram
  (enabled_if
   (<> %{profile} release))
@@ -133,4 +144,5 @@
   ../../../starter-melange/bin/main.exe
   ../../../starter-react/bin/main.exe
   %{bin:camavel}
-  starter_migrations))
+  starter_migrations
+  workflow_migrations))

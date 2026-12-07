@@ -39,12 +39,24 @@ val check_app_key_entropy : raw_app_key:string option -> check_item
     - Emits code ["app_key_valid"] on pass, or ["app_key_missing"],
       ["app_key_decode_failed"], or ["app_key_low_entropy"] on failure. *)
 
+type tls_preflight_result = Tls_pem_check.preflight_result
+
+type tls_verifier =
+  cert_path:string ->
+  key_path:string ->
+  min_days:int ->
+  now:Ptime.t ->
+  tls_preflight_result
+
 val evaluate :
   ?target_env:Config.App_env.t ->
   ?public_dir_override:string ->
   ?allow_local_https:bool ->
   ?allow_direct_http_edge:bool ->
   ?allow_chaos_probes:bool ->
+  ?tls_min_days:int ->
+  ?now:Ptime.t ->
+  ?tls_verifier:tls_verifier ->
   source:Config.Source.t ->
   file_exists:(string -> bool) ->
   file_size:(string -> int64 option) ->

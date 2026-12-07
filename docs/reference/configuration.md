@@ -77,9 +77,9 @@ description: "Complete reference of Camavel core and starter environment variabl
 - `CAMAVEL_LISTEN_FD` and `CAMAVEL_READY_FD`: Set internally by `camavel dev` when handing off an inherited listening socket and readiness pipe to bytecode workers.
 - `TEST_DATABASE_URL`: Optional PostgreSQL 16 URI used by `Camavel_test.Db_harness` during `dune runtest`.
 
-## Optional production driver variables (`drivers/s3` and `drivers/smtp`)
+## Optional production driver variables (`drivers/`)
 
-These variables are decoded only when an application explicitly opts into the isolated `camavel_driver_s3` or `camavel_driver_smtp` overlay packages and are not read by default starter builds.
+These variables are decoded only when an application explicitly opts into the isolated driver overlay packages (`camavel_driver_s3`, `camavel_driver_smtp`, `camavel_driver_redis`, `camavel_driver_oauth`, or `camavel_driver_tls`) and are not read by default starter builds (except `TLS_CERT_PATH`, `TLS_KEY_PATH`, and `TLS_SNI_MAP` during `camavel config:check` preflight when set).
 
 ### S3 object storage (`Camavel_driver_s3.S3_driver.Config.decode`)
 
@@ -117,3 +117,12 @@ These variables are decoded only when an application explicitly opts into the is
 | `MAIL_HTTP_ENDPOINT` | No | Provider default | Defaults to `https://api.resend.com/emails` or `https://api.postmarkapp.com/email`. |
 | `MAIL_HTTP_MESSAGE_STREAM` | No | `outbound` | Postmark message stream identifier. |
 | `MAIL_HTTP_TIMEOUT_S` | No | `15.0` | Positive finite request timeout in seconds. |
+
+### Pure-OCaml in-app TLS (`Camavel_driver_tls.Tls_config.of_env`)
+
+| Variable | Required | Default | Notes |
+| --- | --- | --- | --- |
+| `TLS_CERT_PATH` | Paired with `TLS_KEY_PATH` | Unset | PEM certificate chain path (leaf first). When both `TLS_CERT_PATH` and `TLS_KEY_PATH` are unset, in-app TLS is disabled; setting only one fails closed with `tls_config_incomplete`. |
+| `TLS_KEY_PATH` | Paired with `TLS_CERT_PATH` | Unset | PEM private key path (RSA, ECDSA, or Ed25519). Checked for public-key parity with the leaf certificate by both `Tls_config.load_bundle` and `camavel config:check`. |
+| `TLS_SNI_MAP` | No | Unset | Optional comma-separated `host=cert_path:key_path` overrides for SNI multi-certificate routing. |
+| `TLS_HANDSHAKE_TIMEOUT_SECONDS` | No | `10.0` | Positive finite per-connection TLS handshake timeout in seconds to prevent slowloris exhaustion. |

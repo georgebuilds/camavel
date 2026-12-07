@@ -17,6 +17,7 @@ type t = {
   headers : Headers.t;
   content_length : int64 option;
   client_addr : string;
+  is_secure : bool;
   sw : Eio.Switch.t option;
   body_cache : (string, [ `Payload_too_large of int ]) result option ref;
   body_source : unit -> Eio.Flow.source_ty Eio.Resource.t;
@@ -42,6 +43,7 @@ let make_stream ~meth ~raw_target ~headers ~content_length ~client_addr ~sw
     headers;
     content_length;
     client_addr;
+    is_secure = false;
     sw = Some sw;
     body_cache = ref None;
     body_source;
@@ -49,8 +51,8 @@ let make_stream ~meth ~raw_target ~headers ~content_length ~client_addr ~sw
     max_body_bytes = None;
   }
 
-let make ?(headers = []) ?(body = "") ?(client_addr = "127.0.0.1") ~meth ~target
-    () =
+let make ?(headers = []) ?(body = "") ?(client_addr = "127.0.0.1")
+    ?(is_secure = false) ~meth ~target () =
   let headers = Headers.of_list headers in
   let path, query = parse_target target in
   let content_length =
@@ -69,6 +71,7 @@ let make ?(headers = []) ?(body = "") ?(client_addr = "127.0.0.1") ~meth ~target
     headers;
     content_length;
     client_addr;
+    is_secure;
     sw = None;
     body_cache = ref (Some (Ok body));
     body_source =
@@ -78,9 +81,9 @@ let make ?(headers = []) ?(body = "") ?(client_addr = "127.0.0.1") ~meth ~target
     max_body_bytes = None;
   }
 
-let make_test ?sw ?(client_addr = "127.0.0.1") ?(headers = []) ?(body = "") meth
-    target =
-  let req = make ~headers ~body ~client_addr ~meth ~target () in
+let make_test ?sw ?(client_addr = "127.0.0.1") ?(is_secure = false)
+    ?(headers = []) ?(body = "") meth target =
+  let req = make ~headers ~body ~client_addr ~is_secure ~meth ~target () in
   { req with sw }
 
 let meth t = t.meth
@@ -158,6 +161,8 @@ let cookie t name =
 let content_length t = t.content_length
 let client_addr t = t.client_addr
 let with_client_addr addr t = { t with client_addr = addr }
+let is_secure t = t.is_secure
+let with_is_secure is_secure t = { t with is_secure }
 
 let sw t =
   match t.sw with

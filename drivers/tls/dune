@@ -1,0 +1,20 @@
+(env
+ (dev
+  (flags
+   (:standard -w +a-4-40-41-42-44-45-48-70)))
+ (ci
+  (flags
+   (:standard
+    -w
+    +a-4-40-41-42-44-45-48-70
+    -warn-error
+    +a-4-40-41-42-44-45-48-70)))
+ (release
+  (flags
+   (:standard -w +a-4-40-41-42-44-45-48-70))
+  (ocamlopt_flags
+   (:standard -O3))))
+
+(documentation
+ (package camavel_driver_tls)
+ (mld_files index))

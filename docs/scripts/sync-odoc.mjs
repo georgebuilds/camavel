@@ -55,8 +55,14 @@ const LAYER_GROUPS = [
     id: 'drivers',
     title: 'Isolated Production Drivers',
     subtitle:
-      'Optional overlay packages for AWS SigV4 S3/R2/MinIO storage, RFC 5321/5322 SMTP/HTTPS mail, Redis/Valkey RESP3 backends, and OAuth 2.0 / OIDC login.',
-    packages: ['camavel_driver_s3', 'camavel_driver_smtp', 'camavel_driver_redis', 'camavel_driver_oauth'],
+      'Optional overlay packages for AWS SigV4 S3/R2/MinIO storage, RFC 5321/5322 SMTP/HTTPS mail, Redis/Valkey RESP3 backends, OAuth 2.0 / OIDC login, and pure-OCaml OCaml-TLS HTTPS.',
+    packages: [
+      'camavel_driver_s3',
+      'camavel_driver_smtp',
+      'camavel_driver_redis',
+      'camavel_driver_oauth',
+      'camavel_driver_tls',
+    ],
   },
 ]
 
@@ -136,6 +142,7 @@ function parseDuneProjectMetadata() {
     join(REPO_ROOT, 'drivers', 'smtp', 'dune-project'),
     join(REPO_ROOT, 'drivers', 'redis', 'dune-project'),
     join(REPO_ROOT, 'drivers', 'oauth', 'dune-project'),
+    join(REPO_ROOT, 'drivers', 'tls', 'dune-project'),
   ]
   for (const file of files) {
     if (!existsSync(file)) continue
@@ -185,6 +192,8 @@ function findDriverHtmlRoots() {
     join(REPO_ROOT, 'drivers', 'smtp', '_build', 'drivers_overlay', '_doc', '_html'),
     join(REPO_ROOT, 'drivers', 'redis', '_build', 'drivers_overlay', '_doc', '_html'),
     join(REPO_ROOT, 'drivers', 'oauth', '_build', 'drivers_overlay', '_doc', '_html'),
+    join(REPO_ROOT, 'drivers', 'tls', '_build', 'tls_overlay', '_doc', '_html'),
+    join(REPO_ROOT, 'drivers', 'tls', '_build', 'drivers_overlay', '_doc', '_html'),
   ]
   return candidates.filter((dir) => existsSync(dir))
 }

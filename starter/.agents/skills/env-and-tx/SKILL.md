@@ -21,6 +21,7 @@ description: Use when writing direct-style Eio handlers, Executor_pool password 
 - Wrap tentative unique writes in `Camavel.Validation.savepoint_on_unique_field` (backed by `Camavel_db.Tx.savepoint_on_unique`) so PostgreSQL `23505` and SQLite unique violations translate into `Field_errors.t` without poisoning outer transactions with `25P02`.
 - Keep outbound HTTP requests, synchronous mail delivery, and object-storage writes outside `Tx.t`. `Camavel.Mail.send_now` checks `Camavel_db.Tx.is_active_in_fiber ()` and rejects calls inside an active transaction with `Error \`Mail_io_inside_transaction`.
 - Enqueue durable background jobs and typed mailables atomically on the active transaction with `Camavel_db.Jobs.enqueue tx` and `Camavel.Mail.queue tx`; rolled-back transactions leave zero queued rows.
+- Orchestrate crash-safe multi-step workflows with `Camavel.Workflow` (`Workflow.define`, `Workflow.Step.run`, slot-free `Step.sleep` and `Step.wait_event`, reverse-order `~compensate` sagas, and atomic `Workflow.start tx` / `Workflow.signal tx` / `Workflow.cancel tx`) after opting into `0010_create_workflows` and calling `Workflow.Registry.register_on_jobs_registry`.
 - Define payload schema upgrades inline on `Camavel_db.Jobs.spec` via `upcasters : (int * Camavel_db.Jobs.upcaster) list` (or `Camavel_db.Jobs.make_spec`), and run concurrent lease-fenced background workers via `Camavel_db.Worker` (`Camavel_db.Pg_listener` uses one dedicated `libpq` `LISTEN camavel_jobs` socket isolated from `Pool.t`; pass `--no-listen` behind transaction-mode poolers).
 - When promoting an uploaded blob before a transaction, run compensating `env.storage.delete` cleanup outside `Tx.t` wrapped in `Eio.Cancel.protect` whenever the transaction fails or cancels.
 
@@ -78,6 +79,16 @@ let build_starter_worker_config (env : Camavel.Env.t)
     ~around_handler:(Camavel.Telemetry.worker_around_handler env.telemetry)
     ~on_job_event:(Camavel.Telemetry.worker_on_job_event env.telemetry)
     dialect
+
+let define_order_workflow () =
+  Camavel.Workflow.define ~name:"orders.confirm" ~version:1
+    ~input:Camavel.Workflow.Codec.string ~output:Camavel.Workflow.Codec.string
+    ~run:(fun ctx order_id ->
+      Camavel.Workflow.Step.run ctx ~name:"reserve"
+        ~codec:Camavel.Workflow.Codec.string
+        ~compensate:(fun _ -> Ok ())
+        (fun () -> Ok ("res-" ^ order_id)))
+    ()
 ```
 
 ## Verification

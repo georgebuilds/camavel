@@ -131,6 +131,7 @@ jobs:
 
       - name: Verify opam-repository release tarballs, strict opam lint, and unpacked builds
         run: |
+          opam exec -- opam install tls.2.1.5 tls-eio.2.1.5 ca-certs.1.0.3 --assume-depexts --yes
           opam exec -- python3 scripts/verify-opam-release.py --selftest --json > /tmp/opam-release-selftest.json || { cat /tmp/opam-release-selftest.json; exit 1; }
           opam exec -- python3 scripts/verify-opam-release.py --version 0.1.1 --lint-warnings=+all --json > /tmp/opam-release-verify.json || { cat /tmp/opam-release-verify.json; exit 1; }
 
@@ -196,11 +197,13 @@ jobs:
           restore-keys: |
             v1-dune-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Build, test, and audit isolated S3, SMTP, Redis, and OAuth driver overlays
+      - name: Build, test, and audit isolated S3, SMTP, Redis, OAuth, and TLS driver overlays
         run: |
           set -euo pipefail
+          opam exec -- opam install tls.2.1.5 tls-eio.2.1.5 ca-certs.1.0.3 --assume-depexts --yes
           opam exec -- dune build --profile ci @all @install
           OCAMLPATH="$PWD/_build/install/default/lib" opam exec -- dune build --profile ci --workspace "$PWD/dune-workspace.s3" --root drivers/s3 @all @install @runtest @check @fmt
+          OCAMLPATH="$PWD/_build/install/default/lib" opam exec -- dune build --profile ci --workspace "$PWD/dune-workspace.tls" --root drivers/tls @all @install @runtest @check @fmt
           OCAMLPATH="$PWD/_build/install/default/lib" ODOC_WARN_ERROR=true opam exec -- dune build --profile ci --workspace "$PWD/dune-workspace.drivers" --root drivers @all @install @runtest @check @fmt @doc
           opam exec -- python3 scripts/audit-licenses.py --selftest
           opam exec -- python3 scripts/audit-licenses.py --mode minimum --package camavel_cli --dune-dir . --json > /dev/null
@@ -208,13 +211,15 @@ jobs:
           opam exec -- python3 scripts/audit-licenses.py --mode smtp-overlay --package camavel_driver_smtp --dune-dir drivers/smtp --workspace dune-workspace.drivers --json > /dev/null
           opam exec -- python3 scripts/audit-licenses.py --mode redis-overlay --package camavel_driver_redis --dune-dir drivers/redis --workspace dune-workspace.drivers --json > /dev/null
           opam exec -- python3 scripts/audit-licenses.py --mode oauth-overlay --package camavel_driver_oauth --dune-dir drivers/oauth --workspace dune-workspace.drivers --json > /dev/null
+          opam exec -- python3 scripts/audit-licenses.py --mode tls-overlay --package camavel_driver_tls --dune-dir drivers/tls --workspace dune-workspace.tls --json > /dev/null
           opam exec -- python3 scripts/audit-licenses.py --mode drivers-overlay --dune-dir drivers --workspace dune-workspace.drivers --json > /dev/null
           opam exec -- python3 scripts/audit-licenses.py --mode minimum --lockfile camavel.opam.locked --json > /dev/null
           opam exec -- python3 scripts/audit-licenses.py --mode s3-overlay --lockfile drivers/s3/camavel_driver_s3.opam.locked --json > /dev/null
           opam exec -- python3 scripts/audit-licenses.py --mode smtp-overlay --lockfile drivers/smtp/camavel_driver_smtp.opam.locked --json > /dev/null
           opam exec -- python3 scripts/audit-licenses.py --mode redis-overlay --lockfile drivers/redis/camavel_driver_redis.opam.locked --json > /dev/null
           opam exec -- python3 scripts/audit-licenses.py --mode oauth-overlay --lockfile drivers/oauth/camavel_driver_oauth.opam.locked --json > /dev/null
-          opam exec -- python3 scripts/audit-licenses.py --mode drivers-overlay --lockfile drivers/s3/camavel_driver_s3.opam.locked,drivers/smtp/camavel_driver_smtp.opam.locked,drivers/redis/camavel_driver_redis.opam.locked,drivers/oauth/camavel_driver_oauth.opam.locked --json > /dev/null
+          opam exec -- python3 scripts/audit-licenses.py --mode tls-overlay --lockfile drivers/tls/camavel_driver_tls.opam.locked --json > /dev/null
+          opam exec -- python3 scripts/audit-licenses.py --mode drivers-overlay --lockfile drivers/s3/camavel_driver_s3.opam.locked,drivers/smtp/camavel_driver_smtp.opam.locked,drivers/redis/camavel_driver_redis.opam.locked,drivers/oauth/camavel_driver_oauth.opam.locked,drivers/tls/camavel_driver_tls.opam.locked --json > /dev/null
 
   postgres-integration:
     name: PostgreSQL 16 integration, drift, and db:check (ubuntu-24.04)
@@ -399,6 +404,7 @@ jobs:
           wait "$PID_DOCS_NPM"
           wait "$PID_DUNE"
 
+          opam exec -- opam install tls.2.1.5 tls-eio.2.1.5 ca-certs.1.0.3 --assume-depexts --yes
           OCAMLPATH="$PWD/_build/install/default/lib" opam exec -- dune build --workspace "$PWD/dune-workspace.drivers" --root drivers @doc
 
           CAMAVEL_BIN="$PWD/_build/default/packages/camavel_cli/bin/main.exe"

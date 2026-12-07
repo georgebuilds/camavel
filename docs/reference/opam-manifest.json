@@ -133,7 +133,7 @@
         {
           "module": "Camavel_db",
           "mliPath": "packages/camavel_db/camavel_db.mli",
-          "normalizedSha256": "7efaf2da0078ae10a43126b245c97740ba1c72b7b49c80aed7c74aafdf26cfe3",
+          "normalizedSha256": "44a736d0e4a92701de431b56939030998be1297c50b579920e71a32a270b5f8b",
           "declarations": [
             "module Dialect = Dialect",
             "module Database_url = Database_url",
@@ -149,6 +149,7 @@
             "module Failed_jobs = Failed_jobs",
             "module Pg_listener = Pg_listener",
             "module Worker = Worker",
+            "module Workflow_store = Workflow_store",
             "module Db_check = Db_check",
             "val ensure_bytecode_shim : unit -> unit"
           ]
@@ -436,6 +437,49 @@
             "val run : sw:Eio.Switch.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> ?stop:unit Eio.Promise.t -> ?wakeup_hook:wakeup_hook -> pool:Pool.t -> registry:Jobs.Registry.t -> config:config -> unit -> summary",
             "val stop_reason_to_string : stop_reason -> string",
             "val summary_to_yojson : summary -> Yojson.Safe.t"
+          ]
+        },
+        {
+          "module": "Camavel_db.Workflow_store",
+          "mliPath": "packages/camavel_db/workflow_store.mli",
+          "normalizedSha256": "a32431ba8ffa9f74a41fedc26a6d3b774357329d3e14dc19b2c5bfa31caf912f",
+          "declarations": [
+            "module Migration : sig ... end",
+            "type run_status = | Pending | Running | Sleeping | Waiting_event | Compensating | Completed | Compensated | Failed | Cancelled",
+            "val run_status_to_string : run_status -> string",
+            "val run_status_of_string : string -> (run_status, string) result",
+            "type step_kind = Step_run | Step_sleep | Step_wait_event",
+            "type step_status = | Step_running | Step_completed | Step_failed | Step_waiting | Step_compensating | Step_compensated | Step_compensation_failed",
+            "val step_kind_to_string : step_kind -> string",
+            "val step_status_to_string : step_status -> string",
+            "type run_record = { id : string; workflow_name : string; workflow_version : int; idempotency_key : string; queue : string; status : run_status; input_json : string; output_json : string option; last_error : string option; correlation_id : string option; traceparent : string option; wake_at : Ptime.t option; waiting_event_name : string option; waiting_step_key : string option; cancel_requested_at : Ptime.t option; started_at : Ptime.t option; completed_at : Ptime.t option; created_at : Ptime.t; updated_at : Ptime.t; }",
+            "type step_record = { id : int64; run_id : string; step_key : string; step_kind : step_kind; sequence_no : int; status : step_status; attempts : int; max_attempts : int; has_compensation : bool; output_json : string option; last_error : string option; compensation_attempts : int; compensation_error : string option; completed_at : Ptime.t option; compensated_at : Ptime.t option; created_at : Ptime.t; updated_at : Ptime.t; }",
+            "type event_record = { id : int64; run_id : string; event_name : string; idempotency_key : string option; payload_json : string; consumed_by_step_key : string option; consumed_at : Ptime.t option; created_at : Ptime.t; }",
+            "type create_run_outcome = Created of run_record | Existing of run_record",
+            "val create_run : Tx.t -> id:string -> workflow_name:string -> workflow_version:int -> idempotency_key:string -> queue:string -> input_json:string -> trace_context:Trace_context.t option -> create_run_outcome",
+            "val find_run : Pool.t -> id:string -> run_record option",
+            "val find_run_tx : Tx.t -> id:string -> run_record option",
+            "val list_runs : Pool.t -> ?status:run_status -> ?workflow_name:string -> ?limit:int -> unit -> run_record list",
+            "val list_steps : Pool.t -> run_id:string -> step_record list",
+            "val list_steps_tx : Tx.t -> run_id:string -> step_record list",
+            "val find_step_tx : Tx.t -> run_id:string -> step_key:string -> step_record option",
+            "val list_events : Pool.t -> run_id:string -> ?limit:int -> unit -> event_record list",
+            "val mark_run_running_tx : Tx.t -> run_id:string -> now:Ptime.t -> bool",
+            "val mark_run_sleeping_tx : Tx.t -> run_id:string -> step_key:string -> wake_at:Ptime.t -> now:Ptime.t -> unit",
+            "val mark_run_waiting_event_tx : Tx.t -> run_id:string -> step_key:string -> event_name:string -> wake_at:Ptime.t option -> now:Ptime.t -> unit",
+            "val mark_run_compensating_tx : Tx.t -> run_id:string -> error:string option -> now:Ptime.t -> unit",
+            "val mark_run_completed_tx : Tx.t -> run_id:string -> output_json:string -> now:Ptime.t -> unit",
+            "val mark_run_terminal_tx : Tx.t -> run_id:string -> status:[ `Compensated | `Failed | `Cancelled ] -> error:string option -> now:Ptime.t -> unit",
+            "val request_cancel_tx : Tx.t -> run_id:string -> reason:string option -> now:Ptime.t -> [ `Updated of run_record | `Already_terminal of run_record | `Not_found ]",
+            "val reset_failed_for_retry_tx : Tx.t -> run_id:string -> now:Ptime.t -> [ `Ready of run_record | `Not_failed of run_record | `Not_found ]",
+            "val upsert_step_started_tx : Tx.t -> run_id:string -> step_key:string -> step_kind:step_kind -> max_attempts:int -> has_compensation:bool -> now:Ptime.t -> step_record",
+            "val complete_step_tx : Tx.t -> run_id:string -> step_key:string -> output_json:string -> now:Ptime.t -> step_record",
+            "val fail_step_tx : Tx.t -> run_id:string -> step_key:string -> error:string -> terminal:bool -> now:Ptime.t -> step_record",
+            "val park_step_waiting_tx : Tx.t -> run_id:string -> step_key:string -> output_json:string option -> now:Ptime.t -> step_record",
+            "val update_step_compensation_tx : Tx.t -> run_id:string -> step_key:string -> status:[ `Compensating | `Compensated | `Compensation_failed ] -> error:string option -> now:Ptime.t -> step_record",
+            "val record_event_tx : Tx.t -> run_id:string -> event_name:string -> idempotency_key:string option -> payload_json:string -> [ `Recorded of event_record | `Duplicate of event_record ]",
+            "val claim_next_event_tx : Tx.t -> run_id:string -> event_name:string -> step_key:string -> now:Ptime.t -> event_record option",
+            "val ensure_registered : unit -> unit"
           ]
         }
       ]
@@ -1260,14 +1304,14 @@
         {
           "module": "Camavel_http.Request",
           "mliPath": "packages/camavel_http/request.mli",
-          "normalizedSha256": "2130a8a5d4acf244f14cd15c0b7158d2ee2fbefea401198f631ad5ad7b053229",
+          "normalizedSha256": "de2286a822137a2e637a60b8c8972d139fd3f0ba06e5f9e660daf4a35a84becb",
           "declarations": [
             "exception Payload_too_large of { max_bytes : int; observed_bytes : int }",
             "module Attr : sig ... end",
             "type t",
-            "val make : ?headers:(string * string) list -> ?body:string -> ?client_addr:string -> meth:Method.t -> target:string -> unit -> t",
+            "val make : ?headers:(string * string) list -> ?body:string -> ?client_addr:string -> ?is_secure:bool -> meth:Method.t -> target:string -> unit -> t",
             "val make_stream : meth:Method.t -> raw_target:string -> headers:Headers.t -> content_length:int64 option -> client_addr:string -> sw:Eio.Switch.t -> body_source:(unit -> Eio.Flow.source_ty Eio.Resource.t) -> t",
-            "val make_test : ?sw:Eio.Switch.t -> ?client_addr:string -> ?headers:(string * string) list -> ?body:string -> Method.t -> string -> t",
+            "val make_test : ?sw:Eio.Switch.t -> ?client_addr:string -> ?is_secure:bool -> ?headers:(string * string) list -> ?body:string -> Method.t -> string -> t",
             "val meth : t -> Method.t",
             "val with_method : Method.t -> t -> t",
             "val target : t -> string",
@@ -1284,6 +1328,8 @@
             "val content_length : t -> int64 option",
             "val client_addr : t -> string",
             "val with_client_addr : string -> t -> t",
+            "val is_secure : t -> bool",
+            "val with_is_secure : bool -> t -> t",
             "val sw : t -> Eio.Switch.t",
             "val attr : 'a Attr.key -> t -> 'a option",
             "val with_attr : 'a Attr.key -> 'a -> t -> t",
@@ -1365,7 +1411,7 @@
         {
           "module": "Camavel_http.Server",
           "mliPath": "packages/camavel_http/server.mli",
-          "normalizedSha256": "7764a8335594a38280741a7ee037878b3fd41d8ab3974d9e003e56d9ee612fb0",
+          "normalizedSha256": "9b741190d971db47356a0f17007ba0616710bd9b4bd756ce310497e6c50387f2",
           "declarations": [
             "module Config : sig ... end",
             "type bind = [ `Tcp of string * int | `Unix_domain of string | `Inherited_fd of Unix.file_descr ]",
@@ -1374,8 +1420,10 @@
             "val install_signal_stop : sw:Eio.Switch.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> unit -> unit Eio.Promise.t",
             "val stop_key : unit Eio.Promise.t Request.Attr.key",
             "val clock_key : float Eio.Time.clock_ty Eio.Resource.t Request.Attr.key",
-            "val serve_socket : sw:Eio.Switch.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> config:Config.t -> socket:[ `Generic | `Unix ] Eio.Net.listening_socket_ty Eio.Resource.t -> stop:unit Eio.Promise.t -> ?is_draining:(unit -> bool) -> ?readiness_grace_s:float -> ?on_ready:(unit -> unit) -> Middleware.handler -> unit",
-            "val serve : sw:Eio.Switch.t -> env: < net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ; clock : float Eio.Time.clock_ty Eio.Resource.t ; .. > -> config:Config.t -> bind:bind -> stop:unit Eio.Promise.t -> ?is_draining:(unit -> bool) -> ?readiness_grace_s:float -> ?on_ready:(unit -> unit) -> Middleware.handler -> unit"
+            "type transport_connection = { flow : Eio.Flow.two_way_ty Eio.Resource.t; is_secure : bool; close : unit -> unit; }",
+            "type connection_upgrader = sw:Eio.Switch.t -> peer_addr:Eio.Net.Sockaddr.stream -> [ `Generic | `Unix ] Eio.Net.stream_socket_ty Eio.Resource.t -> (transport_connection, string) result",
+            "val serve_socket : sw:Eio.Switch.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> config:Config.t -> socket:[ `Generic | `Unix ] Eio.Net.listening_socket_ty Eio.Resource.t -> stop:unit Eio.Promise.t -> ?is_draining:(unit -> bool) -> ?readiness_grace_s:float -> ?on_ready:(unit -> unit) -> ?upgrade_connection:connection_upgrader -> ?on_upgrade_error:(peer_addr:string -> string -> unit) -> Middleware.handler -> unit",
+            "val serve : sw:Eio.Switch.t -> env: < net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ; clock : float Eio.Time.clock_ty Eio.Resource.t ; .. > -> config:Config.t -> bind:bind -> stop:unit Eio.Promise.t -> ?is_draining:(unit -> bool) -> ?readiness_grace_s:float -> ?on_ready:(unit -> unit) -> ?upgrade_connection:connection_upgrader -> ?on_upgrade_error:(peer_addr:string -> string -> unit) -> Middleware.handler -> unit"
           ]
         },
         {
@@ -1904,7 +1952,7 @@
         {
           "module": "Camavel",
           "mliPath": "packages/camavel/camavel.mli",
-          "normalizedSha256": "90cf7325848f4942364c282849d2dd8b34807021d4d4d23e10ec76a17caf5a84",
+          "normalizedSha256": "74093469a34ed73d08d54ed3e34fef36502ea6f7c19607aa1d521e74a25b0b20",
           "declarations": [
             "module Shared = Camavel_shared",
             "module Db = Camavel_db",
@@ -1923,6 +1971,7 @@
             "module Health = Health",
             "module Dotenv = Dotenv",
             "module Config = Config",
+            "module Tls_pem_check = Tls_pem_check",
             "module Config_check = Config_check",
             "module Mail = Mail",
             "module Storage = Storage",
@@ -1936,6 +1985,7 @@
             "module Auth = Auth",
             "module Uuid_v7 = Uuid_v7",
             "module Worker_cli = Worker_cli",
+            "module Workflow = Workflow",
             "val ensure_runtime_shims : unit -> unit"
           ]
         },
@@ -1970,14 +2020,16 @@
         {
           "module": "Camavel.Config_check",
           "mliPath": "packages/camavel/config_check.mli",
-          "normalizedSha256": "3e888d5f36652424a5930ab37938e3302dc163f0c9d1ffabe2fd083eb152ad3a",
+          "normalizedSha256": "25a7834f4bbf85d8cde0a2134b397523e692509dddaef18ec133480442562ee5",
           "declarations": [
             "type severity = Pass | Warn | Fail",
             "type check_item = { id : string; key : string; status : severity; code : string; message : string; remediation : string option; }",
             "type report = { target_env : Config.App_env.t; ok : bool; fingerprint : string option; checks : check_item list; boot_issues : Config.Boot_error.issue list; }",
             "val shannon_entropy_bits_per_byte : string -> float",
             "val check_app_key_entropy : raw_app_key:string option -> check_item",
-            "val evaluate : ?target_env:Config.App_env.t -> ?public_dir_override:string -> ?allow_local_https:bool -> ?allow_direct_http_edge:bool -> ?allow_chaos_probes:bool -> source:Config.Source.t -> file_exists:(string -> bool) -> file_size:(string -> int64 option) -> unit -> report",
+            "type tls_preflight_result = Tls_pem_check.preflight_result",
+            "type tls_verifier = cert_path:string -> key_path:string -> min_days:int -> now:Ptime.t -> tls_preflight_result",
+            "val evaluate : ?target_env:Config.App_env.t -> ?public_dir_override:string -> ?allow_local_https:bool -> ?allow_direct_http_edge:bool -> ?allow_chaos_probes:bool -> ?tls_min_days:int -> ?now:Ptime.t -> ?tls_verifier:tls_verifier -> source:Config.Source.t -> file_exists:(string -> bool) -> file_size:(string -> int64 option) -> unit -> report",
             "val report_to_yojson : report -> Yojson.Safe.t"
           ]
         },
@@ -2353,6 +2405,17 @@
           ]
         },
         {
+          "module": "Camavel.Tls_pem_check",
+          "mliPath": "packages/camavel/tls_pem_check.mli",
+          "normalizedSha256": "623d1857a37727f8e1933560c9fedcd6cda87a65b66c73bb9871c94d9a949080",
+          "declarations": [
+            "type preflight_error = { code : string; key : string; message : string; remediation : string option; }",
+            "type preflight_result = | Ok of { not_before : Ptime.t; not_after : Ptime.t } | Error of preflight_error",
+            "val verify_pem_strings : cert_pem:string -> key_pem:string -> min_days:int -> now:Ptime.t -> preflight_result",
+            "val verify : cert_path:string -> key_path:string -> min_days:int -> now:Ptime.t -> preflight_result"
+          ]
+        },
+        {
           "module": "Camavel.Uuid_v7",
           "mliPath": "packages/camavel/uuid_v7.mli",
           "normalizedSha256": "376f19bea21fa681b96ef7761b44e30cbe542a84cf06bc883a49ce4747356c42",
@@ -2425,6 +2488,30 @@
           "normalizedSha256": "b249325a65702ead5af486f5f09f69330c940a1beb709ff2743bcc0e3afbc482",
           "declarations": [
             "val run_from_argv : argv:string array -> build_registry:(Env.t -> Camavel_db.Jobs.Registry.t) -> ?around_handler: (Camavel_db.Jobs.job_record -> (unit -> (unit, string) result) -> (unit, string) result) -> ?on_job_event:(Camavel_db.Worker.job_event -> unit) -> unit -> int"
+          ]
+        },
+        {
+          "module": "Camavel.Workflow",
+          "mliPath": "packages/camavel/workflow.mli",
+          "normalizedSha256": "35c525b2b6e739a3baf91734db95b5afbd440bf792aa0bb955209e638a26de9d",
+          "declarations": [
+            "module Codec : sig ... end",
+            "module Retry : sig ... end",
+            "module Context : sig ... end",
+            "module Step : sig ... end",
+            "type ('input, 'output) spec",
+            "val define : name:string -> version:int -> ?queue:string -> ?lease_s:float -> ?compensation_retry:Retry.t -> input:'input Codec.t -> output:'output Codec.t -> run:(Context.t -> 'input -> 'output) -> unit -> ('input, 'output) spec",
+            "val spec_name : ('input, 'output) spec -> string",
+            "val spec_version : ('input, 'output) spec -> int",
+            "val spec_queue : ('input, 'output) spec -> string",
+            "type start_result = | Started of Camavel_db.Workflow_store.run_record | Already_started of Camavel_db.Workflow_store.run_record",
+            "val start : Camavel_db.Tx.t -> ('input, 'output) spec -> idempotency_key:string -> 'input -> (start_result, string) result",
+            "type signal_outcome = | Delivered of { event_id : int64; woke_run : bool } | Duplicate_ignored of { event_id : int64 }",
+            "val signal : Camavel_db.Tx.t -> run_id:string -> event_name:string -> ?idempotency_key:string -> codec:'a Codec.t -> 'a -> (signal_outcome, [ `Run_not_found | `Run_terminal of string ]) result",
+            "val cancel : Camavel_db.Tx.t -> run_id:string -> ?reason:string -> unit -> ( Camavel_db.Workflow_store.run_record, [ `Run_not_found | `Already_terminal of string ] ) result",
+            "type lifecycle_event = { run_id : string; workflow_name : string; workflow_version : int; status : Camavel_db.Workflow_store.run_status; step_key : string option; correlation_id : string option; error : string option; }",
+            "val tick_job_name : string",
+            "module Registry : sig ... end"
           ]
         }
       ]
@@ -2598,7 +2685,7 @@
         {
           "module": "Camavel_cli",
           "mliPath": "packages/camavel_cli/camavel_cli.mli",
-          "normalizedSha256": "eaa98a9dd2656b2aa43eb8ef10a1f2c7f706ba7a68c902f353c157991d9be234",
+          "normalizedSha256": "a3d5328946253564eab8017f923c3fc968b5fa99dc29d959f5d8c1a09f1f5a9a",
           "declarations": [
             "module Exit_code = Exit_code",
             "module Cli_json = Cli_json",
@@ -2620,6 +2707,7 @@
             "module Cmd_skills = Cmd_skills",
             "module Cmd_queue = Cmd_queue",
             "module Cmd_schedule = Cmd_schedule",
+            "module Cmd_workflow = Cmd_workflow",
             "module Cli_runner = Cli_runner"
           ]
         },
@@ -2651,9 +2739,9 @@
         {
           "module": "Camavel_cli.Cmd_config_check",
           "mliPath": "packages/camavel_cli/cmd_config_check.mli",
-          "normalizedSha256": "8f5a1a69f01810d154905ef087afbe7ba0f854e02ee735e36ed2f71c6cf1b75e",
+          "normalizedSha256": "dd339f2294d7b6ea661e238a21bca1114166030995541547d8b28ee3ce06b516",
           "declarations": [
-            "val evaluate_from_env : ?env_override:string -> ?dotenv_path:string -> ?public_dir:string -> ?allow_chaos_probes:bool -> ?process_env:(string -> string option) -> unit -> Exit_code.t * Cli_json.envelope * string list",
+            "val evaluate_from_env : ?env_override:string -> ?dotenv_path:string -> ?public_dir:string -> ?allow_chaos_probes:bool -> ?tls_min_days:int -> ?process_env:(string -> string option) -> unit -> Exit_code.t * Cli_json.envelope * string list",
             "val subcommand : Subcommand_registry.entry"
           ]
         },
@@ -2812,6 +2900,18 @@
             "type options = { root_override : string option; eval_expr : string option; json : bool; }",
             "val run_tinker : options -> Exit_code.t * Cli_json.envelope * string list",
             "val subcommand : Subcommand_registry.entry"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Cmd_workflow",
+          "mliPath": "packages/camavel_cli/cmd_workflow.mli",
+          "normalizedSha256": "ba95532372291d023b1275991e6091f98866a287a341b16209e0425a99e96587",
+          "declarations": [
+            "val list_entry : unit -> Subcommand_registry.entry",
+            "val inspect_entry : unit -> Subcommand_registry.entry",
+            "val retry_entry : unit -> Subcommand_registry.entry",
+            "val cancel_entry : unit -> Subcommand_registry.entry",
+            "val register_all : Subcommand_registry.t -> unit"
           ]
         },
         {
@@ -3296,6 +3396,83 @@
             "val decode_github : Camavel.Config.Source.t -> (config, Camavel.Config.Boot_error.t) result",
             "val decode_google : Camavel.Config.Source.t -> (config, Camavel.Config.Boot_error.t) result",
             "val pp_config : Format.formatter -> config -> unit"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "camavel_driver_tls",
+      "version": "0.1.1",
+      "license": "MIT",
+      "workspace": "tls-overlay",
+      "opamPath": "drivers/tls/camavel_driver_tls.opam",
+      "modules": [
+        {
+          "module": "Camavel_driver_tls",
+          "mliPath": "drivers/tls/lib/camavel_driver_tls.mli",
+          "normalizedSha256": "80e8b33351ca820dd1f1c015f1672191364ff8eaf97e316bde3fee5bfee51351",
+          "declarations": [
+            "module Tls_config = Tls_config",
+            "module Cert_reloader = Cert_reloader",
+            "module Http_redirect = Http_redirect",
+            "module Preflight = Preflight",
+            "module Server = Server"
+          ]
+        },
+        {
+          "module": "Camavel_driver_tls.Cert_reloader",
+          "mliPath": "drivers/tls/lib/cert_reloader.mli",
+          "normalizedSha256": "156bd367742ae9b3f38c6b861e1fde995bd1292c632ce3d561046a1765a306c0",
+          "declarations": [
+            "type reload_event = { generation : int; reloaded_at : Ptime.t; leaf_fingerprints : (string * string) list; min_not_after : Ptime.t; }",
+            "type t",
+            "val create : ?now:(unit -> Ptime.t) -> ?on_reload:(reload_event -> unit) -> ?on_reload_error:(Tls_config.error -> unit) -> Tls_config.config -> (t, Tls_config.error) result",
+            "val current : t -> Tls.Config.server",
+            "val generation : t -> int",
+            "val current_fingerprints : t -> (string * string) list",
+            "val reload : t -> (reload_event, Tls_config.error) result",
+            "val install_sighup : sw:Eio.Switch.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> t -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_driver_tls.Http_redirect",
+          "mliPath": "drivers/tls/lib/http_redirect.mli",
+          "normalizedSha256": "0c6991f46695630c43b528e8e99a1960ed01b19181e32354c5cbed86c120eebc",
+          "declarations": [
+            "val make_handler : ?canonical_host:string -> ?allowed_hosts:string list -> https_port:int -> unit -> Camavel_http.Middleware.handler"
+          ]
+        },
+        {
+          "module": "Camavel_driver_tls.Preflight",
+          "mliPath": "drivers/tls/lib/preflight.mli",
+          "normalizedSha256": "956ed8f8355100a42b45662ea186512f535948e02e3ee5172493e9025a0e08b4",
+          "declarations": [
+            "val verify : cert_path:string -> key_path:string -> min_days:int -> now:Ptime.t -> Camavel.Config_check.tls_preflight_result"
+          ]
+        },
+        {
+          "module": "Camavel_driver_tls.Server",
+          "mliPath": "drivers/tls/lib/server.mli",
+          "normalizedSha256": "1b4a65eac26da2572d1197bd71235921ae19060e98c3c47a0f077e69f879362f",
+          "declarations": [
+            "val serve_socket : sw:Eio.Switch.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> http_config:Camavel_http.Server.Config.t -> reloader:Cert_reloader.t -> handshake_timeout_s:float -> socket:[ `Generic | `Unix ] Eio.Net.listening_socket_ty Eio.Resource.t -> stop:unit Eio.Promise.t -> ?is_draining:(unit -> bool) -> ?readiness_grace_s:float -> ?on_ready:(unit -> unit) -> ?on_tls_error:(peer_addr:string -> string -> unit) -> Camavel_http.Middleware.handler -> unit",
+            "val serve : sw:Eio.Switch.t -> env: < net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ; clock : float Eio.Time.clock_ty Eio.Resource.t ; .. > -> http_config:Camavel_http.Server.Config.t -> tls_config:Tls_config.config -> bind:Camavel_http.Server.bind -> ?redirect_http_port:int -> ?redirect_canonical_host:string -> ?reload_on_sighup:bool -> stop:unit Eio.Promise.t -> ?is_draining:(unit -> bool) -> ?readiness_grace_s:float -> ?on_ready:(Cert_reloader.t -> unit) -> ?on_tls_error:(peer_addr:string -> string -> unit) -> Camavel_http.Middleware.handler -> (unit, Tls_config.error) result"
+          ]
+        },
+        {
+          "module": "Camavel_driver_tls.Tls_config",
+          "mliPath": "drivers/tls/lib/tls_config.mli",
+          "normalizedSha256": "0376f627624ea245eed2c1ce3d3bc81e968f4386cda970648480d4f05b4cb700",
+          "declarations": [
+            "type cert_files = { cert_chain_path : string; private_key_path : string }",
+            "type config = { default_cert : cert_files; sni_certs : (string * cert_files) list; alpn_protocols : string list; handshake_timeout_s : float; min_validity_days : int; }",
+            "type error = | File_unreadable of { path : string; reason : string } | Invalid_cert_pem of { path : string; reason : string } | Empty_cert_chain of { path : string } | Invalid_key_pem of { path : string; reason : string } | Key_cert_mismatch of { cert_path : string; key_path : string } | Certificate_expired of { cert_path : string; not_after : Ptime.t } | Certificate_not_yet_valid of { cert_path : string; not_before : Ptime.t } | Invalid_sni_hostname of string | Tls_config_error of string",
+            "val pp_error : Format.formatter -> error -> unit",
+            "val error_to_string : error -> string",
+            "val allowed_ciphers : Tls.Ciphersuite.ciphersuite list",
+            "type loaded_bundle = { tls_server : Tls.Config.server; leaf_fingerprints : (string * string) list; min_not_after : Ptime.t; }",
+            "val load_bundle : ?now:Ptime.t -> ?require_unexpired:bool -> config -> (loaded_bundle, error) result",
+            "val of_env : Camavel.Config.Source.t -> (config option, Camavel.Config.Boot_error.t) result"
           ]
         }
       ]

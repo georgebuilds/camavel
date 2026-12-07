@@ -90,98 +90,110 @@ let format_human_report (r : Camavel.Config_check.report) =
   header :: (check_lines @ boot_lines)
 
 let evaluate_from_env ?env_override ?dotenv_path ?public_dir
-    ?(allow_chaos_probes = false) ?(process_env = Sys.getenv_opt) () =
-  let env_res =
-    match env_override with
-    | None -> Ok None
-    | Some raw -> (
-        match Camavel.Config.App_env.of_string raw with
-        | Ok e -> Ok (Some e)
-        | Error msg -> Error msg)
-  in
-  match env_res with
-  | Error msg ->
-      let err =
-        { Cli_json.code = "invalid_env"; message = msg; details = None }
-      in
-      let envelope =
-        Cli_json.error_envelope ~command:command_name ~errors:[ err ] ()
-      in
-      (Exit_code.Usage_error, envelope, [ msg ])
-  | Ok target_env -> (
-      match load_dotenv_opt ~dotenv_path with
-      | Error (err_code, msg) ->
-          let err =
-            { Cli_json.code = err_code; message = msg; details = None }
-          in
-          let envelope =
-            Cli_json.error_envelope ~command:command_name ~errors:[ err ] ()
-          in
-          (Exit_code.Config_error, envelope, [ msg ])
-      | Ok dotenv_pairs ->
-          let source =
-            Camavel.Config.Source.make ~dotenv:dotenv_pairs ~env:process_env ()
-          in
-          let report =
-            Camavel.Config_check.evaluate ?target_env
-              ?public_dir_override:public_dir ~allow_chaos_probes ~source
-              ~file_exists ~file_size ()
-          in
-          let data = Camavel.Config_check.report_to_yojson report in
-          let human = format_human_report report in
-          if report.ok then
-            let envelope = Cli_json.ok_envelope ~command:command_name ~data in
-            (Exit_code.Ok, envelope, human)
-          else
-            let check_errors =
-              List.filter_map
-                (fun (c : Camavel.Config_check.check_item) ->
-                  if c.status = Camavel.Config_check.Fail then
-                    Some
-                      {
-                        Cli_json.code = c.code;
-                        message = c.message;
-                        details =
-                          Some
-                            (`Assoc
-                               [
-                                 ("checkId", `String c.id);
-                                 ("key", `String c.key);
-                                 ( "remediation",
-                                   match c.remediation with
-                                   | None -> `Null
-                                   | Some r -> `String r );
-                               ]);
-                      }
-                  else None)
-                report.checks
-            in
-            let boot_errors =
-              List.map
-                (fun (i : Camavel.Config.Boot_error.issue) ->
-                  {
-                    Cli_json.code = i.code;
-                    message = i.message;
-                    details = Some (`Assoc [ ("key", `String i.key) ]);
-                  })
-                report.boot_issues
-            in
-            let errors =
-              match check_errors @ boot_errors with
-              | [] ->
-                  [
-                    {
-                      Cli_json.code = "config_error";
-                      message = "Configuration check failed.";
-                      details = None;
-                    };
-                  ]
-              | xs -> xs
+    ?(allow_chaos_probes = false) ?(tls_min_days = 14)
+    ?(process_env = Sys.getenv_opt) () =
+  if tls_min_days < 0 then
+    let msg = "--tls-min-days must be a non-negative integer." in
+    let err =
+      { Cli_json.code = "invalid_tls_min_days"; message = msg; details = None }
+    in
+    let envelope =
+      Cli_json.error_envelope ~command:command_name ~errors:[ err ] ()
+    in
+    (Exit_code.Usage_error, envelope, [ msg ])
+  else
+    let env_res =
+      match env_override with
+      | None -> Ok None
+      | Some raw -> (
+          match Camavel.Config.App_env.of_string raw with
+          | Ok e -> Ok (Some e)
+          | Error msg -> Error msg)
+    in
+    match env_res with
+    | Error msg ->
+        let err =
+          { Cli_json.code = "invalid_env"; message = msg; details = None }
+        in
+        let envelope =
+          Cli_json.error_envelope ~command:command_name ~errors:[ err ] ()
+        in
+        (Exit_code.Usage_error, envelope, [ msg ])
+    | Ok target_env -> (
+        match load_dotenv_opt ~dotenv_path with
+        | Error (err_code, msg) ->
+            let err =
+              { Cli_json.code = err_code; message = msg; details = None }
             in
             let envelope =
-              Cli_json.error_envelope ~command:command_name ~data ~errors ()
+              Cli_json.error_envelope ~command:command_name ~errors:[ err ] ()
             in
-            (Exit_code.Config_error, envelope, human))
+            (Exit_code.Config_error, envelope, [ msg ])
+        | Ok dotenv_pairs ->
+            let source =
+              Camavel.Config.Source.make ~dotenv:dotenv_pairs ~env:process_env
+                ()
+            in
+            let report =
+              Camavel.Config_check.evaluate ?target_env
+                ?public_dir_override:public_dir ~allow_chaos_probes
+                ~tls_min_days ~source ~file_exists ~file_size ()
+            in
+            let data = Camavel.Config_check.report_to_yojson report in
+            let human = format_human_report report in
+            if report.ok then
+              let envelope = Cli_json.ok_envelope ~command:command_name ~data in
+              (Exit_code.Ok, envelope, human)
+            else
+              let check_errors =
+                List.filter_map
+                  (fun (c : Camavel.Config_check.check_item) ->
+                    if c.status = Camavel.Config_check.Fail then
+                      Some
+                        {
+                          Cli_json.code = c.code;
+                          message = c.message;
+                          details =
+                            Some
+                              (`Assoc
+                                 [
+                                   ("checkId", `String c.id);
+                                   ("key", `String c.key);
+                                   ( "remediation",
+                                     match c.remediation with
+                                     | None -> `Null
+                                     | Some r -> `String r );
+                                 ]);
+                        }
+                    else None)
+                  report.checks
+              in
+              let boot_errors =
+                List.map
+                  (fun (i : Camavel.Config.Boot_error.issue) ->
+                    {
+                      Cli_json.code = i.code;
+                      message = i.message;
+                      details = Some (`Assoc [ ("key", `String i.key) ]);
+                    })
+                  report.boot_issues
+              in
+              let errors =
+                match check_errors @ boot_errors with
+                | [] ->
+                    [
+                      {
+                        Cli_json.code = "config_error";
+                        message = "Configuration check failed.";
+                        details = None;
+                      };
+                    ]
+                | xs -> xs
+              in
+              let envelope =
+                Cli_json.error_envelope ~command:command_name ~data ~errors ()
+              in
+              (Exit_code.Config_error, envelope, human))
 
 let subcommand : Subcommand_registry.entry =
   let synopsis =
@@ -225,15 +237,24 @@ let subcommand : Subcommand_registry.entry =
             "Explicitly allow CAMAVEL_ENABLE_CHAOS_PROBES=true during isolated \
              drills.")
   in
-  let action _json env_override dotenv_path public_dir allow_chaos_probes =
+  let tls_min_days_arg =
+    Cmdliner.Arg.(
+      value & opt int 14
+      & info [ "tls-min-days" ] ~docv:"DAYS"
+          ~doc:
+            "Minimum remaining certificate validity window in days when \
+             TLS_CERT_PATH and TLS_KEY_PATH are configured (default 14).")
+  in
+  let action _json env_override dotenv_path public_dir allow_chaos_probes
+      tls_min_days =
     evaluate_from_env ?env_override ?dotenv_path ?public_dir ~allow_chaos_probes
-      ()
+      ~tls_min_days ()
   in
   let info = Cmdliner.Cmd.info command_name ~doc:synopsis in
   let cmd =
     Cmdliner.Cmd.v info
       Cmdliner.Term.(
         const action $ json_flag $ env_arg $ dotenv_arg $ public_dir_arg
-        $ allow_chaos_flag)
+        $ allow_chaos_flag $ tls_min_days_arg)
   in
   { Subcommand_registry.name = command_name; synopsis; implemented = true; cmd }

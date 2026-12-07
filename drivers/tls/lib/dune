@@ -1,0 +1,27 @@
+(env
+ (_
+  (flags
+   (:standard -w +70 -warn-error +70))))
+
+(library
+ (name camavel_driver_tls)
+ (public_name camavel_driver_tls)
+ (modes byte native)
+ (libraries
+  camavel
+  camavel_http
+  unix
+  eio
+  eio.unix
+  cstruct
+  tls
+  tls-eio
+  x509
+  ca-certs
+  domain-name
+  eqaf
+  mirage-crypto-rng
+  mirage-crypto-rng.unix
+  ptime
+  ptime.clock.os
+  logs))

@@ -152,3 +152,28 @@
   uri
   yojson
   alcotest))
+
+(test
+ (name test_workflow_store)
+ (modules test_workflow_store)
+ (enabled_if
+  (<> %{profile} release))
+ (modes exe)
+ (deps
+  (package camavel_db)
+  (source_tree ../../../starter/database/migrations)
+  (source_tree ../migrations/workflows))
+ (libraries
+  camavel_db
+  camavel_migrations
+  caqti
+  caqti.classic
+  eio
+  eio_main
+  postgresql
+  ptime
+  ptime.clock.os
+  unix
+  uri
+  yojson
+  alcotest))

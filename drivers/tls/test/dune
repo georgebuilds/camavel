@@ -15,6 +15,7 @@
   tls-eio
   x509
   domain-name
+  uri
   mirage-crypto-rng
   mirage-crypto-rng.unix
   mirage-crypto-pk

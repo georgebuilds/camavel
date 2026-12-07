@@ -3,8 +3,12 @@
 
 (** {1 Types and operations} *)
 
-type t
-type too_short_detail = { decoded_bytes : int; min_bytes : int }
+type t = Camavel_http.Secret.t
+
+type too_short_detail = Camavel_http.Secret.too_short_detail = {
+  decoded_bytes : int;
+  min_bytes : int;
+}
 
 type decode_error =
   [ `Empty | `Invalid_base64 | `Invalid_hex | `Too_short of too_short_detail ]

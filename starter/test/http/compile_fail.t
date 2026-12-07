@@ -75,8 +75,8 @@ Set up isolated project workspace containing the real starter_shared sources:
   $ dune build bad_secret_contract.exe > secret.out 2>&1; echo "secret_rc=$?"; grep -E "Error:|Secret\.t" secret.out
   secret_rc=1
   Error: The value Camavel_shared.Contract.string has type
-           Camavel.Secret.t Camavel_shared.Contract.t
-         Type string is not compatible with type Camavel.Secret.t
+           Camavel_http.Secret.t Camavel_shared.Contract.t
+         Type string is not compatible with type Camavel_http.Secret.t
 
 3. Auth level downgrade rejection (authenticated -> public, verified -> authenticated):
 

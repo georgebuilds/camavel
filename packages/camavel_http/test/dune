@@ -106,3 +106,19 @@
   yojson
   alcotest
   qcheck-core))
+
+(test
+ (name test_client)
+ (modules test_client)
+ (package camavel_http)
+ (modes exe)
+ (libraries
+  camavel_http
+  camavel_shared
+  eio
+  eio_main
+  base64
+  unix
+  uri
+  yojson
+  alcotest))

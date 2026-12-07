@@ -973,12 +973,13 @@
         {
           "module": "Camavel_http",
           "mliPath": "packages/camavel_http/camavel_http.mli",
-          "normalizedSha256": "0485aefc2401830017e3adfacde1bf8df58610f12b0ea69869727f1a1c3e55d6",
+          "normalizedSha256": "bcb7fdfd0c7b2a1f1609afa0c9083e6e40ecf457e810d11f47b139710b37d68d",
           "declarations": [
             "module Method = Method",
             "module Status = Status",
             "module Headers = Headers",
             "module Body = Body",
+            "module Secret = Secret",
             "exception Payload_too_large of { max_bytes : int; observed_bytes : int }",
             "module Request = Request",
             "module Response = Response",
@@ -986,6 +987,7 @@
             "module Middleware = Middleware",
             "module Fd_import = Fd_import",
             "module Server = Server",
+            "module Client = Client",
             "module Field_errors = Field_errors",
             "module Session = Session",
             "module Session_store = Session_store",
@@ -1001,6 +1003,39 @@
             "module Multipart = Multipart",
             "module Rate_limit = Rate_limit",
             "module Realtime = Realtime"
+          ]
+        },
+        {
+          "module": "Camavel_http.Client",
+          "mliPath": "packages/camavel_http/client.mli",
+          "normalizedSha256": "625145cbed797518752503db2e00670df976f0961073f6b12b3eb880fa1efcac",
+          "declarations": [
+            "type https_wrapper = Uri.t -> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t -> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t",
+            "type multipart_part = | Field of { name : string; value : string } | File of { name : string; filename : string; content_type : string option; content : string; }",
+            "type response = { status : Status.t; headers : Headers.t; body : string }",
+            "type recorded_request = { meth : Method.t; url : string; headers : Headers.t; body : string; }",
+            "type error = | Invalid_url of { url : string; reason : string } | Https_not_configured of { url : string } | Timeout of { url : string; timeout_s : float } | Response_too_large of { url : string; status : Status.t; max_bytes : int; observed_bytes : int; } | Transport_error of { url : string; reason : string } | Invalid_json of { url : string; status : Status.t; reason : string }",
+            "val pp_error : Format.formatter -> error -> unit",
+            "val error_to_string : error -> string",
+            "val default_timeout_s : float",
+            "val default_max_response_bytes : int",
+            "val redact : secrets:Secret.t list -> string -> string",
+            "val encode_form : (string * string) list -> string",
+            "val encode_multipart : ?boundary:string -> multipart_part list -> string * string",
+            "val response_json : ?url:string -> ?redact_secrets:Secret.t list -> response -> (Yojson.Safe.t, error) result",
+            "val is_success : response -> bool",
+            "type t",
+            "val make : net:[> `Generic ] Eio.Net.ty Eio.Resource.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> ?https:https_wrapper -> ?base_url:string -> ?default_headers:(string * string) list -> ?secret_headers:(string * Secret.t) list -> ?bearer_token:Secret.t -> ?basic_auth:string * Secret.t -> ?redact_secrets:Secret.t list -> ?timeout_s:float -> ?max_response_bytes:int -> unit -> t",
+            "val request : t -> ?headers:(string * string) list -> ?secret_headers:(string * Secret.t) list -> ?bearer_token:Secret.t -> ?basic_auth:string * Secret.t -> ?redact_secrets:Secret.t list -> ?timeout_s:float -> ?max_response_bytes:int -> ?body:string -> Method.t -> string -> (response, error) result",
+            "val get : t -> ?headers:(string * string) list -> ?secret_headers:(string * Secret.t) list -> ?bearer_token:Secret.t -> ?basic_auth:string * Secret.t -> ?redact_secrets:Secret.t list -> ?timeout_s:float -> ?max_response_bytes:int -> string -> (response, error) result",
+            "val head : t -> ?headers:(string * string) list -> ?secret_headers:(string * Secret.t) list -> ?bearer_token:Secret.t -> ?basic_auth:string * Secret.t -> ?redact_secrets:Secret.t list -> ?timeout_s:float -> ?max_response_bytes:int -> string -> (response, error) result",
+            "val delete : t -> ?headers:(string * string) list -> ?secret_headers:(string * Secret.t) list -> ?bearer_token:Secret.t -> ?basic_auth:string * Secret.t -> ?redact_secrets:Secret.t list -> ?timeout_s:float -> ?max_response_bytes:int -> ?body:string -> string -> (response, error) result",
+            "val post_json : t -> ?headers:(string * string) list -> ?secret_headers:(string * Secret.t) list -> ?bearer_token:Secret.t -> ?basic_auth:string * Secret.t -> ?redact_secrets:Secret.t list -> ?timeout_s:float -> ?max_response_bytes:int -> string -> Yojson.Safe.t -> (response, error) result",
+            "val put_json : t -> ?headers:(string * string) list -> ?secret_headers:(string * Secret.t) list -> ?bearer_token:Secret.t -> ?basic_auth:string * Secret.t -> ?redact_secrets:Secret.t list -> ?timeout_s:float -> ?max_response_bytes:int -> string -> Yojson.Safe.t -> (response, error) result",
+            "val patch_json : t -> ?headers:(string * string) list -> ?secret_headers:(string * Secret.t) list -> ?bearer_token:Secret.t -> ?basic_auth:string * Secret.t -> ?redact_secrets:Secret.t list -> ?timeout_s:float -> ?max_response_bytes:int -> string -> Yojson.Safe.t -> (response, error) result",
+            "val post_form : t -> ?headers:(string * string) list -> ?secret_headers:(string * Secret.t) list -> ?bearer_token:Secret.t -> ?basic_auth:string * Secret.t -> ?redact_secrets:Secret.t list -> ?timeout_s:float -> ?max_response_bytes:int -> string -> (string * string) list -> (response, error) result",
+            "val post_multipart : t -> ?headers:(string * string) list -> ?secret_headers:(string * Secret.t) list -> ?bearer_token:Secret.t -> ?basic_auth:string * Secret.t -> ?redact_secrets:Secret.t list -> ?timeout_s:float -> ?max_response_bytes:int -> ?boundary:string -> string -> multipart_part list -> (response, error) result",
+            "module Fake : sig ... end"
           ]
         },
         {
@@ -1395,6 +1430,28 @@
             "val dispatch : env:'env -> ?default_max_body_bytes:int -> load_principal:(Request.t -> Session.Principal.t option) -> on_unauthenticated:(Camavel_shared.Route.Group.t -> Request.t -> Response.t) -> on_unverified:(Camavel_shared.Route.Group.t -> Request.t -> Response.t) -> 'env entry list -> Middleware.handler",
             "module Web : sig ... end",
             "module Api : sig ... end"
+          ]
+        },
+        {
+          "module": "Camavel_http.Secret",
+          "mliPath": "packages/camavel_http/secret.mli",
+          "normalizedSha256": "36f0a69cfc9451ccd0a0ab4a6649d762e433ca6bfdf24102233f4e4f240b4528",
+          "declarations": [
+            "type t",
+            "type too_short_detail = { decoded_bytes : int; min_bytes : int }",
+            "type decode_error = [ `Empty | `Invalid_base64 | `Invalid_hex | `Too_short of too_short_detail ]",
+            "val min_app_key_bytes : int",
+            "val redacted : string",
+            "val decode_app_key : string -> (t, decode_error) result",
+            "val of_raw_bytes : ?min_bytes:int -> string -> (t, decode_error) result",
+            "val of_nonempty_token : string -> (t, [ `Empty ]) result",
+            "val derive_subkey : t -> context:string -> bytes_len:int -> string",
+            "val expose_for_crypto : t -> string",
+            "val byte_length : t -> int",
+            "val equal : t -> t -> bool",
+            "val pp : Format.formatter -> t -> unit",
+            "val pp_decode_error : Format.formatter -> decode_error -> unit",
+            "val decode_error_to_string : decode_error -> string"
           ]
         },
         {
@@ -2321,10 +2378,10 @@
         {
           "module": "Camavel.Secret",
           "mliPath": "packages/camavel/secret.mli",
-          "normalizedSha256": "36f0a69cfc9451ccd0a0ab4a6649d762e433ca6bfdf24102233f4e4f240b4528",
+          "normalizedSha256": "c802bd1532d481310f3302fb91030b367fe2696d3988e35ee23720ff01688b60",
           "declarations": [
-            "type t",
-            "type too_short_detail = { decoded_bytes : int; min_bytes : int }",
+            "type t = Camavel_http.Secret.t",
+            "type too_short_detail = Camavel_http.Secret.too_short_detail = { decoded_bytes : int; min_bytes : int; }",
             "type decode_error = [ `Empty | `Invalid_base64 | `Invalid_hex | `Too_short of too_short_detail ]",
             "val min_app_key_bytes : int",
             "val redacted : string",
@@ -2536,7 +2593,7 @@
         {
           "module": "Camavel_test",
           "mliPath": "packages/camavel_test/camavel_test.mli",
-          "normalizedSha256": "0e9bca1e023c252cf973db020befa766818df6edebf4065d4279544b4a6ac655",
+          "normalizedSha256": "5473cf72af980316ec788c32a8da91fa0eaf32c7aff2e16b8258e6d279a83318",
           "declarations": [
             "module Harness = Harness",
             "module Env_mock = Env_mock",
@@ -2544,7 +2601,8 @@
             "module Db_harness = Db_harness",
             "module Test_client = Test_client",
             "module Auth_harness = Auth_harness",
-            "module Mail_assertions = Mail_assertions"
+            "module Mail_assertions = Mail_assertions",
+            "module Http_client_assertions = Http_client_assertions"
           ]
         },
         {
@@ -2580,6 +2638,22 @@
           "declarations": [
             "val run_eio : (Eio_unix.Stdenv.base -> 'a) -> 'a",
             "val current_stdenv : unit -> Eio_unix.Stdenv.base option"
+          ]
+        },
+        {
+          "module": "Camavel_test.Http_client_assertions",
+          "mliPath": "packages/camavel_test/http_client_assertions.mli",
+          "normalizedSha256": "54c7882a75f750918698d780ed4332d58c4ab8d998f2d2c1247f8a7490523313",
+          "declarations": [
+            "module Fake = Camavel_http.Client.Fake",
+            "val assert_nothing_sent : Camavel_http.Client.Fake.handle -> unit",
+            "val assert_sent_count : int -> Camavel_http.Client.Fake.handle -> unit",
+            "val assert_sent : ?meth:Camavel_http.Method.t -> ?url_prefix:string -> ?url_exact:string -> ?header:string * string -> ?body_contains:string -> Camavel_http.Client.Fake.handle -> Camavel_http.Client.recorded_request",
+            "val assert_not_sent : ?meth:Camavel_http.Method.t -> ?url_prefix:string -> ?url_exact:string -> Camavel_http.Client.Fake.handle -> unit",
+            "val assert_header : string -> string -> Camavel_http.Client.recorded_request -> unit",
+            "val assert_bearer_token : Camavel_http.Secret.t -> Camavel_http.Client.recorded_request -> unit",
+            "val assert_json_body : Camavel_http.Client.recorded_request -> Yojson.Safe.t",
+            "val assert_form_field : name:string -> expected:string -> Camavel_http.Client.recorded_request -> unit"
           ]
         },
         {
@@ -3410,13 +3484,15 @@
         {
           "module": "Camavel_driver_tls",
           "mliPath": "drivers/tls/lib/camavel_driver_tls.mli",
-          "normalizedSha256": "80e8b33351ca820dd1f1c015f1672191364ff8eaf97e316bde3fee5bfee51351",
+          "normalizedSha256": "c82a2ba62587799115b5b7af8bb889358e6cf1a5109bfdb8d1bc77bd86e49308",
           "declarations": [
             "module Tls_config = Tls_config",
             "module Cert_reloader = Cert_reloader",
             "module Http_redirect = Http_redirect",
             "module Preflight = Preflight",
-            "module Server = Server"
+            "module Server = Server",
+            "module Client_tls = Client_tls",
+            "val https_wrapper : ?alpn_protocols:string list -> unit -> (Camavel_http.Client.https_wrapper, Client_tls.error) result"
           ]
         },
         {
@@ -3432,6 +3508,25 @@
             "val current_fingerprints : t -> (string * string) list",
             "val reload : t -> (reload_event, Tls_config.error) result",
             "val install_sighup : sw:Eio.Switch.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> t -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_driver_tls.Client_tls",
+          "mliPath": "drivers/tls/lib/client_tls.mli",
+          "normalizedSha256": "97558e841dc329e9da924fe61830e9db63d87aecee2a1d4a58151abbcbaf63d7",
+          "declarations": [
+            "type error = | Ca_certs_unavailable of string | File_unreadable of { path : string; reason : string } | Invalid_ca_pem of string | Empty_ca_bundle | Tls_config_error of string",
+            "val pp_error : Format.formatter -> error -> unit",
+            "val error_to_string : error -> string",
+            "type t",
+            "val system_default : ?alpn_protocols:string list -> ?ciphers:Tls.Ciphersuite.ciphersuite list -> unit -> (t, error) result",
+            "val of_ca_pem : ?now:(unit -> Ptime.t option) -> ?alpn_protocols:string list -> ?ciphers:Tls.Ciphersuite.ciphersuite list -> string -> (t, error) result",
+            "val of_ca_file : ?now:(unit -> Ptime.t option) -> ?alpn_protocols:string list -> ?ciphers:Tls.Ciphersuite.ciphersuite list -> string -> (t, error) result",
+            "val of_authenticator : ?alpn_protocols:string list -> ?ciphers:Tls.Ciphersuite.ciphersuite list -> X509.Authenticator.t -> (t, error) result",
+            "val of_tls_config : Tls.Config.client -> t",
+            "val tls_config : t -> Tls.Config.client",
+            "val wrap_flow : t -> Camavel_http.Client.https_wrapper",
+            "val https_wrapper : t -> Camavel_http.Client.https_wrapper"
           ]
         },
         {

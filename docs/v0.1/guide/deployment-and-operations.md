@@ -90,6 +90,49 @@ let verify_direct_tls_https_scheme () =
   resolved.scheme = Camavel_http.Trusted_proxy.Https
 ```
 
+### Outbound HTTP/1.1 client (`Camavel_http.Client`) and system TLS (`Camavel_driver_tls.https_wrapper`)
+
+Use `Camavel_http.Client` for outbound HTTP/1.1 requests (`request`, `get`, `head`, `delete`, `post_json`, `put_json`, `patch_json`, `post_form`, and `post_multipart`) with per-request Eio timeout deadlines, streaming response body byte ceilings (`max_response_bytes`), and automatic `Secret.t` token redaction across all error values.
+
+Because `camavel_http` stays free of TLS dependencies, `https://` requests fail closed with `Https_not_configured` unless you pass a caller-supplied `?https` wrapper. `Camavel_driver_tls.https_wrapper ()` constructs a hardened TLS 1.2/1.3 `tls-eio` + `ca-certs` wrapper backed by the operating system trust store (or custom PEM anchors via `Camavel_driver_tls.Client_tls.of_ca_pem` / `of_ca_file`) that plugs directly into `Camavel_http.Client.make ~https`, `Camavel_driver_s3.S3_driver.make ~https`, `Camavel_driver_smtp.Http_mail_driver.make ~https`, and `Camavel_driver_oauth.Oauth_client.create ~https`:
+
+```ocaml
+let build_outbound_clients ~net ~clock ~s3_config ~mail_config =
+  let https = Result.get_ok (Camavel_driver_tls.https_wrapper ()) in
+  let http =
+    Camavel_http.Client.make ~net ~clock ~https ~timeout_s:15.0
+      ~max_response_bytes:(2 * 1024 * 1024) ()
+  in
+  let s3 =
+    Camavel_driver_s3.S3_driver.make ~config:s3_config ~net ~fs ~clock ~https ()
+  in
+  let mail =
+    Camavel_driver_smtp.Http_mail_driver.make ~config:mail_config ~net ~clock
+      ~https ()
+  in
+  (http, s3, mail)
+```
+
+In unit tests, `Camavel_http.Client.Fake` stubs outbound requests deterministically without touching the network while still enforcing URL validation, response byte caps, deadlines, and `Secret.t` redaction:
+
+```ocaml check
+let verify_fake_http_client () =
+  let token = Result.get_ok (Camavel.Secret.of_nonempty_token "sk_test_1234") in
+  let fake =
+    Camavel_http.Client.Fake.make ~base_url:"https://api.example.test/v1"
+      ~bearer_token:token ()
+  in
+  Camavel_http.Client.Fake.stub_json fake ~meth:Camavel_http.Method.POST
+    ~url_exact:"https://api.example.test/v1/sessions"
+    (`Assoc [ ("id", `String "cs_test_1") ]);
+  let client = Camavel_http.Client.Fake.client fake in
+  match
+    Camavel_http.Client.post_form client "/sessions" [ ("mode", "payment") ]
+  with
+  | Ok resp -> Camavel_http.Client.is_success resp
+  | Error _ -> false
+```
+
 Run `camavel config:check --env production --tls-min-days 14 --json` before deployment or certificate rotation to validate PEM integrity, key-to-certificate parity, and remaining validity days.
 
 ## Two-phase `SIGTERM` drain and Caddy routing

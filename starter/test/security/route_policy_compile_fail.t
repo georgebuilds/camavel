@@ -80,9 +80,9 @@ Negative compile-fail proofs for access-indexed GADT routes, Verified_principal.
 
 4. Placing Camavel.Secret.t or Camavel_db.Database_url.t in Camavel_shared.Contract.t fails compilation:
 
-  $ dune build bad_secret_contract.exe > bad_secret_contract.out 2>&1; echo "secret_contract_rc=$?"; tr '\n' ' ' < bad_secret_contract.out | sed 's/  */ /g' | grep -Eo "Type string is not compatible with type Camavel\.Secret\.t"
+  $ dune build bad_secret_contract.exe > bad_secret_contract.out 2>&1; echo "secret_contract_rc=$?"; tr '\n' ' ' < bad_secret_contract.out | sed 's/  */ /g' | grep -Eo "Type string is not compatible with type Camavel(_http)?\.Secret\.t"
   secret_contract_rc=1
-  Type string is not compatible with type Camavel.Secret.t
+  Type string is not compatible with type Camavel_http.Secret.t
 
   $ dune build bad_db_url_contract.exe > bad_db_url_contract.out 2>&1; echo "db_url_contract_rc=$?"; tr '\n' ' ' < bad_db_url_contract.out | sed 's/  */ /g' | grep -Eo "Type string is not compatible with type Camavel_db\.Database_url\.t"
   db_url_contract_rc=1

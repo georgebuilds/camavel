@@ -2,6 +2,8 @@
  (name camavel_test)
  (public_name camavel_test)
  (modes byte native)
+ (instrumentation
+  (backend bisect_ppx_ng))
  (libraries
   camavel
   camavel_shared

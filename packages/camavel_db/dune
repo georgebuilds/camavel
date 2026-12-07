@@ -6,6 +6,8 @@
  (name camavel_db)
  (public_name camavel_db)
  (modes byte native)
+ (instrumentation
+  (backend bisect_ppx_ng))
  (libraries
   camavel_db.pg_bytecode_shim
   camavel_shared

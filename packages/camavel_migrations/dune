@@ -6,6 +6,8 @@
  (name camavel_migrations)
  (public_name camavel_migrations)
  (modes byte native)
+ (instrumentation
+  (backend bisect_ppx_ng))
  (libraries
   camavel_db.pg_bytecode_shim
   camavel_shared

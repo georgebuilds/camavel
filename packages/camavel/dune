@@ -2,6 +2,8 @@
  (name camavel)
  (public_name camavel)
  (modes byte native)
+ (instrumentation
+  (backend bisect_ppx_ng))
  (libraries
   camavel.argon2_preload
   camavel_shared

@@ -80,6 +80,13 @@
  (name camavel_cli)
  (public_name camavel_cli)
  (modes byte native)
+ (instrumentation
+  (backend
+   bisect_ppx_ng
+   --exclude-files
+   starter_bundle.ml
+   --exclude-files
+   starter_melange_bundle.ml))
  (libraries
   camavel_db.pg_bytecode_shim
   camavel

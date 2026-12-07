@@ -13,6 +13,7 @@ module Inertia = Camavel_inertia
 module Version = Version
 module Application = Application
 module Secret = Secret
+module Crypto = Crypto
 module Validation = Validation
 module Form_request = Form_request
 module Gate = Gate

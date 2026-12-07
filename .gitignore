@@ -3,12 +3,15 @@
 
 # OCaml / Dune / opam local build outputs and switches.
 _build/
+_coverage/
 _opam/
 dune.lock/
 *.install
 .merlin
 *.utop-history
 compile_commands.json
+coverage.xml
+bisect*.coverage
 
 # SQLite local databases and journal files.
 *.sqlite

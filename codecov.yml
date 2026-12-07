@@ -1,0 +1,22 @@
+codecov:
+  require_ci_to_pass: false
+
+coverage:
+  status:
+    project:
+      default: off
+    patch:
+      default: off
+
+comment: false
+
+ignore:
+  - "packages/camavel_cli/starter_bundle.ml"
+  - "packages/camavel_cli/starter_melange_bundle.ml"
+  - "packages/camavel_cli/gen/**"
+  - "**/test/**"
+  - "starter/**"
+  - "starter-melange/**"
+  - "pilots/**"
+  - "docs/**"
+  - "scripts/**"

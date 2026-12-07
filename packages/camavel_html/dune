@@ -2,6 +2,8 @@
  (name camavel_html)
  (public_name camavel_html)
  (modes byte native)
+ (instrumentation
+  (backend bisect_ppx_ng))
  (libraries camavel_shared camavel_http))
 
 (documentation

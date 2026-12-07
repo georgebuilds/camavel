@@ -1,6 +1,7 @@
 # Camavel
 
 [![CI](https://github.com/georgebuilds/camavel/actions/workflows/ci.yml/badge.svg)](https://github.com/georgebuilds/camavel/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/georgebuilds/camavel/graph/badge.svg?branch=main)](https://codecov.io/gh/georgebuilds/camavel)
 [![Docs](https://github.com/georgebuilds/camavel/actions/workflows/docs.yml/badge.svg)](https://georgebuilds.github.io/camavel/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 

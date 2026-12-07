@@ -94,8 +94,32 @@ jobs:
           restore-keys: |
             v1-dune-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Build workspace, Melange shared library, .mli checks, formatting, and test suites
-        run: opam exec -- dune build --profile ci @all @melange @check @fmt @runtest
+      - name: Build workspace, Melange shared library, .mli checks, and formatting
+        run: opam exec -- dune build --profile ci @all @melange @check @fmt
+
+      - name: Install bisect_ppx_ng for OCaml coverage (Ubuntu)
+        if: runner.os == 'Linux'
+        run: opam exec -- opam install bisect_ppx_ng.3.0.0 --yes
+
+      - name: Run zero-Docker unit, property, cram, and SQLite 3 WAL test suites with coverage (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          rm -rf _coverage coverage.xml
+          mkdir -p _coverage
+          DUNE_CONFIG__LANDLOCK=disabled BISECT_FILE="$PWD/_coverage/bisect" opam exec -- dune runtest --profile ci --instrument-with bisect_ppx_ng --force
+          opam exec -- bisect-ppx-report cobertura coverage.xml --coverage-path _coverage
+
+      - name: Upload backend coverage to Codecov (Ubuntu)
+        if: runner.os == 'Linux'
+        uses: codecov/codecov-action@v6
+        with:
+          files: coverage.xml
+          flags: backend
+          token: ${{ secrets.CODECOV_TOKEN }}
+
+      - name: Run zero-Docker unit, property, cram, and SQLite 3 WAL test suites (macOS)
+        if: runner.os != 'Linux'
+        run: opam exec -- dune runtest --profile ci
 
       - name: Audit default runtime closure for MIT compatibility and cloud SDK isolation
         run: opam exec -- python3 scripts/audit-licenses.py --mode minimum --package camavel_cli --dune-dir . --json

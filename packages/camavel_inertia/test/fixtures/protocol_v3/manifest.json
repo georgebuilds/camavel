@@ -84,6 +84,46 @@
         "PV3-08C",
         "PV3-08D"
       ]
+    },
+    {
+      "file": "09_precognition_headers.json",
+      "sha256": "8a053edc4ae567d05e957cce131edbc4feb48e9a7b8d1422f1a6620b9e1e2a35",
+      "caseIds": [
+        "PV3-09A",
+        "PV3-09B",
+        "PV3-09C",
+        "PV3-09D"
+      ]
+    },
+    {
+      "file": "10_deferred_merged_scroll_props.json",
+      "sha256": "3bf46c6377f7ea491f71e7b61bb2d2dfa01287e0e7f539aaa60388c79389531a",
+      "caseIds": [
+        "PV3-10A",
+        "PV3-10B",
+        "PV3-10C",
+        "PV3-10D"
+      ]
+    },
+    {
+      "file": "11_history_encryption_flags.json",
+      "sha256": "2673a10ae33e613fd5ab0c76c76cef524db7c502ccc75831572f256b610749c4",
+      "caseIds": [
+        "PV3-11A",
+        "PV3-11B",
+        "PV3-11C",
+        "PV3-11D"
+      ]
+    },
+    {
+      "file": "12_ssr_injection_and_fallback.json",
+      "sha256": "6314a51c5c8475b14e364e34d2404f020f08fbd64d4f899af416dd7987d29757",
+      "caseIds": [
+        "PV3-12A",
+        "PV3-12B",
+        "PV3-12C",
+        "PV3-12D"
+      ]
     }
   ]
 }

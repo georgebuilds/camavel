@@ -423,7 +423,10 @@
         "apiHref": "/api/camavel_inertia/index.html",
         "modules": [
           "Camavel_inertia",
+          "Precognition",
+          "Prop",
           "Root_view",
+          "Ssr",
           "Vite"
         ],
         "moduleLinks": [
@@ -432,8 +435,20 @@
             "apiHref": "/api/camavel_inertia/Camavel_inertia/index.html"
           },
           {
+            "name": "Precognition",
+            "apiHref": "/api/camavel_inertia/Camavel_inertia/Precognition/index.html"
+          },
+          {
+            "name": "Prop",
+            "apiHref": "/api/camavel_inertia/Camavel_inertia/Prop/index.html"
+          },
+          {
             "name": "Root_view",
             "apiHref": "/api/camavel_inertia/Camavel_inertia/Root_view/index.html"
+          },
+          {
+            "name": "Ssr",
+            "apiHref": "/api/camavel_inertia/Camavel_inertia/Ssr/index.html"
           },
           {
             "name": "Vite",

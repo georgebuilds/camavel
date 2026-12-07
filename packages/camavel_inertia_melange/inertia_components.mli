@@ -27,3 +27,16 @@ module Link : sig
   val route_href : ('params, _) Camavel_shared.Route.t -> 'params -> string
   (** Convenience alias for [Camavel_shared.Route.url]. *)
 end
+
+module Deferred : sig
+  val make :
+    data:string list ->
+    fallback:React.element ->
+    children:React.element ->
+    unit ->
+    React.element
+  [@@react.component]
+  (** Typed binding over [@inertiajs/react]'s [<Deferred>] component. Encodes a
+      single-element [data] list as a JS string and multi-key lists as a JS
+      string array. *)
+end

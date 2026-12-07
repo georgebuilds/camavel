@@ -459,6 +459,7 @@ let test_vite_manifest_and_dev_mode () =
             react_refresh = false;
             lang = "en";
             body_class = "cm-body";
+            ssr = None;
           }
       in
       Alcotest.(check bool)
@@ -482,6 +483,7 @@ let test_vite_manifest_and_dev_mode () =
             react_refresh = true;
             lang = "en";
             body_class = "cm-body";
+            ssr = None;
           }
       in
       let find_idx ~haystack ~needle =
@@ -522,6 +524,7 @@ let test_vite_manifest_and_dev_mode () =
             react_refresh = false;
             lang = "en";
             body_class = "cm-body";
+            ssr = None;
           }
       in
       let prod_with_refresh =
@@ -536,6 +539,7 @@ let test_vite_manifest_and_dev_mode () =
             react_refresh = true;
             lang = "en";
             body_class = "cm-body";
+            ssr = None;
           }
       in
       Alcotest.(check string)
@@ -685,6 +689,357 @@ let test_authority_https_and_non_inertia_partial () =
     in
     find 0)
 
+let test_ssr_transport_and_sanitizer () =
+  (* Valid loopback & Unix socket transports *)
+  (match Inertia.Ssr.parse_transport "http://127.0.0.1:13714/render" with
+  | Ok
+      (Inertia.Ssr.Http_loopback
+         { host = "127.0.0.1"; port = 13714; path = "/render" }) ->
+      ()
+  | _ -> Alcotest.fail "Expected valid 127.0.0.1 transport");
+  (match Inertia.Ssr.parse_transport "http://localhost:13714" with
+  | Ok
+      (Inertia.Ssr.Http_loopback
+         { host = "localhost"; port = 13714; path = "/render" }) ->
+      ()
+  | _ ->
+      Alcotest.fail "Expected valid localhost transport defaulting to /render");
+  (match Inertia.Ssr.parse_transport "http://[::1]:13714/render" with
+  | Ok (Inertia.Ssr.Http_loopback { port = 13714; path = "/render"; _ }) -> ()
+  | _ -> Alcotest.fail "Expected valid IPv6 ::1 transport");
+  (match Inertia.Ssr.parse_transport "unix:///tmp/camavel-ssr.sock" with
+  | Ok
+      (Inertia.Ssr.Unix_socket
+         { socket_path = "/tmp/camavel-ssr.sock"; path = "/render" }) ->
+      ()
+  | _ -> Alcotest.fail "Expected valid Unix socket transport");
+  (* Rejected transports *)
+  Alcotest.(check bool)
+    "rejects https://" true
+    (Result.is_error
+       (Inertia.Ssr.parse_transport "https://127.0.0.1:13714/render"));
+  Alcotest.(check bool)
+    "rejects remote host by default" true
+    (Result.is_error
+       (Inertia.Ssr.parse_transport "http://example.com:13714/render"));
+  Alcotest.(check bool)
+    "allows remote host when allow_remote=true" true
+    (Result.is_ok
+       (Inertia.Ssr.parse_transport ~allow_remote:true
+          "http://example.com:13714/render"));
+  Alcotest.(check bool)
+    "rejects relative unix path" true
+    (Result.is_error (Inertia.Ssr.parse_transport "unix://relative.sock"));
+
+  (* Sanitizer strips single matching data-page script and validates root div *)
+  let ssr_raw =
+    "<script data-page=\"app\" \
+     type=\"application/json\">{\"component\":\"Posts/Index\"}</script><div \
+     data-server-rendered=\"true\" id=\"app\"><h1>Hi</h1></div>"
+  in
+  (match Inertia.Ssr.sanitize_ssr_body ~app_id:"app" ssr_raw with
+  | Ok cleaned ->
+      Alcotest.(check string)
+        "stripped data-page script cleanly"
+        "<div data-server-rendered=\"true\" id=\"app\"><h1>Hi</h1></div>"
+        cleaned
+  | Error msg -> Alcotest.fail ("Expected clean SSR body, got: " ^ msg));
+  (* Rejects duplicate data-page scripts, wrong id, and non-div root *)
+  let dup_raw =
+    "<script data-page=\"app\" type=\"application/json\">{}</script><script \
+     data-page=\"app\" type=\"application/json\">{}</script><div \
+     id=\"app\">Hi</div>"
+  in
+  Alcotest.(check bool)
+    "rejects duplicate data-page script" true
+    (Result.is_error (Inertia.Ssr.sanitize_ssr_body ~app_id:"app" dup_raw));
+  Alcotest.(check bool)
+    "rejects wrong id" true
+    (Result.is_error
+       (Inertia.Ssr.sanitize_ssr_body ~app_id:"app" "<div id=\"other\">Hi</div>"));
+  Alcotest.(check bool)
+    "rejects non-div root" true
+    (Result.is_error
+       (Inertia.Ssr.sanitize_ssr_body ~app_id:"app"
+          "<section id=\"app\">Hi</section>"))
+
+let test_ssr_timeout_cap_and_circuit_breaker () =
+  Eio_main.run @@ fun stdenv ->
+  let clock = stdenv#clock in
+  let session = make_session stdenv in
+  let assets = Inertia.Vite.test_stub ~asset_version:"v1" () in
+  let spec = Inertia.Page.make ~component:"Posts/Show" ~props:bigint_contract in
+  let fallbacks = ref [] in
+  let calls = ref 0 in
+  let mode = ref `Timeout in
+  let ssr_cfg =
+    Inertia.Ssr.make_with_dispatcher ~clock ~timeout_ms:40
+      ~max_response_bytes:2048 ~failure_threshold:3 ~cooldown_ms:120
+      ~exclude_prefixes:[ "/admin" ]
+      ~on_fallback:(fun ev -> fallbacks := ev :: !fallbacks)
+      (fun _page_json ->
+        incr calls;
+        match !mode with
+        | `Timeout ->
+            Eio.Time.sleep clock 0.15;
+            Ok (200, "{\"head\":[],\"body\":\"<div id=\\\"app\\\">slow</div>\"}")
+        | `Too_large -> Ok (200, String.make 4096 'x')
+        | `Http_500 -> Ok (500, "internal error")
+        | `Ok ->
+            Ok
+              ( 200,
+                "{\"head\":[\"<title>SSR Title</title>\"],\"body\":\"<script \
+                 data-page=\\\"app\\\" \
+                 type=\\\"application/json\\\">{\\\"x\\\":1}</script><div \
+                 data-server-rendered=\\\"true\\\" \
+                 id=\\\"app\\\"><h1>Recovered</h1></div>\"}" ))
+  in
+  let config =
+    Inertia.Config.make
+      ~asset_version:(fun () -> "v1")
+      ~ssr:(Some ssr_cfg) assets
+  in
+  (* 0. Excluded prefix skips SSR without touching circuit breaker *)
+  let req_admin = Http.Request.make_test GET "/admin/dashboard" in
+  let r_admin =
+    Inertia.render ~config ~session ~req:req_admin ~title:"Admin" spec
+      { title = "Admin"; seq = 1L }
+  in
+  Alcotest.(check int) "excluded prefix 200" 200 (Http.Response.status r_admin);
+  Alcotest.(check int) "excluded prefix 0 calls" 0 !calls;
+  Alcotest.(check bool)
+    "circuit stays Closed" true
+    (Inertia.Ssr.circuit_state ssr_cfg = Inertia.Ssr.Closed);
+
+  (* 1..3. Three consecutive failures open the circuit breaker *)
+  let req_home = Http.Request.make_test GET "/posts/1" in
+  let r1 =
+    Inertia.render ~config ~session ~req:req_home ~title:"Fallback" spec
+      { title = "Hello </script><img src=x>"; seq = 1L }
+  in
+  Alcotest.(check int) "timeout fallback 200" 200 (Http.Response.status r1);
+  Alcotest.(check bool)
+    "client-only div on fallback" true
+    (contains_substring
+       ~haystack:(Http.Response.body_string r1)
+       ~needle:"<div id=\"app\"></div>");
+  mode := `Too_large;
+  let r2 =
+    Inertia.render ~config ~session ~req:req_home ~title:"Fallback" spec
+      { title = "Two"; seq = 2L }
+  in
+  Alcotest.(check int) "too_large fallback 200" 200 (Http.Response.status r2);
+  mode := `Http_500;
+  let r3 =
+    Inertia.render ~config ~session ~req:req_home ~title:"Fallback" spec
+      { title = "Three"; seq = 3L }
+  in
+  Alcotest.(check int) "http 500 fallback 200" 200 (Http.Response.status r3);
+  Alcotest.(check int) "3 calls before open" 3 !calls;
+  Alcotest.(check bool)
+    "circuit is now Open" true
+    (Inertia.Ssr.circuit_state ssr_cfg = Inertia.Ssr.Open);
+
+  (* 4. Open circuit fast-falls back with 0 calls and 0ms duration *)
+  let r4 =
+    Inertia.render ~config ~session ~req:req_home ~title:"Fallback" spec
+      { title = "Four"; seq = 4L }
+  in
+  Alcotest.(check int) "open circuit fallback 200" 200 (Http.Response.status r4);
+  Alcotest.(check int) "open circuit makes 0 calls" 3 !calls;
+  (match !fallbacks with
+  | ev :: _ ->
+      Alcotest.(check string)
+        "reason is circuit_open" "circuit_open"
+        (Inertia.Ssr.reason_to_string ev.reason);
+      Alcotest.(check bool) "duration_ms = 0.0" true (ev.duration_ms = 0.0)
+  | [] -> Alcotest.fail "Expected fallback event");
+
+  (* 5. After cooldown, circuit enters Half_open and recovers to Closed on 200 OK *)
+  Eio.Time.sleep clock 0.14;
+  Alcotest.(check bool)
+    "circuit is Half_open after cooldown" true
+    (Inertia.Ssr.circuit_state ssr_cfg = Inertia.Ssr.Half_open);
+  mode := `Ok;
+  let r5 =
+    Inertia.render ~config ~session ~req:req_home ~title:"Fallback" spec
+      { title = "Recovered </script> safe"; seq = 5L }
+  in
+  Alcotest.(check int) "recovered SSR 200" 200 (Http.Response.status r5);
+  Alcotest.(check int) "probe called dispatcher" 4 !calls;
+  Alcotest.(check bool)
+    "circuit recovered to Closed" true
+    (Inertia.Ssr.circuit_state ssr_cfg = Inertia.Ssr.Closed);
+  let body5 = Http.Response.body_string r5 in
+  Alcotest.(check bool)
+    "SSR head title injected" true
+    (contains_substring ~haystack:body5 ~needle:"<title>SSR Title</title>");
+  Alcotest.(check bool)
+    "fallback title deduplicated" false
+    (contains_substring ~haystack:body5 ~needle:"<title>Fallback</title>");
+  Alcotest.(check bool)
+    "SSR body injected" true
+    (contains_substring ~haystack:body5
+       ~needle:
+         "<div data-server-rendered=\"true\" \
+          id=\"app\"><h1>Recovered</h1></div>");
+  Alcotest.(check bool)
+    "hostile </script> escaped in page JSON" false
+    (contains_substring ~haystack:body5 ~needle:"Recovered </script>")
+
+let test_ssr_live_tcp_and_unix_roundtrips () =
+  Eio_main.run @@ fun stdenv ->
+  let net = stdenv#net in
+  let clock = stdenv#clock in
+  let serve_once ~sw sock ~chunked =
+    Eio.Fiber.fork ~sw (fun () ->
+        let rec accept_loop () =
+          Eio.Net.accept_fork ~sw sock
+            ~on_error:(fun _ -> ())
+            (fun flow _addr ->
+              let reader = Eio.Buf_read.of_flow ~max_size:65_536 flow in
+              let req_line = Eio.Buf_read.line reader in
+              let content_len = ref 0 in
+              let rec read_hdrs () =
+                let line = Eio.Buf_read.line reader in
+                if line <> "" then (
+                  (match String.index_opt line ':' with
+                  | Some idx ->
+                      let k =
+                        String.lowercase_ascii
+                          (String.trim (String.sub line 0 idx))
+                      in
+                      let v =
+                        String.trim
+                          (String.sub line (idx + 1)
+                             (String.length line - idx - 1))
+                      in
+                      if String.equal k "content-length" then
+                        content_len :=
+                          Option.value ~default:0 (int_of_string_opt v)
+                  | None -> ());
+                  read_hdrs ())
+              in
+              read_hdrs ();
+              let _body =
+                if !content_len > 0 then Eio.Buf_read.take !content_len reader
+                else ""
+              in
+              let resp_json =
+                if String.starts_with ~prefix:"GET /health" req_line then
+                  "{\"status\":\"OK\"}"
+                else
+                  "{\"head\":[\"<meta name=\\\"ssr\\\" \
+                   content=\\\"live\\\">\"],\"body\":\"<script \
+                   data-page=\\\"app\\\" \
+                   type=\\\"application/json\\\">{\\\"stripped\\\":true}</script><div \
+                   data-server-rendered=\\\"true\\\" id=\\\"app\\\"><p>Live \
+                   SSR</p></div>\"}"
+              in
+              let raw_http =
+                if chunked then
+                  Printf.sprintf
+                    "HTTP/1.1 200 OK\r\n\
+                     Content-Type: application/json\r\n\
+                     Transfer-Encoding: chunked\r\n\
+                     Connection: close\r\n\
+                     \r\n\
+                     %x\r\n\
+                     %s\r\n\
+                     0\r\n\
+                     \r\n"
+                    (String.length resp_json) resp_json
+                else
+                  Printf.sprintf
+                    "HTTP/1.1 200 OK\r\n\
+                     Content-Type: application/json\r\n\
+                     Content-Length: %d\r\n\
+                     Connection: close\r\n\
+                     \r\n\
+                     %s"
+                    (String.length resp_json) resp_json
+              in
+              Eio.Flow.copy_string raw_http flow);
+          accept_loop ()
+        in
+        try accept_loop () with Eio.Cancel.Cancelled _ -> ())
+  in
+  (* 1. Live loopback TCP (chunked encoding, matching Node http.createServer) *)
+  ( Eio.Switch.run @@ fun sw ->
+    let sock =
+      Eio.Net.listen net ~sw ~backlog:8 ~reuse_addr:true
+        (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+    in
+    let port =
+      match Eio.Net.listening_addr sock with
+      | `Tcp (_, p) -> p
+      | _ -> Alcotest.fail "Expected TCP addr"
+    in
+    serve_once ~sw sock ~chunked:true;
+    let transport =
+      Result.get_ok
+        (Inertia.Ssr.parse_transport
+           (Printf.sprintf "http://127.0.0.1:%d/render" port))
+    in
+    let ssr_cfg = Inertia.Ssr.make ~net ~clock ~transport ~timeout_ms:500 () in
+    Alcotest.(check bool)
+      "TCP health_check OK" true
+      (Result.is_ok (Inertia.Ssr.health_check ssr_cfg));
+    (match
+       Inertia.Ssr.render ssr_cfg ~app_id:"app" ~component:"Home" ~url:"/"
+         (`Assoc [ ("component", `String "Home") ])
+     with
+    | Inertia.Ssr.Rendered payload ->
+        Alcotest.(check string)
+          "TCP SSR body"
+          "<div data-server-rendered=\"true\" id=\"app\"><p>Live SSR</p></div>"
+          payload.body_html
+    | _ -> Alcotest.fail "Expected Rendered from TCP sidecar");
+    Eio.Switch.fail sw Exit )
+  |> fun () ->
+  ();
+  (* 2. Live Unix domain socket (Content-Length encoding) *)
+  let sock_path =
+    Filename.concat
+      (Filename.get_temp_dir_name ())
+      (Printf.sprintf "camavel-ssr-test-%d.sock" (Unix.getpid ()))
+  in
+  if Sys.file_exists sock_path then Sys.remove sock_path;
+  Fun.protect
+    ~finally:(fun () -> if Sys.file_exists sock_path then Sys.remove sock_path)
+    (fun () ->
+      try
+        Eio.Switch.run @@ fun sw ->
+        let sock =
+          Eio.Net.listen net ~sw ~backlog:8 ~reuse_addr:true (`Unix sock_path)
+        in
+        serve_once ~sw sock ~chunked:false;
+        let transport =
+          Result.get_ok (Inertia.Ssr.parse_transport ("unix://" ^ sock_path))
+        in
+        let ssr_cfg =
+          Inertia.Ssr.make ~net ~clock ~transport ~timeout_ms:500 ()
+        in
+        Alcotest.(check bool)
+          "Unix health_check OK" true
+          (Result.is_ok (Inertia.Ssr.health_check ssr_cfg));
+        (match
+           Inertia.Ssr.render ssr_cfg ~app_id:"app" ~component:"Home" ~url:"/"
+             (`Assoc [ ("component", `String "Home") ])
+         with
+        | Inertia.Ssr.Rendered payload ->
+            Alcotest.(check string)
+              "Unix SSR body"
+              "<div data-server-rendered=\"true\" id=\"app\"><p>Live \
+               SSR</p></div>"
+              payload.body_html
+        | _ -> Alcotest.fail "Expected Rendered from Unix socket sidecar");
+        Eio.Switch.fail sw Exit
+      with Exit -> ())
+
+let test_ssr_live_tcp_and_unix_wrapped () =
+  try test_ssr_live_tcp_and_unix_roundtrips () with Exit -> ()
+
 let () =
   Alcotest.run "test_camavel_inertia"
     [
@@ -701,6 +1056,17 @@ let () =
             "HTTPS :443 authority, dropped Origin fallback, HTML boot partial \
              guard"
             `Quick test_authority_https_and_non_inertia_partial;
+        ] );
+      ( "ssr",
+        [
+          Alcotest.test_case "transport validation and HTML body sanitizer"
+            `Quick test_ssr_transport_and_sanitizer;
+          Alcotest.test_case
+            "bounded timeout, size cap, and atomic circuit breaker transitions"
+            `Quick test_ssr_timeout_cap_and_circuit_breaker;
+          Alcotest.test_case
+            "live Eio loopback TCP (chunked) and Unix socket round-trips" `Quick
+            test_ssr_live_tcp_and_unix_wrapped;
         ] );
       ( "vite",
         [

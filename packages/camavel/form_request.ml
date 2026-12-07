@@ -355,3 +355,58 @@ let conflict_response ?session ?(fallback_url = "/") ?htmx_render req
     | None ->
         Camavel_http.Response.json Camavel_http.Status.conflict
           (conflict_json_envelope c)
+
+let unsupported_media_type_response ct_opt =
+  let msg =
+    match ct_opt with
+    | Some ct -> Printf.sprintf "Unsupported Content-Type: %s." ct
+    | None -> "Missing Content-Type header."
+  in
+  Camavel_http.Response.json Camavel_http.Status.unsupported_media_type
+    (`Assoc
+       [ ("error", `String "unsupported_media_type"); ("message", `String msg) ])
+
+let finish_precognition_or_run ?max_bytes ?session ?fallback_url ?htmx_render
+    ?check_readonly ~req ~on_submit validated =
+  let is_precog = Camavel_inertia.Precognition.is_precognition_request req in
+  match validated with
+  | Error (`Payload_too_large _) ->
+      let resp =
+        Camavel_http.Response.content_too_large_for_request ?max_bytes req
+      in
+      if is_precog then Camavel_inertia.Precognition.mark_response resp
+      else resp
+  | Error (`Unsupported_media_type ct_opt) ->
+      let resp = unsupported_media_type_response ct_opt in
+      if is_precog then Camavel_inertia.Precognition.mark_response resp
+      else resp
+  | Error (`Invalid errs) ->
+      if is_precog then Camavel_inertia.Precognition.respond ~req (Error errs)
+      else invalid_response ?session ?fallback_url ?htmx_render req errs
+  | Ok domain -> (
+      let checked =
+        match check_readonly with
+        | None -> Ok domain
+        | Some check -> (
+            match check domain with
+            | Ok () -> Ok domain
+            | Error errs -> Error errs)
+      in
+      if is_precog then Camavel_inertia.Precognition.respond ~req checked
+      else
+        match checked with
+        | Ok valid_domain -> on_submit valid_domain
+        | Error errs ->
+            invalid_response ?session ?fallback_url ?htmx_render req errs)
+
+let precognition_or_run_raw ?max_bytes ?session ?fallback_url ?htmx_render
+    ?check_readonly ~req ~validate ~on_submit () =
+  let validated = validate_raw ?max_bytes req validate in
+  finish_precognition_or_run ?max_bytes ?session ?fallback_url ?htmx_render
+    ?check_readonly ~req ~on_submit validated
+
+let precognition_or_run_contract ?max_bytes ?session ?fallback_url ?htmx_render
+    ?check_readonly ~req ~contract ~validate ~on_submit () =
+  let validated = validate_contract ?max_bytes contract validate req in
+  finish_precognition_or_run ?max_bytes ?session ?fallback_url ?htmx_render
+    ?check_readonly ~req ~on_submit validated

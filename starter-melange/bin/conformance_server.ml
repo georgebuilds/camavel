@@ -113,6 +113,88 @@ let () =
         Starter_app.Application.make_handler ~inertia_assets:assets
           ~entry_key:"resources/js/app.js" ~react_refresh:true env
       in
+      let ssr_cfg_opt =
+        match Sys.getenv_opt "CAMAVEL_INERTIA_SSR_URL" with
+        | Some raw when String.trim raw <> "" -> (
+            match Inertia.Ssr.parse_transport raw with
+            | Ok transport ->
+                Some
+                  (Inertia.Ssr.make ~net:stdenv#net ~clock:stdenv#clock
+                     ~transport ~timeout_ms:400 ~failure_threshold:2
+                     ~cooldown_ms:10_000 ())
+            | Error msg -> failwith ("Invalid CAMAVEL_INERTIA_SSR_URL: " ^ msg))
+        | _ -> None
+      in
+      let v3_inertia_cfg ~encrypt_history ?ssr () =
+        Inertia.Config.make ~react_refresh:true ~encrypt_history ?ssr
+          ~asset_version:(fun () -> Camavel.Env.current_asset_version env)
+          ~shared_props:(fun _req session ->
+            let user_json =
+              match Session.principal session with
+              | None -> `Null
+              | Some p ->
+                  `Assoc
+                    [
+                      ("id", `String (Ids.User_id.to_string p.user_id));
+                      ("email", `String p.email);
+                      ( "email_verified_at",
+                        match p.email_verified_at with
+                        | Some ts -> `String ts
+                        | None -> `Null );
+                    ]
+            in
+            [ ("auth", `Assoc [ ("user", user_json) ]) ])
+          assets
+      in
+      let v3_props_cfg = v3_inertia_cfg ~encrypt_history:false () in
+      let encrypted_cfg = v3_inertia_cfg ~encrypt_history:true () in
+      let ssr_page_cfg =
+        v3_inertia_cfg ~encrypt_history:false ~ssr:ssr_cfg_opt ()
+      in
+      let posts_index_spec =
+        Inertia.Page.make ~component:"Posts/Index"
+          ~props:Starter_shared.Posts_contract.posts_index_props
+      in
+      let login_spec =
+        Inertia.Page.make ~component:"Auth/Login"
+          ~props:Starter_shared.Auth_contract.login_page_contract
+      in
+      let empty_index_props () : Starter_shared.Posts_contract.posts_index_props
+          =
+        {
+          posts = [];
+          total_count = Result.get_ok (Ids.Int32_count.of_int 0);
+          create_url =
+            Camavel_shared.Route.url Starter_shared.Web_paths.posts_create ();
+          html_companion_url =
+            Camavel_shared.Route.url Starter_shared.Web_paths.html_posts_index
+              ();
+        }
+      in
+      let load_session req =
+        let cookie_value = Http.Request.cookie req env.sessions.cookie_name in
+        env.sessions.load_or_create ~clock:env.clock ~cookie_value
+      in
+      let persist_session_onto session resp =
+        if not (Session.needs_persist session) then resp
+        else
+          match env.sessions.persist ~clock:env.clock session with
+          | Error _ -> resp
+          | Ok cookie_val ->
+              let session_cookie =
+                if String.length cookie_val = 0 then
+                  Session.clear_cookie_header
+                    ~cookie_name:env.sessions.cookie_name ~secure:false
+                else
+                  Session.cookie_header ~cookie_name:env.sessions.cookie_name
+                    ~max_age_s:env.sessions.ttl_s ~secure:false cookie_val
+              in
+              resp
+              |> Http.Response.add_set_cookie session_cookie
+              |> Http.Response.add_set_cookie
+                   (Csrf.xsrf_cookie_header ~secure:false session)
+      in
+      let precog_db_writes = Atomic.make 0 in
       let version_counter = Atomic.make 1 in
       let wrapped_handler (req : Http.Request.t) =
         match (Http.Request.meth req, Http.Request.path req) with
@@ -149,6 +231,138 @@ let () =
                 Http.Response.json Http.Status.ok
                   (Http.Contract_yojson.encode
                      Starter_shared.Posts_contract.post_dto dto))
+        | GET, "/__test/precognition/stats" ->
+            Http.Response.json Http.Status.ok
+              (`Assoc [ ("dbWrites", `Int (Atomic.get precog_db_writes)) ])
+        | POST, "/__test/precognition/posts" ->
+            let session = load_session req in
+            let module V = Camavel.Validation in
+            let module Fr = Camavel.Form_request in
+            let validate_post (raw : Fr.Raw_input.t) =
+              let open V.Syntax in
+              let+ title =
+                Result.bind
+                  (Fr.Raw_input.field_opt raw "title")
+                  (V.trimmed_non_empty ~field:"title")
+              and+ slug =
+                Result.bind (Fr.Raw_input.field_opt raw "slug") (fun opt ->
+                    Result.bind
+                      (V.trimmed_non_empty ~field:"slug" opt)
+                      (V.slug ~field:"slug"))
+              and+ body =
+                Result.bind
+                  (Fr.Raw_input.field_opt raw "body")
+                  (V.trimmed_non_empty ~field:"body")
+              in
+              (title, slug, body)
+            in
+            let check_readonly (_title, slug, _body) =
+              let req_sql =
+                Caqti_request.Infix.(
+                  (Caqti_type.string ->? Caqti_type.int)
+                  @@ "SELECT 1 FROM posts WHERE slug = ? LIMIT 1")
+              in
+              match
+                Camavel_db.Query.On_pool.find_opt ~name:"precog.slug_exists"
+                  env.db req_sql slug
+              with
+              | Some _ -> V.error "slug" "Slug is already taken."
+              | None -> Ok ()
+            in
+            Fr.precognition_or_run_raw ~session ~req ~validate:validate_post
+              ~check_readonly
+              ~on_submit:(fun _ ->
+                ignore (Atomic.fetch_and_add precog_db_writes 1);
+                Http.Response.json Http.Status.created
+                  (`Assoc [ ("created", `Bool true) ]))
+              ()
+        | GET, "/__test/v3-props" ->
+            let session = load_session req in
+            let page_num =
+              match Http.Request.query_param req "page" with
+              | Some s -> Option.value ~default:1 (int_of_string_opt s)
+              | None -> 1
+            in
+            let feed_json =
+              if page_num >= 2 then
+                `List
+                  [
+                    `Assoc [ ("id", `Int 2); ("label", `String "Beta") ];
+                    `Assoc [ ("id", `Int 3); ("label", `String "Gamma") ];
+                  ]
+              else
+                `List
+                  [
+                    `Assoc [ ("id", `Int 1); ("label", `String "Alpha") ];
+                    `Assoc [ ("id", `Int 2); ("label", `String "Beta") ];
+                  ]
+            in
+            let v3_props =
+              [
+                ( "analytics",
+                  Inertia.Prop.defer ~group:"analytics" (fun () ->
+                      Eio.Time.sleep stdenv#clock 0.03;
+                      `Assoc [ ("views", `Int 1234) ]) );
+                ( "feedItems",
+                  Inertia.Prop.merge ~match_on:[ "id" ] (fun () -> feed_json) );
+              ]
+            in
+            Inertia.render ~config:v3_props_cfg ~session ~req ~title:"V3 Props"
+              ~props:v3_props posts_index_spec (empty_index_props ())
+            |> persist_session_onto session
+        | GET, "/__test/encrypted-secret" -> (
+            let session = load_session req in
+            match Session.principal session with
+            | None ->
+                Inertia.redirect ~req ~location:"/__test/encrypted-login"
+                |> persist_session_onto session
+            | Some _ ->
+                Inertia.render ~config:encrypted_cfg ~session ~req
+                  ~title:"Encrypted Workspace" posts_index_spec
+                  (empty_index_props ())
+                |> persist_session_onto session)
+        | POST, "/__test/encrypted-logout" ->
+            let session = load_session req in
+            let mw =
+              Inertia.clear_history_on_logout ~session_of_req:(fun _ ->
+                  Some session)
+            in
+            let resp =
+              mw
+                (fun r ->
+                  Session.invalidate session;
+                  Inertia.redirect ~req:r ~location:"/__test/encrypted-login")
+                req
+            in
+            persist_session_onto session resp
+        | GET, "/__test/encrypted-login" ->
+            let session = load_session req in
+            let login_props : Starter_shared.Auth_contract.login_page_props =
+              {
+                action_url = "/login";
+                register_url = "/register";
+                forgot_password_url = "/forgot-password";
+                intended_path = None;
+                retry_after_seconds = None;
+              }
+            in
+            Inertia.render ~config:encrypted_cfg ~session ~req ~title:"Sign in"
+              login_spec login_props
+            |> persist_session_onto session
+        | GET, "/__test/ssr-page" ->
+            let session = load_session req in
+            let login_props : Starter_shared.Auth_contract.login_page_props =
+              {
+                action_url = "/login";
+                register_url = "/register";
+                forgot_password_url = "/forgot-password";
+                intended_path = None;
+                retry_after_seconds = None;
+              }
+            in
+            Inertia.render ~config:ssr_page_cfg ~session ~req ~title:"SSR Login"
+              login_spec login_props
+            |> persist_session_onto session
         | _ -> app_handler req
       in
       let eio_env =

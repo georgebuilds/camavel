@@ -404,6 +404,45 @@ let test_qcheck_entropy_and_cidr_500 () =
   in
   QCheck2.Test.check_exn prop_cidr
 
+let test_inertia_ssr_and_history_config () =
+  with_temp_vite_public_dir @@ fun public_dir ->
+  let base = base_valid_env ~public_dir in
+  let ok_pairs =
+    override_env base
+      [
+        ("CAMAVEL_INERTIA_ENCRYPT_HISTORY", "true");
+        ("CAMAVEL_INERTIA_SSR_URL", "http://127.0.0.1:13714/render");
+        ("CAMAVEL_INERTIA_SSR_TIMEOUT_MS", "250");
+      ]
+  in
+  let ok_src = Camavel.Config.Source.of_assoc ok_pairs in
+  (match Camavel.Config.decode ok_src with
+  | Ok cfg ->
+      Alcotest.(check bool)
+        "inertia_encrypt_history=true" true cfg.inertia_encrypt_history;
+      Alcotest.(check (option string))
+        "inertia_ssr_url parsed" (Some "http://127.0.0.1:13714/render")
+        cfg.inertia_ssr_url;
+      Alcotest.(check int)
+        "inertia_ssr_timeout_ms=250" 250 cfg.inertia_ssr_timeout_ms
+  | Error issues ->
+      Alcotest.fail
+        ("Expected valid Inertia config: "
+        ^ Camavel.Config.Boot_error.to_human_string issues));
+  let bad_pairs =
+    override_env base
+      [ ("CAMAVEL_INERTIA_SSR_URL", "http://remote.example.com:13714/render") ]
+  in
+  let bad_src = Camavel.Config.Source.of_assoc bad_pairs in
+  let report =
+    Camavel.Config_check.evaluate ~target_env:Camavel.Config.App_env.Production
+      ~source:bad_src ~file_exists:disk_file_exists ~file_size:disk_file_size ()
+  in
+  Alcotest.(check bool) "remote SSR URL fails config:check" false report.ok;
+  let item = find_check report "production_drivers_and_probes" in
+  Alcotest.(check string)
+    "remote SSR URL failure code" "invalid_inertia_ssr_url" item.code
+
 let () =
   Alcotest.run "test_config_check"
     [
@@ -415,5 +454,7 @@ let () =
             `Quick test_failure_matrix_all_six_checks;
           Alcotest.test_case "500 QCheck2 entropy and CIDR cases" `Quick
             test_qcheck_entropy_and_cidr_500;
+          Alcotest.test_case "Inertia history encryption and SSR URL validation"
+            `Quick test_inertia_ssr_and_history_config;
         ] );
     ]

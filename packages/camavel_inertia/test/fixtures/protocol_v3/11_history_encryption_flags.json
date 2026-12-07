@@ -1,0 +1,249 @@
+{
+  "schemaVersion": 1,
+  "fileId": "11_history_encryption_flags",
+  "cases": [
+    {
+      "id": "PV3-11A",
+      "capabilityId": "history-encryption",
+      "description": "Config encrypt_history=true emits encryptHistory: true on both initial HTML script JSON and XHR JSON while omitting clearHistory.",
+      "operation": "render_history_both",
+      "contractFixture": "sample_props",
+      "component": "Posts/Index",
+      "title": "Posts",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "encryptHistory": true,
+        "sharedProps": {}
+      },
+      "propsInput": {
+        "title": "Encrypted Feed",
+        "count": 3
+      },
+      "request": {
+        "method": "GET",
+        "target": "/posts",
+        "headers": {}
+      },
+      "expectedPageJson": {
+        "component": "Posts/Index",
+        "props": {
+          "errors": {},
+          "title": "Encrypted Feed",
+          "count": 3
+        },
+        "sharedProps": [
+          "errors"
+        ],
+        "url": "/posts",
+        "version": "sha256:v1-manifest",
+        "encryptHistory": true
+      },
+      "absentPageKeys": [
+        "clearHistory"
+      ]
+    },
+    {
+      "id": "PV3-11B",
+      "capabilityId": "history-encryption",
+      "description": "Per-response encrypt_history overrides config defaults cleanly in both directions.",
+      "operation": "render_history_overrides",
+      "subcases": [
+        {
+          "label": "override_false_over_config_true",
+          "contractFixture": "sample_props",
+          "component": "Public/Home",
+          "title": "Home",
+          "serverConfig": {
+            "appId": "app",
+            "assetVersion": "sha256:v1-manifest",
+            "encryptHistory": true,
+            "sharedProps": {}
+          },
+          "encryptHistoryOverride": false,
+          "propsInput": {
+            "title": "Public",
+            "count": 1
+          },
+          "request": {
+            "method": "GET",
+            "target": "/",
+            "headers": {
+              "X-Inertia": "true"
+            }
+          },
+          "expectedPageJson": {
+            "component": "Public/Home",
+            "props": {
+              "errors": {},
+              "title": "Public",
+              "count": 1
+            },
+            "sharedProps": [
+              "errors"
+            ],
+            "url": "/",
+            "version": "sha256:v1-manifest"
+          },
+          "absentPageKeys": [
+            "encryptHistory",
+            "clearHistory"
+          ]
+        },
+        {
+          "label": "override_true_over_config_false",
+          "contractFixture": "sample_props",
+          "component": "Account/Security",
+          "title": "Security",
+          "serverConfig": {
+            "appId": "app",
+            "assetVersion": "sha256:v1-manifest",
+            "encryptHistory": false,
+            "sharedProps": {}
+          },
+          "encryptHistoryOverride": true,
+          "propsInput": {
+            "title": "Security",
+            "count": 1
+          },
+          "request": {
+            "method": "GET",
+            "target": "/account/security",
+            "headers": {
+              "X-Inertia": "true"
+            }
+          },
+          "expectedPageJson": {
+            "component": "Account/Security",
+            "props": {
+              "errors": {},
+              "title": "Security",
+              "count": 1
+            },
+            "sharedProps": [
+              "errors"
+            ],
+            "url": "/account/security",
+            "version": "sha256:v1-manifest",
+            "encryptHistory": true
+          },
+          "absentPageKeys": [
+            "clearHistory"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "PV3-11C",
+      "capabilityId": "history-encryption",
+      "description": "Explicit clear_history=true emits clearHistory: true alongside encryptHistory when configured.",
+      "operation": "render",
+      "contractFixture": "sample_props",
+      "component": "Auth/Login",
+      "title": "Sign in",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "encryptHistory": true,
+        "sharedProps": {}
+      },
+      "clearHistoryOverride": true,
+      "propsInput": {
+        "title": "Sign in",
+        "count": 0
+      },
+      "request": {
+        "method": "GET",
+        "target": "/login",
+        "headers": {
+          "X-Inertia": "true"
+        }
+      },
+      "expectedResponse": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Inertia": "true",
+          "Vary": "X-Inertia"
+        }
+      },
+      "expectedPageJson": {
+        "component": "Auth/Login",
+        "props": {
+          "errors": {},
+          "title": "Sign in",
+          "count": 0
+        },
+        "sharedProps": [
+          "errors"
+        ],
+        "url": "/login",
+        "version": "sha256:v1-manifest",
+        "encryptHistory": true,
+        "clearHistory": true
+      }
+    },
+    {
+      "id": "PV3-11D",
+      "capabilityId": "history-encryption",
+      "description": "Session.invalidate with clear_history_on_logout emits clearHistory: true once on the next rendered page, pops the flag on the following render, and does not leak _camavel_clear_history into page.flash or page.props.",
+      "operation": "logout_clear_history",
+      "contractFixture": "sample_props",
+      "component": "Auth/Login",
+      "title": "Sign in",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "encryptHistory": true,
+        "sharedProps": {}
+      },
+      "propsInput": {
+        "title": "Sign in",
+        "count": 0
+      },
+      "request": {
+        "method": "GET",
+        "target": "/login",
+        "headers": {
+          "X-Inertia": "true"
+        }
+      },
+      "expectedPageJson": {
+        "component": "Auth/Login",
+        "props": {
+          "errors": {},
+          "title": "Sign in",
+          "count": 0
+        },
+        "sharedProps": [
+          "errors"
+        ],
+        "url": "/login",
+        "version": "sha256:v1-manifest",
+        "encryptHistory": true,
+        "clearHistory": true
+      },
+      "absentPageKeys": [
+        "flash"
+      ],
+      "expectedSecondPageJson": {
+        "component": "Auth/Login",
+        "props": {
+          "errors": {},
+          "title": "Sign in",
+          "count": 0
+        },
+        "sharedProps": [
+          "errors"
+        ],
+        "url": "/login",
+        "version": "sha256:v1-manifest",
+        "encryptHistory": true
+      },
+      "absentSecondPageKeys": [
+        "clearHistory",
+        "flash"
+      ]
+    }
+  ]
+}

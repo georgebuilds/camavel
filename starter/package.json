@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite --port 18350 --strictPort",
     "build": "vite build",
+    "build:ssr": "vite build --ssr resources/js/ssr.ts --outDir bootstrap/ssr",
+    "ssr:start": "node bootstrap/ssr/ssr.js",
     "typecheck": "vue-tsc --noEmit"
   },
   "dependencies": {

@@ -18,6 +18,12 @@ val url_raw : raw -> string
 val version_raw : raw -> string option
 val props_raw : raw -> Js.Json.t
 val flash_raw : raw -> Js.Json.t option
+val deferred_props_raw : raw -> (string * string list) list
+val merge_props_raw : raw -> string list
+val deep_merge_props_raw : raw -> string list
+val scroll_props_raw : raw -> Js.Json.t option
+val encrypt_history_raw : raw -> bool
+val clear_history_raw : raw -> bool
 
 val flash_string : _ t -> string -> string option
 (** Reads top-level Inertia v3 [page.flash[key]] (excluded from browser history

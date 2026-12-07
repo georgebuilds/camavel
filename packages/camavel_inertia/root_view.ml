@@ -2,6 +2,8 @@
 
 module H = Camavel_html
 
+type ssr_payload = { head : string list; body_html : string }
+
 type props = {
   app_id : string;
   escaped_page_json : string;
@@ -12,6 +14,7 @@ type props = {
   react_refresh : bool;
   lang : string;
   body_class : string;
+  ssr : ssr_payload option;
 }
 
 let react_refresh_script origin =
@@ -30,6 +33,24 @@ let react_refresh_script origin =
       safe_url
   in
   H.script [ H.type_ "module" ] [ H.raw_trusted body ]
+
+let head_has_title head_tags =
+  List.exists
+    (fun tag ->
+      let lower = String.lowercase_ascii tag in
+      let len = String.length lower in
+      let rec scan i =
+        if i + 6 > len then false
+        else if String.sub lower i 6 = "<title" then
+          if i + 6 = len then true
+          else
+            match lower.[i + 6] with
+            | '>' | ' ' | '\t' | '\n' | '\r' | '/' -> true
+            | _ -> scan (i + 1)
+        else scan (i + 1)
+      in
+      scan 0)
+    head_tags
 
 let render (props : props) : string =
   let asset_tags =
@@ -57,6 +78,18 @@ let render (props : props) : string =
             H.script [ H.type_ "module"; H.defer true; H.src props.entry_js ] [];
           ]
   in
+  let title_and_ssr_head, mount_node =
+    match props.ssr with
+    | None ->
+        ([ H.title [] [ H.txt props.title ] ], H.div [ H.id props.app_id ] [])
+    | Some { head; body_html } ->
+        let title_nodes =
+          if head_has_title head then []
+          else [ H.title [] [ H.txt props.title ] ]
+        in
+        let ssr_head_nodes = List.map H.raw_trusted head in
+        (title_nodes @ ssr_head_nodes, H.raw_trusted body_html)
+  in
   H.document
     (H.html
        [ H.lang props.lang ]
@@ -69,13 +102,12 @@ let render (props : props) : string =
                   H.name "viewport";
                   H.content "width=device-width, initial-scale=1";
                 ];
-              H.title [] [ H.txt props.title ];
             ]
-           @ asset_tags);
+           @ title_and_ssr_head @ asset_tags);
          H.body
            [ H.class_ props.body_class ]
            [
-             H.div [ H.id props.app_id ] [];
+             mount_node;
              H.preescaped_json_script
                ~attrs:[ H.data "page" props.app_id ]
                ~escaped_json:props.escaped_page_json ();

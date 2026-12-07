@@ -37,6 +37,10 @@
   ../../camavel_inertia/test/fixtures/protocol_v3/02_xhr_inertia_json_and_shared_flash.json
   ../../camavel_inertia/test/fixtures/protocol_v3/06_scoped_error_bags_and_validation.json
   ../../camavel_inertia/test/fixtures/protocol_v3/07_bigint_wire_and_patch_roundtrip.json
+  ../../camavel_inertia/test/fixtures/protocol_v3/09_precognition_headers.json
+  ../../camavel_inertia/test/fixtures/protocol_v3/10_deferred_merged_scroll_props.json
+  ../../camavel_inertia/test/fixtures/protocol_v3/11_history_encryption_flags.json
+  ../../camavel_inertia/test/fixtures/protocol_v3/12_ssr_injection_and_fallback.json
   (alias melange)
   ./test_output/packages/camavel_inertia_melange/test/test_protocol_v3_melange.mjs)
  (action

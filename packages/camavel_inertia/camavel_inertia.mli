@@ -1,10 +1,15 @@
 (** Client-agnostic Inertia v3 server protocol engine supporting partial
-    reloads, 409 version checks, 303 redirects, and shared props. *)
+    reloads, deferred/merged/scroll props, Precognition validation, history
+    encryption, opt-in Node.js SSR, 409 version checks, 303 redirects, and
+    shared props. *)
 
 (** {1 Modules and types} *)
 
 module Vite = Vite
 module Root_view = Root_view
+module Prop = Prop
+module Precognition = Precognition
+module Ssr = Ssr
 
 module Page : sig
   type 'props spec = {
@@ -29,6 +34,8 @@ module Config : sig
     entry_css : string list;
     dev_vite_origin : string option;
     react_refresh : bool;
+    encrypt_history : bool;
+    ssr : Ssr.config option;
     shared_props : shared_resolver;
     render_root : Root_view.props -> string;
   }
@@ -36,6 +43,8 @@ module Config : sig
   val make :
     ?app_id:string ->
     ?react_refresh:bool ->
+    ?encrypt_history:bool ->
+    ?ssr:Ssr.config option ->
     ?shared_props:shared_resolver ->
     ?render_root:(Root_view.props -> string) ->
     asset_version:(unit -> string) ->
@@ -66,6 +75,21 @@ val location : req:Camavel_http.Request.t -> string -> Camavel_http.Response.t
     Inertia XHR requests, and [302 Found] with [Location] on standard browser
     requests. *)
 
+val mark_clear_history : Camavel_http.Session.t -> unit
+(** Records a reserved single-hop session flag (["_camavel_clear_history"]) that
+    [render] pops once to emit ["clearHistory": true] on the next Inertia or
+    initial HTML response (for example, the [GET /login] page immediately
+    following [POST /logout]). Does not leak into [page.flash] or [page.props].
+*)
+
+val clear_history_on_logout :
+  session_of_req:(Camavel_http.Request.t -> Camavel_http.Session.t option) ->
+  Camavel_http.Middleware.t
+(** Middleware wrapping auth routes: after [next req] returns, checks
+    [Session.is_invalidated session]; when [true], invokes [mark_clear_history]
+    so the browser wipes encrypted history keys on the redirected destination
+    page. *)
+
 val render :
   config:Config.t ->
   session:Camavel_http.Session.t ->
@@ -73,6 +97,9 @@ val render :
   title:string ->
   ?shared:(string * Yojson.Safe.t) list ->
   ?lazy_props:(string * (unit -> Yojson.Safe.t)) list ->
+  ?props:(string * Prop.t) list ->
+  ?encrypt_history:bool ->
+  ?clear_history:bool ->
   'props Page.spec ->
   'props ->
   Camavel_http.Response.t

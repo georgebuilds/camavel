@@ -34,6 +34,17 @@ let contains_substring ~haystack ~needle =
   in
   nlen = 0 || scan 0
 
+let count_substring ~haystack ~needle =
+  let hlen = String.length haystack and nlen = String.length needle in
+  if nlen = 0 then 0
+  else
+    let rec scan i acc =
+      if i + nlen > hlen then acc
+      else if String.sub haystack i nlen = needle then scan (i + nlen) (acc + 1)
+      else scan (i + 1) acc
+    in
+    scan 0 0
+
 let extract_script_page_json ~app_id html =
   let marker =
     Printf.sprintf "<script type=\"application/json\" data-page=\"%s\">" app_id
@@ -107,7 +118,13 @@ let make_request_of_json req_json =
     | `Null -> []
     | h -> string_assoc_of_json h
   in
-  Http.Request.make_test ~headers meth target
+  let body =
+    match U.member "body" req_json with
+    | `Null -> None
+    | `String s -> Some s
+    | json -> Some (J.to_string json)
+  in
+  Http.Request.make_test ~headers ?body meth target
 
 let make_session_with_seed stdenv seed_opt =
   let store = Http.Session.Store.in_memory () in
@@ -159,13 +176,16 @@ let make_config_of_json cfg_json =
   let react_refresh =
     match U.member "reactRefresh" cfg_json with `Bool b -> b | _ -> false
   in
+  let encrypt_history =
+    match U.member "encryptHistory" cfg_json with `Bool b -> b | _ -> false
+  in
   let shared_pairs =
     match U.member "sharedProps" cfg_json with `Assoc ps -> ps | _ -> []
   in
   let assets : Inertia.Vite.resolved_assets =
     { asset_version; entry_js; entry_css; dev_vite_origin }
   in
-  Inertia.Config.make ~app_id ~react_refresh
+  Inertia.Config.make ~app_id ~react_refresh ~encrypt_history
     ~asset_version:(fun () -> asset_version)
     ~shared_props:(fun _req _session -> shared_pairs)
     assets
@@ -283,7 +303,8 @@ let post_patch_contract : post_patch_input Contract.t =
     |> Contract.Obj.patch_field "seq" Contract.int64_bigint (fun p -> p.seq))
 
 let render_by_fixture ~config ~session ~req ~title ~shared ~lazy_props
-    ~component ~contract_fixture ~props_input =
+    ?(props = []) ?encrypt_history ?clear_history ~component ~contract_fixture
+    ~props_input () =
   match contract_fixture with
   | "sample_props" ->
       let spec = Inertia.Page.make ~component ~props:sample_contract in
@@ -293,7 +314,8 @@ let render_by_fixture ~config ~session ~req ~title ~shared ~lazy_props
           count = Int32.of_int (U.member "count" props_input |> U.to_int);
         }
       in
-      Inertia.render ~config ~session ~req ~title ~shared ~lazy_props spec value
+      Inertia.render ~config ~session ~req ~title ~shared ~lazy_props ~props
+        ?encrypt_history ?clear_history spec value
   | "bigint_edit_props" ->
       let spec = Inertia.Page.make ~component ~props:bigint_edit_contract in
       let value : bigint_edit_props =
@@ -302,7 +324,8 @@ let render_by_fixture ~config ~session ~req ~title ~shared ~lazy_props
           seq = Int64.of_string (U.member "seq" props_input |> U.to_string);
         }
       in
-      Inertia.render ~config ~session ~req ~title ~shared ~lazy_props spec value
+      Inertia.render ~config ~session ~req ~title ~shared ~lazy_props ~props
+        ?encrypt_history ?clear_history spec value
   | "bigint_bounds_props" ->
       let spec = Inertia.Page.make ~component ~props:bigint_bounds_contract in
       let value : bigint_bounds_props =
@@ -315,7 +338,8 @@ let render_by_fixture ~config ~session ~req ~title ~shared ~lazy_props
             Int64.of_string (U.member "minInt64" props_input |> U.to_string);
         }
       in
-      Inertia.render ~config ~session ~req ~title ~shared ~lazy_props spec value
+      Inertia.render ~config ~session ~req ~title ~shared ~lazy_props ~props
+        ?encrypt_history ?clear_history spec value
   | "seq_id_props" ->
       let spec = Inertia.Page.make ~component ~props:seq_id_contract in
       let event_id =
@@ -326,8 +350,8 @@ let render_by_fixture ~config ~session ~req ~title ~shared ~lazy_props
         U.member "maxEventId" props_input
         |> U.to_string |> Seq_id.of_string |> Result.get_ok
       in
-      Inertia.render ~config ~session ~req ~title ~shared ~lazy_props spec
-        { event_id; max_event_id }
+      Inertia.render ~config ~session ~req ~title ~shared ~lazy_props ~props
+        ?encrypt_history ?clear_history spec { event_id; max_event_id }
   | other -> Alcotest.failf "Unknown contractFixture: %s" other
 
 let build_lazy_with_counters case_json =
@@ -389,6 +413,17 @@ let verify_render_body case_id case_json resp =
                 false
                 (contains_substring ~haystack:body ~needle))
             xs
+      | _ -> ());
+      (match U.member "exactDataPageScriptCount" html_exp with
+      | `Int expected_cnt ->
+          let marker =
+            Printf.sprintf "<script type=\"application/json\" data-page=\"%s\">"
+              app_id
+          in
+          Alcotest.(check int)
+            (case_id ^ ": exact data-page script count")
+            expected_cnt
+            (count_substring ~haystack:body ~needle:marker)
       | _ -> ());
       let raw_script =
         match extract_script_page_json ~app_id body with
@@ -491,9 +526,20 @@ let execute_case stdenv case_json =
         match U.member "extraShared" case_json with `Assoc ps -> ps | _ -> []
       in
       let lazy_props, counters = build_lazy_with_counters case_json in
+      let encrypt_history =
+        match U.member "encryptHistoryOverride" case_json with
+        | `Bool b -> Some b
+        | _ -> None
+      in
+      let clear_history =
+        match U.member "clearHistoryOverride" case_json with
+        | `Bool b -> Some b
+        | _ -> None
+      in
       let resp =
         render_by_fixture ~config ~session ~req ~title ~shared ~lazy_props
-          ~component ~contract_fixture ~props_input
+          ?encrypt_history ?clear_history ~component ~contract_fixture
+          ~props_input ()
       in
       check_response_meta case_id (U.member "expectedResponse" case_json) resp;
       verify_render_body case_id case_json resp;
@@ -512,7 +558,7 @@ let execute_case stdenv case_json =
       let props_input = U.member "propsInput" case_json in
       let resp1 =
         render_by_fixture ~config ~session ~req ~title ~shared:[] ~lazy_props:[]
-          ~component ~contract_fixture ~props_input
+          ~component ~contract_fixture ~props_input ()
       in
       check_response_meta (case_id ^ "#1")
         (U.member "expectedResponse" case_json)
@@ -520,7 +566,7 @@ let execute_case stdenv case_json =
       verify_render_body (case_id ^ "#1") case_json resp1;
       let resp2 =
         render_by_fixture ~config ~session ~req ~title ~shared:[] ~lazy_props:[]
-          ~component ~contract_fixture ~props_input
+          ~component ~contract_fixture ~props_input ()
       in
       check_response_meta (case_id ^ "#2")
         (U.member "expectedResponse" case_json)
@@ -710,7 +756,7 @@ let execute_case stdenv case_json =
       let props_input = U.member "propsInput" case_json in
       let resp1 =
         render_by_fixture ~config ~session ~req:follow_req ~title ~shared:[]
-          ~lazy_props:[] ~component ~contract_fixture ~props_input
+          ~lazy_props:[] ~component ~contract_fixture ~props_input ()
       in
       let page1 = J.from_string (Http.Response.body_string resp1) in
       check_json
@@ -719,7 +765,7 @@ let execute_case stdenv case_json =
         ~actual:page1;
       let resp2 =
         render_by_fixture ~config ~session ~req:follow_req ~title ~shared:[]
-          ~lazy_props:[] ~component ~contract_fixture ~props_input
+          ~lazy_props:[] ~component ~contract_fixture ~props_input ()
       in
       let page2 = J.from_string (Http.Response.body_string resp2) in
       check_json
@@ -740,13 +786,13 @@ let execute_case stdenv case_json =
       let props_input = U.member "propsInput" case_json in
       let resp1 =
         render_by_fixture ~config ~session ~req ~title ~shared:[] ~lazy_props:[]
-          ~component ~contract_fixture ~props_input
+          ~component ~contract_fixture ~props_input ()
       in
       check_response_meta case_id (U.member "expectedResponse" case_json) resp1;
       verify_render_body case_id case_json resp1;
       let resp2 =
         render_by_fixture ~config ~session ~req ~title ~shared:[] ~lazy_props:[]
-          ~component ~contract_fixture ~props_input
+          ~component ~contract_fixture ~props_input ()
       in
       let page2 = J.from_string (Http.Response.body_string resp2) in
       check_json
@@ -767,7 +813,7 @@ let execute_case stdenv case_json =
       let props_input = U.member "propsInput" case_json in
       let resp =
         render_by_fixture ~config ~session ~req ~title ~shared:[] ~lazy_props:[]
-          ~component ~contract_fixture ~props_input
+          ~component ~contract_fixture ~props_input ()
       in
       check_response_meta case_id (U.member "expectedResponse" case_json) resp;
       verify_render_body case_id case_json resp;
@@ -792,6 +838,7 @@ let execute_case stdenv case_json =
           ~contract_fixture:"sample_props"
           ~props_input:
             (`Assoc [ ("title", `String "Plain"); ("count", `Int 1) ])
+          ()
       in
       let plain_json = J.from_string (Http.Response.body_string plain_resp) in
       check_absent_keys (case_id ^ ": non-bigint")
@@ -811,7 +858,7 @@ let execute_case stdenv case_json =
       let props_input = U.member "propsInput" case_json in
       let resp =
         render_by_fixture ~config ~session ~req ~title ~shared:[] ~lazy_props:[]
-          ~component ~contract_fixture ~props_input
+          ~component ~contract_fixture ~props_input ()
       in
       check_response_meta case_id (U.member "expectedResponse" case_json) resp;
       verify_render_body case_id case_json resp;
@@ -876,7 +923,7 @@ let execute_case stdenv case_json =
             (Inertia.is_inertia_request req);
           let resp =
             render_by_fixture ~config ~session ~req ~title ~shared:[]
-              ~lazy_props:[] ~component ~contract_fixture ~props_input
+              ~lazy_props:[] ~component ~contract_fixture ~props_input ()
           in
           Alcotest.(check int)
             (Printf.sprintf "%s (X-Inertia=%S): status" case_id hv)
@@ -900,6 +947,469 @@ let execute_case stdenv case_json =
             true
             (contains_substring ~haystack:body ~needle:"<div id=\"app\"></div>"))
         values
+  | "precognition_validate" ->
+      let req = make_request_of_json (U.member "request" case_json) in
+      let side_effects = ref 0 in
+      let body_str =
+        match Http.Request.read_body ~max_bytes:65_536 req with
+        | Ok s -> s
+        | Error _ -> Alcotest.failf "%s: read_body failed" case_id
+      in
+      let payload = J.from_string body_str in
+      let errs = ref Http.Field_errors.empty in
+      let title_s =
+        match U.member "title" payload with
+        | `String s -> String.trim s
+        | _ -> ""
+      in
+      if title_s = "" then
+        errs := Http.Field_errors.add "title" "Title is required." !errs;
+      let slug_s =
+        match U.member "slug" payload with
+        | `String s -> String.trim s
+        | _ -> ""
+      in
+      let valid_slug s =
+        String.length s > 0
+        && String.for_all
+             (fun c ->
+               (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '-')
+             s
+      in
+      if not (valid_slug slug_s) then
+        errs :=
+          Http.Field_errors.add "slug" "Slug must be lowercase ASCII." !errs;
+      let body_s =
+        match U.member "body" payload with
+        | `String s -> String.trim s
+        | _ -> ""
+      in
+      if body_s = "" then
+        errs := Http.Field_errors.add "body" "Body is required." !errs;
+      let res =
+        if Http.Field_errors.is_empty !errs then Ok () else Error !errs
+      in
+      let resp =
+        if Inertia.Precognition.is_precognition_request req then
+          Inertia.Precognition.respond ~req res
+        else (
+          incr side_effects;
+          Http.Response.empty Http.Status.created)
+      in
+      check_response_meta case_id (U.member "expectedResponse" case_json) resp;
+      (match U.member "expectedJsonBody" case_json with
+      | `Assoc _ as exp_body ->
+          check_json
+            (case_id ^ ": 422 JSON body")
+            ~expected:exp_body
+            ~actual:(J.from_string (Http.Response.body_string resp))
+      | _ -> ());
+      Alcotest.(check int)
+        (case_id ^ ": sideEffectCalls")
+        (U.member "expectedSideEffectCalls" case_json |> U.to_int)
+        !side_effects
+  | "precognition_submit_and_authz" ->
+      let subcases = U.member "subcases" case_json |> U.to_list in
+      List.iter
+        (fun sub ->
+          let label = U.member "label" sub |> U.to_string in
+          let authorized = U.member "authorized" sub |> U.to_bool in
+          let req = make_request_of_json (U.member "request" sub) in
+          let side_effects = ref 0 in
+          let resp =
+            if not authorized then
+              let r403 =
+                Http.Response.json Http.Status.forbidden
+                  (`Assoc [ ("error", `String "forbidden") ])
+              in
+              if Inertia.Precognition.is_precognition_request req then
+                Inertia.Precognition.mark_response r403
+              else r403
+            else if Inertia.Precognition.is_precognition_request req then
+              Inertia.Precognition.respond ~req (Ok ())
+            else (
+              incr side_effects;
+              Http.Response.empty Http.Status.created)
+          in
+          check_response_meta
+            (case_id ^ "/" ^ label)
+            (U.member "expectedResponse" sub)
+            resp;
+          Alcotest.(check int)
+            (case_id ^ "/" ^ label ^ ": sideEffectCalls")
+            (U.member "expectedSideEffectCalls" sub |> U.to_int)
+            !side_effects)
+        subcases
+  | "render_props" | "render_props_batch" ->
+      let build_v3_props sub_json =
+        let counters = ref [] in
+        let items =
+          match U.member "v3Props" sub_json with `List xs -> xs | _ -> []
+        in
+        let built =
+          List.map
+            (fun item ->
+              let key = U.member "key" item |> U.to_string in
+              let kind = U.member "kind" item |> U.to_string in
+              let value = U.member "value" item in
+              let c = ref 0 in
+              counters := (key, c) :: !counters;
+              let match_on =
+                match U.member "matchOn" item with
+                | `List xs -> List.map U.to_string xs
+                | _ -> []
+              in
+              let strategy =
+                match U.member "strategy" item with
+                | `String "prepend" -> Inertia.Prop.Prepend
+                | _ -> Inertia.Prop.Append
+              in
+              let defer_group =
+                match U.member "deferGroup" item with
+                | `String g -> Some g
+                | _ -> None
+              in
+              let prop =
+                match kind with
+                | "always" -> Inertia.Prop.always value
+                | "optional" ->
+                    Inertia.Prop.optional (fun () ->
+                        incr c;
+                        value)
+                | "defer" ->
+                    let group =
+                      match U.member "group" item with
+                      | `String g -> Some g
+                      | _ -> None
+                    in
+                    Inertia.Prop.defer ?group (fun () ->
+                        incr c;
+                        value)
+                | "merge" ->
+                    Inertia.Prop.merge ~strategy ~match_on ?defer_group
+                      (fun () ->
+                        incr c;
+                        value)
+                | "merge_bigint_contract" ->
+                    let v : bigint_edit_props =
+                      {
+                        title = U.member "title" value |> U.to_string;
+                        seq =
+                          Int64.of_string (U.member "seq" value |> U.to_string);
+                      }
+                    in
+                    Inertia.Prop.merge_contract ~strategy ~match_on ?defer_group
+                      bigint_edit_contract (fun () ->
+                        incr c;
+                        v)
+                | "deep_merge" ->
+                    Inertia.Prop.deep_merge ~match_on ?defer_group (fun () ->
+                        incr c;
+                        value)
+                | "scroll" ->
+                    let parse_scroll_page = function
+                      | `Null -> None
+                      | `Int n -> Some (Inertia.Prop.Int n)
+                      | `String s -> Some (Inertia.Prop.Cursor s)
+                      | _ -> None
+                    in
+                    let page_name = U.member "pageName" item |> U.to_string in
+                    let previous_page =
+                      parse_scroll_page (U.member "previousPage" item)
+                    in
+                    let next_page =
+                      parse_scroll_page (U.member "nextPage" item)
+                    in
+                    let current_page =
+                      parse_scroll_page (U.member "currentPage" item)
+                    in
+                    Inertia.Prop.scroll ~match_on ?defer_group
+                      ~meta:(fun ~reset ->
+                        {
+                          Inertia.Prop.page_name;
+                          previous_page;
+                          next_page;
+                          current_page;
+                          reset;
+                        })
+                      (fun () ->
+                        incr c;
+                        value)
+                | other ->
+                    Alcotest.failf "%s: unknown v3Prop kind %s" case_id other
+              in
+              (key, prop))
+            items
+        in
+        (built, !counters)
+      in
+      let run_one sub_id sub_json =
+        let config = make_config_of_json (U.member "serverConfig" sub_json) in
+        let session = make_session_with_seed stdenv None in
+        let req = make_request_of_json (U.member "request" sub_json) in
+        let title = U.member "title" sub_json |> U.to_string in
+        let component = U.member "component" sub_json |> U.to_string in
+        let contract_fixture =
+          U.member "contractFixture" sub_json |> U.to_string
+        in
+        let props_input = U.member "propsInput" sub_json in
+        let props, counters = build_v3_props sub_json in
+        let resp =
+          render_by_fixture ~config ~session ~req ~title ~shared:[]
+            ~lazy_props:[] ~props ~component ~contract_fixture ~props_input ()
+        in
+        check_response_meta sub_id (U.member "expectedResponse" sub_json) resp;
+        verify_render_body sub_id sub_json resp;
+        match U.member "expectedPropCalls" sub_json with
+        | `Assoc expected ->
+            List.iter
+              (fun (k, exp_v) ->
+                let actual = !(List.assoc k counters) in
+                Alcotest.(check int)
+                  (Printf.sprintf "%s: prop call count for %s" sub_id k)
+                  (U.to_int exp_v) actual)
+              expected
+        | _ -> ()
+      in
+      if String.equal op "render_props" then run_one case_id case_json
+      else
+        List.iter
+          (fun sub ->
+            let label = U.member "label" sub |> U.to_string in
+            run_one (case_id ^ "/" ^ label) sub)
+          (U.member "subcases" case_json |> U.to_list)
+  | "render_history_both" ->
+      let config = make_config_of_json (U.member "serverConfig" case_json) in
+      let title = U.member "title" case_json |> U.to_string in
+      let component = U.member "component" case_json |> U.to_string in
+      let contract_fixture =
+        U.member "contractFixture" case_json |> U.to_string
+      in
+      let props_input = U.member "propsInput" case_json in
+      let target =
+        U.member "request" case_json |> U.member "target" |> U.to_string
+      in
+      let expected_page = U.member "expectedPageJson" case_json in
+      let absent =
+        match U.member "absentPageKeys" case_json with
+        | `List xs -> List.map U.to_string xs
+        | _ -> []
+      in
+      (* HTML initial boot *)
+      let s_html = make_session_with_seed stdenv None in
+      let r_html =
+        render_by_fixture ~config ~session:s_html
+          ~req:(Http.Request.make_test GET target)
+          ~title ~shared:[] ~lazy_props:[] ~component ~contract_fixture
+          ~props_input ()
+      in
+      let raw_script =
+        match
+          extract_script_page_json ~app_id:config.app_id
+            (Http.Response.body_string r_html)
+        with
+        | Some s -> s
+        | None -> Alcotest.failf "%s: missing script JSON" case_id
+      in
+      let html_page = J.from_string raw_script in
+      check_json (case_id ^ " (HTML)") ~expected:expected_page ~actual:html_page;
+      check_absent_keys (case_id ^ " (HTML)") absent html_page;
+      (* XHR JSON visit *)
+      let s_xhr = make_session_with_seed stdenv None in
+      let r_xhr =
+        render_by_fixture ~config ~session:s_xhr
+          ~req:
+            (Http.Request.make_test
+               ~headers:[ ("X-Inertia", "true") ]
+               GET target)
+          ~title ~shared:[] ~lazy_props:[] ~component ~contract_fixture
+          ~props_input ()
+      in
+      let xhr_page = J.from_string (Http.Response.body_string r_xhr) in
+      check_json (case_id ^ " (XHR)") ~expected:expected_page ~actual:xhr_page;
+      check_absent_keys (case_id ^ " (XHR)") absent xhr_page
+  | "render_history_overrides" ->
+      List.iter
+        (fun sub ->
+          let label = U.member "label" sub |> U.to_string in
+          let config = make_config_of_json (U.member "serverConfig" sub) in
+          let session = make_session_with_seed stdenv None in
+          let req = make_request_of_json (U.member "request" sub) in
+          let title = U.member "title" sub |> U.to_string in
+          let component = U.member "component" sub |> U.to_string in
+          let contract_fixture =
+            U.member "contractFixture" sub |> U.to_string
+          in
+          let props_input = U.member "propsInput" sub in
+          let encrypt_history =
+            match U.member "encryptHistoryOverride" sub with
+            | `Bool b -> Some b
+            | _ -> None
+          in
+          let resp =
+            render_by_fixture ~config ~session ~req ~title ~shared:[]
+              ~lazy_props:[] ?encrypt_history ~component ~contract_fixture
+              ~props_input ()
+          in
+          verify_render_body (case_id ^ "/" ^ label) sub resp)
+        (U.member "subcases" case_json |> U.to_list)
+  | "logout_clear_history" -> (
+      let config = make_config_of_json (U.member "serverConfig" case_json) in
+      let session = make_session_with_seed stdenv None in
+      let mw =
+        Inertia.clear_history_on_logout ~session_of_req:(fun _ -> Some session)
+      in
+      let logout_handler =
+        mw (fun req ->
+            Http.Session.invalidate session;
+            Inertia.redirect ~req ~location:"/login")
+      in
+      let r_logout = logout_handler (Http.Request.make_test POST "/logout") in
+      Alcotest.(check int)
+        (case_id ^ ": logout 302") 302
+        (Http.Response.status r_logout);
+      let req = make_request_of_json (U.member "request" case_json) in
+      let title = U.member "title" case_json |> U.to_string in
+      let component = U.member "component" case_json |> U.to_string in
+      let contract_fixture =
+        U.member "contractFixture" case_json |> U.to_string
+      in
+      let props_input = U.member "propsInput" case_json in
+      let resp1 =
+        render_by_fixture ~config ~session ~req ~title ~shared:[] ~lazy_props:[]
+          ~component ~contract_fixture ~props_input ()
+      in
+      verify_render_body (case_id ^ "#1") case_json resp1;
+      let resp2 =
+        render_by_fixture ~config ~session ~req ~title ~shared:[] ~lazy_props:[]
+          ~component ~contract_fixture ~props_input ()
+      in
+      let actual2 = J.from_string (Http.Response.body_string resp2) in
+      check_json (case_id ^ "#2")
+        ~expected:(U.member "expectedSecondPageJson" case_json)
+        ~actual:actual2;
+      match U.member "absentSecondPageKeys" case_json with
+      | `List xs ->
+          check_absent_keys (case_id ^ "#2") (List.map U.to_string xs) actual2
+      | _ -> ())
+  | "render_ssr" ->
+      let ssr_calls = ref 0 in
+      let base_cfg = make_config_of_json (U.member "serverConfig" case_json) in
+      let ssr_mode = U.member "ssrMode" case_json |> U.to_string in
+      let config =
+        match ssr_mode with
+        | "disabled" -> base_cfg
+        | "ok" ->
+            let ssr_resp = U.member "ssrResponse" case_json in
+            let status = U.member "status" ssr_resp |> U.to_int in
+            let payload =
+              `Assoc
+                [
+                  ("head", U.member "head" ssr_resp);
+                  ("body", U.member "body" ssr_resp);
+                ]
+              |> J.to_string
+            in
+            let ssr_cfg =
+              Inertia.Ssr.make_with_dispatcher ~clock:stdenv#clock
+                (fun _page_json ->
+                  incr ssr_calls;
+                  Ok (status, payload))
+            in
+            { base_cfg with ssr = Some ssr_cfg }
+        | other -> Alcotest.failf "%s: unknown ssrMode %s" case_id other
+      in
+      let session = make_session_with_seed stdenv None in
+      let req = make_request_of_json (U.member "request" case_json) in
+      let title = U.member "title" case_json |> U.to_string in
+      let component = U.member "component" case_json |> U.to_string in
+      let contract_fixture =
+        U.member "contractFixture" case_json |> U.to_string
+      in
+      let props_input = U.member "propsInput" case_json in
+      let resp =
+        render_by_fixture ~config ~session ~req ~title ~shared:[] ~lazy_props:[]
+          ~component ~contract_fixture ~props_input ()
+      in
+      check_response_meta case_id (U.member "expectedResponse" case_json) resp;
+      verify_render_body case_id case_json resp;
+      Alcotest.(check int)
+        (case_id ^ ": ssrCalls")
+        (U.member "expectedSsrCalls" case_json |> U.to_int)
+        !ssr_calls
+  | "render_ssr_fallbacks" ->
+      let base_cfg = make_config_of_json (U.member "serverConfig" case_json) in
+      let req = make_request_of_json (U.member "request" case_json) in
+      let title = U.member "title" case_json |> U.to_string in
+      let component = U.member "component" case_json |> U.to_string in
+      let contract_fixture =
+        U.member "contractFixture" case_json |> U.to_string
+      in
+      let props_input = U.member "propsInput" case_json in
+      let expected_page = U.member "expectedPageJson" case_json in
+      let clock = stdenv#clock in
+      List.iter
+        (fun sub ->
+          let label = U.member "label" sub |> U.to_string in
+          let mode = U.member "mode" sub |> U.to_string in
+          let exp_prefix = U.member "expectedReasonPrefix" sub |> U.to_string in
+          let recorded = ref [] in
+          let ssr_cfg =
+            Inertia.Ssr.make_with_dispatcher ~clock ~timeout_ms:30
+              ~failure_threshold:1 ~cooldown_ms:5_000
+              ~on_fallback:(fun ev -> recorded := ev :: !recorded)
+              (fun _ ->
+                match mode with
+                | "timeout" ->
+                    Eio.Time.sleep clock 0.08;
+                    Ok
+                      ( 200,
+                        "{\"head\":[],\"body\":\"<div \
+                         id=\\\"app\\\">slow</div>\"}" )
+                | "http_500" -> Ok (500, "err")
+                | "malformed_body" ->
+                    Ok (200, "{\"head\":[],\"body\":\"<section>bad</section>\"}")
+                | "circuit_open" -> Ok (500, "trip")
+                | other -> Alcotest.failf "%s: unknown mode %s" case_id other)
+          in
+          let config = { base_cfg with ssr = Some ssr_cfg } in
+          let session = make_session_with_seed stdenv None in
+          if String.equal mode "circuit_open" then
+            ignore
+              (render_by_fixture ~config ~session ~req ~title ~shared:[]
+                 ~lazy_props:[] ~component ~contract_fixture ~props_input ());
+          recorded := [];
+          let resp =
+            render_by_fixture ~config ~session ~req ~title ~shared:[]
+              ~lazy_props:[] ~component ~contract_fixture ~props_input ()
+          in
+          Alcotest.(check int)
+            (case_id ^ "/" ^ label ^ ": 200 OK fallback")
+            200
+            (Http.Response.status resp);
+          let body = Http.Response.body_string resp in
+          Alcotest.(check bool)
+            (case_id ^ "/" ^ label ^ ": client-only div")
+            true
+            (contains_substring ~haystack:body ~needle:"<div id=\"app\"></div>");
+          let raw_script =
+            match extract_script_page_json ~app_id:config.app_id body with
+            | Some s -> s
+            | None -> Alcotest.failf "%s/%s: missing script JSON" case_id label
+          in
+          check_json
+            (case_id ^ "/" ^ label)
+            ~expected:expected_page ~actual:(J.from_string raw_script);
+          match !recorded with
+          | ev :: _ ->
+              let reason_s = Inertia.Ssr.reason_to_string ev.reason in
+              Alcotest.(check bool)
+                (Printf.sprintf "%s/%s: reason %S starts with %S" case_id label
+                   reason_s exp_prefix)
+                true
+                (String.starts_with ~prefix:exp_prefix reason_s)
+          | [] -> Alcotest.failf "%s/%s: expected fallback event" case_id label)
+        (U.member "subcases" case_json |> U.to_list)
   | other -> Alcotest.failf "%s: unsupported fixture operation %s" case_id other
 
 let test_manifest_and_sha256_integrity () =

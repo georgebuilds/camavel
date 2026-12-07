@@ -1,0 +1,709 @@
+{
+  "schemaVersion": 1,
+  "fileId": "10_deferred_merged_scroll_props",
+  "cases": [
+    {
+      "id": "PV3-10A",
+      "capabilityId": "deferred-and-merged-props",
+      "description": "Initial render emits grouped deferredProps, retains Prop.always, omits deferred keys from props, and evaluates every deferred thunk zero times.",
+      "operation": "render_props",
+      "contractFixture": "sample_props",
+      "component": "Dashboard/Show",
+      "title": "Dashboard",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "sharedProps": {
+          "auth": {
+            "user": "ada@example.com"
+          }
+        }
+      },
+      "propsInput": {
+        "title": "Overview",
+        "count": 4
+      },
+      "v3Props": [
+        {
+          "key": "permissions",
+          "kind": "always",
+          "value": {
+            "canPublish": true
+          }
+        },
+        {
+          "key": "recentComments",
+          "kind": "defer",
+          "value": [
+            "c1",
+            "c2"
+          ]
+        },
+        {
+          "key": "metrics",
+          "kind": "defer",
+          "group": "analytics",
+          "value": {
+            "views": 1200
+          }
+        },
+        {
+          "key": "revenue",
+          "kind": "defer",
+          "group": "analytics",
+          "value": {
+            "cents": 4900
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "target": "/dashboard",
+        "headers": {
+          "X-Inertia": "true",
+          "X-Inertia-Version": "sha256:v1-manifest"
+        }
+      },
+      "expectedResponse": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Inertia": "true",
+          "Vary": "X-Inertia"
+        }
+      },
+      "expectedPageJson": {
+        "component": "Dashboard/Show",
+        "props": {
+          "auth": {
+            "user": "ada@example.com"
+          },
+          "errors": {},
+          "title": "Overview",
+          "count": 4,
+          "permissions": {
+            "canPublish": true
+          }
+        },
+        "sharedProps": [
+          "auth",
+          "errors"
+        ],
+        "url": "/dashboard",
+        "version": "sha256:v1-manifest",
+        "deferredProps": {
+          "default": [
+            "recentComments"
+          ],
+          "analytics": [
+            "metrics",
+            "revenue"
+          ]
+        }
+      },
+      "expectedPropCalls": {
+        "recentComments": 0,
+        "metrics": 0,
+        "revenue": 0
+      }
+    },
+    {
+      "id": "PV3-10B",
+      "capabilityId": "deferred-and-merged-props",
+      "description": "Partial reload evaluates requested analytics deferred group once, skips unrequested groups, retains Prop.always even when listed in Partial-Except, and omits deferredProps.",
+      "operation": "render_props",
+      "contractFixture": "sample_props",
+      "component": "Dashboard/Show",
+      "title": "Dashboard",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "sharedProps": {
+          "auth": {
+            "user": "ada@example.com"
+          }
+        }
+      },
+      "propsInput": {
+        "title": "Overview",
+        "count": 4
+      },
+      "v3Props": [
+        {
+          "key": "permissions",
+          "kind": "always",
+          "value": {
+            "canPublish": true
+          }
+        },
+        {
+          "key": "recentComments",
+          "kind": "defer",
+          "value": [
+            "c1",
+            "c2"
+          ]
+        },
+        {
+          "key": "metrics",
+          "kind": "defer",
+          "group": "analytics",
+          "value": {
+            "views": 1200
+          }
+        },
+        {
+          "key": "revenue",
+          "kind": "defer",
+          "group": "analytics",
+          "value": {
+            "cents": 4900
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "target": "/dashboard",
+        "headers": {
+          "X-Inertia": "true",
+          "X-Inertia-Version": "sha256:v1-manifest",
+          "X-Inertia-Partial-Component": "Dashboard/Show",
+          "X-Inertia-Partial-Data": "metrics,revenue",
+          "X-Inertia-Partial-Except": "permissions"
+        }
+      },
+      "expectedResponse": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Inertia": "true",
+          "Vary": "X-Inertia"
+        }
+      },
+      "expectedPageJson": {
+        "component": "Dashboard/Show",
+        "props": {
+          "errors": {},
+          "permissions": {
+            "canPublish": true
+          },
+          "metrics": {
+            "views": 1200
+          },
+          "revenue": {
+            "cents": 4900
+          }
+        },
+        "sharedProps": [
+          "auth",
+          "errors"
+        ],
+        "url": "/dashboard",
+        "version": "sha256:v1-manifest"
+      },
+      "absentPageKeys": [
+        "deferredProps"
+      ],
+      "expectedPropCalls": {
+        "recentComments": 0,
+        "metrics": 1,
+        "revenue": 1
+      }
+    },
+    {
+      "id": "PV3-10C",
+      "capabilityId": "deferred-and-merged-props",
+      "description": "Prop.merge (Append and Prepend), Prop.deep_merge, and bigint contract props emit mergeProps, prependProps, deepMergeProps, matchPropsOn, and bigIntegers, while X-Inertia-Reset suppresses merge markers for reset keys.",
+      "operation": "render_props_batch",
+      "subcases": [
+        {
+          "label": "merge_prepend_deep_merge_and_bigint",
+          "contractFixture": "sample_props",
+          "component": "Feed/Index",
+          "title": "Feed",
+          "serverConfig": {
+            "appId": "app",
+            "assetVersion": "sha256:v1-manifest",
+            "sharedProps": {}
+          },
+          "propsInput": {
+            "title": "Activity",
+            "count": 2
+          },
+          "v3Props": [
+            {
+              "key": "feed",
+              "kind": "merge_bigint_contract",
+              "strategy": "append",
+              "matchOn": [
+                "id"
+              ],
+              "value": {
+                "title": "Item 1",
+                "seq": "9007199254740993"
+              }
+            },
+            {
+              "key": "alerts",
+              "kind": "merge",
+              "strategy": "prepend",
+              "matchOn": [
+                "id"
+              ],
+              "value": [
+                {
+                  "id": 10,
+                  "text": "Alert"
+                }
+              ]
+            },
+            {
+              "key": "filters",
+              "kind": "deep_merge",
+              "value": {
+                "tags": [
+                  "ocaml"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "target": "/feed?page=2",
+            "headers": {
+              "X-Inertia": "true",
+              "X-Inertia-Version": "sha256:v1-manifest",
+              "X-Inertia-Partial-Component": "Feed/Index",
+              "X-Inertia-Partial-Data": "feed,alerts,filters"
+            }
+          },
+          "expectedResponse": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json; charset=utf-8",
+              "X-Inertia": "true",
+              "Vary": "X-Inertia"
+            }
+          },
+          "expectedPageJson": {
+            "component": "Feed/Index",
+            "props": {
+              "errors": {},
+              "feed": {
+                "title": "Item 1",
+                "seq": {
+                  "$bigint": "9007199254740993"
+                }
+              },
+              "alerts": [
+                {
+                  "id": 10,
+                  "text": "Alert"
+                }
+              ],
+              "filters": {
+                "tags": [
+                  "ocaml"
+                ]
+              }
+            },
+            "sharedProps": [
+              "errors"
+            ],
+            "url": "/feed?page=2",
+            "version": "sha256:v1-manifest",
+            "mergeProps": [
+              "feed"
+            ],
+            "prependProps": [
+              "alerts"
+            ],
+            "deepMergeProps": [
+              "filters"
+            ],
+            "matchPropsOn": [
+              "feed.id",
+              "alerts.id"
+            ],
+            "bigIntegers": true,
+            "preserveBigIntegers": true
+          }
+        },
+        {
+          "label": "reset_suppresses_merge_markers",
+          "contractFixture": "sample_props",
+          "component": "Feed/Index",
+          "title": "Feed",
+          "serverConfig": {
+            "appId": "app",
+            "assetVersion": "sha256:v1-manifest",
+            "sharedProps": {}
+          },
+          "propsInput": {
+            "title": "Activity",
+            "count": 2
+          },
+          "v3Props": [
+            {
+              "key": "feed",
+              "kind": "merge",
+              "strategy": "append",
+              "matchOn": [
+                "id"
+              ],
+              "value": [
+                {
+                  "id": 1,
+                  "text": "Fresh"
+                }
+              ]
+            },
+            {
+              "key": "alerts",
+              "kind": "merge",
+              "strategy": "prepend",
+              "matchOn": [
+                "id"
+              ],
+              "value": [
+                {
+                  "id": 10,
+                  "text": "Alert"
+                }
+              ]
+            },
+            {
+              "key": "filters",
+              "kind": "deep_merge",
+              "value": {
+                "tags": [
+                  "reset"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "target": "/feed?page=1",
+            "headers": {
+              "X-Inertia": "true",
+              "X-Inertia-Version": "sha256:v1-manifest",
+              "X-Inertia-Partial-Component": "Feed/Index",
+              "X-Inertia-Partial-Data": "feed,alerts,filters",
+              "X-Inertia-Reset": "feed,filters"
+            }
+          },
+          "expectedResponse": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json; charset=utf-8",
+              "X-Inertia": "true",
+              "Vary": "X-Inertia"
+            }
+          },
+          "expectedPageJson": {
+            "component": "Feed/Index",
+            "props": {
+              "errors": {},
+              "feed": [
+                {
+                  "id": 1,
+                  "text": "Fresh"
+                }
+              ],
+              "alerts": [
+                {
+                  "id": 10,
+                  "text": "Alert"
+                }
+              ],
+              "filters": {
+                "tags": [
+                  "reset"
+                ]
+              }
+            },
+            "sharedProps": [
+              "errors"
+            ],
+            "url": "/feed?page=1",
+            "version": "sha256:v1-manifest",
+            "prependProps": [
+              "alerts"
+            ],
+            "matchPropsOn": [
+              "alerts.id"
+            ]
+          },
+          "absentPageKeys": [
+            "mergeProps",
+            "deepMergeProps"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "PV3-10D",
+      "capabilityId": "deferred-and-merged-props",
+      "description": "Prop.scroll honors X-Inertia-Infinite-Scroll-Merge-Intent (append vs prepend) and X-Inertia-Reset, emitting exact scrollProps metadata.",
+      "operation": "render_props_batch",
+      "subcases": [
+        {
+          "label": "scroll_append",
+          "contractFixture": "sample_props",
+          "component": "Posts/Index",
+          "title": "Posts",
+          "serverConfig": {
+            "appId": "app",
+            "assetVersion": "sha256:v1-manifest",
+            "sharedProps": {}
+          },
+          "propsInput": {
+            "title": "Posts",
+            "count": 20
+          },
+          "v3Props": [
+            {
+              "key": "feed",
+              "kind": "scroll",
+              "matchOn": [
+                "id"
+              ],
+              "pageName": "page",
+              "previousPage": 1,
+              "nextPage": 3,
+              "currentPage": 2,
+              "value": [
+                {
+                  "id": 21
+                }
+              ]
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "target": "/posts?page=2",
+            "headers": {
+              "X-Inertia": "true",
+              "X-Inertia-Version": "sha256:v1-manifest",
+              "X-Inertia-Partial-Component": "Posts/Index",
+              "X-Inertia-Partial-Data": "feed",
+              "X-Inertia-Infinite-Scroll-Merge-Intent": "append"
+            }
+          },
+          "expectedResponse": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json; charset=utf-8",
+              "X-Inertia": "true",
+              "Vary": "X-Inertia"
+            }
+          },
+          "expectedPageJson": {
+            "component": "Posts/Index",
+            "props": {
+              "errors": {},
+              "feed": [
+                {
+                  "id": 21
+                }
+              ]
+            },
+            "sharedProps": [
+              "errors"
+            ],
+            "url": "/posts?page=2",
+            "version": "sha256:v1-manifest",
+            "mergeProps": [
+              "feed"
+            ],
+            "matchPropsOn": [
+              "feed.id"
+            ],
+            "scrollProps": {
+              "feed": {
+                "pageName": "page",
+                "previousPage": 1,
+                "nextPage": 3,
+                "currentPage": 2,
+                "reset": false
+              }
+            }
+          },
+          "absentPageKeys": [
+            "prependProps"
+          ]
+        },
+        {
+          "label": "scroll_prepend",
+          "contractFixture": "sample_props",
+          "component": "Posts/Index",
+          "title": "Posts",
+          "serverConfig": {
+            "appId": "app",
+            "assetVersion": "sha256:v1-manifest",
+            "sharedProps": {}
+          },
+          "propsInput": {
+            "title": "Posts",
+            "count": 20
+          },
+          "v3Props": [
+            {
+              "key": "feed",
+              "kind": "scroll",
+              "matchOn": [
+                "id"
+              ],
+              "pageName": "page",
+              "previousPage": 1,
+              "nextPage": 3,
+              "currentPage": 2,
+              "value": [
+                {
+                  "id": 11
+                }
+              ]
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "target": "/posts?page=2",
+            "headers": {
+              "X-Inertia": "true",
+              "X-Inertia-Version": "sha256:v1-manifest",
+              "X-Inertia-Partial-Component": "Posts/Index",
+              "X-Inertia-Partial-Data": "feed",
+              "X-Inertia-Infinite-Scroll-Merge-Intent": "prepend"
+            }
+          },
+          "expectedResponse": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json; charset=utf-8",
+              "X-Inertia": "true",
+              "Vary": "X-Inertia"
+            }
+          },
+          "expectedPageJson": {
+            "component": "Posts/Index",
+            "props": {
+              "errors": {},
+              "feed": [
+                {
+                  "id": 11
+                }
+              ]
+            },
+            "sharedProps": [
+              "errors"
+            ],
+            "url": "/posts?page=2",
+            "version": "sha256:v1-manifest",
+            "prependProps": [
+              "feed"
+            ],
+            "matchPropsOn": [
+              "feed.id"
+            ],
+            "scrollProps": {
+              "feed": {
+                "pageName": "page",
+                "previousPage": 1,
+                "nextPage": 3,
+                "currentPage": 2,
+                "reset": false
+              }
+            }
+          },
+          "absentPageKeys": [
+            "mergeProps"
+          ]
+        },
+        {
+          "label": "scroll_reset",
+          "contractFixture": "sample_props",
+          "component": "Posts/Index",
+          "title": "Posts",
+          "serverConfig": {
+            "appId": "app",
+            "assetVersion": "sha256:v1-manifest",
+            "sharedProps": {}
+          },
+          "propsInput": {
+            "title": "Posts",
+            "count": 20
+          },
+          "v3Props": [
+            {
+              "key": "feed",
+              "kind": "scroll",
+              "matchOn": [
+                "id"
+              ],
+              "pageName": "page",
+              "previousPage": null,
+              "nextPage": 2,
+              "currentPage": 1,
+              "value": [
+                {
+                  "id": 1
+                }
+              ]
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "target": "/posts?page=1",
+            "headers": {
+              "X-Inertia": "true",
+              "X-Inertia-Version": "sha256:v1-manifest",
+              "X-Inertia-Partial-Component": "Posts/Index",
+              "X-Inertia-Reset": "feed"
+            }
+          },
+          "expectedResponse": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json; charset=utf-8",
+              "X-Inertia": "true",
+              "Vary": "X-Inertia"
+            }
+          },
+          "expectedPageJson": {
+            "component": "Posts/Index",
+            "props": {
+              "errors": {},
+              "title": "Posts",
+              "count": 20,
+              "feed": [
+                {
+                  "id": 1
+                }
+              ]
+            },
+            "sharedProps": [
+              "errors"
+            ],
+            "url": "/posts?page=1",
+            "version": "sha256:v1-manifest",
+            "scrollProps": {
+              "feed": {
+                "pageName": "page",
+                "previousPage": null,
+                "nextPage": 2,
+                "currentPage": 1,
+                "reset": true
+              }
+            }
+          },
+          "absentPageKeys": [
+            "mergeProps",
+            "prependProps",
+            "matchPropsOn"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,260 @@
+{
+  "schemaVersion": 1,
+  "fileId": "12_ssr_injection_and_fallback",
+  "cases": [
+    {
+      "id": "PV3-12A",
+      "capabilityId": "node-ssr-sidecar",
+      "description": "Default ssr=None emits client-only HTML with zero SSR calls and a single Camavel-escaped data-page script.",
+      "operation": "render_ssr",
+      "ssrMode": "disabled",
+      "contractFixture": "sample_props",
+      "component": "Posts/Index",
+      "title": "Posts",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "entryJs": "/build/assets/app.js",
+        "entryCss": [
+          "/build/assets/app.css"
+        ],
+        "sharedProps": {}
+      },
+      "propsInput": {
+        "title": "Client Shell",
+        "count": 1
+      },
+      "request": {
+        "method": "GET",
+        "target": "/posts",
+        "headers": {}
+      },
+      "expectedResponse": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "text/html; charset=utf-8",
+          "Vary": "X-Inertia"
+        },
+        "absentHeaders": [
+          "X-Inertia"
+        ]
+      },
+      "expectedHtml": {
+        "appId": "app",
+        "checkSafeScriptJson": true,
+        "mustContain": [
+          "<title>Posts</title>",
+          "<div id=\"app\"></div>",
+          "<script type=\"application/json\" data-page=\"app\">"
+        ],
+        "mustNotContain": [
+          "data-server-rendered=\"true\""
+        ]
+      },
+      "expectedPageJson": {
+        "component": "Posts/Index",
+        "props": {
+          "errors": {},
+          "title": "Client Shell",
+          "count": 1
+        },
+        "sharedProps": [
+          "errors"
+        ],
+        "url": "/posts",
+        "version": "sha256:v1-manifest"
+      },
+      "expectedSsrCalls": 0
+    },
+    {
+      "id": "PV3-12B",
+      "capabilityId": "node-ssr-sidecar",
+      "description": "Enabled SSR injects deduplicated head tags and validated server-rendered root div, strips the embedded sidecar data-page script, and emits a single Camavel-escaped script tag passing is_safe_script_json even with hostile </script> prop content.",
+      "operation": "render_ssr",
+      "ssrMode": "ok",
+      "ssrResponse": {
+        "status": 200,
+        "head": [
+          "<title>SSR Rendered Post</title>",
+          "<meta name=\"description\" content=\"Pre-rendered by Node sidecar\">"
+        ],
+        "body": "<script data-page=\"app\" type=\"application/json\">{\"component\":\"Posts/Show\",\"sidecarScript\":true}</script><div data-server-rendered=\"true\" id=\"app\"><article><h1>SSR Rendered Post</h1></article></div>"
+      },
+      "contractFixture": "sample_props",
+      "component": "Posts/Show",
+      "title": "Fallback Title",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "entryJs": "/build/assets/app.js",
+        "entryCss": [
+          "/build/assets/app.css"
+        ],
+        "sharedProps": {}
+      },
+      "propsInput": {
+        "title": "Safe </script><!--comment\u2028\u2029",
+        "count": 5
+      },
+      "request": {
+        "method": "GET",
+        "target": "/posts/1",
+        "headers": {}
+      },
+      "expectedResponse": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "text/html; charset=utf-8",
+          "Vary": "X-Inertia"
+        },
+        "absentHeaders": [
+          "X-Inertia"
+        ]
+      },
+      "expectedHtml": {
+        "appId": "app",
+        "checkSafeScriptJson": true,
+        "exactDataPageScriptCount": 1,
+        "mustContain": [
+          "<title>SSR Rendered Post</title>",
+          "<meta name=\"description\" content=\"Pre-rendered by Node sidecar\">",
+          "<div data-server-rendered=\"true\" id=\"app\"><article><h1>SSR Rendered Post</h1></article></div>",
+          "<script type=\"application/json\" data-page=\"app\">"
+        ],
+        "mustNotContain": [
+          "<title>Fallback Title</title>",
+          "\"sidecarScript\":true",
+          "Safe </script>"
+        ]
+      },
+      "expectedPageJson": {
+        "component": "Posts/Show",
+        "props": {
+          "errors": {},
+          "title": "Safe </script><!--comment\u2028\u2029",
+          "count": 5
+        },
+        "sharedProps": [
+          "errors"
+        ],
+        "url": "/posts/1",
+        "version": "sha256:v1-manifest"
+      },
+      "expectedSsrCalls": 1
+    },
+    {
+      "id": "PV3-12C",
+      "capabilityId": "node-ssr-sidecar",
+      "description": "X-Inertia: true XHR visit skips SSR completely (zero SSR calls) even when SSR is configured.",
+      "operation": "render_ssr",
+      "ssrMode": "ok",
+      "ssrResponse": {
+        "status": 200,
+        "head": [],
+        "body": "<div data-server-rendered=\"true\" id=\"app\">unused</div>"
+      },
+      "contractFixture": "sample_props",
+      "component": "Posts/Show",
+      "title": "Post",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "sharedProps": {}
+      },
+      "propsInput": {
+        "title": "XHR Only",
+        "count": 2
+      },
+      "request": {
+        "method": "GET",
+        "target": "/posts/1",
+        "headers": {
+          "X-Inertia": "true",
+          "X-Inertia-Version": "sha256:v1-manifest"
+        }
+      },
+      "expectedResponse": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Inertia": "true",
+          "Vary": "X-Inertia"
+        }
+      },
+      "expectedPageJson": {
+        "component": "Posts/Show",
+        "props": {
+          "errors": {},
+          "title": "XHR Only",
+          "count": 2
+        },
+        "sharedProps": [
+          "errors"
+        ],
+        "url": "/posts/1",
+        "version": "sha256:v1-manifest"
+      },
+      "expectedSsrCalls": 0
+    },
+    {
+      "id": "PV3-12D",
+      "capabilityId": "node-ssr-sidecar",
+      "description": "Timeout, HTTP 500, malformed SSR body, and open circuit breaker all fall back cleanly to 200 OK client-only HTML and emit ssr.fallback telemetry.",
+      "operation": "render_ssr_fallbacks",
+      "contractFixture": "sample_props",
+      "component": "Posts/Index",
+      "title": "Posts",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "entryJs": "/build/assets/app.js",
+        "entryCss": [],
+        "sharedProps": {}
+      },
+      "propsInput": {
+        "title": "Graceful Fallback",
+        "count": 1
+      },
+      "request": {
+        "method": "GET",
+        "target": "/posts",
+        "headers": {}
+      },
+      "expectedPageJson": {
+        "component": "Posts/Index",
+        "props": {
+          "errors": {},
+          "title": "Graceful Fallback",
+          "count": 1
+        },
+        "sharedProps": [
+          "errors"
+        ],
+        "url": "/posts",
+        "version": "sha256:v1-manifest"
+      },
+      "subcases": [
+        {
+          "label": "timeout_fallback",
+          "mode": "timeout",
+          "expectedReasonPrefix": "timeout"
+        },
+        {
+          "label": "http_500_fallback",
+          "mode": "http_500",
+          "expectedReasonPrefix": "http_status (500)"
+        },
+        {
+          "label": "malformed_body_fallback",
+          "mode": "malformed_body",
+          "expectedReasonPrefix": "malformed_body"
+        },
+        {
+          "label": "circuit_open_fast_fallback",
+          "mode": "circuit_open",
+          "expectedReasonPrefix": "circuit_open"
+        }
+      ]
+    }
+  ]
+}

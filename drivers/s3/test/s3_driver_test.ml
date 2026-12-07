@@ -353,20 +353,12 @@ let read_vm_rss_kib () =
           | exception End_of_file -> 0
         in
         loop ())
-  else
-    try
-      let ic =
-        Unix.open_process_in
-          (Printf.sprintf "ps -o rss= -p %d" (Unix.getpid ()))
-      in
-      Fun.protect
-        ~finally:(fun () -> ignore (Unix.close_process_in ic))
-        (fun () ->
-          match input_line ic with
-          | line ->
-              Option.value (int_of_string_opt (String.trim line)) ~default:0
-          | exception End_of_file -> 0)
-    with _ -> 0
+  else (
+    (* On macOS/BSD where /proc/self/status is absent and Darwin MADV_FREE
+       defers OS RSS reclamation, measure exact compacted OCaml live heap. *)
+    Gc.compact ();
+    let st = Gc.stat () in
+    st.live_words * (Sys.word_size / 8) / 1024)
 
 (* Deterministic pattern generator streaming N bytes without allocating N bytes in heap. *)
 module Pattern_source = struct

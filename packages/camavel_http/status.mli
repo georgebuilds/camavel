@@ -10,6 +10,10 @@ val switching_protocols : t
 val ok : t
 val created : t
 val no_content : t
+
+val partial_content : t
+(** [206] *)
+
 val found : t
 val see_other : t
 val not_modified : t
@@ -23,6 +27,10 @@ val conflict : t
 val content_too_large : t
 val payload_too_large : t
 val unsupported_media_type : t
+
+val range_not_satisfiable : t
+(** [416] *)
+
 val csrf_mismatch : t
 val unprocessable : t
 

@@ -282,6 +282,35 @@ export function BrokenPostLink() {
 - When `CAMAVEL_VITE_ORIGIN` is set (automatically injected by `camavel dev`, defaulting to port `18350` on Vue 3, `18351` on Melange, and `18352` on TypeScript React), root shells load `@vite/client` (preceded by `/@react-refresh` when `react_refresh:true`) and the configured entry (`resources/js/app.ts` on Vue 3, `resources/js/app.tsx` on TypeScript React, or `resources/js/app.js` on Melange) directly from Vite HMR.
 - In production, `Camavel_inertia.Vite` reads `public/build/.vite/manifest.json`, emits hashed CSS `<link>` and deferred `<script type="module">` tags, and hashes the manifest into `asset_version`.
 
+### Confined static file streaming and byte ranges (`Camavel_http.Static`)
+
+Use `Camavel_http.Static` to serve compiled Vite bundles, images, fonts, WebAssembly, and audio or video assets directly from `public/` (with or without a reverse proxy):
+
+- **Kernel-confined path resolution:** Opens the asset root inside `Eio.Path.with_subtree` and resolves every segment with `~follow:false`, blocking path traversal (`..`, percent-encoded `%2e%2e`, backslashes, NUL bytes), symlinks (internal or external), dotfiles (`deny_dotfiles = true` by default), special files, and caller-configured `deny_path` exclusions with `404 Not Found`.
+- **64 KiB streaming and `HEAD` support:** Streams responses in `65_536`-byte chunks (`Body.Stream`) without loading whole files into memory, emits accurate `Content-Type` headers across web, image, font, audio (`audio/ogg`, `audio/mpeg`), and video extensions (with custom `mime_types` overrides), and serves `HEAD` with full metadata and an empty body.
+- **`ETag`, `304 Not Modified`, and `Cache-Control` rules:** Supports weak metadata ETags (`Etag.Weak`, default), streaming SHA-256 strong ETags (`Etag.Strong`), and `Etag.Disabled`, evaluates `If-None-Match` (`304 Not Modified`) and `If-Range` per RFC 9110, and matches ordered `Cache_rule` predicates (`prefix`, `extension`, `content_type_prefix`, `custom`).
+- **RFC 9110 single-range `206 Partial Content`:** Advertises `Accept-Ranges: bytes` and streams bounded (`bytes=start-end`), open-ended (`bytes=start-`), and suffix (`bytes=-len`) byte ranges with `Content-Range`, returning `416 Range Not Satisfiable` (`Content-Range: bytes */total`) for invalid or out-of-bounds ranges.
+
+```ocaml check
+let configure_static_middleware (env : Camavel.Env.t) :
+    Camavel_http.Middleware.t =
+  let static =
+    Camavel_http.Static.make ~fs:env.fs ~root:env.config.public_dir
+      ~url_prefix:"/" ~etag:Camavel_http.Static.Etag.Weak
+      ~cache_rules:
+        [
+          Camavel_http.Static.Cache_rule.prefix "build/"
+            "public, max-age=31536000, immutable";
+          Camavel_http.Static.Cache_rule.content_type_prefix "audio/"
+            "public, max-age=86400";
+        ]
+      ~deny_dotfiles:true
+      ~deny_path:(fun rel -> String.equal rel "build/manifest.json")
+      ()
+  in
+  Camavel_http.Static.middleware static
+```
+
 ## Zero-PPX server HTML and HTMX (`Camavel_html`)
 
 `Camavel_html` depends only on `Stdlib`, `Camavel_shared`, and `Camavel_http`, does not use PPX preprocessors, and works out of the box with `ocaml-lsp-server` and `ocamlformat`:

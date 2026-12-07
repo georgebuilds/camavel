@@ -122,3 +122,18 @@
   uri
   yojson
   alcotest))
+
+(test
+ (name test_static)
+ (modules test_static)
+ (package camavel_http)
+ (modes exe)
+ (libraries
+  camavel_http
+  camavel_shared
+  cstruct
+  digestif.c
+  eio
+  eio_main
+  unix
+  alcotest))

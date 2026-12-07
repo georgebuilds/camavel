@@ -320,6 +320,7 @@
           "Server",
           "Session",
           "Session_store",
+          "Static",
           "Status",
           "Trusted_proxy"
         ],
@@ -447,6 +448,10 @@
           {
             "name": "Session_store",
             "apiHref": "/api/camavel_http/Camavel_http/Session_store/index.html"
+          },
+          {
+            "name": "Static",
+            "apiHref": "/api/camavel_http/Camavel_http/Static/index.html"
           },
           {
             "name": "Status",

@@ -9,7 +9,7 @@ const EXPECTED_OG_IMAGE = new URL('og-image.png', new URL(BASE, `${ORIGIN}/`)).h
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
 const DOCS_DIR = resolve(SCRIPTS_DIR, '..')
 const DIST = resolve(DOCS_DIR, process.env.DOCS_OUT_DIR ?? '.vitepress/dist')
-const MATOMO_PATH = join(DOCS_DIR, '.vitepress', 'matomo.json')
+const PASSERBY_PATH = join(DOCS_DIR, '.vitepress', 'passerby.json')
 const VERSIONS_PATH = join(DOCS_DIR, '.vitepress', 'versions.json')
 const EXPECTED_API_PACKAGES = [
   'camavel_shared',
@@ -343,14 +343,17 @@ if (existsSync(VERSIONS_PATH)) {
   }
 }
 
-// Determine expected Matomo site ID
-const matomoJson = existsSync(MATOMO_PATH)
-  ? JSON.parse(readFileSync(MATOMO_PATH, 'utf8'))
-  : { trackerOrigin: 'https://analytics.georgebuilds.com/', siteId: null }
+// Determine expected passerby analytics config
+const passerbyJson = existsSync(PASSERBY_PATH)
+  ? JSON.parse(readFileSync(PASSERBY_PATH, 'utf8'))
+  : { beaconUrl: 'https://analytics.georgebuilds.com/b.js', siteId: 'xs3zgx' }
+const expectedBeaconUrl = String(
+  passerbyJson.beaconUrl || 'https://analytics.georgebuilds.com/b.js',
+).trim()
 const effectiveSiteId =
-  process.env.CAMAVEL_MATOMO_SITE_ID?.trim() ||
-  (matomoJson.siteId !== null && matomoJson.siteId !== undefined
-    ? String(matomoJson.siteId).trim()
+  process.env.CAMAVEL_PASSERBY_SITE_ID?.trim() ||
+  (passerbyJson.siteId !== null && passerbyJson.siteId !== undefined
+    ? String(passerbyJson.siteId).trim()
     : '')
 
 // Helper: verify client app/theme JS chunks referenced by 404.html
@@ -391,12 +394,8 @@ function verifyClientChunks() {
   if (!combined.includes('onBeforeRouteChange') && !combined.includes('/api')) {
     errors.push('Client theme bundle: missing /api/ SPA route bypass')
   }
-  if (
-    !combined.includes('localhost') ||
-    !combined.includes('127.0.0.1') ||
-    !combined.includes('file:')
-  ) {
-    errors.push('Client theme bundle: missing Matomo SPA localhost/127.0.0.1/file: guard')
+  if (/\b_paq\b|matomo\.(?:js|php)/i.test(combined)) {
+    errors.push('Client theme bundle: contains leftover Matomo tracker reference')
   }
 }
 
@@ -434,16 +433,33 @@ for (const file of allHtmlFiles) {
     errors.push(`${relFile}: contains leftover preview or placeholder copy`)
   }
 
+  if (/\b_paq\b|matomo\.(?:js|php)|setSiteId/i.test(html)) {
+    errors.push(`${relFile}: contains leftover Matomo tracker reference`)
+  }
+
   if (effectiveSiteId) {
-    const escapedId = effectiveSiteId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    if (
-      !html.includes('analytics.georgebuilds.com/') ||
-      !new RegExp(`setSiteId["'],\\s*["']${escapedId}["']`).test(html)
-    ) {
-      errors.push(`${relFile}: missing expected Matomo tracker for siteId=${effectiveSiteId}`)
+    let matchedPasserby = false
+    for (const m of html.matchAll(/<script\b[^>]*>/gi)) {
+      const tag = m[0]
+      if (
+        /\sdefer(?:\s*=\s*(?:"[^"]*"|'[^']*'))?(?=[\s/>])/i.test(tag) &&
+        tag.includes(`src="${expectedBeaconUrl}"`) &&
+        tag.includes(`data-site="${effectiveSiteId}"`)
+      ) {
+        matchedPasserby = true
+        break
+      }
     }
-  } else if (/setSiteId["'],\s*["']\d+["']/.test(html)) {
-    errors.push(`${relFile}: leaked hardcoded numeric Matomo setSiteId when siteId is null`)
+    if (!matchedPasserby) {
+      errors.push(`${relFile}: missing expected passerby beacon for siteId=${effectiveSiteId}`)
+    }
+  }
+
+  if (
+    relFile === '404.html' &&
+    !/<meta\b[^>]*name=["']analytics-status["'][^>]*content=["']404["'][^>]*>/i.test(html)
+  ) {
+    errors.push('404.html: missing analytics-status=404 meta tag for passerby')
   }
 
   if (relFile !== '404.html') {
@@ -853,7 +869,7 @@ console.log(
     `${rootRelativeBypassCount} base-path bypasses`,
     `${brokenLinkOrFragmentCount} broken links/fragments`,
     `${missingAssetCount} missing assets`,
-    `matomo=${effectiveSiteId ? `siteId:${effectiveSiteId}` : 'disabled(spa-guard-ok)'}`,
+    `passerby=${effectiveSiteId ? `site:${effectiveSiteId}` : 'disabled'}`,
     `${searchChunks.length} local search chunk(s) (${searchChunkBytes} bytes, all ${REQUIRED_SEARCH_TERMS.length} terms indexed)`,
     `llms.txt (${llmsLinkCount} links) + llms-full.txt (${llmsFullBytes} bytes) verified`,
   ].join(' | '),

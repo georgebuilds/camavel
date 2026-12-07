@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
 const DOCS_DIR = resolve(SCRIPTS_DIR, '..')
 const REPO_ROOT = resolve(DOCS_DIR, '..')
-const MATOMO_PATH = join(DOCS_DIR, '.vitepress', 'matomo.json')
+const PASSERBY_PATH = join(DOCS_DIR, '.vitepress', 'passerby.json')
 const TRADEMARK_DISCLAIMER =
   'Released under the MIT License. Laravel is a registered trademark of Laravel Holdings Inc. Camavel is an independent open-source project and is not affiliated with or endorsed by Laravel.'
 
@@ -146,16 +146,16 @@ function parseDuneProjectMetadata() {
   return meta
 }
 
-function readMatomoSnippet() {
-  const cfg = existsSync(MATOMO_PATH)
-    ? JSON.parse(readFileSync(MATOMO_PATH, 'utf8'))
-    : { trackerOrigin: 'https://analytics.georgebuilds.com/', siteId: null }
+function readPasserbySnippet() {
+  const cfg = existsSync(PASSERBY_PATH)
+    ? JSON.parse(readFileSync(PASSERBY_PATH, 'utf8'))
+    : { beaconUrl: 'https://analytics.georgebuilds.com/b.js', siteId: 'xs3zgx' }
   const siteId =
-    process.env.CAMAVEL_MATOMO_SITE_ID?.trim() ||
+    process.env.CAMAVEL_PASSERBY_SITE_ID?.trim() ||
     (cfg.siteId !== null && cfg.siteId !== undefined ? String(cfg.siteId).trim() : '')
   if (!siteId) return ''
-  const trackerOrigin = cfg.trackerOrigin.endsWith('/') ? cfg.trackerOrigin : `${cfg.trackerOrigin}/`
-  return `<script>(function(){if(location.hostname==='localhost'||location.hostname==='127.0.0.1'||location.protocol==='file:')return;var _paq=(window._paq=window._paq||[]);_paq.push(['trackPageView']);_paq.push(['enableLinkTracking']);var u=${JSON.stringify(trackerOrigin)};_paq.push(['setTrackerUrl',u+'matomo.php']);_paq.push(['setSiteId',${JSON.stringify(siteId)}]);var d=document,g=d.createElement('script'),s=d.getElementsByTagName('script')[0];g.async=true;g.src=u+'matomo.js';if(s&&s.parentNode)s.parentNode.insertBefore(g,s);})();</script>`
+  const beaconUrl = String(cfg.beaconUrl || 'https://analytics.georgebuilds.com/b.js').trim()
+  return `<script defer src="${escapeHtml(beaconUrl)}" data-site="${escapeHtml(siteId)}"></script>`
 }
 
 function runDuneDocBuild(args, extraEnv = {}) {
@@ -693,7 +693,7 @@ function normalizeDashes(html) {
     .replaceAll('\u2015', '\u2013')
 }
 
-function wrapOdocHtmlFile(filePath, outDir, opts, pins, matomoSnippet) {
+function wrapOdocHtmlFile(filePath, outDir, opts, pins, passerbySnippet) {
   const relPath = relative(outDir, filePath).replace(/\\/g, '/')
   const depth = relPath.split('/').length - 1
   const relRoot = depth === 0 ? './' : '../'.repeat(depth)
@@ -704,7 +704,7 @@ function wrapOdocHtmlFile(filePath, outDir, opts, pins, matomoSnippet) {
     buildBrandHeadTags(opts.base),
     `<link rel="stylesheet" href="${relRoot}api-theme.css"/>`,
     `<link rel="canonical" href="${escapeHtml(canonicalHref)}"/>`,
-    matomoSnippet,
+    passerbySnippet,
   ]
     .filter(Boolean)
     .join('')
@@ -779,7 +779,7 @@ function discoverPackageModules(outDir, pkgName, base) {
   }
 }
 
-function renderDirectoryHtml({ packagesByName, opts, pins, matomoSnippet, htmlFileCount }) {
+function renderDirectoryHtml({ packagesByName, opts, pins, passerbySnippet, htmlFileCount }) {
   const canonicalHref = `${opts.origin}${opts.base}api/index.html`
   const headerHtml = buildChromeHeader({ base: opts.base, pins, isHome: true })
   const footerHtml = buildChromeFooter()
@@ -819,7 +819,7 @@ ${buildBrandHeadTags(opts.base)}
 <link rel="stylesheet" href="./odoc.support/odoc.css"/>
 <link rel="stylesheet" href="./api-theme.css"/>
 <link rel="canonical" href="${escapeHtml(canonicalHref)}"/>
-${matomoSnippet}
+${passerbySnippet}
 </head>
 <body class="fw-api-home">
 ${headerHtml}
@@ -842,7 +842,7 @@ function main() {
   const { coreRoot, driverRoots } = ensureOdocBuilt(opts)
   const duneMeta = parseDuneProjectMetadata()
   const pins = readBannerPins()
-  const matomoSnippet = readMatomoSnippet()
+  const passerbySnippet = readPasserbySnippet()
 
   rmSync(opts.outDir, { recursive: true, force: true })
   mkdirSync(opts.outDir, { recursive: true })
@@ -883,7 +883,7 @@ function main() {
   // 4. Wrap every copied odoc HTML file deterministically
   const copiedHtmlFiles = walkFilesSorted(opts.outDir, (name) => name.endsWith('.html'))
   for (const htmlFile of copiedHtmlFiles) {
-    wrapOdocHtmlFile(htmlFile, opts.outDir, opts, pins, matomoSnippet)
+    wrapOdocHtmlFile(htmlFile, opts.outDir, opts, pins, passerbySnippet)
   }
 
   // 5. Build package metadata and manifest
@@ -920,7 +920,7 @@ function main() {
     packagesByName,
     opts,
     pins,
-    matomoSnippet,
+    passerbySnippet,
     htmlFileCount: totalHtmlCount,
   })
   writeFileSync(join(opts.outDir, 'index.html'), directoryHtml, 'utf8')

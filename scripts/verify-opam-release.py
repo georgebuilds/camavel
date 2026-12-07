@@ -147,7 +147,10 @@ def export_clean_snapshot(repo: pathlib.Path, dst: pathlib.Path) -> None:
             if proc.returncode == 0:
                 with tarfile.open(fileobj=io.BytesIO(proc.stdout), mode="r:") as tf:
                     for member in tf.getmembers():
-                        rel = member.name.lstrip("./")
+                        rel = member.name
+                        while rel.startswith("./"):
+                            rel = rel[2:]
+                        rel = rel.lstrip("/")
                         if not rel or is_excluded_rel(rel):
                             continue
                         target = dst / rel

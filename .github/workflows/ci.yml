@@ -107,8 +107,8 @@ jobs:
 
       - name: Verify opam-repository release tarballs, strict opam lint, and unpacked builds
         run: |
-          opam exec -- python3 scripts/verify-opam-release.py --selftest --json > /dev/null
-          opam exec -- python3 scripts/verify-opam-release.py --version 0.1.0 --lint-warnings=+all --json > /dev/null
+          opam exec -- python3 scripts/verify-opam-release.py --selftest --json > /tmp/opam-release-selftest.json || { cat /tmp/opam-release-selftest.json; exit 1; }
+          opam exec -- python3 scripts/verify-opam-release.py --version 0.1.0 --lint-warnings=+all --json > /tmp/opam-release-verify.json || { cat /tmp/opam-release-verify.json; exit 1; }
 
       - name: Trim Dune cache
         if: always()

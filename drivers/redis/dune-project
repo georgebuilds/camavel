@@ -1,0 +1,38 @@
+(lang dune 3.25)
+
+(name camavel_driver_redis)
+(version 0.1.1)
+(generate_opam_files true)
+(license MIT)
+(authors "George Fernandez and contributors")
+(maintainers "opensource@georgebuilds.com")
+(homepage "https://georgebuilds.github.io/camavel/")
+(documentation "https://georgebuilds.github.io/camavel/")
+(bug_reports "https://github.com/georgebuilds/camavel/issues")
+(source (github georgebuilds/camavel))
+
+(package
+ (name camavel_driver_redis)
+ (synopsis "Optional isolated pure-OCaml Eio RESP3 Redis and Valkey driver for Camavel")
+ (description
+  "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (pure-OCaml Eio RESP3 Redis 7+ and Valkey 8+ cache, session, sliding-window rate-limit, realtime pub/sub broker, and worker wakeup drivers).")
+ (tags ("web" "redis" "valkey" "resp3" "eio"))
+ (depends
+  (ocaml (>= 5.5.0))
+  dune
+  (camavel (= :version))
+  (camavel_http (= :version))
+  (camavel_db (= :version))
+  (camavel_shared (= :version))
+  (eio (>= 1.6))
+  (cstruct (>= 6.2.0))
+  (digestif (>= 1.2.0))
+  (eqaf (>= 0.9))
+  (ptime (>= 1.2.0))
+  (uri (>= 4.4.0))
+  (yojson (>= 2.2.0))
+  (caqti (and :with-test (>= 2.2.0)))
+  (eio_main (and :with-test (>= 1.6)))
+  (alcotest (and :with-test (>= 1.8.0)))
+  (qcheck-core (and :with-test (>= 0.27)))
+  (odoc (and :with-doc (>= 3.0.0)))))

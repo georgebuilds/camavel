@@ -119,6 +119,13 @@ let to_response ?(code = "forbidden") req (err : Error.t) =
   in
   Camavel_http.Response.with_header "Cache-Control" "no-store, private" resp
 
+let to_realtime_decision = function
+  | Allow -> `Allow
+  | Deny reason -> `Deny (normalize_reason reason)
+
+let authorize_channel policy ~principal ~channel ~request =
+  to_realtime_decision (policy ~principal ~channel ~request)
+
 let equal_decision a b =
   match (a, b) with
   | Allow, Allow -> true

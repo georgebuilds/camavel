@@ -74,6 +74,46 @@ val prune_expired : Camavel_db.Pool.t -> now:Ptime.t -> int
 val ensure_registered : unit -> unit
 (** Forces static SQL query registration in [Camavel_db.Query_registry]. *)
 
+module Driver : sig
+  module type S = sig
+    type driver
+
+    val backend_name : string
+    val to_store : driver -> Session.Store.t
+  end
+
+  val fresh_at : now_s:float -> Session.t
+  val should_omit_persist : Session.t -> bool
+  val effective_remaining_ttl_s : ttl_policy -> now_s:float -> Session.t -> int
+  val encode_payload_json : Session.t -> Yojson.Safe.t
+
+  val rehydrate :
+    id:string ->
+    csrf_secret:string ->
+    principal:Session.Principal.t option ->
+    default_created_at_s:float ->
+    Yojson.Safe.t ->
+    (Session.t, string) result
+  (** Public documented counterpart to internal session payload codecs so
+      external stores (such as [camavel_driver_redis]) preserve exact SHA-256
+      keying, flash/error bag persistence, and fixation rotation invariants. *)
+
+  val make :
+    backend_name:string ->
+    cookie_name:string ->
+    ?policy:ttl_policy ->
+    load_or_create:
+      (clock:float Eio.Time.clock_ty Eio.Resource.t ->
+      cookie_value:string option ->
+      Session.t) ->
+    persist:
+      (clock:float Eio.Time.clock_ty Eio.Resource.t ->
+      Session.t ->
+      (string, Session.Store.persist_error) result) ->
+    unit ->
+    Session.Store.t
+end
+
 module Middleware : sig
   val session_key : Session.t Request.Attr.key
   val get_session : Request.t -> Session.t option

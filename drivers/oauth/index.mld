@@ -1,0 +1,21 @@
+{0 camavel_driver_oauth: Optional isolated OAuth2 PKCE and OIDC social login driver}
+
+[camavel_driver_oauth] provides pure-OCaml Eio OAuth2 Authorization Code +
+PKCE S256 login, session-bound constant-time CSRF [state]/[nonce] checks,
+pure-OCaml JWKS ID-token verification ([RS256], [ES256], and [EdDSA]), presets
+for GitHub, Google, and generic OIDC Discovery, and takeover-safe account
+linking over the opt-in [oauth_identities] SQL migration. It lives in an
+isolated Dune overlay workspace so minimum starter builds do not pull OAuth or
+asymmetric cryptography dependencies.
+
+{1 Core entry points}
+
+{!modules: Camavel_driver_oauth}
+
+{1 Key subsystems}
+
+- {!Camavel_driver_oauth.Pkce}: RFC 7636 PKCE S256 verifier/challenge generation and [Eqaf] constant-time comparison.
+- {!Camavel_driver_oauth.Jwk_verify}: Pure-OCaml JWKS parsing and asymmetric JWT verification rejecting [alg: "none"] and HMAC confusion.
+- {!Camavel_driver_oauth.Provider}: GitHub, Google, and OIDC Discovery configuration presets with [Camavel.Secret.t] redaction.
+- {!Camavel_driver_oauth.Oauth_client}: Single-use session-bound redirect initiation and callback token exchange.
+- {!Camavel_driver_oauth.Oauth_identities}: Dual-dialect PostgreSQL 16 and SQLite 3 opt-in migration and takeover-safe account linking state machine.

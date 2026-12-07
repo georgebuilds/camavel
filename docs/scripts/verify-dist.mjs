@@ -24,6 +24,8 @@ const EXPECTED_API_PACKAGES = [
   'camavel_cli',
   'camavel_driver_s3',
   'camavel_driver_smtp',
+  'camavel_driver_redis',
+  'camavel_driver_oauth',
 ]
 const STATUS_BANNER_RE = /Pre-1\.0 (?:Alpha|Beta)/
 
@@ -65,6 +67,9 @@ const REQUIRED_FILES = [
   'guide/policies-and-security.html',
   'guide/uploads-and-storage.html',
   'guide/mail-and-capture.html',
+  'guide/redis-and-valkey.html',
+  'guide/oauth-social-login.html',
+  'guide/realtime-channels.html',
   'guide/deployment-and-operations.html',
   'guide/upgrading.html',
   'concepts/index.html',
@@ -138,6 +143,9 @@ const REQUIRED_SEARCH_TERMS = [
   'compatibility',
   'upgrading',
   'camavel_driver_smtp',
+  'camavel_driver_redis',
+  'camavel_driver_oauth',
+  'Realtime',
 ]
 
 const TRADEMARK_DISCLAIMER =
@@ -804,6 +812,9 @@ if (existsSync(llmsFullPath)) {
     'guide/policies-and-security.html',
     'guide/uploads-and-storage.html',
     'guide/mail-and-capture.html',
+    'guide/redis-and-valkey.html',
+    'guide/oauth-social-login.html',
+    'guide/realtime-channels.html',
     'guide/upgrading.html',
     'reference/compatibility.html',
     'reference/inertia-compatibility.html',

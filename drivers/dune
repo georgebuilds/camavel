@@ -1,4 +1,4 @@
-(dirs s3 smtp)
+(dirs s3 smtp redis oauth)
 
 (env
  (dev

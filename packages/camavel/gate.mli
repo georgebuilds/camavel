@@ -60,5 +60,20 @@ val to_response :
       Inertia and HTMX clients render deterministic forbidden feedback) on
       browser routes. *)
 
+val to_realtime_decision : decision -> [ `Allow | `Deny of string ]
+
+val authorize_channel :
+  (principal:Camavel_http.Session.Principal.t ->
+  channel:string ->
+  request:Camavel_http.Request.t ->
+  decision) ->
+  principal:Camavel_http.Session.Principal.t ->
+  channel:string ->
+  request:Camavel_http.Request.t ->
+  [ `Allow | `Deny of string ]
+(** Bridges synchronous [Gate.decision] policies into [Camavel_http.Realtime]
+    channel authorization callbacks without creating a circular dependency from
+    [camavel_http] to [camavel]. *)
+
 val equal_decision : decision -> decision -> bool
 val pp_decision : Format.formatter -> decision -> unit

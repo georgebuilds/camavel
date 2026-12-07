@@ -16,9 +16,36 @@ type t = {
 }
 
 val locality : t -> locality
-(** Returns [Shared_multi_instance] for ["sql_shared"] and
-    ["tiered_sql_shared"], and [Process_local] for ["in_memory"] or custom
-    single-process stores. *)
+(** Returns [Shared_multi_instance] for ["sql_shared"], ["tiered_sql_shared"],
+    and external distributed drivers registered via {!Driver.make} (such as
+    ["redis"] and ["tiered_redis"]), and [Process_local] for ["in_memory"] or
+    custom single-process stores. *)
+
+module Driver : sig
+  module type S = sig
+    type driver
+
+    val driver_name : string
+    val locality : locality
+    val to_cache : driver -> t
+  end
+
+  val make :
+    driver_name:string ->
+    locality:locality ->
+    get:(key:string -> string option) ->
+    put:(key:string -> ttl_s:float -> string -> unit) ->
+    remember:(key:string -> ttl_s:float -> (unit -> string) -> string) ->
+    forget:(key:string -> unit) ->
+    flush:(unit -> unit) ->
+    increment:(key:string -> ?by:int64 -> ttl_s:float -> int64) ->
+    t
+  (** Registers [locality] in a mutex-guarded [Ephemeron.K1] keyed on [t] so
+      [Cache.locality t] returns [Shared_multi_instance] for ["redis"],
+      ["tiered_redis"], and custom distributed drivers without altering
+      [Cache.t] record fields. [Cache.Tiered.make] inherits [locality l2] and
+      sets [driver_name = "tiered_" ^ l2.driver_name]. *)
+end
 
 val validate_key : ?prefix:string -> string -> string
 (** Validates a non-empty key free of NUL and control bytes ([0x00..0x1F],
@@ -95,11 +122,11 @@ end
 module Tiered : sig
   val make : l1:t -> l2:t -> l1_max_ttl_s:float -> t
   (** Explicit two-tier read-through cache
-      ([driver_name = "tiered_sql_shared"]): populates [l1] with
-      [min ttl_s l1_max_ttl_s] so cross-instance staleness is strictly bounded
-      by [l1_max_ttl_s], writes through to both [l2] and [l1] on [put], deletes
-      from both on [forget], and delegates [increment] directly to [l2] for
-      multi-instance atomicity. *)
+      ([driver_name = "tiered_" ^ l2.driver_name], inheriting [locality l2]):
+      populates [l1] with [min ttl_s l1_max_ttl_s] so cross-instance staleness
+      is strictly bounded by [l1_max_ttl_s], writes through to both [l2] and
+      [l1] on [put], deletes from both on [forget], and delegates [increment]
+      directly to [l2] for multi-instance atomicity. *)
 end
 
 module Typed : sig

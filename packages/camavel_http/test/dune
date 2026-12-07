@@ -89,3 +89,20 @@
  (package camavel_http)
  (modes exe)
  (libraries camavel_http camavel_shared unix yojson alcotest))
+
+(test
+ (name test_realtime)
+ (modules test_realtime)
+ (package camavel_http)
+ (modes exe)
+ (libraries
+  camavel_http
+  camavel_shared
+  eio
+  eio_main
+  cstruct
+  unix
+  uri
+  yojson
+  alcotest
+  qcheck-core))

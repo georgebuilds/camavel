@@ -1,0 +1,23 @@
+{0 camavel_driver_redis: Optional isolated pure-OCaml Eio RESP3 Redis and Valkey driver}
+
+[camavel_driver_redis] provides a pure-OCaml Eio-native RESP3 Redis 7+ and
+Valkey 8+ client, bounded connection pool, dedicated pub/sub subscriber, and
+multi-instance adapters for Camavel cache, sessions, atomic sliding-window rate
+limiting, realtime channel fanout, and background worker wakeups. It lives in
+an isolated Dune overlay workspace so minimum starter builds do not pull Redis
+dependencies.
+
+{1 Core entry points}
+
+{!modules: Camavel_driver_redis}
+
+{1 Key subsystems}
+
+- {!Camavel_driver_redis.Resp3}: Streaming RESP3 encoder and decoder supporting push frames and RESP2 null compatibility.
+- {!Camavel_driver_redis.Redis_config}: Applicative configuration decoding with [Camavel.Secret.t] credential redaction.
+- {!Camavel_driver_redis.Redis_client}: Bounded Eio connection pool, [HELLO 3]/[AUTH]/[SELECT] handshake, [EVALSHA] script caching, and dedicated reconnecting pub/sub subscriber.
+- {!Camavel_driver_redis.Redis_cache}: Shared multi-instance [Camavel.Cache] backend with per-process single-flight coalescing and namespace-scoped [SCAN]/[UNLINK] flushes.
+- {!Camavel_driver_redis.Redis_session_store}: SHA-256 keyed [Camavel_http.Session.Store] with fixation rotation and user session revocation.
+- {!Camavel_driver_redis.Redis_rate_limit}: Atomic Lua [EVALSHA] sliding-window [Camavel_http.Rate_limit.Store].
+- {!Camavel_driver_redis.Redis_broker}: Cross-instance [Camavel_http.Realtime.Broker] fanout and bounded [Last-Event-ID] replay lists.
+- {!Camavel_driver_redis.Redis_wakeup}: Pub/sub wakeup hook for [Camavel_db.Worker.run].

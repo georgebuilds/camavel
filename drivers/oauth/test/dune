@@ -1,0 +1,42 @@
+(test
+ (name oauth_driver_test)
+ (package camavel_driver_oauth)
+ (modes byte exe)
+ (deps oauth_driver_test.bc oauth_driver_test.exe)
+ (action
+  (run
+   /bin/sh
+   -c
+   "CAML_LD_LIBRARY_PATH=\"${OCAMLPATH:+$(printf '%s' \"$OCAMLPATH\" | tr ':' '\\n' | sed 's|$|/stublibs|' | paste -sd: -):}${CAML_LD_LIBRARY_PATH:-}\" exec \"$1\""
+   _
+   %{test}))
+ (libraries
+  camavel
+  camavel_http
+  camavel_db
+  camavel_migrations
+  camavel_shared
+  camavel_driver_oauth
+  caqti
+  unix
+  eio
+  eio_main
+  eio.mock
+  cstruct
+  http
+  cohttp
+  cohttp-eio
+  mirage-crypto
+  mirage-crypto-pk
+  mirage-crypto-ec
+  mirage-crypto-rng
+  mirage-crypto-rng.unix
+  zarith
+  digestif.c
+  base64
+  eqaf
+  ptime
+  uri
+  yojson
+  alcotest
+  qcheck-core))

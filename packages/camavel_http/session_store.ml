@@ -486,6 +486,46 @@ let prune_expired pool ~now =
 
 let ensure_registered () = ()
 
+module Driver = struct
+  module type S = sig
+    type driver
+
+    val backend_name : string
+    val to_store : driver -> Session.Store.t
+  end
+
+  let fresh_at ~now_s = Session.Internal.fresh_at ~now_s
+  let should_omit_persist = should_omit_persist
+  let effective_remaining_ttl_s = effective_remaining_ttl_s
+  let encode_payload_json = Session.Internal.payload_to_yojson
+
+  let rehydrate ~id ~csrf_secret ~principal ~default_created_at_s json =
+    match Session.Internal.payload_of_yojson ~default_created_at_s json with
+    | Error _ as err -> err
+    | Ok (created_at_s, remember_me, data, flash, errors) ->
+        Ok
+          (Session.Internal.rehydrate ~id ~csrf_secret ~principal ~data ~flash
+             ~errors ~created_at_s ~remember_me)
+
+  let make ~backend_name ~cookie_name ?(policy = default_ttl_policy)
+      ~load_or_create ~persist () : Session.Store.t =
+    let trimmed_backend = String.trim backend_name in
+    if String.length trimmed_backend = 0 then
+      invalid_arg
+        "Camavel_http.Session_store.Driver.make: backend_name cannot be empty";
+    if String.length (String.trim cookie_name) = 0 then
+      invalid_arg
+        "Camavel_http.Session_store.Driver.make: cookie_name cannot be empty";
+    validate_policy policy;
+    {
+      Session.Store.backend_name = trimmed_backend;
+      cookie_name;
+      ttl_s = policy.idle_ttl_s;
+      load_or_create;
+      persist;
+    }
+end
+
 module Middleware = struct
   let session_key : Session.t Request.Attr.key =
     Request.Attr.create_key ~name:"camavel.http.session" ()

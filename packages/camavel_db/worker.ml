@@ -178,7 +178,15 @@ let validate_config (cfg : config) =
   if (not (Float.is_finite cfg.drain_timeout_s)) || cfg.drain_timeout_s <= 0.0
   then invalid_arg "Camavel_db.Worker: drain_timeout_s must be > 0.0"
 
-let run ~sw ~clock ?stop ~pool ~registry ~(config : config) () =
+type wakeup_hook =
+  sw:Eio.Switch.t ->
+  queues:string list ->
+  stop:unit Eio.Promise.t ->
+  on_wakeup:(unit -> unit) ->
+  on_ready:(unit -> unit) ->
+  unit
+
+let run ~sw ~clock ?stop ?wakeup_hook ~pool ~registry ~(config : config) () =
   validate_config config;
   Eio.Switch.check sw;
   let started_at = Eio.Time.now clock in
@@ -421,6 +429,7 @@ let run ~sw ~clock ?stop ~pool ~registry ~(config : config) () =
   let listener_snapshot_ref : (unit -> Pg_listener.stats) option ref =
     ref None
   in
+  let hook_wakeups = Atomic.make 0 in
 
   let try_reserve_slot () =
     Eio.Mutex.use_rw ~protect:true mu (fun () ->
@@ -488,7 +497,8 @@ let run ~sw ~clock ?stop ~pool ~registry ~(config : config) () =
      inside a scoped switch so every listener connection finishes before
      Worker.run returns. *)
   Eio.Switch.run (fun worker_sw ->
-      (* 1. Start dedicated PostgreSQL LISTEN fiber if enabled *)
+      (* 1. Start dedicated PostgreSQL LISTEN fiber and/or external wakeup hook if enabled *)
+      let has_wakeup_hook = (not config.once) && Option.is_some wakeup_hook in
       if listen_enabled then (
         let uri =
           match config.listen_uri with
@@ -505,8 +515,21 @@ let run ~sw ~clock ?stop ~pool ~registry ~(config : config) () =
             ~on_ready:fire_ready ~config:lcfg
         in
         listener_snapshot_ref := Some snap;
-        Eio.Fiber.fork ~sw:worker_sw listen_loop)
-      else fire_ready ();
+        Eio.Fiber.fork ~sw:worker_sw listen_loop);
+      (match (config.once, wakeup_hook) with
+      | false, Some hook ->
+          Eio.Fiber.fork ~sw:worker_sw (fun () ->
+              try
+                hook ~sw:worker_sw ~queues:config.queues ~stop:bg_stop_p
+                  ~on_wakeup:(fun () ->
+                    Atomic.incr hook_wakeups;
+                    signal_wakeup ())
+                  ~on_ready:fire_ready
+              with
+              | Eio.Cancel.Cancelled _ as exn -> raise exn
+              | _ -> fire_ready ())
+      | _ -> ());
+      if (not listen_enabled) && not has_wakeup_hook then fire_ready ();
 
       (* 2. Start jittered fallback poll timer when not in --once mode *)
       if not config.once then
@@ -588,11 +611,14 @@ let run ~sw ~clock ?stop ~pool ~registry ~(config : config) () =
       stop_background ());
 
   let listen_wakeups, listen_reconnects =
-    match !listener_snapshot_ref with
-    | None -> (0, 0)
-    | Some snap ->
-        let st = snap () in
-        (st.listen_wakeups, st.reconnects)
+    let pg_w, pg_r =
+      match !listener_snapshot_ref with
+      | None -> (0, 0)
+      | Some snap ->
+          let st = snap () in
+          (st.listen_wakeups, st.reconnects)
+    in
+    (pg_w + Atomic.get hook_wakeups, pg_r)
   in
   let stop_reason =
     match Atomic.get stop_reason_ref with

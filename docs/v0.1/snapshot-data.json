@@ -23,7 +23,9 @@
     "utop": "2.18.0",
     "defaultLockedCount": 170,
     "s3LockedCount": 66,
-    "smtpLockedCount": 67
+    "smtpLockedCount": 67,
+    "redisLockedCount": 54,
+    "oauthLockedCount": 73
   },
   "workspace": {
     "version": "0.1.1",
@@ -296,6 +298,12 @@
           "Mime_sniff",
           "Multipart",
           "Rate_limit",
+          "Realtime",
+          "Realtime_broker",
+          "Realtime_channel",
+          "Realtime_hub",
+          "Realtime_sse",
+          "Realtime_ws",
           "Request",
           "Response",
           "Rng_init",
@@ -367,6 +375,30 @@
           {
             "name": "Rate_limit",
             "apiHref": "/api/camavel_http/Camavel_http/Rate_limit/index.html"
+          },
+          {
+            "name": "Realtime",
+            "apiHref": "/api/camavel_http/Camavel_http/Realtime/index.html"
+          },
+          {
+            "name": "Realtime_broker",
+            "apiHref": "/api/camavel_http/Camavel_http/Realtime/Broker/index.html"
+          },
+          {
+            "name": "Realtime_channel",
+            "apiHref": "/api/camavel_http/Camavel_http/Realtime/Channel/index.html"
+          },
+          {
+            "name": "Realtime_hub",
+            "apiHref": "/api/camavel_http/Camavel_http/Realtime/Hub/index.html"
+          },
+          {
+            "name": "Realtime_sse",
+            "apiHref": "/api/camavel_http/Camavel_http/Realtime/Sse/index.html"
+          },
+          {
+            "name": "Realtime_ws",
+            "apiHref": "/api/camavel_http/Camavel_http/Realtime/Ws/index.html"
           },
           {
             "name": "Request",
@@ -991,6 +1023,113 @@
           {
             "name": "Tls_transport",
             "apiHref": "/api/camavel_driver_smtp/Camavel_driver_smtp/Tls_transport/index.html"
+          }
+        ],
+        "executables": []
+      },
+      {
+        "name": "camavel_driver_redis",
+        "path": "drivers/redis",
+        "version": "0.1.1",
+        "license": "MIT",
+        "synopsis": "Optional isolated pure-OCaml Eio RESP3 Redis and Valkey driver for Camavel",
+        "defaultPlan": false,
+        "workspaceKind": "redis-overlay",
+        "workspaceLabel": "Redis/Valkey overlay (dune-workspace.drivers)",
+        "apiHref": "/api/camavel_driver_redis/index.html",
+        "modules": [
+          "Camavel_driver_redis",
+          "Redis_broker",
+          "Redis_cache",
+          "Redis_client",
+          "Redis_config",
+          "Redis_rate_limit",
+          "Redis_session_store",
+          "Redis_wakeup",
+          "Resp3"
+        ],
+        "moduleLinks": [
+          {
+            "name": "Camavel_driver_redis",
+            "apiHref": "/api/camavel_driver_redis/Camavel_driver_redis/index.html"
+          },
+          {
+            "name": "Redis_broker",
+            "apiHref": "/api/camavel_driver_redis/Camavel_driver_redis/Redis_broker/index.html"
+          },
+          {
+            "name": "Redis_cache",
+            "apiHref": "/api/camavel_driver_redis/Camavel_driver_redis/Redis_cache/index.html"
+          },
+          {
+            "name": "Redis_client",
+            "apiHref": "/api/camavel_driver_redis/Camavel_driver_redis/Redis_client/index.html"
+          },
+          {
+            "name": "Redis_config",
+            "apiHref": "/api/camavel_driver_redis/Camavel_driver_redis/Redis_config/index.html"
+          },
+          {
+            "name": "Redis_rate_limit",
+            "apiHref": "/api/camavel_driver_redis/Camavel_driver_redis/Redis_rate_limit/index.html"
+          },
+          {
+            "name": "Redis_session_store",
+            "apiHref": "/api/camavel_driver_redis/Camavel_driver_redis/Redis_session_store/index.html"
+          },
+          {
+            "name": "Redis_wakeup",
+            "apiHref": "/api/camavel_driver_redis/Camavel_driver_redis/Redis_wakeup/index.html"
+          },
+          {
+            "name": "Resp3",
+            "apiHref": "/api/camavel_driver_redis/Camavel_driver_redis/Resp3/index.html"
+          }
+        ],
+        "executables": []
+      },
+      {
+        "name": "camavel_driver_oauth",
+        "path": "drivers/oauth",
+        "version": "0.1.1",
+        "license": "MIT",
+        "synopsis": "Optional isolated pure-OCaml Eio OAuth2 PKCE and OIDC social login driver for Camavel",
+        "defaultPlan": false,
+        "workspaceKind": "oauth-overlay",
+        "workspaceLabel": "OAuth/OIDC overlay (dune-workspace.drivers)",
+        "apiHref": "/api/camavel_driver_oauth/index.html",
+        "modules": [
+          "Camavel_driver_oauth",
+          "Jwk_verify",
+          "Oauth_client",
+          "Oauth_identities",
+          "Pkce",
+          "Provider"
+        ],
+        "moduleLinks": [
+          {
+            "name": "Camavel_driver_oauth",
+            "apiHref": "/api/camavel_driver_oauth/Camavel_driver_oauth/index.html"
+          },
+          {
+            "name": "Jwk_verify",
+            "apiHref": "/api/camavel_driver_oauth/Camavel_driver_oauth/Jwk_verify/index.html"
+          },
+          {
+            "name": "Oauth_client",
+            "apiHref": "/api/camavel_driver_oauth/Camavel_driver_oauth/Oauth_client/index.html"
+          },
+          {
+            "name": "Oauth_identities",
+            "apiHref": "/api/camavel_driver_oauth/Camavel_driver_oauth/Oauth_identities/index.html"
+          },
+          {
+            "name": "Pkce",
+            "apiHref": "/api/camavel_driver_oauth/Camavel_driver_oauth/Pkce/index.html"
+          },
+          {
+            "name": "Provider",
+            "apiHref": "/api/camavel_driver_oauth/Camavel_driver_oauth/Provider/index.html"
           }
         ],
         "executables": []

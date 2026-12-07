@@ -6,9 +6,11 @@ const root = fileURLToPath(new URL('../../', import.meta.url))
 const rootDuneProject = join(root, 'dune-project')
 const s3DuneProject = join(root, 'drivers/s3/dune-project')
 const smtpDuneProject = join(root, 'drivers/smtp/dune-project')
+const redisDuneProject = join(root, 'drivers/redis/dune-project')
+const oauthDuneProject = join(root, 'drivers/oauth/dune-project')
 const opamLocked = join(root, 'camavel.opam.locked')
 
-export type WorkspaceKind = 'default' | 's3-overlay' | 'drivers-overlay'
+export type WorkspaceKind = 'default' | 's3-overlay' | 'drivers-overlay' | 'redis-overlay' | 'oauth-overlay'
 
 export interface WorkspaceModuleLink {
   name: string
@@ -55,6 +57,11 @@ const MODULE_API_OVERRIDES: Record<string, Record<string, string>> = {
     'Shim.Pg_bytecode_shim': '/api/camavel_db/Camavel_db_pg_bytecode_shim/Pg_bytecode_shim/index.html',
   },
   camavel_http: {
+    Realtime_broker: '/api/camavel_http/Camavel_http/Realtime/Broker/index.html',
+    Realtime_channel: '/api/camavel_http/Camavel_http/Realtime/Channel/index.html',
+    Realtime_hub: '/api/camavel_http/Camavel_http/Realtime/Hub/index.html',
+    Realtime_sse: '/api/camavel_http/Camavel_http/Realtime/Sse/index.html',
+    Realtime_ws: '/api/camavel_http/Camavel_http/Realtime/Ws/index.html',
     Rng_init: '/api/camavel_http/Camavel_http/index.html',
   },
   camavel_html: {
@@ -206,9 +213,31 @@ export function loadWorkspaceData(): WorkspaceData {
     packages.push(...smtpParsed.packages)
   }
 
-  if (packages.length < 12) {
+  if (existsSync(redisDuneProject)) {
+    const redisParsed = parseDuneProjectPackages(
+      read(redisDuneProject),
+      false,
+      'redis-overlay',
+      'Redis/Valkey overlay (dune-workspace.drivers)',
+      () => 'drivers/redis',
+    )
+    packages.push(...redisParsed.packages)
+  }
+
+  if (existsSync(oauthDuneProject)) {
+    const oauthParsed = parseDuneProjectPackages(
+      read(oauthDuneProject),
+      false,
+      'oauth-overlay',
+      'OAuth/OIDC overlay (dune-workspace.drivers)',
+      () => 'drivers/oauth',
+    )
+    packages.push(...oauthParsed.packages)
+  }
+
+  if (packages.length < 14) {
     throw new Error(
-      `Expected 10 default packages + 2 optional driver overlay packages, found ${packages.length}`,
+      `Expected 10 default packages + 4 optional driver overlay packages, found ${packages.length}`,
     )
   }
 
@@ -222,7 +251,14 @@ export function loadWorkspaceData(): WorkspaceData {
 }
 
 export default {
-  watch: [rootDuneProject, s3DuneProject, smtpDuneProject, opamLocked],
+  watch: [
+    rootDuneProject,
+    s3DuneProject,
+    smtpDuneProject,
+    redisDuneProject,
+    oauthDuneProject,
+    opamLocked,
+  ],
   load(): WorkspaceData {
     return loadWorkspaceData()
   },

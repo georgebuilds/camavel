@@ -1,0 +1,74 @@
+(** Pure-OCaml Eio OAuth2 Authorization Code + PKCE S256 client with single-use
+    session-bound CSRF state/nonce verification and cached JWKS rotation. *)
+
+(** {1 Types and operations} *)
+
+type mode = Login | Link_existing_account
+
+type token_set = {
+  access_token : Camavel.Secret.t;
+  token_type : string;
+  expires_in_s : int option;
+  refresh_token : Camavel.Secret.t option;
+  id_token : Camavel.Secret.t option;
+  scope : string option;
+}
+
+type profile = {
+  provider : string;
+  provider_user_id : string;
+  email : string option;
+  email_verified : bool;
+  display_name : string option;
+  avatar_url : string option;
+  tokens : token_set;
+}
+
+type error =
+  | Provider_denied of { error : string; description : string option }
+  | Missing_pending_state
+  | Expired_pending_state
+  | State_mismatch
+  | Provider_mismatch
+  | Missing_authorization_code
+  | Token_exchange_failed of string
+  | Id_token_verification_failed of Jwk_verify.verify_error
+  | Userinfo_failed of string
+
+val pp_token_set : Format.formatter -> token_set -> unit
+val pp_profile : Format.formatter -> profile -> unit
+val pp_error : Format.formatter -> error -> unit
+
+type t
+
+val create :
+  net:[> `Generic ] Eio.Net.ty Eio.Resource.t ->
+  clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  ?https:
+    (Uri.t ->
+    [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t ->
+    [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t) ->
+  ?state_ttl_s:int ->
+  Provider.config ->
+  t
+
+val begin_authorization :
+  t ->
+  session:Camavel_http.Session.t ->
+  ?mode:mode ->
+  ?redirect_to:string ->
+  unit ->
+  Camavel_http.Response.t
+(** Persists single-use PKCE S256 verifier, [state], [nonce], [provider_id],
+    [mode], sanitized [redirect_to], and timestamp into [session], returning
+    [302 Found] with [Cache-Control: no-store, private]. *)
+
+val complete_callback :
+  t ->
+  session:Camavel_http.Session.t ->
+  Camavel_http.Request.t ->
+  (profile * mode * string option, error) result
+(** Atomically removes pending state from [session] BEFORE calling the token
+    endpoint (preventing replay), checks TTL and [Eqaf.equal state], exchanges
+    [code] + [code_verifier], validates JWKS ID token (Google/OIDC) or fetches
+    GitHub user + verified primary email, and returns normalized [profile]. *)

@@ -4,6 +4,9 @@
 
 type t = int
 
+val switching_protocols : t
+(** [101] *)
+
 val ok : t
 val created : t
 val no_content : t
@@ -22,6 +25,10 @@ val payload_too_large : t
 val unsupported_media_type : t
 val csrf_mismatch : t
 val unprocessable : t
+
+val upgrade_required : t
+(** [426] *)
+
 val too_many_requests : t
 val internal_server_error : t
 val service_unavailable : t

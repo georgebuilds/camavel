@@ -1,0 +1,86 @@
+opam-version: "2.0"
+name: "camavel_driver_redis"
+version: "0.1.1"
+synopsis:
+  "Optional isolated pure-OCaml Eio RESP3 Redis and Valkey driver for Camavel"
+description:
+  "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (pure-OCaml Eio RESP3 Redis 7+ and Valkey 8+ cache, session, sliding-window rate-limit, realtime pub/sub broker, and worker wakeup drivers)."
+maintainer: "opensource@georgebuilds.com"
+authors: "George Fernandez and contributors"
+license: "MIT"
+homepage: "https://georgebuilds.github.io/camavel/"
+doc: "https://georgebuilds.github.io/camavel/"
+bug-reports: "https://github.com/georgebuilds/camavel/issues"
+depends: [
+  "alcotest" {= "1.10.2" & with-test}
+  "astring" {= "0.8.5" & with-test}
+  "base" {= "v0.17.3"}
+  "base-bigarray" {= "base"}
+  "base-bytes" {= "base"}
+  "base-domains" {= "base"}
+  "base-effects" {= "base"}
+  "base-nnp" {= "base"}
+  "base-threads" {= "base"}
+  "base-unix" {= "base"}
+  "camavel" {= "0.1.1"}
+  "camavel_db" {= "0.1.1"}
+  "camavel_http" {= "0.1.1"}
+  "camavel_shared" {= "0.1.1"}
+  "caqti" {= "3.1.0" & with-test}
+  "cmdliner" {= "2.1.2"}
+  "compiler-cloning" {= "enabled"}
+  "cppo" {= "1.8.0"}
+  "csexp" {= "1.5.2"}
+  "cstruct" {= "6.3.0"}
+  "digestif" {= "1.4.2"}
+  "domain-local-await" {= "1.0.1"}
+  "dune" {= "3.25.0"}
+  "dune-configurator" {= "3.25.0"}
+  "eio" {= "1.6"}
+  "eio_main" {= "1.6" & with-test}
+  "eqaf" {= "0.10"}
+  "fmt" {= "0.11.0"}
+  "hmap" {= "0.8.1"}
+  "logs" {= "0.10.0"}
+  "lwt-dllist" {= "1.1.0"}
+  "mtime" {= "2.2.0"}
+  "ocaml" {= "5.5.2"}
+  "ocaml-base-compiler" {= "5.5.2"}
+  "ocaml-compiler" {= "5.5.2"}
+  "ocaml-compiler-libs" {= "v0.17.0"}
+  "ocaml-options-vanilla" {= "1"}
+  "ocaml-syntax-shims" {= "1.0.0"}
+  "ocaml_intrinsics_kernel" {= "v0.17.3"}
+  "ocamlbuild" {= "0.16.1"}
+  "ocamlfind" {= "1.9.9~preview"}
+  "ocplib-endian" {= "1.2"}
+  "optint" {= "0.3.1"}
+  "psq" {= "0.2.1"}
+  "ptime" {= "1.2.0"}
+  "qcheck-core" {= "0.91" & with-test}
+  "re" {= "1.14.0"}
+  "seq" {= "base"}
+  "sexplib0" {= "v0.17.0"}
+  "stringext" {= "1.6.0"}
+  "thread-table" {= "1.0.0"}
+  "topkg" {= "1.1.1"}
+  "uri" {= "4.4.0"}
+  "yojson" {= "3.0.0"}
+]
+build: [
+  ["dune" "subst"] {dev}
+  [
+    "dune"
+    "build"
+    "-p"
+    name
+    "-j"
+    jobs
+    "@install"
+    "@runtest" {with-test}
+    "@doc" {with-doc}
+  ]
+]
+dev-repo: "git+https://github.com/georgebuilds/camavel.git"
+x-maintenance-intent: ["(latest)"]
+available: os != "win32"

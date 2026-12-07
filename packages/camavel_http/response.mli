@@ -30,3 +30,25 @@ val with_header : string -> string -> t -> t
 val add_header : string -> string -> t -> t
 val add_vary : string -> t -> t
 val add_set_cookie : string -> t -> t
+
+type upgrade_handler =
+  sw:Eio.Switch.t ->
+  clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  stop:unit Eio.Promise.t ->
+  input:Eio.Buf_read.t ->
+  output:Eio.Buf_write.t ->
+  unit
+
+val upgrade : headers:Headers.t -> upgrade_handler -> t
+(** Returns a [Response.t] with [status = Status.switching_protocols] ([101])
+    and [body = Body.Empty], attaching [upgrade_handler] in a mutex-guarded
+    [Ephemeron.K1] table propagated automatically by {!with_header},
+    {!add_header}, {!add_vary}, and {!add_set_cookie}. *)
+
+val has_upgrade : t -> bool
+
+(**/**)
+
+module Internal : sig
+  val take_upgrade : t -> upgrade_handler option
+end

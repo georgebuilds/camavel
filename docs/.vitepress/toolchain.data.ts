@@ -8,6 +8,12 @@ const s3OpamLocked = fileURLToPath(
 const smtpOpamLocked = fileURLToPath(
   new URL('../../drivers/smtp/camavel_driver_smtp.opam.locked', import.meta.url),
 )
+const redisOpamLocked = fileURLToPath(
+  new URL('../../drivers/redis/camavel_driver_redis.opam.locked', import.meta.url),
+)
+const oauthOpamLocked = fileURLToPath(
+  new URL('../../drivers/oauth/camavel_driver_oauth.opam.locked', import.meta.url),
+)
 const duneProject = fileURLToPath(new URL('../../dune-project', import.meta.url))
 const ocamlformatFile = fileURLToPath(new URL('../../.ocamlformat', import.meta.url))
 const starterPkgJson = fileURLToPath(new URL('../../starter/package.json', import.meta.url))
@@ -36,12 +42,16 @@ export interface ToolchainPins {
   defaultLockedCount: number
   s3LockedCount: number
   smtpLockedCount: number
+  redisLockedCount: number
+  oauthLockedCount: number
 }
 
 export interface ToolchainSources {
   opamLockedPath?: string
   s3OpamLockedPath?: string
   smtpOpamLockedPath?: string
+  redisOpamLockedPath?: string
+  oauthOpamLockedPath?: string
   duneProjectPath?: string
   ocamlformatPath?: string
   starterPkgJsonPath?: string
@@ -86,6 +96,14 @@ export function loadToolchainPins(sources: ToolchainSources = {}): ToolchainPins
     /\r\n/g,
     '\n',
   )
+  const redisLockedText = readFileSync(sources.redisOpamLockedPath ?? redisOpamLocked, 'utf8').replace(
+    /\r\n/g,
+    '\n',
+  )
+  const oauthLockedText = readFileSync(sources.oauthOpamLockedPath ?? oauthOpamLocked, 'utf8').replace(
+    /\r\n/g,
+    '\n',
+  )
   const duneText = readFileSync(sources.duneProjectPath ?? duneProject, 'utf8').replace(/\r\n/g, '\n')
   const fmtText = readFileSync(sources.ocamlformatPath ?? ocamlformatFile, 'utf8').replace(/\r\n/g, '\n')
   const starterPkg = JSON.parse(readFileSync(sources.starterPkgJsonPath ?? starterPkgJson, 'utf8'))
@@ -114,6 +132,8 @@ export function loadToolchainPins(sources: ToolchainSources = {}): ToolchainPins
   const defaultLockedCount = countLockedPackages(lockedText)
   const s3LockedCount = countLockedPackages(s3LockedText)
   const smtpLockedCount = countLockedPackages(smtpLockedText)
+  const redisLockedCount = countLockedPackages(redisLockedText)
+  const oauthLockedCount = countLockedPackages(oauthLockedText)
 
   const inertiaRaw: unknown = starterPkg?.dependencies?.['@inertiajs/vue3']
   if (typeof inertiaRaw !== 'string' || !inertiaRaw.trim()) {
@@ -149,11 +169,23 @@ export function loadToolchainPins(sources: ToolchainSources = {}): ToolchainPins
     defaultLockedCount,
     s3LockedCount,
     smtpLockedCount,
+    redisLockedCount,
+    oauthLockedCount,
   }
 }
 
 export default {
-  watch: [opamLocked, s3OpamLocked, smtpOpamLocked, duneProject, ocamlformatFile, starterPkgJson, ciWorkflow],
+  watch: [
+    opamLocked,
+    s3OpamLocked,
+    smtpOpamLocked,
+    redisOpamLocked,
+    oauthOpamLocked,
+    duneProject,
+    ocamlformatFile,
+    starterPkgJson,
+    ciWorkflow,
+  ],
   load(): ToolchainPins {
     return loadToolchainPins()
   },

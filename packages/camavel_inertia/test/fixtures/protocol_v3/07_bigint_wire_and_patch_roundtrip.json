@@ -1,0 +1,298 @@
+{
+  "schemaVersion": 1,
+  "fileId": "07_bigint_wire_and_patch_roundtrip",
+  "cases": [
+    {
+      "id": "PV3-07A",
+      "capabilityId": "bigint-preservation",
+      "description": "Contracts using Contract.int64_bigint emit top-level bigIntegers and preserveBigIntegers flags and encode values beyond 2^53 as $bigint objects.",
+      "operation": "render",
+      "contractFixture": "bigint_edit_props",
+      "component": "Posts/Edit",
+      "title": "Edit Post",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "sharedProps": {}
+      },
+      "sessionSeed": {
+        "flash": {},
+        "errors": {}
+      },
+      "propsInput": {
+        "title": "Post",
+        "seq": "9007199254740993"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/posts/1/edit",
+        "headers": {
+          "X-Inertia": "true",
+          "X-Inertia-Version": "sha256:v1-manifest"
+        }
+      },
+      "expectedResponse": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Inertia": "true",
+          "Vary": "X-Inertia"
+        },
+        "absentHeaders": [
+          "X-Inertia-Location"
+        ]
+      },
+      "expectedPageJson": {
+        "component": "Posts/Edit",
+        "props": {
+          "errors": {},
+          "title": "Post",
+          "seq": {
+            "$bigint": "9007199254740993"
+          }
+        },
+        "sharedProps": [
+          "errors"
+        ],
+        "url": "/posts/1/edit",
+        "version": "sha256:v1-manifest",
+        "bigIntegers": true,
+        "preserveBigIntegers": true
+      },
+      "expectedRevivedBigInts": {
+        "seq": "9007199254740993"
+      }
+    },
+    {
+      "id": "PV3-07B",
+      "capabilityId": "bigint-preservation",
+      "description": "Signed 64-bit extremes (negative beyond -2^53, Int64.max_int, Int64.min_int) encode as lossless $bigint objects while non-bigint contracts omit both top-level flags.",
+      "operation": "render_and_codec_bigint",
+      "contractFixture": "bigint_bounds_props",
+      "component": "Audit/Cursor",
+      "title": "Audit Cursor",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "sharedProps": {}
+      },
+      "sessionSeed": {
+        "flash": {},
+        "errors": {}
+      },
+      "propsInput": {
+        "negBeyondSafe": "-9007199254740993",
+        "maxInt64": "9223372036854775807",
+        "minInt64": "-9223372036854775808"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/audit/cursor",
+        "headers": {
+          "X-Inertia": "true",
+          "X-Inertia-Version": "sha256:v1-manifest"
+        }
+      },
+      "expectedResponse": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Inertia": "true",
+          "Vary": "X-Inertia"
+        },
+        "absentHeaders": [
+          "X-Inertia-Location"
+        ]
+      },
+      "expectedPageJson": {
+        "component": "Audit/Cursor",
+        "props": {
+          "errors": {},
+          "negBeyondSafe": {
+            "$bigint": "-9007199254740993"
+          },
+          "maxInt64": {
+            "$bigint": "9223372036854775807"
+          },
+          "minInt64": {
+            "$bigint": "-9223372036854775808"
+          }
+        },
+        "sharedProps": [
+          "errors"
+        ],
+        "url": "/audit/cursor",
+        "version": "sha256:v1-manifest",
+        "bigIntegers": true,
+        "preserveBigIntegers": true
+      },
+      "expectedRevivedBigInts": {
+        "negBeyondSafe": "-9007199254740993",
+        "maxInt64": "9223372036854775807",
+        "minInt64": "-9223372036854775808"
+      }
+    },
+    {
+      "id": "PV3-07C",
+      "capabilityId": "bigint-preservation",
+      "description": "Ids.Make_int64_id encodes branded 64-bit identifiers as canonical base-10 JSON strings without triggering bigIntegers flags and rejects invalid or overflowing inputs.",
+      "operation": "int64_id_roundtrip",
+      "contractFixture": "seq_id_props",
+      "component": "Events/Show",
+      "title": "Event",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "sharedProps": {}
+      },
+      "sessionSeed": {
+        "flash": {},
+        "errors": {}
+      },
+      "propsInput": {
+        "eventId": "9007199254740993",
+        "maxEventId": "9223372036854775807"
+      },
+      "invalidIds": [
+        "0",
+        "-5",
+        "01",
+        "+12",
+        "9223372036854775808",
+        " 42 "
+      ],
+      "request": {
+        "method": "GET",
+        "target": "/events/9007199254740993",
+        "headers": {
+          "X-Inertia": "true",
+          "X-Inertia-Version": "sha256:v1-manifest"
+        }
+      },
+      "expectedResponse": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Inertia": "true",
+          "Vary": "X-Inertia"
+        },
+        "absentHeaders": [
+          "X-Inertia-Location"
+        ]
+      },
+      "expectedPageJson": {
+        "component": "Events/Show",
+        "props": {
+          "errors": {},
+          "eventId": "9007199254740993",
+          "maxEventId": "9223372036854775807"
+        },
+        "sharedProps": [
+          "errors"
+        ],
+        "url": "/events/9007199254740993",
+        "version": "sha256:v1-manifest"
+      },
+      "absentPageKeys": [
+        "bigIntegers",
+        "preserveBigIntegers"
+      ]
+    },
+    {
+      "id": "PV3-07D",
+      "capabilityId": "tri-state-patch-forms",
+      "description": "3-state Patch.t payload decodes omitted keys as Keep, null as Clear, and values including 64-bit $bigint as Set symmetrically across Contract_yojson and Contract_melange.",
+      "operation": "patch_roundtrip",
+      "contractFixture": "post_patch_input",
+      "wirePayload": {
+        "title": "Updated Title",
+        "subtitle": null,
+        "seq": {
+          "$bigint": "9007199254740993"
+        }
+      },
+      "expectedStates": {
+        "title": {
+          "state": "Set",
+          "value": "Updated Title"
+        },
+        "subtitle": {
+          "state": "Clear"
+        },
+        "body": {
+          "state": "Keep"
+        },
+        "seq": {
+          "state": "Set",
+          "value": "9007199254740993"
+        }
+      },
+      "expectedCanonicalWire": {
+        "title": "Updated Title",
+        "subtitle": null,
+        "seq": {
+          "$bigint": "9007199254740993"
+        }
+      }
+    },
+    {
+      "id": "PV3-07E",
+      "capabilityId": "tri-state-patch-forms",
+      "description": "All-Keep empty patch object round-trips to {} while explicit Clear and Set combinations preserve exact field presence across Contract_yojson and Contract_melange.",
+      "operation": "patch_roundtrip_batch",
+      "contractFixture": "post_patch_input",
+      "subcases": [
+        {
+          "label": "all-Keep empty object",
+          "wirePayload": {},
+          "expectedStates": {
+            "title": {
+              "state": "Keep"
+            },
+            "subtitle": {
+              "state": "Keep"
+            },
+            "body": {
+              "state": "Keep"
+            },
+            "seq": {
+              "state": "Keep"
+            }
+          },
+          "expectedCanonicalWire": {}
+        },
+        {
+          "label": "mixed Set and Clear including null bigint",
+          "wirePayload": {
+            "title": "Published",
+            "subtitle": null,
+            "body": "Body text",
+            "seq": null
+          },
+          "expectedStates": {
+            "title": {
+              "state": "Set",
+              "value": "Published"
+            },
+            "subtitle": {
+              "state": "Clear"
+            },
+            "body": {
+              "state": "Set",
+              "value": "Body text"
+            },
+            "seq": {
+              "state": "Clear"
+            }
+          },
+          "expectedCanonicalWire": {
+            "title": "Published",
+            "subtitle": null,
+            "body": "Body text",
+            "seq": null
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -22,6 +22,8 @@ Camavel supports three first-class frontend paths that share the exact same doma
 - **Top-level `flash` and error bags:** Flash messages live on top-level `flash` (kept out of browser history state on Back navigation), while validation errors honor `X-Inertia-Error-Bag`.
 - **Opt-in `BigInt` revival:** Whenever `Contract.uses_bigint spec.props` is `true`, `Camavel_inertia.render` emits `"bigIntegers": true` and `"preserveBigIntegers": true` so `@inertiajs/vue3` and `@inertiajs/react` revive `{"$bigint": "..."}` into native JavaScript `BigInt`.
 
+For the full audited 19-capability matrix across `@inertiajs/vue3` and `@inertiajs/react`, golden wire fixtures, and post-0.1 boundaries (deferred props, Precognition, history encryption, and Node SSR), see [Inertia v3 compatibility](/v0.1/reference/inertia-compatibility).
+
 ## Inertia v3 + Melange + `reason-react` (`Camavel_inertia_melange`)
 
 Scaffold an OCaml frontend with `camavel new ./my-app --melange`. `Camavel_inertia_melange` compiles strictly under `(modes melange)` and binds `@inertiajs/react` with zero untyped record punning:

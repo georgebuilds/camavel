@@ -52,3 +52,16 @@ The default workspace targets Dune language `{{ workspace.duneLang }}` under the
     <li v-for="mod in pkg.moduleLinks" :key="mod.name"><a :href="withBase(mod.apiHref)" target="_self"><code>{{ mod.name }}</code></a></li>
   </ul>
 </div>
+
+## Opam release dry-run and public packaging verification
+
+Before tagging a release or opening an `ocaml/opam-repository` pull request, dry-run all twelve MIT packages across the three standalone release archives (`camavel-<ver>.tar.gz`, `camavel_driver_s3-<ver>.tar.gz`, and `camavel_driver_smtp-<ver>.tar.gz`):
+
+```bash
+python3 scripts/verify-opam-release.py --selftest --json
+python3 scripts/verify-opam-release.py --version 0.1.0 --out-dir /tmp/camavel-opam-dryrun --lint-warnings=+all --json
+```
+
+The verifier exports tracked sources into an isolated staging directory without modifying your Git working tree, runs annotated-tag `dune subst` watermark substitution, packs deterministic `.tar.gz` tarballs with SHA-256 and SHA-512 checksums, generates canonical `opam-repository/packages/<pkg>/<pkg>.<ver>/opam` manifests, executes strict `opam lint` with local `file://` archive checksum checks, and compiles all twelve packages from unpacked archives outside Git. Pass `--check-upstream` to query `opam.ocaml.org` for package name collisions.
+
+For Inertia v3 wire protocol fixtures across `camavel_inertia` and `camavel_inertia_melange`, see [Inertia v3 compatibility](/v0.1/reference/inertia-compatibility).

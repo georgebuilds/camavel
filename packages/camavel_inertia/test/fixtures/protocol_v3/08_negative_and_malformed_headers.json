@@ -1,0 +1,202 @@
+{
+  "schemaVersion": 1,
+  "fileId": "08_negative_and_malformed_headers",
+  "cases": [
+    {
+      "id": "PV3-08A",
+      "capabilityId": "xhr-json-visit",
+      "description": "Non-true X-Inertia header values (false, 1, empty string, yes) fall back to HTML root document rendering without setting X-Inertia on the response.",
+      "operation": "render_non_inertia_variants",
+      "contractFixture": "sample_props",
+      "component": "Posts/Index",
+      "title": "Posts",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "sharedProps": {}
+      },
+      "propsInput": {
+        "title": "Fallback HTML",
+        "count": 3
+      },
+      "headerValues": [
+        "false",
+        "1",
+        "",
+        "yes"
+      ],
+      "expectedStatus": 200,
+      "expectedContentType": "text/html; charset=utf-8",
+      "expectedVary": "X-Inertia"
+    },
+    {
+      "id": "PV3-08B",
+      "capabilityId": "partial-reloads-lazy",
+      "description": "Mismatched X-Inertia-Partial-Component ignores Partial-Data, Partial-Except, and Reset headers and leaves lazy thunks unevaluated.",
+      "operation": "render",
+      "contractFixture": "sample_props",
+      "component": "Posts/Edit",
+      "title": "Edit Post",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "sharedProps": {
+          "auth": {
+            "user": "ada@example.com"
+          }
+        }
+      },
+      "sessionSeed": {
+        "flash": {},
+        "errors": {}
+      },
+      "propsInput": {
+        "title": "Full Props",
+        "count": 5
+      },
+      "lazyProps": {
+        "auditLog": [
+          "should-not-run"
+        ]
+      },
+      "request": {
+        "method": "GET",
+        "target": "/posts/1/edit",
+        "headers": {
+          "X-Inertia": "true",
+          "X-Inertia-Version": "sha256:v1-manifest",
+          "X-Inertia-Partial-Component": "Posts/Index",
+          "X-Inertia-Partial-Data": "title",
+          "X-Inertia-Partial-Except": "count",
+          "X-Inertia-Reset": "auditLog"
+        }
+      },
+      "expectedResponse": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Inertia": "true",
+          "Vary": "X-Inertia"
+        },
+        "absentHeaders": [
+          "X-Inertia-Location"
+        ]
+      },
+      "expectedPageJson": {
+        "component": "Posts/Edit",
+        "props": {
+          "auth": {
+            "user": "ada@example.com"
+          },
+          "errors": {},
+          "title": "Full Props",
+          "count": 5
+        },
+        "sharedProps": [
+          "auth",
+          "errors"
+        ],
+        "url": "/posts/1/edit",
+        "version": "sha256:v1-manifest"
+      },
+      "expectedLazyCalls": {
+        "auditLog": 0
+      }
+    },
+    {
+      "id": "PV3-08C",
+      "capabilityId": "partial-reloads-lazy",
+      "description": "Malformed CSV partial headers containing extra commas and surrounding whitespace trim cleanly without dropping valid keys or triggering excluded thunks.",
+      "operation": "render",
+      "contractFixture": "sample_props",
+      "component": "Posts/Edit",
+      "title": "Edit Post",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "sharedProps": {
+          "auth": {
+            "user": "ada@example.com"
+          }
+        }
+      },
+      "sessionSeed": {
+        "flash": {},
+        "errors": {}
+      },
+      "propsInput": {
+        "title": "Trimmed Title",
+        "count": 8
+      },
+      "lazyProps": {
+        "auditLog": [
+          "trimmed-entry"
+        ],
+        "heavyStats": {
+          "views": 11
+        }
+      },
+      "request": {
+        "method": "GET",
+        "target": "/posts/1/edit",
+        "headers": {
+          "X-Inertia": "true",
+          "X-Inertia-Version": "sha256:v1-manifest",
+          "X-Inertia-Partial-Component": "  Posts/Edit  ",
+          "X-Inertia-Partial-Data": " , , title , , ",
+          "X-Inertia-Partial-Except": " , , ",
+          "X-Inertia-Reset": " , auditLog , "
+        }
+      },
+      "expectedResponse": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Inertia": "true",
+          "Vary": "X-Inertia"
+        },
+        "absentHeaders": [
+          "X-Inertia-Location"
+        ]
+      },
+      "expectedPageJson": {
+        "component": "Posts/Edit",
+        "props": {
+          "errors": {},
+          "title": "Trimmed Title",
+          "auditLog": [
+            "trimmed-entry"
+          ]
+        },
+        "sharedProps": [
+          "auth",
+          "errors"
+        ],
+        "url": "/posts/1/edit",
+        "version": "sha256:v1-manifest"
+      },
+      "expectedLazyCalls": {
+        "auditLog": 1,
+        "heavyStats": 0
+      }
+    },
+    {
+      "id": "PV3-08D",
+      "capabilityId": "asset-version-409",
+      "description": "Inertia GET request omitting X-Inertia-Version returns None from check_version rather than a false 409 Conflict.",
+      "operation": "check_version",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:fresh-v2"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/posts",
+        "headers": {
+          "X-Inertia": "true"
+        }
+      },
+      "expectedResponse": null
+    }
+  ]
+}

@@ -28,4 +28,4 @@ Camavel has completed its **Pre-1.0 Alpha** feature set under the MIT License. T
 ## Upcoming: Public Beta
 
 - First-class Melange + `reason-react` (`--melange`) starter workspace sharing `camavel_shared` routes and contracts directly with the browser.
-- Versioned documentation snapshots (`/v0.1/`), unified `odoc` API reference (`/api/`), and multi-platform public-beta release matrix.
+- Versioned documentation snapshots (`/v0.1/`), unified `odoc` API reference (`/api/`), fixture-backed [Inertia v3 compatibility](/v0.1/reference/inertia-compatibility), and multi-platform `opam-repository` release verification.

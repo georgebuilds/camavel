@@ -1,0 +1,240 @@
+{
+  "schemaVersion": 1,
+  "fileId": "02_xhr_inertia_json_and_shared_flash",
+  "cases": [
+    {
+      "id": "PV3-02A",
+      "capabilityId": "xhr-json-visit",
+      "additionalCapabilityIds": [
+        "shared-props-manifest"
+      ],
+      "description": "Mixed-case trimmed X-Inertia header triggers 200 JSON response with X-Inertia: true, Vary: X-Inertia, preserved query string, and merged sharedProps manifest.",
+      "operation": "render",
+      "contractFixture": "sample_props",
+      "component": "Posts/Index",
+      "title": "Posts",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "sharedProps": {
+          "auth": {
+            "user": "ada@example.com"
+          }
+        }
+      },
+      "extraShared": {
+        "appName": "Camavel"
+      },
+      "sessionSeed": {
+        "flash": {},
+        "errors": {}
+      },
+      "propsInput": {
+        "title": "All Posts",
+        "count": 4
+      },
+      "request": {
+        "method": "GET",
+        "target": "/posts?sort=recent",
+        "headers": {
+          "X-Inertia": "  TrUe ",
+          "X-Inertia-Version": "sha256:v1-manifest"
+        }
+      },
+      "expectedResponse": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Inertia": "true",
+          "Vary": "X-Inertia"
+        },
+        "absentHeaders": [
+          "X-Inertia-Location"
+        ]
+      },
+      "expectedPageJson": {
+        "component": "Posts/Index",
+        "props": {
+          "auth": {
+            "user": "ada@example.com"
+          },
+          "appName": "Camavel",
+          "errors": {},
+          "title": "All Posts",
+          "count": 4
+        },
+        "sharedProps": [
+          "auth",
+          "appName",
+          "errors"
+        ],
+        "url": "/posts?sort=recent",
+        "version": "sha256:v1-manifest"
+      },
+      "absentPageKeys": [
+        "flash",
+        "bigIntegers",
+        "preserveBigIntegers"
+      ]
+    },
+    {
+      "id": "PV3-02B",
+      "capabilityId": "top-level-flash",
+      "description": "Session flash messages serialize under top-level flash and are excluded from props.",
+      "operation": "render",
+      "contractFixture": "sample_props",
+      "component": "Posts/Edit",
+      "title": "Edit Post",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "sharedProps": {
+          "auth": {
+            "user": "ada@example.com"
+          }
+        }
+      },
+      "sessionSeed": {
+        "flash": {
+          "success": "Post published.",
+          "info": "Subscribers notified."
+        },
+        "errors": {}
+      },
+      "propsInput": {
+        "title": "Launch Notes",
+        "count": 1
+      },
+      "request": {
+        "method": "GET",
+        "target": "/posts/1/edit",
+        "headers": {
+          "X-Inertia": "true",
+          "X-Inertia-Version": "sha256:v1-manifest"
+        }
+      },
+      "expectedResponse": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Inertia": "true",
+          "Vary": "X-Inertia"
+        },
+        "absentHeaders": [
+          "X-Inertia-Location"
+        ]
+      },
+      "expectedPageJson": {
+        "component": "Posts/Edit",
+        "props": {
+          "auth": {
+            "user": "ada@example.com"
+          },
+          "errors": {},
+          "title": "Launch Notes",
+          "count": 1
+        },
+        "sharedProps": [
+          "auth",
+          "errors"
+        ],
+        "url": "/posts/1/edit",
+        "version": "sha256:v1-manifest",
+        "flash": {
+          "success": "Post published.",
+          "info": "Subscribers notified."
+        }
+      }
+    },
+    {
+      "id": "PV3-02C",
+      "capabilityId": "top-level-flash",
+      "additionalCapabilityIds": [
+        "shared-props-manifest"
+      ],
+      "description": "Flash pops once on first render and is omitted completely on the subsequent render while sharedProps remains intact.",
+      "operation": "render_twice",
+      "contractFixture": "sample_props",
+      "component": "Posts/Edit",
+      "title": "Edit Post",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:v1-manifest",
+        "sharedProps": {
+          "auth": {
+            "user": "ada@example.com"
+          }
+        }
+      },
+      "sessionSeed": {
+        "flash": {
+          "warning": "Draft autosaved."
+        },
+        "errors": {}
+      },
+      "propsInput": {
+        "title": "Launch Notes",
+        "count": 1
+      },
+      "request": {
+        "method": "GET",
+        "target": "/posts/1/edit",
+        "headers": {
+          "X-Inertia": "true",
+          "X-Inertia-Version": "sha256:v1-manifest"
+        }
+      },
+      "expectedResponse": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Inertia": "true",
+          "Vary": "X-Inertia"
+        },
+        "absentHeaders": [
+          "X-Inertia-Location"
+        ]
+      },
+      "expectedPageJson": {
+        "component": "Posts/Edit",
+        "props": {
+          "auth": {
+            "user": "ada@example.com"
+          },
+          "errors": {},
+          "title": "Launch Notes",
+          "count": 1
+        },
+        "sharedProps": [
+          "auth",
+          "errors"
+        ],
+        "url": "/posts/1/edit",
+        "version": "sha256:v1-manifest",
+        "flash": {
+          "warning": "Draft autosaved."
+        }
+      },
+      "expectedSecondPageJson": {
+        "component": "Posts/Edit",
+        "props": {
+          "auth": {
+            "user": "ada@example.com"
+          },
+          "errors": {},
+          "title": "Launch Notes",
+          "count": 1
+        },
+        "sharedProps": [
+          "auth",
+          "errors"
+        ],
+        "url": "/posts/1/edit",
+        "version": "sha256:v1-manifest"
+      },
+      "absentSecondPageKeys": [
+        "flash"
+      ]
+    }
+  ]
+}

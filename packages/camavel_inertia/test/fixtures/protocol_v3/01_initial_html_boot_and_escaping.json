@@ -1,0 +1,222 @@
+{
+  "schemaVersion": 1,
+  "fileId": "01_initial_html_boot_and_escaping",
+  "cases": [
+    {
+      "id": "PV3-01A",
+      "capabilityId": "html-json-script-boot",
+      "description": "Initial GET without X-Inertia returns 200 HTML5 root shell with mount div lacking legacy data-page, hashed Vite CSS and module tags, Vary: X-Inertia, and JSON script payload.",
+      "operation": "render",
+      "contractFixture": "sample_props",
+      "component": "Posts/Index",
+      "title": "Posts",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:prod-v1",
+        "entryJs": "/build/assets/app-abc.js",
+        "entryCss": [
+          "/build/assets/app-abc.css"
+        ],
+        "devViteOrigin": null,
+        "reactRefresh": false,
+        "sharedProps": {
+          "auth": {
+            "user": null
+          }
+        }
+      },
+      "sessionSeed": {
+        "flash": {},
+        "errors": {}
+      },
+      "propsInput": {
+        "title": "Posts Index",
+        "count": 2
+      },
+      "request": {
+        "method": "GET",
+        "target": "/posts?page=1",
+        "headers": {}
+      },
+      "expectedResponse": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "text/html; charset=utf-8",
+          "Vary": "X-Inertia"
+        },
+        "absentHeaders": [
+          "X-Inertia",
+          "X-Inertia-Location"
+        ]
+      },
+      "expectedHtml": {
+        "appId": "app",
+        "checkSafeScriptJson": true,
+        "mustContain": [
+          "<!DOCTYPE html>",
+          "<div id=\"app\"></div>",
+          "<link rel=\"stylesheet\" href=\"/build/assets/app-abc.css\">",
+          "<script type=\"module\" defer src=\"/build/assets/app-abc.js\"></script>",
+          "<script type=\"application/json\" data-page=\"app\">"
+        ],
+        "mustNotContain": [
+          "<div id=\"app\" data-page",
+          "/@vite/client",
+          "/@react-refresh"
+        ]
+      },
+      "expectedPageJson": {
+        "component": "Posts/Index",
+        "props": {
+          "auth": {
+            "user": null
+          },
+          "errors": {},
+          "title": "Posts Index",
+          "count": 2
+        },
+        "sharedProps": [
+          "auth",
+          "errors"
+        ],
+        "url": "/posts?page=1",
+        "version": "sha256:prod-v1"
+      }
+    },
+    {
+      "id": "PV3-01B",
+      "capabilityId": "html-json-script-boot",
+      "description": "Hostile script close tags, HTML comments, U+2028/U+2029 line separators, and HTML entities are safely escaped inside the application/json script block and round-trip losslessly.",
+      "operation": "render",
+      "contractFixture": "sample_props",
+      "component": "Posts/Show",
+      "title": "Escaping Proof",
+      "serverConfig": {
+        "appId": "app",
+        "assetVersion": "sha256:prod-v1",
+        "entryJs": "/build/assets/app-abc.js",
+        "entryCss": [],
+        "devViteOrigin": null,
+        "reactRefresh": false,
+        "sharedProps": {}
+      },
+      "sessionSeed": {
+        "flash": {},
+        "errors": {}
+      },
+      "propsInput": {
+        "title": "Payload </script><!--<script>alert(1)</script>\u2028line\u2029&<>\"'",
+        "count": 1
+      },
+      "request": {
+        "method": "GET",
+        "target": "/posts/escape",
+        "headers": {}
+      },
+      "expectedResponse": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "text/html; charset=utf-8",
+          "Vary": "X-Inertia"
+        },
+        "absentHeaders": [
+          "X-Inertia"
+        ]
+      },
+      "expectedHtml": {
+        "appId": "app",
+        "checkSafeScriptJson": true,
+        "mustContain": [
+          "<div id=\"app\"></div>",
+          "<script type=\"application/json\" data-page=\"app\">"
+        ],
+        "mustNotContain": [
+          "<div id=\"app\" data-page",
+          "Payload </script>",
+          "<!--<script>"
+        ]
+      },
+      "expectedPageJson": {
+        "component": "Posts/Show",
+        "props": {
+          "errors": {},
+          "title": "Payload </script><!--<script>alert(1)</script>\u2028line\u2029&<>\"'",
+          "count": 1
+        },
+        "sharedProps": [
+          "errors"
+        ],
+        "url": "/posts/escape",
+        "version": "sha256:prod-v1"
+      }
+    },
+    {
+      "id": "PV3-01C",
+      "capabilityId": "html-json-script-boot",
+      "description": "Custom app_id admin-app and Vite dev mode emit matching mount and script attributes alongside @vite/client and entry scripts.",
+      "operation": "render",
+      "contractFixture": "sample_props",
+      "component": "Admin/Dashboard",
+      "title": "Admin",
+      "serverConfig": {
+        "appId": "admin-app",
+        "assetVersion": "dev:http://127.0.0.1:18350",
+        "entryJs": "resources/js/app.ts",
+        "entryCss": [],
+        "devViteOrigin": "http://127.0.0.1:18350",
+        "reactRefresh": false,
+        "sharedProps": {}
+      },
+      "sessionSeed": {
+        "flash": {},
+        "errors": {}
+      },
+      "propsInput": {
+        "title": "Admin Overview",
+        "count": 5
+      },
+      "request": {
+        "method": "GET",
+        "target": "/admin?panel=metrics",
+        "headers": {}
+      },
+      "expectedResponse": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "text/html; charset=utf-8",
+          "Vary": "X-Inertia"
+        },
+        "absentHeaders": [
+          "X-Inertia"
+        ]
+      },
+      "expectedHtml": {
+        "appId": "admin-app",
+        "checkSafeScriptJson": true,
+        "mustContain": [
+          "<div id=\"admin-app\"></div>",
+          "<script type=\"application/json\" data-page=\"admin-app\">",
+          "http://127.0.0.1:18350/@vite/client",
+          "http://127.0.0.1:18350/resources/js/app.ts"
+        ],
+        "mustNotContain": [
+          "<div id=\"admin-app\" data-page",
+          "/@react-refresh"
+        ]
+      },
+      "expectedPageJson": {
+        "component": "Admin/Dashboard",
+        "props": {
+          "errors": {},
+          "title": "Admin Overview",
+          "count": 5
+        },
+        "sharedProps": [
+          "errors"
+        ],
+        "url": "/admin?panel=metrics",
+        "version": "dev:http://127.0.0.1:18350"
+      }
+    }
+  ]
+}

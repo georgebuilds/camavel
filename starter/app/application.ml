@@ -22,76 +22,52 @@ let parse_method_override raw =
   | "DELETE" -> Some Route.Method.DELETE
   | _ -> None
 
-let has_path_traversal rel =
-  String.contains rel '\\' || String.contains rel '\x00'
-  || List.exists
-       (fun seg -> String.equal seg ".." || String.equal seg "")
-       (String.split_on_char '/' rel)
-
-let content_type_for_path path =
-  if String.ends_with ~suffix:".js" path || String.ends_with ~suffix:".mjs" path
-  then "application/javascript; charset=utf-8"
-  else if String.ends_with ~suffix:".css" path then "text/css; charset=utf-8"
-  else if String.ends_with ~suffix:".json" path then
-    "application/json; charset=utf-8"
-  else if String.ends_with ~suffix:".svg" path then "image/svg+xml"
-  else "application/octet-stream"
-
-let serve_file_if_exists ?cache_control path =
-  if Sys.file_exists path && not (Sys.is_directory path) then
-    try
-      let data = In_channel.with_open_bin path In_channel.input_all in
-      let headers =
-        ("Content-Type", content_type_for_path path)
-        ::
-        (match cache_control with
-        | Some cc -> [ ("Cache-Control", cc) ]
-        | None -> [])
-      in
-      Some
-        (Http_lib.Response.make Http_lib.Status.ok
-           ~headers:(Http_lib.Headers.of_list headers)
-           (Http_lib.Body.String data))
-    with Sys_error _ -> None
-  else None
-
-let try_serve_static ~(public_dir : string) req =
-  if Http_lib.Request.meth req <> Route.Method.GET then None
-  else
-    let path = Http_lib.Request.path req in
-    if String.starts_with ~prefix:"/build/" path then
-      if
-        String.starts_with ~prefix:"/build/.vite/" path
-        || String.equal path "/build/.vite"
-        || String.equal path "/build/manifest.json"
-      then Some (Http_lib.Response.empty Http_lib.Status.not_found)
-      else
-        let rel = String.sub path 7 (String.length path - 7) in
-        if has_path_traversal rel then None
-        else
-          serve_file_if_exists
-            ~cache_control:"public, max-age=31536000, immutable"
-            (Filename.concat (Filename.concat public_dir "build") rel)
-    else if String.equal path "/assets/htmx.min.js" then
-      let candidates =
+let make_static_servers ~(env : Camavel.Env.t) =
+  let public_dir = env.config.public_dir in
+  let public_static =
+    Http_lib.Static.make ~fs:env.fs ~root:public_dir ~url_prefix:"/"
+      ~cache_rules:
         [
-          Filename.concat public_dir "assets/htmx.min.js";
-          "starter/public/assets/htmx.min.js";
-          "public/assets/htmx.min.js";
+          Http_lib.Static.Cache_rule.prefix "build/"
+            "public, max-age=31536000, immutable";
         ]
-      in
-      List.find_map serve_file_if_exists candidates
-    else if String.equal path "/assets/app.css" then
-      let candidates =
-        [
-          Filename.concat public_dir "assets/app.css";
-          Filename.concat (Filename.dirname public_dir) "resources/css/app.css";
-          "starter/resources/css/app.css";
-          "resources/css/app.css";
-        ]
-      in
-      List.find_map serve_file_if_exists candidates
-    else None
+      ~deny_dotfiles:true
+      ~deny_path:(fun rel ->
+        String.equal rel "build/manifest.json"
+        || String.equal rel "build/.vite"
+        || String.starts_with ~prefix:"build/.vite/" rel)
+      ()
+  in
+  let htmx_fallbacks =
+    List.map
+      (fun root ->
+        Http_lib.Static.make ~fs:env.fs ~root ~url_prefix:"/"
+          ~deny_dotfiles:true ())
+      [ "starter/public"; "public" ]
+  in
+  let css_fallbacks =
+    List.map
+      (fun root ->
+        Http_lib.Static.make ~fs:env.fs ~root ~url_prefix:"/assets"
+          ~deny_dotfiles:true ())
+      [
+        Filename.concat (Filename.dirname public_dir) "resources/css";
+        "starter/resources/css";
+        "resources/css";
+      ]
+  in
+  fun req ->
+    match Http_lib.Static.try_serve public_static req with
+    | Some _ as hit -> hit
+    | None ->
+        let path = Http_lib.Request.path req in
+        if String.equal path "/assets/htmx.min.js" then
+          List.find_map
+            (fun s -> Http_lib.Static.try_serve s req)
+            htmx_fallbacks
+        else if String.equal path "/assets/app.css" then
+          List.find_map (fun s -> Http_lib.Static.try_serve s req) css_fallbacks
+        else None
 
 let shared_props_resolver _req session =
   let user_json =
@@ -446,12 +422,13 @@ let make_handler ?inertia_assets ?entry_key ?(react_refresh = false)
       ~readyz_timeout_s:env.config.readyz_timeout_s
       ?metrics_bearer_token:env.config.metrics_bearer_token ()
   in
+  let try_serve_static = make_static_servers ~env in
   let chaos_enabled = Chaos_probes.is_enabled Sys.getenv_opt in
   let static_or_sessioned req =
     match Chaos_probes.maybe_handle_http ~enabled:chaos_enabled ~env req with
     | Some chaos_resp -> chaos_resp
     | None -> (
-        match try_serve_static ~public_dir:env.config.public_dir req with
+        match try_serve_static req with
         | Some static_resp -> static_resp
         | None -> sessioned_handler req)
   in

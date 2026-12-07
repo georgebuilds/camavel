@@ -14,6 +14,7 @@ type handler = Middleware.handler
 module Middleware = Middleware
 module Fd_import = Fd_import
 module Server = Server
+module Static = Static
 module Client = Client
 module Field_errors = Field_errors
 module Session = Session

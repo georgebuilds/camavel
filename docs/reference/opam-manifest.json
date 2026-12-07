@@ -973,7 +973,7 @@
         {
           "module": "Camavel_http",
           "mliPath": "packages/camavel_http/camavel_http.mli",
-          "normalizedSha256": "bcb7fdfd0c7b2a1f1609afa0c9083e6e40ecf457e810d11f47b139710b37d68d",
+          "normalizedSha256": "6211134da5619745d8d1c3b0ea301b6c82aa8ffc93fe78f5117c63a9dd102fec",
           "declarations": [
             "module Method = Method",
             "module Status = Status",
@@ -987,6 +987,7 @@
             "module Middleware = Middleware",
             "module Fd_import = Fd_import",
             "module Server = Server",
+            "module Static = Static",
             "module Client = Client",
             "module Field_errors = Field_errors",
             "module Session = Session",
@@ -1549,15 +1550,36 @@
           ]
         },
         {
+          "module": "Camavel_http.Static",
+          "mliPath": "packages/camavel_http/static.mli",
+          "normalizedSha256": "dd8928ee33ce2446d29fcfe65092088f419b2bd34bcd533b7c683761c0c4b7d4",
+          "declarations": [
+            "val default_chunk_size : int",
+            "val default_cache_control : string",
+            "val mime_type_of_path : ?extra:(string * string) list -> string -> string",
+            "module Etag : sig ... end",
+            "module Byte_range : sig ... end",
+            "module Cache_rule : sig ... end",
+            "module Config : sig ... end",
+            "type t",
+            "val create : Config.t -> t",
+            "val make : fs:[> Eio.Fs.dir_ty ] Eio.Path.t -> root:string -> ?url_prefix:string -> ?etag:Etag.mode -> ?cache_rules:Cache_rule.t list -> ?default_cache_control:string option -> ?mime_types:(string * string) list -> ?deny_dotfiles:bool -> ?deny_path:(string -> bool) -> ?chunk_size:int -> unit -> t",
+            "val try_serve : t -> Request.t -> Response.t option",
+            "val handler : t -> Middleware.handler",
+            "val middleware : ?fallthrough:bool -> t -> Middleware.t"
+          ]
+        },
+        {
           "module": "Camavel_http.Status",
           "mliPath": "packages/camavel_http/status.mli",
-          "normalizedSha256": "57e0fead597a8aca35f44ef5fe917da8a19c51d1c7591ce27695e79c9d999c92",
+          "normalizedSha256": "b29f7e3e777990cce41c28b2798836ef843cf54713dede0851c90d59ea361af5",
           "declarations": [
             "type t = int",
             "val switching_protocols : t",
             "val ok : t",
             "val created : t",
             "val no_content : t",
+            "val partial_content : t",
             "val found : t",
             "val see_other : t",
             "val not_modified : t",
@@ -1571,6 +1593,7 @@
             "val content_too_large : t",
             "val payload_too_large : t",
             "val unsupported_media_type : t",
+            "val range_not_satisfiable : t",
             "val csrf_mismatch : t",
             "val unprocessable : t",
             "val upgrade_required : t",

@@ -4,9 +4,9 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig, type DefaultTheme, type HeadConfig } from 'vitepress'
 import { generateLlmsFiles } from '../scripts/generate-llms.mjs'
 
-interface MatomoConfig {
-  trackerOrigin: string
-  siteId: string | number | null
+interface PasserbyConfig {
+  beaconUrl: string
+  siteId: string
 }
 
 interface SnapshotEntry {
@@ -27,9 +27,9 @@ interface VersionsRegistry {
 }
 
 const docsRoot = fileURLToPath(new URL('../', import.meta.url))
-const matomoPath = fileURLToPath(new URL('./matomo.json', import.meta.url))
+const passerbyPath = fileURLToPath(new URL('./passerby.json', import.meta.url))
 const versionsPath = fileURLToPath(new URL('./versions.json', import.meta.url))
-const matomoConfig = JSON.parse(readFileSync(matomoPath, 'utf8')) as MatomoConfig
+const passerbyConfig = JSON.parse(readFileSync(passerbyPath, 'utf8')) as PasserbyConfig
 const versionsConfig: VersionsRegistry = existsSync(versionsPath)
   ? (JSON.parse(readFileSync(versionsPath, 'utf8')) as VersionsRegistry)
   : {
@@ -38,11 +38,9 @@ const versionsConfig: VersionsRegistry = existsSync(versionsPath)
       latestLabel: 'v0.1 (latest)',
       snapshots: [],
     }
-const resolvedMatomoSiteId =
-  process.env.CAMAVEL_MATOMO_SITE_ID?.trim() ||
-  (matomoConfig.siteId !== null && matomoConfig.siteId !== undefined
-    ? String(matomoConfig.siteId).trim()
-    : '')
+const passerbyBeaconUrl = passerbyConfig.beaconUrl.trim()
+const resolvedPasserbySiteId =
+  process.env.CAMAVEL_PASSERBY_SITE_ID?.trim() || passerbyConfig.siteId.trim()
 
 const rawBase = process.env.DOCS_BASE ?? '/camavel/'
 const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`
@@ -242,26 +240,14 @@ const head: HeadConfig[] = [
   ],
 ]
 
-if (resolvedMatomoSiteId) {
-  const trackerOrigin = matomoConfig.trackerOrigin.endsWith('/')
-    ? matomoConfig.trackerOrigin
-    : `${matomoConfig.trackerOrigin}/`
+if (resolvedPasserbySiteId) {
   head.push([
     'script',
-    {},
-    `(function () {
-  if (location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.protocol === 'file:') return;
-  var _paq = (window._paq = window._paq || []);
-  _paq.push(['trackPageView']);
-  _paq.push(['enableLinkTracking']);
-  var u = ${JSON.stringify(trackerOrigin)};
-  _paq.push(['setTrackerUrl', u + 'matomo.php']);
-  _paq.push(['setSiteId', ${JSON.stringify(resolvedMatomoSiteId)}]);
-  var d = document, g = d.createElement('script'), s = d.getElementsByTagName('script')[0];
-  g.async = true;
-  g.src = u + 'matomo.js';
-  if (s && s.parentNode) s.parentNode.insertBefore(g, s);
-})();`,
+    {
+      defer: '',
+      src: passerbyBeaconUrl,
+      'data-site': resolvedPasserbySiteId,
+    },
   ])
 }
 
@@ -300,7 +286,10 @@ export default defineConfig({
   head,
   transformHead({ pageData, title, description }) {
     if (pageData.isNotFound) {
-      return [['meta', { name: 'robots', content: 'noindex' }]]
+      return [
+        ['meta', { name: 'robots', content: 'noindex' }],
+        ['meta', { name: 'analytics-status', content: '404' }],
+      ]
     }
 
     const snapMatch = pageData.relativePath.match(/^(v\d+\.\d+)\/(.*)$/)

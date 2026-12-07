@@ -1,0 +1,12 @@
+(test
+ (name test_socialite)
+ (package camavel_socialite)
+ (libraries
+  camavel_socialite
+  camavel_http
+  eio
+  eio_main
+  uri
+  yojson
+  alcotest
+  qcheck-core))

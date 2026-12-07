@@ -1,0 +1,30 @@
+{0 camavel_socialite: Optional OAuth 2.0 and S256 PKCE social authentication package}
+
+[camavel_socialite] is an official optional MIT package providing OAuth 2.0
+Authorization Code with RFC 7636 S256 PKCE, session-bound CSRF state
+protection, built-in Google OIDC and GitHub OAuth presets, and custom provider
+extensibility on top of [Camavel_http.Client] and [Camavel_http.Session].
+
+It is published as a standalone opam package ([camavel_socialite]) and is never
+bundled into core [camavel], so applications that do not require social login
+do not depend on it. All outbound token exchanges and userinfo lookups run
+through [Camavel_http.Client], making end-to-end OAuth callback flows
+deterministically testable with [Camavel_http.Client.Fake].
+
+{1 Core entry points}
+
+{!modules: Camavel_socialite}
+
+{1 Key subsystems}
+
+- {!Camavel_socialite.Pkce}: RFC 7636 S256 [code_verifier]/[code_challenge]
+  generation, verification, CSPRNG token helpers, and constant-time comparison.
+- {!Camavel_socialite.Provider}: Built-in descriptors for Google OIDC
+  ({!Camavel_socialite.Provider.google}) and GitHub OAuth
+  ({!Camavel_socialite.Provider.github}), plus
+  {!Camavel_socialite.Provider.custom} extensibility.
+- {!Camavel_socialite.Token}: OAuth 2.0 token response parsing with automatic
+  [Camavel_http.Secret.t] redaction for [access_token], [refresh_token], and
+  [id_token].
+- {!Camavel_socialite.User}: Normalized social user identity profile with
+  explicit [email_verified] semantics and raw provider JSON claims.

@@ -52,6 +52,12 @@ const LAYER_GROUPS = [
     packages: ['camavel', 'camavel_test', 'camavel_cli'],
   },
   {
+    id: 'optional',
+    title: 'Optional First-Party Packages',
+    subtitle: 'Opt-in MIT opam packages built on Camavel core primitives without bloating default applications.',
+    packages: ['camavel_socialite'],
+  },
+  {
     id: 'drivers',
     title: 'Isolated Production Drivers',
     subtitle:

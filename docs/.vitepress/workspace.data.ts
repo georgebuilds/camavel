@@ -160,15 +160,16 @@ function parseDuneProjectPackages(
     const pkgPath = pathForPkg(name)
     const executables = name === 'camavel_cli' ? ['camavel'] : []
     const modules = discoverMliModules(pkgPath)
+    const isOptionalRootPkg = name === 'camavel_socialite'
     packages.push({
       name,
       path: pkgPath,
       version,
       license,
       synopsis,
-      defaultPlan,
+      defaultPlan: isOptionalRootPkg ? false : defaultPlan,
       workspaceKind,
-      workspaceLabel,
+      workspaceLabel: isOptionalRootPkg ? 'Optional MIT (root workspace)' : workspaceLabel,
       apiHref: `/api/${name}/index.html`,
       modules,
       moduleLinks: modules.map((mod) => ({

@@ -167,6 +167,27 @@
   (odoc (and :with-doc (>= 3.0.0)))))
 
 (package
+ (name camavel_socialite)
+ (synopsis "Optional OAuth 2.0, S256 PKCE, and social login providers for Camavel")
+ (description "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (optional OAuth 2.0 Authorization Code with S256 PKCE, session-bound CSRF state, and Google OIDC / GitHub / custom providers over Camavel_http.Client).")
+ (tags ("web" "http" "oauth2" "oidc" "pkce" "eio"))
+ (depends
+  (ocaml (>= 5.5.0))
+  dune
+  (camavel_http (= :version))
+  (eio (>= 1.6))
+  (uri (>= 4.4.0))
+  (yojson (>= 2.2.0))
+  (digestif (>= 1.2.0))
+  (base64 (>= 3.5.0))
+  (eqaf (>= 0.9))
+  (mirage-crypto-rng (>= 2.0.0))
+  (eio_main (and :with-test (>= 1.6)))
+  (alcotest (and :with-test (>= 1.8.0)))
+  (qcheck-core (and :with-test (>= 0.27)))
+  (odoc (and :with-doc (>= 3.0.0)))))
+
+(package
  (name camavel)
  (synopsis "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml")
  (description "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml.")

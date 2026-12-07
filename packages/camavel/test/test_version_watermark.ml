@@ -26,9 +26,9 @@ let test_working_tree_defaults () =
     "current is dev or valid SemVer" true
     (is_valid_version Camavel.Version.current);
   Alcotest.(check string)
-    "current defaults to 0.1.0" "0.1.0" Camavel.Version.current;
-  Alcotest.(check string)
-    "release_tag matches v0.1.0" "v0.1.0" Camavel.Version.release_tag;
+    "release_tag matches v<current>"
+    ("v" ^ Camavel.Version.current)
+    Camavel.Version.release_tag;
   (match Camavel.Version.vcs_commit_id with
   | None -> ()
   | Some sha ->

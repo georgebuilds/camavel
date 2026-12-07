@@ -210,62 +210,66 @@ let test_timezone_fixed_and_iana_dst () =
 
   (* IANA America/Chicago DST transitions (2026):
      Spring-forward: Sunday 2026-03-08 02:00 CST (-06:00, 08:00 UTC) -> 03:00 CDT (-05:00)
-     Fall-back:      Sunday 2026-11-01 02:00 CDT (-05:00, 07:00 UTC) -> 01:00 CST (-06:00) *)
-  let chicago = Result.get_ok (Tz.of_string "America/Chicago") in
-  Alcotest.(check string) "Chicago name" "America/Chicago" (Tz.name chicago);
-  let daily_0230 = Result.get_ok (Cron.daily_at ~hour:2 ~minute:30) in
-  let next_spring =
-    Cron.next_due_after daily_0230 ~tz:chicago
-      ~after:(ptime_of_rfc3339 "2026-03-08T07:00:00Z")
-  in
-  (* 2026-03-08 02:30 does not exist in America/Chicago; next is 2026-03-09 02:30 CDT = 07:30Z *)
-  Alcotest.(check (option string))
-    "spring-forward skips nonexistent 02:30 -> 2026-03-09T07:30:00Z"
-    (Some "2026-03-09T07:30:00Z")
-    (Option.map rfc3339_of_ptime next_spring);
+     Fall-back:      Sunday 2026-11-01 02:00 CDT (-05:00, 07:00 UTC) -> 01:00 CST (-06:00)
+     Skip cleanly in minimal containers where tzdata (/usr/share/zoneinfo) is absent. *)
+  if Sys.file_exists "/usr/share/zoneinfo/America/Chicago" then (
+    let chicago = Result.get_ok (Tz.of_string "America/Chicago") in
+    Alcotest.(check string) "Chicago name" "America/Chicago" (Tz.name chicago);
+    let daily_0230 = Result.get_ok (Cron.daily_at ~hour:2 ~minute:30) in
+    let next_spring =
+      Cron.next_due_after daily_0230 ~tz:chicago
+        ~after:(ptime_of_rfc3339 "2026-03-08T07:00:00Z")
+    in
+    (* 2026-03-08 02:30 does not exist in America/Chicago; next is 2026-03-09 02:30 CDT = 07:30Z *)
+    Alcotest.(check (option string))
+      "spring-forward skips nonexistent 02:30 -> 2026-03-09T07:30:00Z"
+      (Some "2026-03-09T07:30:00Z")
+      (Option.map rfc3339_of_ptime next_spring);
 
-  (* Fall-back repeated hour: 2026-11-01 01:30 occurs at 06:30Z (CDT) and 07:30Z (CST) *)
-  let daily_0130 = Result.get_ok (Cron.daily_at ~hour:1 ~minute:30) in
-  Alcotest.(check bool)
-    "specific hour fires on FIRST occurrence 06:30Z (CDT)" true
-    (Cron.is_due daily_0130 ~tz:chicago
-       ~now:(ptime_of_rfc3339 "2026-11-01T06:30:00Z"));
-  Alcotest.(check bool)
-    "specific hour does NOT double-fire on SECOND occurrence 07:30Z (CST)" false
-    (Cron.is_due daily_0130 ~tz:chicago
-       ~now:(ptime_of_rfc3339 "2026-11-01T07:30:00Z"));
-  let every_hour_30 = Result.get_ok (Cron.hourly ~minute:30 ()) in
-  Alcotest.(check bool)
-    "hourly * fires on FIRST occurrence 06:30Z" true
-    (Cron.is_due every_hour_30 ~tz:chicago
-       ~now:(ptime_of_rfc3339 "2026-11-01T06:30:00Z"));
-  Alcotest.(check bool)
-    "hourly * ALSO fires on SECOND occurrence 07:30Z" true
-    (Cron.is_due every_hour_30 ~tz:chicago
-       ~now:(ptime_of_rfc3339 "2026-11-01T07:30:00Z"));
+    (* Fall-back repeated hour: 2026-11-01 01:30 occurs at 06:30Z (CDT) and 07:30Z (CST) *)
+    let daily_0130 = Result.get_ok (Cron.daily_at ~hour:1 ~minute:30) in
+    Alcotest.(check bool)
+      "specific hour fires on FIRST occurrence 06:30Z (CDT)" true
+      (Cron.is_due daily_0130 ~tz:chicago
+         ~now:(ptime_of_rfc3339 "2026-11-01T06:30:00Z"));
+    Alcotest.(check bool)
+      "specific hour does NOT double-fire on SECOND occurrence 07:30Z (CST)"
+      false
+      (Cron.is_due daily_0130 ~tz:chicago
+         ~now:(ptime_of_rfc3339 "2026-11-01T07:30:00Z"));
+    let every_hour_30 = Result.get_ok (Cron.hourly ~minute:30 ()) in
+    Alcotest.(check bool)
+      "hourly * fires on FIRST occurrence 06:30Z" true
+      (Cron.is_due every_hour_30 ~tz:chicago
+         ~now:(ptime_of_rfc3339 "2026-11-01T06:30:00Z"));
+    Alcotest.(check bool)
+      "hourly * ALSO fires on SECOND occurrence 07:30Z" true
+      (Cron.is_due every_hour_30 ~tz:chicago
+         ~now:(ptime_of_rfc3339 "2026-11-01T07:30:00Z")));
 
   (* IANA Europe/London DST transitions (2026):
      Spring-forward: Sunday 2026-03-29 01:00 UTC -> 02:00 BST (+01:00)
      Fall-back:      Sunday 2026-10-25 01:00 UTC (02:00 BST -> 01:00 GMT) *)
-  let london = Result.get_ok (Tz.of_string "Europe/London") in
-  let daily_0115 = Result.get_ok (Cron.daily_at ~hour:1 ~minute:15) in
-  let next_london_spring =
-    Cron.next_due_after daily_0115 ~tz:london
-      ~after:(ptime_of_rfc3339 "2026-03-29T00:30:00Z")
-  in
-  (* 2026-03-29 01:15 skipped in London -> 2026-03-30 01:15 BST = 00:15 UTC *)
-  Alcotest.(check (option string))
-    "London spring-forward skips 01:15 -> 2026-03-30T00:15:00Z"
-    (Some "2026-03-30T00:15:00Z")
-    (Option.map rfc3339_of_ptime next_london_spring);
-  Alcotest.(check bool)
-    "London fall-back first 01:15 at 00:15Z (BST) fires" true
-    (Cron.is_due daily_0115 ~tz:london
-       ~now:(ptime_of_rfc3339 "2026-10-25T00:15:00Z"));
-  Alcotest.(check bool)
-    "London fall-back second 01:15 at 01:15Z (GMT) does not fire" false
-    (Cron.is_due daily_0115 ~tz:london
-       ~now:(ptime_of_rfc3339 "2026-10-25T01:15:00Z"))
+  if Sys.file_exists "/usr/share/zoneinfo/Europe/London" then (
+    let london = Result.get_ok (Tz.of_string "Europe/London") in
+    let daily_0115 = Result.get_ok (Cron.daily_at ~hour:1 ~minute:15) in
+    let next_london_spring =
+      Cron.next_due_after daily_0115 ~tz:london
+        ~after:(ptime_of_rfc3339 "2026-03-29T00:30:00Z")
+    in
+    (* 2026-03-29 01:15 skipped in London -> 2026-03-30 01:15 BST = 00:15 UTC *)
+    Alcotest.(check (option string))
+      "London spring-forward skips 01:15 -> 2026-03-30T00:15:00Z"
+      (Some "2026-03-30T00:15:00Z")
+      (Option.map rfc3339_of_ptime next_london_spring);
+    Alcotest.(check bool)
+      "London fall-back first 01:15 at 00:15Z (BST) fires" true
+      (Cron.is_due daily_0115 ~tz:london
+         ~now:(ptime_of_rfc3339 "2026-10-25T00:15:00Z"));
+    Alcotest.(check bool)
+      "London fall-back second 01:15 at 01:15Z (GMT) does not fire" false
+      (Cron.is_due daily_0115 ~tz:london
+         ~now:(ptime_of_rfc3339 "2026-10-25T01:15:00Z")))
 
 let () =
   Alcotest.run "test_schedule_cron"

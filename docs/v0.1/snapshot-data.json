@@ -14,8 +14,8 @@
     "node": "22",
     "inertia": "v3",
     "inertiaVue": "3.11.0",
-    "releaseVersion": "0.1.0",
-    "releaseTag": "v0.1.0",
+    "releaseVersion": "0.1.1",
+    "releaseTag": "v0.1.1",
     "sqliteLocked": "5.4.2",
     "sqliteEngineMin": "3.35.0",
     "reasonReact": "0.17.0",
@@ -26,7 +26,7 @@
     "smtpLockedCount": 67
   },
   "workspace": {
-    "version": "0.1.0",
+    "version": "0.1.1",
     "license": "MIT",
     "duneLang": "3.25",
     "lockedPackageCount": 170,
@@ -34,7 +34,7 @@
       {
         "name": "camavel_shared",
         "path": "packages/camavel_shared",
-        "version": "0.1.0",
+        "version": "0.1.1",
         "license": "MIT",
         "synopsis": "Dual-mode Stdlib-only shared contracts, patches, and GADT routes for Camavel",
         "defaultPlan": true,
@@ -80,7 +80,7 @@
       {
         "name": "camavel_db",
         "path": "packages/camavel_db",
-        "version": "0.1.0",
+        "version": "0.1.1",
         "license": "MIT",
         "synopsis": "Cancellation-safe Eio database pool, transactions, and PostgreSQL/SQLite helpers for Camavel",
         "defaultPlan": true,
@@ -181,7 +181,7 @@
       {
         "name": "camavel_html",
         "path": "packages/camavel_html",
-        "version": "0.1.0",
+        "version": "0.1.1",
         "license": "MIT",
         "synopsis": "Zero-PPX server HTML5 and HTMX combinators for Camavel",
         "defaultPlan": true,
@@ -222,7 +222,7 @@
       {
         "name": "camavel_migrations",
         "path": "packages/camavel_migrations",
-        "version": "0.1.0",
+        "version": "0.1.1",
         "license": "MIT",
         "synopsis": "SQL migration runner, advisory locking, and live schema-drift verifier for Camavel",
         "defaultPlan": true,
@@ -273,7 +273,7 @@
       {
         "name": "camavel_http",
         "path": "packages/camavel_http",
-        "version": "0.1.0",
+        "version": "0.1.1",
         "license": "MIT",
         "synopsis": "Cohttp-eio HTTP/1.1 engine, GADT router, sessions, CSRF, and TypeScript codegen for Camavel",
         "defaultPlan": true,
@@ -414,7 +414,7 @@
       {
         "name": "camavel_inertia",
         "path": "packages/camavel_inertia",
-        "version": "0.1.0",
+        "version": "0.1.1",
         "license": "MIT",
         "synopsis": "Inertia v3 server wire protocol and Vite manifest resolver for Camavel",
         "defaultPlan": true,
@@ -445,7 +445,7 @@
       {
         "name": "camavel_inertia_melange",
         "path": "packages/camavel_inertia_melange",
-        "version": "0.1.0",
+        "version": "0.1.1",
         "license": "MIT",
         "synopsis": "Melange Inertia v3 React bindings and Js.Json contract interpreter for Camavel",
         "defaultPlan": true,
@@ -501,7 +501,7 @@
       {
         "name": "camavel",
         "path": "packages/camavel",
-        "version": "0.1.0",
+        "version": "0.1.1",
         "license": "MIT",
         "synopsis": "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml",
         "defaultPlan": true,
@@ -702,7 +702,7 @@
       {
         "name": "camavel_test",
         "path": "packages/camavel_test",
-        "version": "0.1.0",
+        "version": "0.1.1",
         "license": "MIT",
         "synopsis": "In-process HTTP client, Eio mocks, SQLite/PostgreSQL harnesses, and query counters for Camavel",
         "defaultPlan": true,
@@ -758,7 +758,7 @@
       {
         "name": "camavel_cli",
         "path": "packages/camavel_cli",
-        "version": "0.1.0",
+        "version": "0.1.1",
         "license": "MIT",
         "synopsis": "Command-line tool, JSON spine, project scaffolder, and hot-reload dev supervisor for Camavel",
         "defaultPlan": true,
@@ -901,7 +901,7 @@
       {
         "name": "camavel_driver_s3",
         "path": "drivers/s3",
-        "version": "0.1.0",
+        "version": "0.1.1",
         "license": "MIT",
         "synopsis": "Optional isolated S3 SigV4 storage driver overlay for Camavel",
         "defaultPlan": false,
@@ -937,7 +937,7 @@
       {
         "name": "camavel_driver_smtp",
         "path": "drivers/smtp",
-        "version": "0.1.0",
+        "version": "0.1.1",
         "license": "MIT",
         "synopsis": "Optional isolated RFC 5321/5322 SMTP and HTTP transactional mail driver for Camavel",
         "defaultPlan": false,

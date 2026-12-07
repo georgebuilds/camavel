@@ -4,6 +4,10 @@
  * bytecode interpreter for C primitives with > 5 arguments, causing immediate
  * SIGSEGV under ocamlrun and utop when executing async PostgreSQL queries. */
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #define CAML_NAME_SPACE
 #include <caml/mlvalues.h>
 #include <caml/memory.h>

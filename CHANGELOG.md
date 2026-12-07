@@ -6,6 +6,16 @@ Camavel follows pre-1.0 Semantic Versioning across all twelve published opam pac
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-07
+
+### Fixed
+
+- Raised the `postgresql` lower bound in `camavel_db.opam` and `camavel.opam` from `>= 5.2.0` to `>= 5.4.0` to match the `Postgresql.connection` API used by `camavel_db`.
+- Defined `_GNU_SOURCE` in `packages/camavel_db/shim/pg_bytecode_shim_stubs.c` so `RTLD_DEFAULT` resolves cleanly on older glibc distributions such as CentOS 9.
+- Made `packages/camavel/test/test_cache_tiers.ml` and `packages/camavel/test/test_schedule_cron.ml` pass in minimal containers without system `tzdata` (`/usr/share/zoneinfo`).
+
+## [0.1.0] - 2026-12-07
+
 ### Added
 
 - Bounded lower and upper SemVer constraints across all twelve generated `.opam` manifests (ten default MIT packages plus isolated `camavel_driver_s3` and `camavel_driver_smtp` overlays) with unified `georgebuilds/camavel` metadata and `opam lint --strict --warnings=@1..99` verification.

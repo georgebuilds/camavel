@@ -37,22 +37,20 @@ const link = (path: string) => withBase(path)
         <a class="fw-button fw-button-secondary" :href="link('/api/index.html')" target="_self">API Reference</a>
       </div>
     </div>
-    <div class="fw-example">
-      <h2>Follow one request</h2>
-      <ol class="fw-trace">
-        <li><span>Route</span><code>Route.Auth.Authenticated : ('params, _) Route.t<small>Access-indexed GADT routes shared between native OCaml and Melange</small></code></li>
-        <li><span>Handler</span><code>Camavel.Env.t -&gt; Session.Principal.t -&gt; Request.t<small>Direct-style Eio handlers over explicit capability records without monad stacks</small></code></li>
-        <li><span>Transaction</span><code>Camavel_db.Tx.transaction env.db<small>One checked-out SQL connection with protected rollback and atomic Jobs.enqueue</small></code></li>
-        <li><span>Response</span><code>Inertia.render / Camavel_html<small>Single-source Contract.t driving Yojson, generated types.ts, Vue 3, and HTMX</small></code></li>
-      </ol>
-    </div>
+    <TinkerTerminal />
   </section>
 
   <section class="fw-section" aria-labelledby="workbench-heading">
     <div class="fw-section-head">
       <h2 id="workbench-heading">Four compiler-checked boundaries in one vertical slice</h2>
-      <p>Inspect how the starter publishing application carries a single post update from a dual-mode GADT route through a reified contract, a direct-style Eio transaction, and a type-checked Vue 3 form.</p>
+      <p>Follow one request from a dual-mode GADT route through a reified contract, a direct-style Eio transaction, and a type-checked Vue 3 form.</p>
     </div>
+    <ol class="fw-trace-strip" aria-label="Follow one request">
+      <li><span>Route</span><code>Route.Auth.Authenticated : ('params, _) Route.t</code><small>Access-indexed GADT routes shared between native OCaml and Melange</small></li>
+      <li><span>Handler</span><code>Camavel.Env.t -&gt; Session.Principal.t -&gt; Request.t</code><small>Direct-style Eio handlers over explicit capability records without monad stacks</small></li>
+      <li><span>Transaction</span><code>Camavel_db.Tx.transaction env.db</code><small>One checked-out SQL connection with protected rollback and atomic Jobs.enqueue</small></li>
+      <li><span>Response</span><code>Inertia.render / Camavel_html</code><small>Single-source Contract.t driving Yojson, generated types.ts, Vue 3, and HTMX</small></li>
+    </ol>
     <WorkbenchTabs />
   </section>
 

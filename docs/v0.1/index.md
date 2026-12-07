@@ -17,7 +17,16 @@ const link = (path: string) => withBase(path)
   <section class="fw-hero">
     <div class="fw-hero-copy">
       <p class="fw-stage">Pre-1.0 Beta</p>
-      <h1>Cam<span>avel</span></h1>
+      <div class="fw-hero-brand">
+        <img
+          class="fw-hero-logo"
+          :src="link('/logo.svg')"
+          alt="Camavel logo"
+          width="95"
+          height="108"
+        />
+        <h1>Cam<span>avel</span></h1>
+      </div>
       <p class="fw-lede">An MIT-licensed, Laravel-inspired full-stack web framework for OCaml.</p>
       <p class="fw-intro">Direct-style Eio concurrency, access-indexed GADT routes, dual-mode <code>camavel.shared</code> contracts for Yojson, TypeScript, and Melange, cancellation-safe SQLite 3 and PostgreSQL 16 transactions, SQL-first migrations with drift checks, Inertia v3 + Vue 3 alongside zero-PPX <code>Camavel_html</code> + HTMX, and a hot-reloading <code>camavel dev</code> supervisor.</p>
       <div class="fw-actions">

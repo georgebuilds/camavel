@@ -2,7 +2,10 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, normalize, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const BASE = process.env.DOCS_BASE ?? '/camavel/'
+const RAW_BASE = process.env.DOCS_BASE ?? '/camavel/'
+const BASE = RAW_BASE.endsWith('/') ? RAW_BASE : `${RAW_BASE}/`
+const ORIGIN = (process.env.DOCS_ORIGIN ?? 'https://georgebuilds.github.io').replace(/\/+$/, '')
+const EXPECTED_OG_IMAGE = new URL('og-image.png', new URL(BASE, `${ORIGIN}/`)).href
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
 const DOCS_DIR = resolve(SCRIPTS_DIR, '..')
 const DIST = resolve(DOCS_DIR, process.env.DOCS_OUT_DIR ?? '.vitepress/dist')
@@ -23,6 +26,23 @@ const EXPECTED_API_PACKAGES = [
   'camavel_driver_smtp',
 ]
 const STATUS_BANNER_RE = /Pre-1\.0 (?:Alpha|Beta)/
+
+const REQUIRED_BRAND_ASSETS = [
+  'logo.svg',
+  'favicon.svg',
+  'favicon.ico',
+  'favicon-16x16.png',
+  'favicon-32x32.png',
+  'favicon-48x48.png',
+  'apple-touch-icon.png',
+  'android-chrome-192x192.png',
+  'android-chrome-512x512.png',
+  'android-chrome-maskable-512x512.png',
+  'mstile-150x150.png',
+  'site.webmanifest',
+  'browserconfig.xml',
+  'og-image.png',
+]
 
 const REQUIRED_FILES = [
   'index.html',
@@ -221,11 +241,105 @@ if (!existsSync(DIST)) {
   process.exit(1)
 }
 
-// 1. Verify complete 51-artifact inventory
+// 1. Verify complete artifact inventory
 for (const rel of REQUIRED_FILES) {
   const full = join(DIST, rel)
   if (!existsSync(full) || statSync(full).size === 0) {
     errors.push(`Missing or empty required artifact: ${rel}`)
+  }
+}
+
+// 1b. Verify brand, favicon, PWA manifest, browserconfig, and OG/Twitter/JSON-LD metadata
+for (const asset of REQUIRED_BRAND_ASSETS) {
+  const full = join(DIST, asset)
+  if (!existsSync(full) || statSync(full).size === 0) {
+    errors.push(`Missing or empty required brand asset: ${asset}`)
+  }
+}
+
+const manifestPath = join(DIST, 'site.webmanifest')
+if (existsSync(manifestPath)) {
+  try {
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    if (manifest.start_url !== BASE) {
+      errors.push(`site.webmanifest: expected start_url="${BASE}", got "${manifest.start_url}"`)
+    }
+    if (manifest.scope !== BASE) {
+      errors.push(`site.webmanifest: expected scope="${BASE}", got "${manifest.scope}"`)
+    }
+    for (const icon of manifest.icons ?? []) {
+      if (typeof icon.src !== 'string' || !icon.src.startsWith(BASE)) {
+        errors.push(`site.webmanifest: icon src outside base ${BASE}: ${icon.src}`)
+      } else {
+        const iconFile = join(DIST, icon.src.slice(BASE.length))
+        if (!existsSync(iconFile) || statSync(iconFile).size === 0) {
+          errors.push(`site.webmanifest: missing icon file ${icon.src}`)
+        }
+      }
+    }
+  } catch (err) {
+    errors.push(`site.webmanifest: invalid JSON (${err.message})`)
+  }
+}
+
+const browserconfigPath = join(DIST, 'browserconfig.xml')
+if (existsSync(browserconfigPath)) {
+  const browserconfig = readFileSync(browserconfigPath, 'utf8')
+  const expectedTileSrc = `${BASE}mstile-150x150.png`
+  if (!browserconfig.includes(expectedTileSrc)) {
+    errors.push(`browserconfig.xml: missing tile src ${expectedTileSrc}`)
+  }
+}
+
+function verifyBrandHead(relFile) {
+  const full = join(DIST, relFile)
+  if (!existsSync(full)) return
+  const html = readFileSync(full, 'utf8')
+  const requiredSnippets = [
+    `href="${BASE}favicon.ico"`,
+    `href="${BASE}favicon.svg"`,
+    `href="${BASE}favicon-32x32.png"`,
+    `href="${BASE}favicon-16x16.png"`,
+    `href="${BASE}apple-touch-icon.png"`,
+    `href="${BASE}site.webmanifest"`,
+    'name="theme-color" media="(prefers-color-scheme: light)" content="#fffcfa"',
+    'name="theme-color" media="(prefers-color-scheme: dark)" content="#1c181a"',
+    'name="msapplication-TileColor" content="#1c181a"',
+    `name="msapplication-config" content="${BASE}browserconfig.xml"`,
+    'name="twitter:card" content="summary_large_image"',
+    `property="og:image" content="${EXPECTED_OG_IMAGE}"`,
+    'property="og:image:type" content="image/png"',
+    'property="og:image:width" content="1200"',
+    'property="og:image:height" content="630"',
+    'property="og:image:alt" content="Camavel"',
+    `name="twitter:image" content="${EXPECTED_OG_IMAGE}"`,
+    'name="twitter:image:alt" content="Camavel"',
+  ]
+  for (const snippet of requiredSnippets) {
+    if (!html.includes(snippet)) {
+      errors.push(`${relFile}: missing required brand/SEO head tag snippet: ${snippet}`)
+    }
+  }
+  const ldJsonMatch = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/i)
+  if (!ldJsonMatch) {
+    errors.push(`${relFile}: missing SoftwareSourceCode JSON-LD script`)
+  } else {
+    try {
+      const ld = JSON.parse(ldJsonMatch[1])
+      if (ld.image !== EXPECTED_OG_IMAGE) {
+        errors.push(`${relFile}: JSON-LD image expected "${EXPECTED_OG_IMAGE}", got "${ld.image}"`)
+      }
+    } catch (err) {
+      errors.push(`${relFile}: invalid JSON-LD (${err.message})`)
+    }
+  }
+}
+
+verifyBrandHead('index.html')
+if (existsSync(VERSIONS_PATH)) {
+  const versionsCfgHead = JSON.parse(readFileSync(VERSIONS_PATH, 'utf8'))
+  for (const snap of versionsCfgHead.snapshots ?? []) {
+    verifyBrandHead(`${snap.version}/index.html`)
   }
 }
 
@@ -732,7 +846,7 @@ console.log(
   [
     'verify-dist passed:',
     `${allHtmlFiles.length} HTML pages scanned`,
-    `${REQUIRED_FILES.length} required artifacts verified`,
+    `${REQUIRED_FILES.length} required artifacts + ${REQUIRED_BRAND_ASSETS.length} brand assets verified`,
     `api=${apiPackageCount} packages (${apiHtmlCount} HTML pages)`,
     `snapshots=${verifiedSnapshotCount} (${snapshotHtmlCount} HTML pages, canonical upward)`,
     `${sitemapUrlCount} sitemap URLs under ${BASE}`,

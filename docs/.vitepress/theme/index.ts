@@ -10,7 +10,6 @@ const theme: Theme = {
   Layout: () =>
     h(DefaultTheme.Layout, null, {
       'layout-top': () => h(AlphaBanner),
-      'nav-bar-title-before': () => h('span', { class: 'fw-mark', 'aria-hidden': 'true' }),
     }),
   enhanceApp({ app, router }) {
     app.component('WorkbenchTabs', WorkbenchTabs)

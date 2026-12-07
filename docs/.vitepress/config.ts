@@ -44,10 +44,12 @@ const resolvedMatomoSiteId =
     ? String(matomoConfig.siteId).trim()
     : '')
 
-const base = process.env.DOCS_BASE ?? '/camavel/'
+const rawBase = process.env.DOCS_BASE ?? '/camavel/'
+const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`
 const outDir = process.env.DOCS_OUT_DIR ?? '.vitepress/dist'
 const docsOrigin = process.env.DOCS_ORIGIN ?? 'https://georgebuilds.github.io'
 const siteUrl = new URL(base, docsOrigin)
+const ogImageUrl = new URL('og-image.png', siteUrl).href
 
 const quickstart: DefaultTheme.SidebarItem = {
   text: 'Quickstart',
@@ -197,9 +199,26 @@ const versionNavItems: DefaultTheme.NavItemWithLink[] = [
 ]
 
 const head: HeadConfig[] = [
+  ['link', { rel: 'icon', href: `${base}favicon.ico`, sizes: '48x48' }],
+  ['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}favicon.svg` }],
+  ['link', { rel: 'icon', type: 'image/png', sizes: '32x32', href: `${base}favicon-32x32.png` }],
+  ['link', { rel: 'icon', type: 'image/png', sizes: '16x16', href: `${base}favicon-16x16.png` }],
+  ['link', { rel: 'apple-touch-icon', sizes: '180x180', href: `${base}apple-touch-icon.png` }],
+  ['link', { rel: 'manifest', href: `${base}site.webmanifest` }],
+  ['meta', { name: 'theme-color', media: '(prefers-color-scheme: light)', content: '#fffcfa' }],
+  ['meta', { name: 'theme-color', media: '(prefers-color-scheme: dark)', content: '#1c181a' }],
+  ['meta', { name: 'msapplication-TileColor', content: '#1c181a' }],
+  ['meta', { name: 'msapplication-config', content: `${base}browserconfig.xml` }],
   ['meta', { property: 'og:site_name', content: 'Camavel' }],
   ['meta', { property: 'og:type', content: 'website' }],
-  ['meta', { name: 'twitter:card', content: 'summary' }],
+  ['meta', { property: 'og:image', content: ogImageUrl }],
+  ['meta', { property: 'og:image:type', content: 'image/png' }],
+  ['meta', { property: 'og:image:width', content: '1200' }],
+  ['meta', { property: 'og:image:height', content: '630' }],
+  ['meta', { property: 'og:image:alt', content: 'Camavel' }],
+  ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
+  ['meta', { name: 'twitter:image', content: ogImageUrl }],
+  ['meta', { name: 'twitter:image:alt', content: 'Camavel' }],
   [
     'script',
     { type: 'application/ld+json' },
@@ -210,6 +229,7 @@ const head: HeadConfig[] = [
       description:
         'An MIT-licensed, Laravel-inspired full-stack web framework for OCaml with direct-style Eio concurrency, access-indexed GADT routes, dual-mode Melange contracts, Inertia v3 + Vue 3 and zero-PPX Camavel_html views, cancellation-safe SQL transactions, SQL-first migrations with drift checks, and a hot-reloading camavel dev supervisor.',
       url: siteUrl.href,
+      image: ogImageUrl,
       codeRepository: 'https://github.com/georgebuilds/camavel',
       programmingLanguage: ['OCaml', 'TypeScript', 'SQL'],
       license: 'https://opensource.org/licenses/MIT',

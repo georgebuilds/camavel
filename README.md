@@ -1,9 +1,15 @@
-# Camavel
+<p align="center">
+  <img src="docs/public/logo.svg" alt="Camavel logo" width="180" />
+</p>
 
-[![CI](https://github.com/georgebuilds/camavel/actions/workflows/ci.yml/badge.svg)](https://github.com/georgebuilds/camavel/actions/workflows/ci.yml)
-[![codecov](https://codecov.io/gh/georgebuilds/camavel/graph/badge.svg?branch=main)](https://codecov.io/gh/georgebuilds/camavel)
-[![Docs](https://github.com/georgebuilds/camavel/actions/workflows/docs.yml/badge.svg)](https://georgebuilds.github.io/camavel/)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+<h1 align="center">Camavel</h1>
+
+<p align="center">
+  <a href="https://github.com/georgebuilds/camavel/actions/workflows/ci.yml"><img src="https://github.com/georgebuilds/camavel/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://codecov.io/gh/georgebuilds/camavel"><img src="https://codecov.io/gh/georgebuilds/camavel/graph/badge.svg?branch=main" alt="codecov" /></a>
+  <a href="https://georgebuilds.github.io/camavel/"><img src="https://github.com/georgebuilds/camavel/actions/workflows/docs.yml/badge.svg" alt="Docs" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT" /></a>
+</p>
 
 An MIT-licensed, Laravel-inspired full-stack web framework for OCaml.
 

@@ -1,6 +1,6 @@
 opam-version: "2.0"
 name: "camavel_driver_s3"
-version: "0.1.0"
+version: "0.1.1"
 synopsis: "Optional isolated S3 SigV4 storage driver overlay for Camavel"
 description:
   "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (pure-OCaml AWS SigV4 S3, Cloudflare R2, and MinIO storage driver)."
@@ -24,7 +24,7 @@ depends: [
   "base-unix" {= "base"}
   "base64" {= "3.5.2"}
   "bigstringaf" {= "0.10.0"}
-  "camavel" {= "0.1.0"}
+  "camavel" {= "0.1.1"}
   "cmdliner" {= "2.1.2"}
   "cohttp" {= "6.3.0"}
   "cohttp-eio" {= "6.3.0"}

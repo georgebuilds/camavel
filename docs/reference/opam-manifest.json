@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "releaseVersion": "0.1.0",
+  "releaseVersion": "0.1.1",
   "ocamlBound": ">= 5.5.0",
   "duneBound": ">= 3.25",
   "packages": [
     {
       "name": "camavel_shared",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "license": "MIT",
       "workspace": "default",
       "opamPath": "camavel_shared.opam",
@@ -125,7 +125,7 @@
     },
     {
       "name": "camavel_db",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "license": "MIT",
       "workspace": "default",
       "opamPath": "camavel_db.opam",
@@ -441,7 +441,7 @@
     },
     {
       "name": "camavel_html",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "license": "MIT",
       "workspace": "default",
       "opamPath": "camavel_html.opam",
@@ -780,7 +780,7 @@
     },
     {
       "name": "camavel_migrations",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "license": "MIT",
       "workspace": "default",
       "opamPath": "camavel_migrations.opam",
@@ -911,7 +911,7 @@
     },
     {
       "name": "camavel_http",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "license": "MIT",
       "workspace": "default",
       "opamPath": "camavel_http.opam",
@@ -1398,7 +1398,7 @@
     },
     {
       "name": "camavel_inertia",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "license": "MIT",
       "workspace": "default",
       "opamPath": "camavel_inertia.opam",
@@ -1449,7 +1449,7 @@
     },
     {
       "name": "camavel_inertia_melange",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "license": "MIT",
       "workspace": "default",
       "opamPath": "camavel_inertia_melange.opam",
@@ -1562,7 +1562,7 @@
     },
     {
       "name": "camavel",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "license": "MIT",
       "workspace": "default",
       "opamPath": "camavel.opam",
@@ -2238,7 +2238,7 @@
     },
     {
       "name": "camavel_test",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "license": "MIT",
       "workspace": "default",
       "opamPath": "camavel_test.opam",
@@ -2387,7 +2387,7 @@
     },
     {
       "name": "camavel_cli",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "license": "MIT",
       "workspace": "default",
       "opamPath": "camavel_cli.opam",
@@ -2709,7 +2709,7 @@
     },
     {
       "name": "camavel_driver_s3",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "license": "MIT",
       "workspace": "s3-overlay",
       "opamPath": "drivers/s3/camavel_driver_s3.opam",
@@ -2792,7 +2792,7 @@
     },
     {
       "name": "camavel_driver_smtp",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "license": "MIT",
       "workspace": "drivers-overlay",
       "opamPath": "drivers/smtp/camavel_driver_smtp.opam",

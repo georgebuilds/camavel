@@ -256,17 +256,22 @@ let test_memory_lru_and_sql_shared () =
   Alcotest.(check bool)
     "production rejects RATE_LIMIT_DRIVER=memory without override" true
     (Result.is_error res_rejected);
+  let expected_tz =
+    if Sys.file_exists "/usr/share/zoneinfo/America/Chicago" then
+      "America/Chicago"
+    else "-06:00"
+  in
   let res_allowed =
     Camavel.Config.decode
       (Camavel.Config.Source.of_assoc
          (("RATE_LIMIT_DRIVER", "memory")
          :: ("ALLOW_MEMORY_RATE_LIMIT_IN_PRODUCTION", "true")
-         :: ("SCHEDULE_TIMEZONE", "America/Chicago")
+         :: ("SCHEDULE_TIMEZONE", expected_tz)
          :: base_prod))
   in
   let cfg_ok = Result.get_ok res_allowed in
   Alcotest.(check string)
-    "schedule_timezone decoded" "America/Chicago"
+    "schedule_timezone decoded" expected_tz
     (Camavel.Schedule.Timezone.name cfg_ok.schedule_timezone);
   let res_bad_tz =
     Camavel.Config.decode

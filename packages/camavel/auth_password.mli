@@ -65,6 +65,17 @@ val hash :
     [Eio.Executor_pool.submit_exn pool ~weight:1.0] so the calling Eio fiber
     suspends without blocking the event loop. *)
 
+val rehash_verified :
+  pool:Eio.Executor_pool.t ->
+  ?cost:cost ->
+  string ->
+  (encoded_hash, [ `Plain of plain_error | error ]) result
+(** Hashes an already-verified plaintext password during transparent login
+    upgrades (such as legacy hash migration or weaker Argon2id costs). Preserves
+    [max_password_bytes] and NUL-byte checks while permitting existing passwords
+    as short as [1] byte so migrated accounts are not stranded on legacy hashes.
+*)
+
 val verify :
   pool:Eio.Executor_pool.t -> encoded:string -> string -> (bool, error) result
 (** Parses PHC parameters and salt from [encoded], rejects inputs exceeding

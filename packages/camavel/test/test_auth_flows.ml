@@ -396,6 +396,200 @@ let run_password_reset_lifecycle _dialect pool =
             ~email:"ada@example.com" ~password:winning_pw ~remember_me:false))
   done
 
+let insert_legacy_user pool ~user_id ~email ~raw_password_hash =
+  let req =
+    match Db.Pool.dialect pool with
+    | Db.Dialect.Postgres ->
+        Caqti_request.Infix.(
+          (Caqti_type.(t3 string string string) ->. Caqti_type.unit)
+          @@ "INSERT INTO users (id, email, password_hash) VALUES \
+              (?::text::uuid, ?, ?)")
+    | Db.Dialect.Sqlite ->
+        Caqti_request.Infix.(
+          (Caqti_type.(t3 string string string) ->. Caqti_type.unit)
+          @@ "INSERT INTO users (id, email, password_hash) VALUES (?, ?, ?)")
+  in
+  ignore
+    (Db.Tx.transaction pool (fun tx ->
+         Db.Query.exec ~name:"test.insert_legacy_user" tx req
+           ( Camavel_shared.Id.User_id.to_string user_id,
+             email,
+             raw_password_hash );
+         Ok ()))
+
+let run_legacy_password_upgrade _dialect pool =
+  Eio_main.run @@ fun stdenv ->
+  Eio.Switch.run @@ fun sw ->
+  let mock_clock = Eio_mock.Clock.make () in
+  let t0 = 1_700_100_000.0 in
+  Eio_mock.Clock.set_time mock_clock t0;
+  let clock = (mock_clock :> float Eio.Time.clock_ty Eio.Resource.t) in
+  let cfg = Camavel.Config.make_test ~session_driver:Store.Database () in
+  let executor_pool =
+    Eio.Executor_pool.create ~sw ~domain_count:2 stdenv#domain_mgr
+  in
+  let sessions = Store.database ~pool () in
+  let env =
+    Camavel.Env.make ~config:cfg ~clock ~fs:stdenv#fs
+      ~net:(stdenv#net :> [ `Generic ] Eio.Net.ty Eio.Resource.t)
+      ~executor_pool ~db:pool ~sessions ()
+  in
+  let repo = make_repo () in
+
+  (* Seed two migrated accounts with legacy non-Argon2id hashes (one >= 12B, one 8B Laravel password) *)
+  let uid_long =
+    Result.get_ok
+      (Camavel_shared.Id.User_id.of_string
+         "01950000-0000-7000-8000-000000000601")
+  in
+  let uid_short =
+    Result.get_ok
+      (Camavel_shared.Id.User_id.of_string
+         "01950000-0000-7000-8000-000000000602")
+  in
+  let legacy_hash_long = "$2y$12$legacy-fixture:legacy-passphrase-123" in
+  let legacy_hash_short = "$2y$12$legacy-fixture:short888" in
+  insert_legacy_user pool ~user_id:uid_long ~email:"legacy@example.com"
+    ~raw_password_hash:legacy_hash_long;
+  insert_legacy_user pool ~user_id:uid_short ~email:"short-legacy@example.com"
+    ~raw_password_hash:legacy_hash_short;
+
+  (* 1. Without legacy_verifier, legacy hashes fail login cleanly *)
+  let auth_default = Auth.create ~env ~repo ~password_cost:fast_cost () in
+  let s0 = sessions.load_or_create ~clock ~cookie_value:None in
+  Alcotest.(check bool)
+    "legacy hash rejected when legacy_verifier is omitted" true
+    (match
+       Auth.login auth_default ~session:s0 ~client_ip:"127.0.0.1"
+         ~email:"legacy@example.com" ~password:"legacy-passphrase-123"
+         ~remember_me:false
+     with
+    | Error `Invalid_credentials -> true
+    | _ -> false);
+
+  (* 2. With legacy_verifier, offloaded check verifies and upgrades to Argon2id *)
+  let legacy_calls = Atomic.make 0 in
+  let legacy_worker_domain = Atomic.make None in
+  let main_domain = (Domain.self () :> int) in
+  let legacy_verifier ~pool ~encoded plaintext =
+    ignore (Atomic.fetch_and_add legacy_calls 1);
+    Eio.Executor_pool.submit_exn pool ~weight:1.0 (fun () ->
+        Atomic.set legacy_worker_domain (Some (Domain.self () :> int));
+        let prefix = "$2y$12$legacy-fixture:" in
+        if not (String.starts_with ~prefix encoded) then false
+        else
+          let expected =
+            String.sub encoded (String.length prefix)
+              (String.length encoded - String.length prefix)
+          in
+          String.equal expected plaintext)
+  in
+  let auth_with_legacy =
+    Auth.create ~env ~repo ~password_cost:fast_cost ~legacy_verifier ()
+  in
+
+  (* Unknown email must not invoke legacy_verifier *)
+  let s_unknown = sessions.load_or_create ~clock ~cookie_value:None in
+  Alcotest.(check bool)
+    "unknown account fails without calling legacy_verifier" true
+    (match
+       Auth.login auth_with_legacy ~session:s_unknown ~client_ip:"127.0.0.2"
+         ~email:"nobody@example.com" ~password:"legacy-passphrase-123"
+         ~remember_me:false
+     with
+    | Error `Invalid_credentials -> true
+    | _ -> false);
+  Alcotest.(check int)
+    "legacy_verifier not called for unknown email" 0 (Atomic.get legacy_calls);
+
+  (* Wrong password invokes legacy_verifier, fails, and keeps legacy hash *)
+  let s_wrong = sessions.load_or_create ~clock ~cookie_value:None in
+  Alcotest.(check bool)
+    "wrong legacy password fails" true
+    (match
+       Auth.login auth_with_legacy ~session:s_wrong ~client_ip:"127.0.0.3"
+         ~email:"legacy@example.com" ~password:"wrong-legacy-password"
+         ~remember_me:false
+     with
+    | Error `Invalid_credentials -> true
+    | _ -> false);
+  Alcotest.(check int)
+    "legacy_verifier called once on wrong password" 1 (Atomic.get legacy_calls);
+  let still_legacy = Option.get (repo.find_by_id pool uid_long) in
+  Alcotest.(check string)
+    "stored hash unchanged after failed legacy login" legacy_hash_long
+    still_legacy.password_hash;
+
+  (* Correct password verifies via legacy_verifier and immediately upgrades to Argon2id *)
+  let s_ok = sessions.load_or_create ~clock ~cookie_value:None in
+  (match
+     Auth.login auth_with_legacy ~session:s_ok ~client_ip:"127.0.0.3"
+       ~email:"legacy@example.com" ~password:"legacy-passphrase-123"
+       ~remember_me:false
+   with
+  | Ok p ->
+      Alcotest.(check string)
+        "logged in principal email" "legacy@example.com" p.email
+  | Error _ -> Alcotest.fail "Expected legacy login to succeed");
+  Alcotest.(check int)
+    "legacy_verifier called on first valid legacy login" 2
+    (Atomic.get legacy_calls);
+  Alcotest.(check bool)
+    "legacy_verifier ran on executor_pool worker domain" true
+    (match Atomic.get legacy_worker_domain with
+    | Some wid -> wid <> main_domain
+    | None -> false);
+
+  let upgraded = Option.get (repo.find_by_id pool uid_long) in
+  Alcotest.(check bool)
+    "stored hash upgraded to Argon2id v19" true
+    (String.starts_with ~prefix:"$argon2id$v=19$" upgraded.password_hash);
+  Alcotest.(check bool)
+    "upgraded hash no longer needs rehash" false
+    (Pw.needs_rehash ~target_cost:fast_cost upgraded.password_hash);
+
+  (* Subsequent logins (both valid and invalid) use Argon2id directly and never invoke legacy_verifier *)
+  let s_second = sessions.load_or_create ~clock ~cookie_value:None in
+  Alcotest.(check bool)
+    "second login succeeds via Argon2id" true
+    (Result.is_ok
+       (Auth.login auth_with_legacy ~session:s_second ~client_ip:"127.0.0.3"
+          ~email:"legacy@example.com" ~password:"legacy-passphrase-123"
+          ~remember_me:false));
+  let s_bad_after = sessions.load_or_create ~clock ~cookie_value:None in
+  Alcotest.(check bool)
+    "wrong password after upgrade rejected via Argon2id" true
+    (match
+       Auth.login auth_with_legacy ~session:s_bad_after ~client_ip:"127.0.0.4"
+         ~email:"legacy@example.com" ~password:"not-the-password"
+         ~remember_me:false
+     with
+    | Error `Invalid_credentials -> true
+    | _ -> false);
+  Alcotest.(check int)
+    "legacy_verifier never called again after upgrade" 2
+    (Atomic.get legacy_calls);
+
+  (* Short 8-byte migrated legacy password also upgrades cleanly to Argon2id *)
+  let s_short = sessions.load_or_create ~clock ~cookie_value:None in
+  Alcotest.(check bool)
+    "8-byte legacy password verifies and upgrades" true
+    (Result.is_ok
+       (Auth.login auth_with_legacy ~session:s_short ~client_ip:"127.0.0.5"
+          ~email:"short-legacy@example.com" ~password:"short888"
+          ~remember_me:false));
+  let upgraded_short = Option.get (repo.find_by_id pool uid_short) in
+  Alcotest.(check bool)
+    "8-byte legacy hash upgraded to Argon2id v19" true
+    (String.starts_with ~prefix:"$argon2id$v=19$" upgraded_short.password_hash);
+  let s_short_2 = sessions.load_or_create ~clock ~cookie_value:None in
+  Alcotest.(check bool)
+    "upgraded 8-byte account signs in directly via Argon2id" true
+    (Result.is_ok
+       (Auth.login auth_default ~session:s_short_2 ~client_ip:"127.0.0.5"
+          ~email:"short-legacy@example.com" ~password:"short888"
+          ~remember_me:false))
+
 let () =
   let mdir = migrations_dir () in
   Alcotest.run "test_auth_flows"
@@ -405,4 +599,8 @@ let () =
           "reset token SHA-256, supersede, concurrent single-use, session \
            revocation, TTL, prune"
           run_password_reset_lifecycle );
+      ( "Legacy_password_upgrade",
+        Camavel_test.Db_harness.dual_dialect_cases ~migrations_dir:mdir
+          "legacy_verifier fallback and immediate transparent Argon2id upgrade"
+          run_legacy_password_upgrade );
     ]

@@ -1,11 +1,13 @@
-(** Authentication facade combining Argon2id password hashing, SHA-256 reset
-    tokens, persistent auth throttling, and normalized emails. *)
+(** Authentication facade combining Argon2id password hashing, TOTP two-factor
+    authentication, SHA-256 reset tokens, persistent auth throttling, and
+    normalized emails. *)
 
 (** {1 Modules and types} *)
 
 module Password = Auth_password
 module Reset_token = Auth_reset_token
 module Throttle = Auth_throttle
+module Totp = Auth_totp
 
 module Email_norm : sig
   type error = [ `Empty | `Too_long | `Invalid_format ]
@@ -51,11 +53,16 @@ val create :
   ?throttle_policy:Throttle.policy ->
   ?reset_ttl_s:int ->
   ?resolve_client_ip:(Camavel_http.Request.t -> string) ->
+  ?legacy_verifier:
+    (pool:Eio.Executor_pool.t -> encoded:string -> string -> bool) ->
   unit ->
   t
 (** Precomputes [dummy_hash] on [env.executor_pool] for [password_cost] (default
     [Password.owasp_production]) and defaults [resolve_client_ip] to
-    [Camavel_http.Trusted_proxy.client_ip]. *)
+    [Camavel_http.Trusted_proxy.client_ip]. When optional [legacy_verifier] is
+    provided and a stored account hash is not an Argon2id v19 PHC string,
+    {!login} delegates verification to [legacy_verifier] and immediately
+    rehashes matching passwords to Argon2id via [repo.update_password_hash]. *)
 
 val client_ip : t -> Camavel_http.Request.t -> string
 
@@ -90,12 +97,13 @@ val login :
     | `Rate_limited of Throttle.rate_limited ] )
   result
 (** Checks [login_per_ip], the [(client_ip, email)] [login_per_account] bucket,
-    and a high global per-account stuffing ceiling; runs [verify_user_or_dummy]
-    on [env.executor_pool]; transparently upgrades [users.password_hash] when
-    [Password.needs_rehash] is [true]; clears the [(client_ip, email)] bucket on
-    success (charging failed attempts only); calls
-    [Session.regenerate ~rotate_csrf:true session], sets [remember_me], and
-    binds [Principal.t]. *)
+    and a high global per-account stuffing ceiling; verifies Argon2id hashes (or
+    falls back to [legacy_verifier] for non-Argon2id hashes) on
+    [env.executor_pool] with dummy-hash timing parity; transparently upgrades
+    [users.password_hash] to Argon2id when [Password.needs_rehash] is [true];
+    clears the [(client_ip, email)] bucket on success (charging failed attempts
+    only); calls [Session.regenerate ~rotate_csrf:true session], sets
+    [remember_me], and binds [Principal.t]. *)
 
 val logout : t -> session:Camavel_http.Session.t -> unit
 (** Calls [Session.invalidate session] so [Session_store.Middleware] deletes the

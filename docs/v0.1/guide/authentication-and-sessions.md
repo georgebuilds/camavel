@@ -1,6 +1,6 @@
 ---
 title: Authentication and sessions
-description: "Camavel Argon2id Executor_pool password hashing, database-backed Session_store with fixation rotation, SHA-256 password reset tokens, persistent auth throttling, and Auth_harness."
+description: "Camavel Argon2id Executor_pool password hashing, legacy hash upgrades, pure-OCaml TOTP 2FA, database-backed Session_store with fixation rotation, SHA-256 password reset tokens, persistent auth throttling, and Auth_harness."
 ---
 
 # Authentication and sessions
@@ -24,7 +24,8 @@ Authentication in Camavel enforces five load-bearing invariants by default:
 - `Password.validate_plain` enforces `12` to `128` UTF-8 bytes without silently truncating Unicode characters or spaces, and rejects NUL bytes.
 - `Password.hash` and `Password.verify` require `~pool:Eio.Executor_pool.t` and submit work via `Eio.Executor_pool.submit_exn pool ~weight:1.0`.
 - `Password.verify_user_or_dummy` executes a real `Executor_pool` Argon2id verification against `dummy_hash` when `stored_hash` is `None`, returning `false` with matching latency.
-- `Password.needs_rehash` is a pure check returning `true` when an encoded hash uses weaker cost parameters, enabling `Camavel.Auth.login` to transparently rehash legacy passwords on sign-in.
+- `Password.needs_rehash` is a pure check returning `true` when an encoded hash uses weaker cost parameters or a non-Argon2id format, enabling `Camavel.Auth.login` to transparently rehash legacy passwords on sign-in.
+- Optional `?legacy_verifier:(pool:Eio.Executor_pool.t -> encoded:string -> string -> bool)` on `Camavel.Auth.create` lets applications migrating from legacy stacks (such as Laravel `$2y$` bcrypt hashes) verify existing non-Argon2id hashes off-loop on `env.executor_pool` without adding legacy C libraries to core `camavel`. When `legacy_verifier` returns `true`, `Camavel.Auth.login` immediately rehashes the plaintext password to OWASP Argon2id via `Password.rehash_verified` and persists it through `repo.update_password_hash`; when it returns `false`, a dummy Argon2id verification still runs to preserve anti-enumeration timing parity.
 - On Linux, `camavel.argon2_preload` prevents `ld --as-needed` from dropping `libargon2` symbols in both native and bytecode builds.
 
 ```ocaml check
@@ -89,6 +90,46 @@ Default `Throttle.default_policy` limits:
 | `reset_consume:ip` | `reset_consume_per_ip` | `10` attempts | `900` s |
 
 When a bucket is exceeded, `Throttle.hit` returns ``Error (`Rate_limited { scope; retry_after_s })``. `Throttle.json_429_response` and `Throttle.with_retry_after_headers` emit HTTP `429 Too Many Requests` with `Retry-After: <seconds>`. In `Camavel.Auth.login`, `login_per_account` is keyed on `(client_ip, email)` (with a separate high global per-account credential-stuffing ceiling) and failed attempts only are charged so an unauthenticated attacker from another IP cannot lock out a legitimate user's account; successful sign-in calls `Throttle.clear_bucket` on the `(client_ip, email)` bucket.
+
+## TOTP two-factor authentication (`Camavel.Auth.Totp`)
+
+`Camavel.Auth.Totp` provides pure-OCaml RFC 6238 TOTP primitives with zero extra third-party dependencies:
+
+- **Base32 secrets:** `Totp.generate_secret` draws 20 CSPRNG bytes (160 bits) into an opaque `Totp.secret` (redacted as `<REDACTED>` by `Totp.pp_secret`), paired with strict RFC 4648 `Totp.base32_encode`, `Totp.base32_decode`, `Totp.secret_to_base32`, and `Totp.secret_of_base32`. Encrypt stored Base32 secrets at rest with `Camavel.Crypto.Field_aead`.
+- **RFC 6238 verification and replay protection:** `Totp.default_config` uses HMAC-SHA1, 6 digits, a 30-second step, and a configurable `+-1` step drift window (`window = 1`, accepting offsets `-1, 0, +1`). `Totp.verify_at_step` evaluates every step in the window with `Eqaf.equal` without short-circuiting and accepts `?last_used_step` to block same-step replay.
+- **Provisioning URIs:** `Totp.otpauth_uri` formats percent-encoded `otpauth://totp/<issuer>:<account>?secret=...&issuer=...&algorithm=...&digits=...&period=...` URIs suitable for QR rendering.
+- **One-time recovery codes:** `Totp.generate_recovery_codes` mints 8 distinct 80-bit CSPRNG recovery codes paired with 64-hex SHA-256 `recovery_code_hash` digests. `Totp.verify_recovery_code` and `Totp.consume_recovery_code` compare digests across the entire stored list using `Eqaf.equal` without short-circuiting and return the remaining digests after consuming a match.
+
+```ocaml check
+let enroll_and_verify_totp
+    ~(app_key : Camavel.Secret.t)
+    ~(user_id : string)
+    ~(email : string)
+    ~(now : Ptime.t) =
+  let cipher =
+    Camavel.Crypto.Field_aead.create ~app_key
+      ~purpose:"users.two_factor_secret" ()
+  in
+  let secret = Camavel.Auth.Totp.generate_secret () in
+  let encrypted_secret =
+    Camavel.Crypto.Field_aead.encrypt cipher ~aad:user_id
+      (Camavel.Auth.Totp.secret_to_base32 secret)
+  in
+  let uri =
+    Camavel.Auth.Totp.otpauth_uri ~issuer:"Acme" ~account:email ~secret ()
+  in
+  let code = Camavel.Auth.Totp.generate ~secret ~now () in
+  let matched_step = Camavel.Auth.Totp.verify_at_step ~secret ~now code in
+  let recovery_pairs = Camavel.Auth.Totp.generate_recovery_codes () in
+  let stored_hashes = List.map snd recovery_pairs in
+  let first_code =
+    Camavel.Auth.Totp.expose_recovery_code (fst (List.hd recovery_pairs))
+  in
+  let consumed =
+    Camavel.Auth.Totp.consume_recovery_code ~stored_hashes first_code
+  in
+  (encrypted_secret, uri, matched_step, consumed)
+```
 
 ## Migration `0005` and `Auth_harness`
 

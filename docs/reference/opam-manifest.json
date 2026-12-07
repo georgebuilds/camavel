@@ -1924,16 +1924,17 @@
         {
           "module": "Camavel.Auth",
           "mliPath": "packages/camavel/auth.mli",
-          "normalizedSha256": "1527da172c236d7eee105c7d0f082bdecb29203d85de8043450a0494e30fc3bf",
+          "normalizedSha256": "dd681fdeaca62c69d20d8bf7cf281563e0bad78ca8678b715ba3366944136714",
           "declarations": [
             "module Password = Auth_password",
             "module Reset_token = Auth_reset_token",
             "module Throttle = Auth_throttle",
+            "module Totp = Auth_totp",
             "module Email_norm : sig ... end",
             "type account_record = { user_id : Camavel_shared.Id.User_id.t; email : string; password_hash : string; email_verified_at : string option; }",
             "type repository = { find_by_email : Camavel_db.Pool.t -> string -> account_record option; find_by_id : Camavel_db.Pool.t -> Camavel_shared.Id.User_id.t -> account_record option; insert_user : Camavel_db.Tx.t -> user_id:Camavel_shared.Id.User_id.t -> email:string -> password_hash:Password.encoded_hash -> (account_record, [ `Email_taken ]) result; update_password_hash : Camavel_db.Tx.t -> user_id:Camavel_shared.Id.User_id.t -> password_hash:Password.encoded_hash -> unit; }",
             "type t",
-            "val create : env:Env.t -> repo:repository -> ?password_cost:Password.cost -> ?throttle_policy:Throttle.policy -> ?reset_ttl_s:int -> ?resolve_client_ip:(Camavel_http.Request.t -> string) -> unit -> t",
+            "val create : env:Env.t -> repo:repository -> ?password_cost:Password.cost -> ?throttle_policy:Throttle.policy -> ?reset_ttl_s:int -> ?resolve_client_ip:(Camavel_http.Request.t -> string) -> ?legacy_verifier: (pool:Eio.Executor_pool.t -> encoded:string -> string -> bool) -> unit -> t",
             "val client_ip : t -> Camavel_http.Request.t -> string",
             "val sanitize_intended_path : ?default:string -> string option -> string",
             "val register : t -> session:Camavel_http.Session.t -> client_ip:string -> new_user_id:(unit -> Camavel_shared.Id.User_id.t) -> email:string -> password:string -> password_confirmation:string -> ( Camavel_http.Session.Principal.t, [ `Validation of Validation.Field_errors.t | `Rate_limited of Throttle.rate_limited ] ) result",
@@ -1947,7 +1948,7 @@
         {
           "module": "Camavel.Auth_password",
           "mliPath": "packages/camavel/auth_password.mli",
-          "normalizedSha256": "b62b0c01cbc2deb02e82ddc67a42965e0b1e11f93266d842b7806c1ed6d917cc",
+          "normalizedSha256": "8341cbba17504ac52302b124e3a11d0a2f48603c82f91644d3d9c83b5fe6cd15",
           "declarations": [
             "type encoded_hash = private string",
             "type cost = { m_cost_kib : int; t_cost : int; parallelism : int; hash_len : int; salt_len : int; }",
@@ -1964,6 +1965,7 @@
             "val to_phc_string : encoded_hash -> string",
             "val pp_encoded_hash : Format.formatter -> encoded_hash -> unit",
             "val hash : pool:Eio.Executor_pool.t -> ?cost:cost -> string -> (encoded_hash, [ `Plain of plain_error | error ]) result",
+            "val rehash_verified : pool:Eio.Executor_pool.t -> ?cost:cost -> string -> (encoded_hash, [ `Plain of plain_error | error ]) result",
             "val verify : pool:Eio.Executor_pool.t -> encoded:string -> string -> (bool, error) result",
             "val make_dummy_hash : pool:Eio.Executor_pool.t -> ?cost:cost -> unit -> encoded_hash",
             "val verify_user_or_dummy : pool:Eio.Executor_pool.t -> dummy_hash:encoded_hash -> stored_hash:string option -> string -> bool",
@@ -2012,6 +2014,45 @@
           ]
         },
         {
+          "module": "Camavel.Auth_totp",
+          "mliPath": "packages/camavel/auth_totp.mli",
+          "normalizedSha256": "6adcec2d45e522522b59344d3e4f30c5c0cd66307981333f4327c5423ba19b25",
+          "declarations": [
+            "type algorithm = Sha1 | Sha256 | Sha512",
+            "type config = { algorithm : algorithm; digits : int; period_s : int; window : int; }",
+            "val default_config : config",
+            "val algorithm_to_string : algorithm -> string",
+            "val base32_encode : string -> string",
+            "val base32_decode : string -> (string, [ `Invalid_base32 ]) result",
+            "type secret",
+            "val default_secret_bytes : int",
+            "val generate_secret : ?bytes_len:int -> unit -> secret",
+            "val secret_of_raw_bytes : string -> (secret, [ `Empty ]) result",
+            "val secret_to_raw_bytes : secret -> string",
+            "val secret_of_base32 : string -> (secret, [ `Empty | `Invalid_base32 ]) result",
+            "val secret_to_base32 : secret -> string",
+            "val secret_equal : secret -> secret -> bool",
+            "val pp_secret : Format.formatter -> secret -> unit",
+            "val step_of_ptime : ?period_s:int -> Ptime.t -> int64",
+            "val generate_for_step : ?config:config -> secret:secret -> step:int64 -> unit -> string",
+            "val generate : ?config:config -> secret:secret -> now:Ptime.t -> unit -> string",
+            "val verify_at_step : ?config:config -> ?last_used_step:int64 -> secret:secret -> now:Ptime.t -> string -> int64 option",
+            "val verify : ?config:config -> secret:secret -> now:Ptime.t -> string -> bool",
+            "val otpauth_uri : ?config:config -> issuer:string -> account:string -> secret:secret -> unit -> string",
+            "type recovery_code",
+            "type recovery_code_hash = private string",
+            "val default_recovery_code_count : int",
+            "val generate_recovery_codes : ?count:int -> unit -> (recovery_code * recovery_code_hash) list",
+            "val expose_recovery_code : recovery_code -> string",
+            "val pp_recovery_code : Format.formatter -> recovery_code -> unit",
+            "val hash_recovery_code : string -> recovery_code_hash",
+            "val recovery_code_hash_to_string : recovery_code_hash -> string",
+            "val recovery_code_hash_of_string : string -> (recovery_code_hash, [ `Invalid_hash ]) result",
+            "val verify_recovery_code : stored_hashes:recovery_code_hash list -> string -> bool",
+            "val consume_recovery_code : stored_hashes:recovery_code_hash list -> string -> [ `Matched of recovery_code_hash list | `Invalid ]"
+          ]
+        },
+        {
           "module": "Camavel.Cache",
           "mliPath": "packages/camavel/cache.mli",
           "normalizedSha256": "b18884ae517c8de56cbbd9eedd3b1bac1ab14b07700594cc976730e291eb80a8",
@@ -2032,7 +2073,7 @@
         {
           "module": "Camavel",
           "mliPath": "packages/camavel/camavel.mli",
-          "normalizedSha256": "74093469a34ed73d08d54ed3e34fef36502ea6f7c19607aa1d521e74a25b0b20",
+          "normalizedSha256": "a539087bc67dc65bdc5b3f4964a7d59a4c0e2e53d3e6f0661acd9b650fbe9242",
           "declarations": [
             "module Shared = Camavel_shared",
             "module Db = Camavel_db",
@@ -2043,6 +2084,7 @@
             "module Version = Version",
             "module Application = Application",
             "module Secret = Secret",
+            "module Crypto = Crypto",
             "module Validation = Validation",
             "module Form_request = Form_request",
             "module Gate = Gate",
@@ -2111,6 +2153,32 @@
             "type tls_verifier = cert_path:string -> key_path:string -> min_days:int -> now:Ptime.t -> tls_preflight_result",
             "val evaluate : ?target_env:Config.App_env.t -> ?public_dir_override:string -> ?allow_local_https:bool -> ?allow_direct_http_edge:bool -> ?allow_chaos_probes:bool -> ?tls_min_days:int -> ?now:Ptime.t -> ?tls_verifier:tls_verifier -> source:Config.Source.t -> file_exists:(string -> bool) -> file_size:(string -> int64 option) -> unit -> report",
             "val report_to_yojson : report -> Yojson.Safe.t"
+          ]
+        },
+        {
+          "module": "Camavel.Crypto",
+          "mliPath": "packages/camavel/crypto.mli",
+          "normalizedSha256": "408124cdcea53a489b7488e895a4879f510ad71d94cb5f19d908b6f3db505d4d",
+          "declarations": [
+            "module Field_aead = Crypto_field_aead"
+          ]
+        },
+        {
+          "module": "Camavel.Crypto_field_aead",
+          "mliPath": "packages/camavel/crypto_field_aead.mli",
+          "normalizedSha256": "b374f1e4a9db4ea2f9c23915f587342924637528bda7cafdbac2f80f349c36bc",
+          "declarations": [
+            "type t",
+            "type error = [ `Malformed | `Decryption_failed ]",
+            "type decrypt_result = { plaintext : string; decrypted_with_previous_key : bool }",
+            "val create : app_key:Secret.t -> ?previous_keys:Secret.t list -> purpose:string -> unit -> t",
+            "val purpose : t -> string",
+            "val encrypt : t -> ?aad:string -> string -> string",
+            "val decrypt_with_info : t -> ?aad:string -> string -> (decrypt_result, error) result",
+            "val decrypt : t -> ?aad:string -> string -> (string, error) result",
+            "val pp : Format.formatter -> t -> unit",
+            "val pp_error : Format.formatter -> error -> unit",
+            "val error_to_string : error -> string"
           ]
         },
         {

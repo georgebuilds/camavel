@@ -1,6 +1,7 @@
 module Password = Auth_password
 module Reset_token = Auth_reset_token
 module Throttle = Auth_throttle
+module Totp = Auth_totp
 module Fe = Validation.Field_errors
 
 module Email_norm = struct
@@ -82,12 +83,15 @@ type t = {
   throttle_policy : Throttle.policy;
   reset_ttl_s : int;
   resolve_client_ip : Camavel_http.Request.t -> string;
+  legacy_verifier :
+    (pool:Eio.Executor_pool.t -> encoded:string -> string -> bool) option;
 }
 
 let create ~env ~repo ?(password_cost = Password.owasp_production)
     ?(throttle_policy = Throttle.default_policy)
     ?(reset_ttl_s = Reset_token.default_ttl_s)
-    ?(resolve_client_ip = Camavel_http.Trusted_proxy.client_ip) () =
+    ?(resolve_client_ip = Camavel_http.Trusted_proxy.client_ip) ?legacy_verifier
+    () =
   let dummy_hash =
     Password.make_dummy_hash ~pool:env.Env.executor_pool ~cost:password_cost ()
   in
@@ -99,6 +103,7 @@ let create ~env ~repo ?(password_cost = Password.owasp_production)
     throttle_policy;
     reset_ttl_s;
     resolve_client_ip;
+    legacy_verifier;
   }
 
 let client_ip t req = t.resolve_client_ip req
@@ -211,6 +216,39 @@ let register t ~session ~client_ip ~new_user_id ~email ~password
               Camavel_http.Session.set_principal session (Some principal);
               Ok principal))
 
+let verify_account_or_dummy t ~stored_hash pwd =
+  match stored_hash with
+  | None ->
+      ignore
+        (Password.verify ~pool:t.env.executor_pool
+           ~encoded:(Password.to_phc_string t.dummy_hash)
+           pwd);
+      false
+  | Some h -> (
+      match Password.verify ~pool:t.env.executor_pool ~encoded:h pwd with
+      | Ok matched -> matched
+      | Error _ -> (
+          let exceeds_or_null =
+            String.length pwd > Password.max_password_bytes
+            || String.contains pwd '\x00'
+          in
+          match (t.legacy_verifier, exceeds_or_null) with
+          | Some verify_legacy, false ->
+              let ok = verify_legacy ~pool:t.env.executor_pool ~encoded:h pwd in
+              if ok then true
+              else (
+                ignore
+                  (Password.verify ~pool:t.env.executor_pool
+                     ~encoded:(Password.to_phc_string t.dummy_hash)
+                     pwd);
+                false)
+          | _ ->
+              ignore
+                (Password.verify ~pool:t.env.executor_pool
+                   ~encoded:(Password.to_phc_string t.dummy_hash)
+                   pwd);
+              false))
+
 let login t ~session ~client_ip ~email ~password ~remember_me =
   let validated =
     let open Validation.Syntax in
@@ -250,10 +288,7 @@ let login t ~session ~client_ip ~email ~password ~remember_me =
       | Ok () -> (
           let acct_opt = t.repo.find_by_email t.env.db norm_email in
           let stored_hash = Option.map (fun a -> a.password_hash) acct_opt in
-          let matched =
-            Password.verify_user_or_dummy ~pool:t.env.executor_pool
-              ~dummy_hash:t.dummy_hash ~stored_hash pwd
-          in
+          let matched = verify_account_or_dummy t ~stored_hash pwd in
           match (matched, acct_opt) with
           | true, Some acct ->
               (if
@@ -261,8 +296,8 @@ let login t ~session ~client_ip ~email ~password ~remember_me =
                    acct.password_hash
                then
                  match
-                   Password.hash ~pool:t.env.executor_pool ~cost:t.password_cost
-                     pwd
+                   Password.rehash_verified ~pool:t.env.executor_pool
+                     ~cost:t.password_cost pwd
                  with
                  | Ok upgraded ->
                      ignore

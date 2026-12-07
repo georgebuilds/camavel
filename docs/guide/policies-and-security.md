@@ -95,6 +95,35 @@ Camavel pairs cookie hardening with browser-native CSRF and header policies:
   - Authenticated `Set-Cookie` responses enforce private non-cacheable headers, while fingerprinted `/build/*` assets preserve `public, max-age=31536000, immutable`.
   - `Strict-Transport-Security` (`HSTS_MAX_AGE_SECONDS`, default `31536000` in production, `0` in dev/test) emits strictly when `Trusted_proxy.is_https req` holds.
 
+## Purpose-scoped field encryption (`Camavel.Crypto.Field_aead`)
+
+`Camavel.Crypto.Field_aead` encrypts sensitive database columns (such as TOTP secrets or third-party credentials) at rest using IETF ChaCha20-Poly1305 without adding any third-party dependencies:
+
+- **HKDF-SHA256 purpose separation:** `Field_aead.create ~app_key ?previous_keys ~purpose ()` derives independent 256-bit ChaCha20-Poly1305 subkeys scoped to `"camavel.crypto.field_aead.v1:" ^ purpose`, so ciphertexts minted for one column cannot decrypt under another purpose.
+- **Record-scoped AAD binding:** Passing `~aad` (such as a serialized user ID) binds the Poly1305 authentication tag to both `purpose` and the owning record, blocking ciphertext transplant attacks across rows.
+- **Zero-downtime key rotation:** `Field_aead.encrypt` always seals with the primary key and a fresh 96-bit CSPRNG nonce (`"v1.<base64url>"`). `Field_aead.decrypt` and `Field_aead.decrypt_with_info` try the primary key first and fall back through `previous_keys` in order, reporting `decrypted_with_previous_key = true` when a retired key succeeded so callers can re-encrypt lazily.
+
+```ocaml check
+let rotate_sensitive_column
+    ~(primary_key : Camavel.Secret.t)
+    ~(retired_key : Camavel.Secret.t)
+    ~(user_id : string)
+    ~(ciphertext : string) =
+  let cipher =
+    Camavel.Crypto.Field_aead.create ~app_key:primary_key
+      ~previous_keys:[ retired_key ] ~purpose:"users.two_factor_secret" ()
+  in
+  match Camavel.Crypto.Field_aead.decrypt_with_info cipher ~aad:user_id ciphertext with
+  | Error err -> Error (Camavel.Crypto.Field_aead.error_to_string err)
+  | Ok { plaintext; decrypted_with_previous_key } ->
+      let next_ciphertext =
+        if decrypted_with_previous_key then
+          Some (Camavel.Crypto.Field_aead.encrypt cipher ~aad:user_id plaintext)
+        else None
+      in
+      Ok (plaintext, next_ciphertext)
+```
+
 ## Body caps and `Error_boundary` scrubbing
 
 - **Per-route body caps:** `Router` enforces per-route `~max_body_bytes` (for example `16_384` on auth endpoints, `65_536` on post writes, and upload limits on attachment endpoints) and global `MAX_BODY_BYTES` (`1_048_576`). Oversize `Content-Length` headers fail before reading body bytes, and oversize chunked streams abort early with HTTP `413 Content Too Large` and `Connection: close`.

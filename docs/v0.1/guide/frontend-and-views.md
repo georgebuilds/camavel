@@ -17,6 +17,7 @@ Camavel supports four first-class frontend paths that share the exact same domai
 `Camavel_inertia` implements the Inertia v3 specification without coupling to a specific JavaScript framework:
 
 - **Initial HTML payload:** Emits `<script type="application/json" data-page="app">` escaped via `Camavel_html.escape_json_for_script` (rewriting `</`, `<!--`, `U+2028`, and `U+2029` while keeping valid RFC 8259 JSON).
+- **Server-rendered `<head>`, `lang`, and `body_class`:** Configure request-scoped `?default_head:(Camavel_http.Request.t -> Camavel_html.node list)` and `?default_lang:(Camavel_http.Request.t -> Camavel_http.Session.t -> string)` on `Camavel_inertia.Config.make`, or override per response with `?lang`, `?body_class`, and `?head` on `Camavel_inertia.render`. Initial HTML responses emit `default_head req @ head` inside `<head>` right after `<title>` so social crawlers receive `og:*`, Twitter Card, canonical, font, and JSON-LD tags without running a Node.js SSR daemon, while `X-Inertia: true` XHR JSON responses skip both resolvers and leave the JSON page object unchanged.
 - **XHR visits:** Responds with `application/json`, `X-Inertia: true`, and `Vary: X-Inertia` when the request carries `X-Inertia: true`.
 - **Redirect coercion:** `Inertia.redirect` and `Inertia.redirect_to` emit `303 See Other` for `PUT`, `PATCH`, `DELETE`, and `QUERY` requests so browsers follow redirects with `GET`, and `302 Found` for `GET` and `POST`.
 - **Asset version conflicts:** `Inertia.check_version` returns `409 Conflict` with `X-Inertia-Location` when `X-Inertia-Version` does not match the current Vite manifest digest, triggering a clean full-page reload.
@@ -28,6 +29,48 @@ Camavel supports four first-class frontend paths that share the exact same domai
 - **Optional Node.js SSR sidecar (`Camavel_inertia.Ssr`):** Opt in with `CAMAVEL_INERTIA_SSR_URL` (loopback HTTP or Unix socket) and `npm --prefix starter run build:ssr` (`starter/resources/js/ssr.ts` with automatic `createSSRApp` hydration in `starter/resources/js/app.ts`). Default builds (`?ssr:None`) do not require Node.js in production, and enabled deployments fall back gracefully to client-rendered `200 OK` HTML on timeout (`250 ms` default) or circuit-breaker open state.
 
 For the full audited 19-capability matrix across `@inertiajs/vue3` and `@inertiajs/react` backed by golden wire fixtures, see [Inertia v3 compatibility](/v0.1/reference/inertia-compatibility).
+
+### Per-request `<head>`, `lang`, and `body_class`
+
+Use `Config.make ~default_head ~default_lang` for site-wide `<head>` tags and session or header locale resolution, and pass `?lang`, `?body_class`, and `?head` to `Camavel_inertia.render` for page-specific social metadata, canonical links, or JSON-LD:
+
+```ocaml check
+let configure_inertia_with_seo ~(assets : Camavel_inertia.Vite.resolved_assets)
+    () : Camavel_inertia.Config.t =
+  let open Camavel_html in
+  Camavel_inertia.Config.make
+    ~asset_version:(fun () -> assets.asset_version)
+    ~default_lang:(fun _req session ->
+      Option.value ~default:"en"
+        (Camavel_http.Session.get session ~key:"locale"))
+    ~default_head:(fun req ->
+      [
+        link
+          [
+            rel "canonical";
+            attr "href" ("https://example.com" ^ Camavel_http.Request.path req);
+          ];
+      ])
+    assets
+
+let render_posts_with_social_head ~(config : Camavel_inertia.Config.t)
+    ~(session : Camavel_http.Session.t) ~(req : Camavel_http.Request.t)
+    (props : Starter_shared.Posts_contract.posts_index_props) :
+    Camavel_http.Response.t =
+  let open Camavel_html in
+  let spec =
+    Camavel_inertia.Page.make ~component:"Posts/Index"
+      ~props:Starter_shared.Posts_contract.posts_index_props
+  in
+  Camavel_inertia.render ~config ~session ~req ~title:"Posts"
+    ~body_class:"cm-body posts-layout"
+    ~head:
+      [
+        meta [ attr "property" "og:title"; content "Posts" ];
+        meta [ name "twitter:card"; content "summary_large_image" ];
+      ]
+    spec props
+```
 
 ## Inertia v3 + Melange + `reason-react` (`Camavel_inertia_melange`)
 

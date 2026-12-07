@@ -38,6 +38,8 @@ CORE_PACKAGES = [
 DRIVER_PACKAGES = [
     ("camavel_driver_s3", "drivers/s3"),
     ("camavel_driver_smtp", "drivers/smtp"),
+    ("camavel_driver_redis", "drivers/redis"),
+    ("camavel_driver_oauth", "drivers/oauth"),
 ]
 
 EXPECTED_ALL_PACKAGES = CORE_PACKAGES + [name for name, _ in DRIVER_PACKAGES]
@@ -1121,25 +1123,19 @@ def run_verification(
                     CORE_ARCHIVE_EXCLUDED_TOP_DIRS,
                     CORE_ARCHIVE_EXCLUDED_TOP_FILES,
                 ),
-                (
-                    f"camavel_driver_s3-{version}.tar.gz",
-                    stage_src / "drivers" / "s3",
-                    f"camavel_driver_s3-{version}",
-                    ["camavel_driver_s3"] if "camavel_driver_s3" in discovered else [],
-                    {"LICENSE": license_host},
-                    None,
-                    None,
-                ),
-                (
-                    f"camavel_driver_smtp-{version}.tar.gz",
-                    stage_src / "drivers" / "smtp",
-                    f"camavel_driver_smtp-{version}",
-                    ["camavel_driver_smtp"] if "camavel_driver_smtp" in discovered else [],
-                    {"LICENSE": license_host},
-                    None,
-                    None,
-                ),
             ]
+            for drv_pkg, drv_rel in DRIVER_PACKAGES:
+                archive_specs.append(
+                    (
+                        f"{drv_pkg}-{version}.tar.gz",
+                        stage_src / drv_rel,
+                        f"{drv_pkg}-{version}",
+                        [drv_pkg] if drv_pkg in discovered else [],
+                        {"LICENSE": license_host},
+                        None,
+                        None,
+                    )
+                )
 
             pkg_to_archive: dict[str, dict[str, Any]] = {}
             for filename, src_root, prefix, pkgs, extra_files, excl_dirs, excl_files in archive_specs:
@@ -1253,8 +1249,8 @@ def run_verification(
                     "upstreamStatus": "skipped",
                 }
 
-            # Step 6: Unpack all three tarballs into non-Git temp dir & build @install
-            if not skip_build and len(archives_report) == 3 and not any(
+            # Step 6: Unpack all release tarballs into non-Git temp dir & build @install
+            if not skip_build and len(archives_report) == 1 + len(DRIVER_PACKAGES) and not any(
                 e["code"] in ("package_inventory_incomplete", "dune_subst_failed") for e in errors
             ):
                 build_ok_map, build_errs = verify_unpacked_builds(
@@ -1351,6 +1347,12 @@ def stage_selftest_fixture(src_repo: pathlib.Path, dst_repo: pathlib.Path) -> No
         "drivers/smtp/dune-project",
         "drivers/smtp/camavel_driver_smtp.opam",
         "drivers/smtp/camavel_driver_smtp.opam.template",
+        "drivers/redis/dune-project",
+        "drivers/redis/camavel_driver_redis.opam",
+        "drivers/redis/camavel_driver_redis.opam.template",
+        "drivers/oauth/dune-project",
+        "drivers/oauth/camavel_driver_oauth.opam",
+        "drivers/oauth/camavel_driver_oauth.opam.template",
     ):
         src = src_repo / rel
         if src.is_file():
@@ -1588,6 +1590,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Query upstream opam.ocaml.org/packages/<pkg>/ for name collisions (opt-in network).",
     )
     parser.add_argument(
+        "--skip-upstream-check",
+        action="store_true",
+        help="Skip upstream opam.ocaml.org collision check (default offline mode).",
+    )
+    parser.add_argument(
         "--upstream-index-url",
         type=str,
         default="https://opam.ocaml.org/packages",
@@ -1626,7 +1633,7 @@ def main(argv: list[str] | None = None) -> int:
             repo=repo,
             version=version,
             out_dir=args.out_dir,
-            check_upstream=args.check_upstream,
+            check_upstream=args.check_upstream and not args.skip_upstream_check,
             upstream_index_url=args.upstream_index_url,
             lint_warnings=args.lint_warnings,
             skip_build=args.skip_build,

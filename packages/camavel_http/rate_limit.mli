@@ -88,6 +88,27 @@ module Store : sig
   val reset : t -> limiter:string -> actor_key:string -> unit
 end
 
+module Driver : sig
+  module type S = sig
+    type driver
+
+    val driver_name : string
+    val to_store : driver -> Store.t
+  end
+
+  val bucket_key :
+    ?hmac_subkey:string -> limiter:string -> actor_key:string -> string
+  (** Deterministic ["<limiter>:" ^ hex(HMAC_SHA256(subkey, actor_key))] (or
+      SHA-256 when [hmac_subkey] is omitted), matching [Store.sql] key hygiene
+      so raw IPs and emails are not written directly as Redis keys. *)
+
+  val make :
+    driver_name:string ->
+    check:(Rule.t -> actor_key:string -> decision) ->
+    reset:(limiter:string -> actor_key:string -> unit) ->
+    Store.t
+end
+
 val prune_expired : ?now:Ptime.t -> Camavel_db.Pool.t -> int
 (** Deletes expired rows from [rate_limit_windows] where [reset_at <= now]. *)
 

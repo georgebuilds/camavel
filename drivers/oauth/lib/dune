@@ -1,0 +1,34 @@
+(env
+ (_
+  (flags
+   (:standard -w +70 -warn-error +70))))
+
+(library
+ (name camavel_driver_oauth)
+ (public_name camavel_driver_oauth)
+ (modes byte native)
+ (libraries
+  camavel
+  camavel_http
+  camavel_db
+  camavel_migrations
+  camavel_shared
+  caqti
+  unix
+  eio
+  cstruct
+  http
+  cohttp
+  cohttp-eio
+  mirage-crypto
+  mirage-crypto-pk
+  mirage-crypto-ec
+  mirage-crypto-rng
+  mirage-crypto-rng.unix
+  zarith
+  digestif.c
+  base64
+  eqaf
+  ptime
+  uri
+  yojson))

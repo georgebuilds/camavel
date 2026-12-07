@@ -16,6 +16,7 @@ const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
 const DOCS_DIR = resolve(SCRIPTS_DIR, '..')
 const REPO_ROOT = resolve(DOCS_DIR, '..')
 const BUILD_DEFAULT = join(REPO_ROOT, '_build', 'default')
+const BUILD_DRIVERS = join(REPO_ROOT, 'drivers', '_build', 'drivers_overlay')
 const STARTER_DIR = join(REPO_ROOT, 'starter')
 const STARTER_RESOURCES_JS = join(STARTER_DIR, 'resources', 'js')
 const VUE_TSC_BIN = join(STARTER_DIR, 'node_modules', '.bin', 'vue-tsc')
@@ -252,6 +253,10 @@ function resolveOcamlIncludeArgs() {
     join(BUILD_DEFAULT, 'packages'),
     join(BUILD_DEFAULT, 'starter', 'shared'),
     join(BUILD_DEFAULT, 'starter', 'app'),
+    join(BUILD_DRIVERS, 's3', 'lib'),
+    join(BUILD_DRIVERS, 'smtp', 'lib'),
+    join(BUILD_DRIVERS, 'redis', 'lib'),
+    join(BUILD_DRIVERS, 'oauth', 'lib'),
   ]
   const localDirs = []
   for (const r of localRoots) {
@@ -281,6 +286,12 @@ function resolveOcamlIncludeArgs() {
     'multipart_form',
     'multipart_form-eio',
     'mirage-crypto',
+    'mirage-crypto-pk',
+    'mirage-crypto-ec',
+    'zarith',
+    'cohttp-eio',
+    'http',
+    'base64',
     'qcheck-core',
     'logs',
   ]

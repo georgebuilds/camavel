@@ -196,21 +196,25 @@ jobs:
           restore-keys: |
             v1-dune-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Build, test, and audit isolated S3 and SMTP driver overlays
+      - name: Build, test, and audit isolated S3, SMTP, Redis, and OAuth driver overlays
         run: |
           set -euo pipefail
           opam exec -- dune build --profile ci @all @install
           OCAMLPATH="$PWD/_build/install/default/lib" opam exec -- dune build --profile ci --workspace "$PWD/dune-workspace.s3" --root drivers/s3 @all @install @runtest @check @fmt
-          OCAMLPATH="$PWD/_build/install/default/lib" opam exec -- dune build --profile ci --workspace "$PWD/dune-workspace.drivers" --root drivers @all @install @runtest @check @fmt
+          OCAMLPATH="$PWD/_build/install/default/lib" ODOC_WARN_ERROR=true opam exec -- dune build --profile ci --workspace "$PWD/dune-workspace.drivers" --root drivers @all @install @runtest @check @fmt @doc
           opam exec -- python3 scripts/audit-licenses.py --selftest
           opam exec -- python3 scripts/audit-licenses.py --mode minimum --package camavel_cli --dune-dir . --json > /dev/null
-          opam exec -- python3 scripts/audit-licenses.py --mode s3-overlay --package camavel_driver_s3 --dune-dir drivers/s3 --json > /dev/null
-          opam exec -- python3 scripts/audit-licenses.py --mode smtp-overlay --package camavel_driver_smtp --dune-dir drivers/smtp --json > /dev/null
-          opam exec -- python3 scripts/audit-licenses.py --mode drivers-overlay --package camavel_driver_s3,camavel_driver_smtp --dune-dir drivers --json > /dev/null
+          opam exec -- python3 scripts/audit-licenses.py --mode s3-overlay --package camavel_driver_s3 --dune-dir drivers/s3 --workspace dune-workspace.s3 --json > /dev/null
+          opam exec -- python3 scripts/audit-licenses.py --mode smtp-overlay --package camavel_driver_smtp --dune-dir drivers/smtp --workspace dune-workspace.drivers --json > /dev/null
+          opam exec -- python3 scripts/audit-licenses.py --mode redis-overlay --package camavel_driver_redis --dune-dir drivers/redis --workspace dune-workspace.drivers --json > /dev/null
+          opam exec -- python3 scripts/audit-licenses.py --mode oauth-overlay --package camavel_driver_oauth --dune-dir drivers/oauth --workspace dune-workspace.drivers --json > /dev/null
+          opam exec -- python3 scripts/audit-licenses.py --mode drivers-overlay --dune-dir drivers --workspace dune-workspace.drivers --json > /dev/null
           opam exec -- python3 scripts/audit-licenses.py --mode minimum --lockfile camavel.opam.locked --json > /dev/null
           opam exec -- python3 scripts/audit-licenses.py --mode s3-overlay --lockfile drivers/s3/camavel_driver_s3.opam.locked --json > /dev/null
           opam exec -- python3 scripts/audit-licenses.py --mode smtp-overlay --lockfile drivers/smtp/camavel_driver_smtp.opam.locked --json > /dev/null
-          opam exec -- python3 scripts/audit-licenses.py --mode drivers-overlay --lockfile drivers/s3/camavel_driver_s3.opam.locked --lockfile drivers/smtp/camavel_driver_smtp.opam.locked --json > /dev/null
+          opam exec -- python3 scripts/audit-licenses.py --mode redis-overlay --lockfile drivers/redis/camavel_driver_redis.opam.locked --json > /dev/null
+          opam exec -- python3 scripts/audit-licenses.py --mode oauth-overlay --lockfile drivers/oauth/camavel_driver_oauth.opam.locked --json > /dev/null
+          opam exec -- python3 scripts/audit-licenses.py --mode drivers-overlay --lockfile drivers/s3/camavel_driver_s3.opam.locked,drivers/smtp/camavel_driver_smtp.opam.locked,drivers/redis/camavel_driver_redis.opam.locked,drivers/oauth/camavel_driver_oauth.opam.locked --json > /dev/null
 
   postgres-integration:
     name: PostgreSQL 16 integration, drift, and db:check (ubuntu-24.04)

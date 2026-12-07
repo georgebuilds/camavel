@@ -311,6 +311,24 @@ module Store = struct
   let reset store ~limiter ~actor_key = store.reset_fn ~limiter ~actor_key
 end
 
+module Driver = struct
+  module type S = sig
+    type driver
+
+    val driver_name : string
+    val to_store : driver -> Store.t
+  end
+
+  let[@warning "-16"] bucket_key ?hmac_subkey ~limiter ~actor_key =
+    derive_bucket_key ?hmac_subkey ~limiter ~actor_key ()
+
+  let make ~driver_name ~check ~reset : Store.t =
+    if String.length (String.trim driver_name) = 0 then
+      invalid_arg
+        "Camavel_http.Rate_limit.Driver.make: driver_name cannot be empty";
+    { Store.check_fn = check; reset_fn = reset }
+end
+
 let prune_expired ?now pool =
   let now_pt = match now with Some pt -> pt | None -> Ptime_clock.now () in
   let now_s = rfc3339_of_ptime now_pt in

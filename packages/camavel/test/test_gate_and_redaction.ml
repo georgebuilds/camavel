@@ -513,6 +513,49 @@ let test_qcheck_500_scrubbed_logs () =
   in
   QCheck2.Test.check_exn prop
 
+let test_gate_authorize_channel_realtime_bridge () =
+  let uid =
+    match
+      Camavel_shared.Ids.User_id.of_string
+        "11111111-1111-4111-8111-111111111111"
+    with
+    | Ok u -> u
+    | Error _ -> failwith "invalid uuid"
+  in
+  let principal : Camavel_http.Session.Principal.t =
+    { user_id = uid; email = "alice@camavel.test"; email_verified_at = None }
+  in
+  let policy ~(principal : Camavel_http.Session.Principal.t) ~channel ~request:_
+      =
+    Camavel.Gate.allow_if
+      (String.starts_with ~prefix:"user:" channel
+      && String.equal principal.email "alice@camavel.test")
+      ~reason:"Channel belongs to another user"
+  in
+  let authorizer = Camavel.Gate.authorize_channel policy in
+  let hub = Camavel_http.Realtime.Hub.create ~authorizer () in
+  let req = Camavel_http.Request.make ~meth:GET ~target:"/sse" () in
+  let allowed_resp =
+    Camavel_http.Realtime.sse ~hub ~channel:"user:1" ~principal req
+  in
+  Alcotest.(check int)
+    "allowed channel returns 200 SSE" 200
+    (Camavel_http.Response.status allowed_resp);
+  let denied_resp =
+    Camavel_http.Realtime.sse ~hub ~channel:"admin:ops" ~principal req
+  in
+  Alcotest.(check int)
+    "denied channel returns 403" 403
+    (Camavel_http.Response.status denied_resp);
+  Alcotest.(check bool)
+    "to_realtime_decision Allow" true
+    (Camavel.Gate.to_realtime_decision Camavel.Gate.allow = `Allow);
+  Alcotest.(check bool)
+    "to_realtime_decision Deny normalizes empty" true
+    (match Camavel.Gate.to_realtime_decision (Camavel.Gate.Deny "   ") with
+    | `Deny msg -> String.length msg > 0
+    | `Allow -> false)
+
 let () =
   Alcotest.run "test_gate_and_redaction"
     [
@@ -523,6 +566,8 @@ let () =
           Alcotest.test_case
             "Config TRUSTED_PROXIES, HSTS, CSP decoding and fingerprint" `Quick
             test_config_security_keys_and_fingerprint;
+          Alcotest.test_case "Gate.authorize_channel Realtime bridge" `Quick
+            test_gate_authorize_channel_realtime_bridge;
         ] );
       ( "Production_500_redaction",
         [

@@ -225,6 +225,24 @@ const SECTIONS = [
           'Dual-body Camavel.Mail.Mailable records, CRLF header-injection guards, atomic storage/mail-capture, dev-only /_dev/mail inspector, transactional Mail.queue + mail_outbox_audit, and Mail_assertions.',
       },
       {
+        rel: 'guide/redis-and-valkey.md',
+        title: 'Redis and Valkey driver',
+        description:
+          'Isolated camavel_driver_redis MIT overlay: pure-OCaml Eio RESP3 client pool, Cache.Driver, Session_store.Driver, atomic Lua EVALSHA sliding-window Rate_limit.Driver, Realtime.Broker, and Worker wakeup hook.',
+      },
+      {
+        rel: 'guide/oauth-social-login.md',
+        title: 'OAuth 2.0 and OIDC social login',
+        description:
+          'Isolated camavel_driver_oauth MIT overlay: PKCE S256, constant-time state and nonce checks, pure-OCaml JWKS RS256/ES256/EdDSA ID token verification, GitHub/Google/OIDC discovery, and opt-in oauth_identities account linking.',
+      },
+      {
+        rel: 'guide/realtime-channels.md',
+        title: 'Realtime channels (SSE and WebSockets)',
+        description:
+          'Zero-extra-dependency Camavel_http.Realtime channels: chunk-flushed SSE with Last-Event-ID replay, RFC 6455 WebSockets with strict Origin CSWSH protection, Gate.authorize_channel, bounded backpressure, and graceful SIGTERM drain.',
+      },
+      {
         rel: 'guide/deployment-and-operations.md',
         title: 'Deployment and operations',
         description:
@@ -435,9 +453,19 @@ function readRepoContext() {
     join(REPO_ROOT, 'drivers/smtp/camavel_driver_smtp.opam.locked'),
     'utf8',
   ).replace(/\r\n/g, '\n')
+  const redisLockedText = readFileSync(
+    join(REPO_ROOT, 'drivers/redis/camavel_driver_redis.opam.locked'),
+    'utf8',
+  ).replace(/\r\n/g, '\n')
+  const oauthLockedText = readFileSync(
+    join(REPO_ROOT, 'drivers/oauth/camavel_driver_oauth.opam.locked'),
+    'utf8',
+  ).replace(/\r\n/g, '\n')
   const rootDuneText = readFileSync(join(REPO_ROOT, 'dune-project'), 'utf8').replace(/\r\n/g, '\n')
   const s3DunePath = join(REPO_ROOT, 'drivers/s3/dune-project')
   const smtpDunePath = join(REPO_ROOT, 'drivers/smtp/dune-project')
+  const redisDunePath = join(REPO_ROOT, 'drivers/redis/dune-project')
+  const oauthDunePath = join(REPO_ROOT, 'drivers/oauth/dune-project')
   const fmtText = readFileSync(join(REPO_ROOT, '.ocamlformat'), 'utf8').replace(/\r\n/g, '\n')
   const starterPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'starter/package.json'), 'utf8'))
   const ciText = readFileSync(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8').replace(/\r\n/g, '\n')
@@ -464,6 +492,8 @@ function readRepoContext() {
   const lockedPackageCount = (lockedText.match(/^\s*"[^"]+"\s*\{=/gm) ?? []).length
   const s3LockedCount = (s3LockedText.match(/^\s*"[^"]+"\s*\{=/gm) ?? []).length
   const smtpLockedCount = (smtpLockedText.match(/^\s*"[^"]+"\s*\{=/gm) ?? []).length
+  const redisLockedCount = (redisLockedText.match(/^\s*"[^"]+"\s*\{=/gm) ?? []).length
+  const oauthLockedCount = (oauthLockedText.match(/^\s*"[^"]+"\s*\{=/gm) ?? []).length
   const rootParsed = parseDuneProjectPackages(
     rootDuneText,
     true,
@@ -488,6 +518,24 @@ function readRepoContext() {
       () => 'drivers/smtp',
     )
     packages.push(...smtpParsed.packages)
+  }
+  if (existsSync(redisDunePath)) {
+    const redisParsed = parseDuneProjectPackages(
+      readFileSync(redisDunePath, 'utf8').replace(/\r\n/g, '\n'),
+      false,
+      'Redis/Valkey overlay (dune-workspace.drivers)',
+      () => 'drivers/redis',
+    )
+    packages.push(...redisParsed.packages)
+  }
+  if (existsSync(oauthDunePath)) {
+    const oauthParsed = parseDuneProjectPackages(
+      readFileSync(oauthDunePath, 'utf8').replace(/\r\n/g, '\n'),
+      false,
+      'OAuth/OIDC overlay (dune-workspace.drivers)',
+      () => 'drivers/oauth',
+    )
+    packages.push(...oauthParsed.packages)
   }
 
   return {
@@ -514,6 +562,8 @@ function readRepoContext() {
       defaultLockedCount: lockedPackageCount,
       s3LockedCount,
       smtpLockedCount,
+      redisLockedCount,
+      oauthLockedCount,
     },
     workspace: {
       version: rootParsed.version,
@@ -612,6 +662,8 @@ function cleanMarkdownForLlmsFull(rel, raw, ctx, siteUrl) {
     ['{{ pins.defaultLockedCount }}', String(ctx.pins.defaultLockedCount)],
     ['{{ pins.s3LockedCount }}', String(ctx.pins.s3LockedCount)],
     ['{{ pins.smtpLockedCount }}', String(ctx.pins.smtpLockedCount)],
+    ['{{ pins.redisLockedCount }}', String(ctx.pins.redisLockedCount)],
+    ['{{ pins.oauthLockedCount }}', String(ctx.pins.oauthLockedCount)],
     ['{{ workspace.version }}', ctx.workspace.version],
     ['{{ workspace.license }}', ctx.workspace.license],
     ['{{ workspace.duneLang }}', ctx.workspace.duneLang],
@@ -691,7 +743,7 @@ export function generateLlmsFiles({ outDir, siteUrl }) {
     if (section.title === 'Reference') {
       const apiUrl = new URL('api/', siteUrl).href
       indexLines.push(
-        `- [Unified OCaml API Reference (odoc)](${apiUrl}): Complete hyperlinked .mli signatures and package overviews across all core MIT packages and isolated S3 and SMTP production drivers.`,
+        `- [Unified OCaml API Reference (odoc)](${apiUrl}): Complete hyperlinked .mli signatures and package overviews across all core MIT packages and isolated S3, SMTP, Redis, and OAuth production drivers.`,
       )
     }
     indexLines.push('')

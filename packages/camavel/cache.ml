@@ -10,10 +10,53 @@ type t = {
   increment : key:string -> ?by:int64 -> ttl_s:float -> int64;
 }
 
+module Locality_ephemeron = Ephemeron.K1.Make (struct
+  type nonrec t = t
+
+  let equal = ( == )
+  let hash c = Hashtbl.hash c.driver_name
+end)
+
+let locality_mu = Stdlib.Mutex.create ()
+
+let locality_table : locality Locality_ephemeron.t =
+  Locality_ephemeron.create 16
+
+let register_locality cache loc =
+  Stdlib.Mutex.protect locality_mu (fun () ->
+      Locality_ephemeron.replace locality_table cache loc)
+
 let locality cache =
-  match cache.driver_name with
-  | "sql_shared" | "tiered_sql_shared" -> Shared_multi_instance
-  | _ -> Process_local
+  match
+    Stdlib.Mutex.protect locality_mu (fun () ->
+        Locality_ephemeron.find_opt locality_table cache)
+  with
+  | Some loc -> loc
+  | None -> (
+      match cache.driver_name with
+      | "sql_shared" | "tiered_sql_shared" -> Shared_multi_instance
+      | _ -> Process_local)
+
+module Driver = struct
+  module type S = sig
+    type driver
+
+    val driver_name : string
+    val locality : locality
+    val to_cache : driver -> t
+  end
+
+  let make ~driver_name ~locality ~get ~put ~remember ~forget ~flush ~increment
+      =
+    let trimmed = String.trim driver_name in
+    if String.length trimmed = 0 then
+      invalid_arg "Camavel.Cache.Driver.make: driver_name cannot be empty";
+    let cache =
+      { driver_name = trimmed; get; put; remember; forget; flush; increment }
+    in
+    register_locality cache locality;
+    cache
+end
 
 let has_control_byte s =
   let len = String.length s in
@@ -626,15 +669,10 @@ module Tiered = struct
       l1.forget ~key;
       l2.increment ~key ?by ~ttl_s
     in
-    {
-      driver_name = "tiered_sql_shared";
-      get;
-      put;
-      remember;
-      forget;
-      flush;
-      increment;
-    }
+    Driver.make
+      ~driver_name:("tiered_" ^ l2.driver_name)
+      ~locality:Shared_multi_instance ~get ~put ~remember ~forget ~flush
+      ~increment
 end
 
 module Typed = struct

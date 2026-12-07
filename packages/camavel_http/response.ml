@@ -69,9 +69,69 @@ let headers t = t.headers
 let header t name = Headers.get t.headers name
 let body t = t.body
 let body_string t = Body.to_string t.body
-let with_header k v t = { t with headers = Headers.set t.headers k v }
-let add_header k v t = { t with headers = Headers.add t.headers k v }
-let add_vary v t = { t with headers = Headers.add_vary t.headers v }
+
+type upgrade_handler =
+  sw:Eio.Switch.t ->
+  clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  stop:unit Eio.Promise.t ->
+  input:Eio.Buf_read.t ->
+  output:Eio.Buf_write.t ->
+  unit
+
+module Upgrade_ephemeron = Ephemeron.K1.Make (struct
+  type nonrec t = t
+
+  let equal = ( == )
+  let hash r = Hashtbl.hash r.status
+end)
+
+let upgrade_mu = Stdlib.Mutex.create ()
+
+let upgrade_table : upgrade_handler Upgrade_ephemeron.t =
+  Upgrade_ephemeron.create 16
+
+let attach_upgrade resp handler =
+  Stdlib.Mutex.protect upgrade_mu (fun () ->
+      Upgrade_ephemeron.replace upgrade_table resp handler);
+  resp
+
+let find_upgrade resp =
+  Stdlib.Mutex.protect upgrade_mu (fun () ->
+      Upgrade_ephemeron.find_opt upgrade_table resp)
+
+let propagate_upgrade ~from ~to_ =
+  match find_upgrade from with None -> to_ | Some h -> attach_upgrade to_ h
+
+let upgrade ~headers handler =
+  let resp =
+    { status = Status.switching_protocols; headers; body = Body.Empty }
+  in
+  attach_upgrade resp handler
+
+let has_upgrade resp = Option.is_some (find_upgrade resp)
+
+module Internal = struct
+  let take_upgrade resp =
+    Stdlib.Mutex.protect upgrade_mu (fun () ->
+        match Upgrade_ephemeron.find_opt upgrade_table resp with
+        | None -> None
+        | Some h ->
+            Upgrade_ephemeron.remove upgrade_table resp;
+            Some h)
+end
+
+let with_header k v t =
+  let next = { t with headers = Headers.set t.headers k v } in
+  propagate_upgrade ~from:t ~to_:next
+
+let add_header k v t =
+  let next = { t with headers = Headers.add t.headers k v } in
+  propagate_upgrade ~from:t ~to_:next
+
+let add_vary v t =
+  let next = { t with headers = Headers.add_vary t.headers v } in
+  propagate_upgrade ~from:t ~to_:next
 
 let add_set_cookie v t =
-  { t with headers = Headers.add t.headers "Set-Cookie" v }
+  let next = { t with headers = Headers.add t.headers "Set-Cookie" v } in
+  propagate_upgrade ~from:t ~to_:next

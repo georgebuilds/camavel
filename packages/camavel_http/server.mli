@@ -48,6 +48,13 @@ val install_signal_stop :
     [Eio_unix.await_readable] daemon so macOS [Eio_posix] wakes promptly when
     idle. *)
 
+val stop_key : unit Eio.Promise.t Request.Attr.key
+
+val clock_key : float Eio.Time.clock_ty Eio.Resource.t Request.Attr.key
+(** Attached by {!serve_socket} to every incoming {!Request.t} so streaming SSE
+    and WebSocket handlers observe graceful [SIGTERM] drain and the server's
+    authoritative Eio clock without changing {!Middleware.handler}. *)
+
 val serve_socket :
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->

@@ -86,6 +86,8 @@ FORBIDDEN_MELANGE_DEPS: Set[str] = {
     "camavel_cli",
     "camavel_driver_s3",
     "camavel_driver_smtp",
+    "camavel_driver_redis",
+    "camavel_driver_oauth",
 }
 
 
@@ -476,6 +478,18 @@ def discover_packages(repo: Path) -> Tuple[List[PackageInfo], Dict[str, Dict[str
             ("drivers-overlay", smtp_dp, repo / "drivers" / "smtp" / "camavel_driver_smtp.opam.locked")
         )
 
+    redis_dp = repo / "drivers" / "redis" / "dune-project"
+    if redis_dp.is_file():
+        projects.append(
+            ("redis-overlay", redis_dp, repo / "drivers" / "redis" / "camavel_driver_redis.opam.locked")
+        )
+
+    oauth_dp = repo / "drivers" / "oauth" / "dune-project"
+    if oauth_dp.is_file():
+        projects.append(
+            ("oauth-overlay", oauth_dp, repo / "drivers" / "oauth" / "camavel_driver_oauth.opam.locked")
+        )
+
     pkgs: List[PackageInfo] = []
     project_metas: Dict[str, Dict[str, Any]] = {}
     for ws, dp, lock_path in projects:
@@ -488,6 +502,12 @@ def discover_packages(repo: Path) -> Tuple[List[PackageInfo], Dict[str, Dict[str
             elif ws == "s3-overlay":
                 opam_path = repo / "drivers" / "s3" / f"{name}.opam"
                 src_dir = repo / "drivers" / "s3"
+            elif ws == "redis-overlay":
+                opam_path = repo / "drivers" / "redis" / f"{name}.opam"
+                src_dir = repo / "drivers" / "redis"
+            elif ws == "oauth-overlay":
+                opam_path = repo / "drivers" / "oauth" / f"{name}.opam"
+                src_dir = repo / "drivers" / "oauth"
             else:
                 opam_path = repo / "drivers" / "smtp" / f"{name}.opam"
                 src_dir = repo / "drivers" / "smtp"
@@ -948,6 +968,8 @@ def check_lockfiles(repo: Path, pkgs: List[PackageInfo]) -> Tuple[Dict[str, Any]
         "default": 0,
         "s3-overlay": 0,
         "drivers-overlay": 0,
+        "redis-overlay": 0,
+        "oauth-overlay": 0,
     }
     for ws, lp in lock_paths.items():
         if not lp.is_file():
@@ -1519,7 +1541,7 @@ def check_subst(
         dst_vml.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(version_ml, dst_vml)
 
-        for drv in ("s3", "smtp"):
+        for drv in ("s3", "smtp", "redis", "oauth"):
             drv_dp = repo / "drivers" / drv / "dune-project"
             if drv_dp.is_file():
                 dst = stage_dir / "drivers" / drv / "dune-project"
@@ -1652,10 +1674,14 @@ def check_installability(
         root_stage = tmp_path / "root"
         s3_stage = tmp_path / "s3"
         smtp_stage = tmp_path / "smtp"
+        redis_stage = tmp_path / "redis"
+        oauth_stage = tmp_path / "oauth"
         root_stage.mkdir()
 
         has_s3 = False
         has_smtp = False
+        has_redis = False
+        has_oauth = False
         for pkg in pkgs:
             if not pkg.opam_path.is_file():
                 continue
@@ -1669,6 +1695,14 @@ def check_installability(
                 smtp_stage.mkdir(exist_ok=True)
                 shutil.copy2(pkg.opam_path, smtp_stage / pkg.opam_path.name)
                 has_smtp = True
+            elif pkg.workspace == "redis-overlay":
+                redis_stage.mkdir(exist_ok=True)
+                shutil.copy2(pkg.opam_path, redis_stage / pkg.opam_path.name)
+                has_redis = True
+            elif pkg.workspace == "oauth-overlay":
+                oauth_stage.mkdir(exist_ok=True)
+                shutil.copy2(pkg.opam_path, oauth_stage / pkg.opam_path.name)
+                has_oauth = True
 
         plan_specs: List[Tuple[str, List[str]]] = [
             (
@@ -1710,6 +1744,38 @@ def check_installability(
                         "install",
                         str(root_stage),
                         str(smtp_stage),
+                        "--deps-only",
+                        "--with-test",
+                        "--dry-run",
+                        "--yes",
+                    ],
+                )
+            )
+        if has_redis:
+            plan_specs.append(
+                (
+                    "redis-overlay",
+                    [
+                        "opam",
+                        "install",
+                        str(root_stage),
+                        str(redis_stage),
+                        "--deps-only",
+                        "--with-test",
+                        "--dry-run",
+                        "--yes",
+                    ],
+                )
+            )
+        if has_oauth:
+            plan_specs.append(
+                (
+                    "oauth-overlay",
+                    [
+                        "opam",
+                        "install",
+                        str(root_stage),
+                        str(oauth_stage),
                         "--deps-only",
                         "--with-test",
                         "--dry-run",
@@ -1780,6 +1846,8 @@ def run_matrix(
         "default": 0,
         "s3-overlay": 0,
         "drivers-overlay": 0,
+        "redis-overlay": 0,
+        "oauth-overlay": 0,
     }
     shared_mismatches = 0
     mli_file_count = 0
@@ -1789,6 +1857,8 @@ def run_matrix(
         "default": repo / "camavel.opam.locked",
         "s3-overlay": repo / "drivers" / "s3" / "camavel_driver_s3.opam.locked",
         "drivers-overlay": repo / "drivers" / "smtp" / "camavel_driver_smtp.opam.locked",
+        "redis-overlay": repo / "drivers" / "redis" / "camavel_driver_redis.opam.locked",
+        "oauth-overlay": repo / "drivers" / "oauth" / "camavel_driver_oauth.opam.locked",
     }.items():
         if lp.is_file():
             lock_counts[ws] = len(parse_lockfile(lp))
@@ -1849,9 +1919,11 @@ def run_matrix(
             "packageCount": len(pkgs),
             "corePackageCount": core_count,
             "driverPackageCount": driver_count,
-            "lockedDefaultCount": lock_counts["default"],
-            "lockedS3Count": lock_counts["s3-overlay"],
-            "lockedSmtpCount": lock_counts["drivers-overlay"],
+            "lockedDefaultCount": lock_counts.get("default", 0),
+            "lockedS3Count": lock_counts.get("s3-overlay", 0),
+            "lockedSmtpCount": lock_counts.get("drivers-overlay", 0),
+            "lockedRedisCount": lock_counts.get("redis-overlay", 0),
+            "lockedOauthCount": lock_counts.get("oauth-overlay", 0),
             "sharedLockParityMismatches": shared_mismatches,
             "mliFileCount": mli_file_count,
             "findingCount": len(all_findings),

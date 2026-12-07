@@ -534,6 +534,44 @@ let test_single_flight_stampede_and_cancel () =
         "cache populated by promoted follower" (Some "from-follower-promoted")
         (cache.get ~key:"leader:handoff"))
 
+let test_cache_driver_locality_and_tiered_inheritance () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  let l1 = Camavel.Cache.in_memory ~clock () in
+  let store = Hashtbl.create 8 in
+  let[@warning "-16"] increment ~key ?(by = 1L) ~ttl_s:_ =
+    let cur =
+      Hashtbl.find_opt store key |> Option.value ~default:"0" |> Int64.of_string
+    in
+    let nxt = Int64.add cur by in
+    Hashtbl.replace store key (Int64.to_string nxt);
+    nxt
+  in
+  let l2 =
+    Camavel.Cache.Driver.make ~driver_name:"redis"
+      ~locality:Camavel.Cache.Shared_multi_instance
+      ~get:(fun ~key -> Hashtbl.find_opt store key)
+      ~put:(fun ~key ~ttl_s:_ v -> Hashtbl.replace store key v)
+      ~remember:(fun ~key ~ttl_s:_ f ->
+        match Hashtbl.find_opt store key with
+        | Some v -> v
+        | None ->
+            let v = f () in
+            Hashtbl.replace store key v;
+            v)
+      ~forget:(fun ~key -> Hashtbl.remove store key)
+      ~flush:(fun () -> Hashtbl.clear store)
+      ~increment
+  in
+  Alcotest.(check bool)
+    "custom redis driver reports Shared_multi_instance" true
+    (Camavel.Cache.locality l2 = Camavel.Cache.Shared_multi_instance);
+  let tiered = Camavel.Cache.Tiered.make ~l1 ~l2 ~l1_max_ttl_s:5.0 in
+  Alcotest.(check string) "tiered driver_name" "tiered_redis" tiered.driver_name;
+  Alcotest.(check bool)
+    "tiered inherits Shared_multi_instance" true
+    (Camavel.Cache.locality tiered = Camavel.Cache.Shared_multi_instance)
+
 let () =
   Alcotest.run "test_cache_tiers"
     [
@@ -543,6 +581,9 @@ let () =
             "Cache.Memory LRU+TTL, Cache.Sql multi-instance coherence + \
              increment + prune, and Config validation"
             `Quick test_memory_lru_and_sql_shared;
+          Alcotest.test_case
+            "Cache.Driver locality ephemeron and Tiered inheritance" `Quick
+            test_cache_driver_locality_and_tiered_inheritance;
         ] );
       ( "Typed_contract_and_schema_drift",
         [

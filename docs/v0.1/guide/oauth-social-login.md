@@ -1,0 +1,122 @@
+---
+title: OAuth 2.0 and OIDC social login
+description: "Use the isolated camavel_driver_oauth MIT overlay for PKCE S256 social login, pure-OCaml JWKS RS256/ES256/EdDSA verification, GitHub/Google/OIDC discovery, and takeover-safe account linking."
+---
+
+<script setup lang="ts">
+import { withBase } from 'vitepress'
+</script>
+
+# OAuth 2.0 and OIDC social login
+
+`camavel_driver_oauth` is an isolated MIT driver overlay under `drivers/oauth/` implementing OAuth 2.0 Authorization Code with PKCE S256, OpenID Connect Discovery, pure-OCaml JWKS signature verification (`RS256`, `ES256`, and `EdDSA`), and takeover-safe account linking over `Camavel_db` and `Camavel_http.Session`. It does not depend on OpenSSL, C JWT bindings, or server PPXs, and does not modify the default starter migrations.
+
+## Install and opt-in migration (`camavel_driver_oauth`)
+
+Build and test the overlay with `dune-workspace.drivers`:
+
+```bash
+dune build @install
+OCAMLPATH="$PWD/_build/install/default/lib" dune build \
+  --workspace "$PWD/dune-workspace.drivers" --root drivers @all @runtest
+```
+
+The default starter migrations (`starter/database/migrations/0001` through `0008`) stay untouched. Applications that enable social login opt into the dual-dialect `oauth_identities` table (`drivers/oauth/migrations/0001_create_oauth_identities.sql` and `.sqlite.sql`), or pass `Oauth_identities.Migration.source ~directory:"drivers/oauth/migrations"` to `Camavel_migrations`:
+
+```sql
+CREATE TABLE IF NOT EXISTS oauth_identities (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL,
+    provider_user_id TEXT NOT NULL,
+    email TEXT,
+    linked_at TEXT NOT NULL,
+    CONSTRAINT uq_oauth_provider_subject UNIQUE (provider, provider_user_id),
+    CONSTRAINT uq_oauth_user_provider UNIQUE (user_id, provider)
+);
+```
+
+## Provider configuration
+
+Built-in presets cover GitHub, Google, and any standards-compliant OpenID Connect issuer via `Provider.oidc_discover`. All `client_secret` values and exchanged tokens use `Camavel.Secret.t` and redact to `<REDACTED>`. In production, every provider endpoint requires `https://` unless `~allow_insecure_http_for_tests:true` is explicitly set in tests.
+
+```ocaml
+open Camavel_driver_oauth
+
+let configure_providers () =
+  let secret s =
+    match Camavel.Secret.of_nonempty_token s with
+    | Ok tok -> tok
+    | Error `Empty -> failwith "empty secret"
+  in
+  let github =
+    Provider.github
+      ~client_id:"gh-client-id"
+      ~client_secret:(secret "gh-client-secret")
+      ~redirect_uri:(Uri.of_string "https://app.example.com/auth/github/callback")
+      ()
+  in
+  let google =
+    Provider.google
+      ~client_id:"google-client-id"
+      ~client_secret:(secret "google-client-secret")
+      ~redirect_uri:(Uri.of_string "https://app.example.com/auth/google/callback")
+      ()
+  in
+  match (github, google) with
+  | Ok gh, Ok gg ->
+      let redacted = Format.asprintf "%a" Provider.pp_config gh in
+      assert (not (String.contains redacted 's'));
+      Ok (gh, gg)
+  | Error e, _ | _, Error e -> Error e
+```
+
+## Authorization, callback, and takeover-safe linking
+
+1. **Begin authorization:** `Oauth_client.begin_authorization` generates a fresh PKCE S256 verifier/challenge, high-entropy `state`, and OIDC `nonce`, persists them in the browser session with a bounded TTL, sanitizes any `redirect_to` target against open redirects, and returns `302 Found` with `Cache-Control: no-store, private`.
+2. **Complete callback:** `Oauth_client.complete_callback` removes the pending state from the session **before** making any outbound HTTP token exchange (preventing replay), checks TTL and constant-time `Eqaf.equal` state equality, exchanges `code` + `code_verifier`, and verifies the OIDC ID token signature against the provider JWKS (checking `alg`, `iss`, `aud`, `exp`, `iat`, `nbf`, and `nonce`) or fetches GitHub's verified primary email.
+3. **Resolve and sign in:** `Oauth_identities.resolve_and_sign_in` runs inside `Camavel_db.Tx`, rotates the session and CSRF token (`Session.regenerate ~rotate_csrf:true`), and enforces strict anti-takeover rules:
+   - Existing `(provider, provider_user_id)` rows sign directly into the linked user.
+   - `Require_explicit_link` (default) refuses to auto-merge an unauthenticated social login onto an existing local email account (`Account_exists_requires_login_to_link`).
+   - `Auto_link_verified_only` links an existing local user **only** when both `profile.email_verified = true` and `users.email_verified_at` is non-null. Unverified emails are always rejected (`Unverified_email_link_blocked`).
+   - Newly provisioned social-only accounts store `Oauth_identities.locked_oauth_password_sentinel` (`"!oauth_locked"`) in `users.password_hash`, which `Camavel.Auth.Password.verify` always rejects until the user completes a password reset.
+
+```ocaml
+open Camavel_driver_oauth
+
+let handle_oauth_callback ~net ~clock ~pool ~session ~new_user_id ~new_identity_id
+    (cfg : Provider.config) (req : Camavel_http.Request.t) =
+  let client = Oauth_client.create ~net ~clock cfg in
+  match Oauth_client.complete_callback client ~session req with
+  | Error err -> Error (Format.asprintf "%a" Oauth_client.pp_error err)
+  | Ok (profile, mode, _redirect_to) -> (
+      match
+        Oauth_identities.resolve_and_sign_in
+          ~pool
+          ~clock
+          ~session
+          ~policy:Oauth_identities.Auto_link_verified_only
+          ~allow_registration:true
+          ~new_user_id
+          ~new_identity_id
+          ~mode
+          profile
+      with
+      | Ok outcome -> Ok outcome
+      | Error err -> Error (Format.asprintf "%a" Oauth_identities.pp_link_error err))
+```
+
+Session rotation and secret redaction rely directly on the core `Camavel_http.Session` and `Camavel.Secret` primitives:
+
+```ocaml check
+let rotate_session_after_social_login (session : Camavel_http.Session.t)
+    (principal : Camavel_http.Session.Principal.t) =
+  Camavel_http.Session.regenerate ~rotate_csrf:true session;
+  Camavel_http.Session.set_principal session (Some principal)
+```
+
+## Pure-OCaml JWKS verification
+
+`Jwk_verify` verifies `RS256` (`mirage-crypto-pk` RSA PKCS#1 v1.5 + SHA-256), `ES256` (`mirage-crypto-ec` P-256 ECDSA + SHA-256), and `EdDSA` (`mirage-crypto-ec` Ed25519) purely in OCaml. It rejects `"alg":"none"`, HMAC confusion (`HS256`/`HS384`/`HS512`) against asymmetric JWKS keys, expired or not-yet-valid tokens outside clock skew, audience/issuer/nonce mismatches, and rotates cached JWKS keys automatically on an unknown `kid` (bounded to one refresh per 30 seconds).
+
+Browse the full module signatures in the <a :href="withBase('/api/camavel_driver_oauth/index.html')" target="_self"><code>camavel_driver_oauth</code> API reference</a>.

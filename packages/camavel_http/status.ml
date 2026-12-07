@@ -1,5 +1,6 @@
 type t = int
 
+let switching_protocols = 101
 let ok = 200
 let created = 201
 let no_content = 204
@@ -18,6 +19,7 @@ let payload_too_large = 413
 let unsupported_media_type = 415
 let csrf_mismatch = 419
 let unprocessable = 422
+let upgrade_required = 426
 let too_many_requests = 429
 let internal_server_error = 500
 let service_unavailable = 503

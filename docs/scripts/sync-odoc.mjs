@@ -54,8 +54,9 @@ const LAYER_GROUPS = [
   {
     id: 'drivers',
     title: 'Isolated Production Drivers',
-    subtitle: 'Optional overlay packages for AWS SigV4 S3/R2/MinIO storage and RFC 5321/5322 SMTP/HTTPS mail.',
-    packages: ['camavel_driver_s3', 'camavel_driver_smtp'],
+    subtitle:
+      'Optional overlay packages for AWS SigV4 S3/R2/MinIO storage, RFC 5321/5322 SMTP/HTTPS mail, Redis/Valkey RESP3 backends, and OAuth 2.0 / OIDC login.',
+    packages: ['camavel_driver_s3', 'camavel_driver_smtp', 'camavel_driver_redis', 'camavel_driver_oauth'],
   },
 ]
 
@@ -133,6 +134,8 @@ function parseDuneProjectMetadata() {
     join(REPO_ROOT, 'dune-project'),
     join(REPO_ROOT, 'drivers', 's3', 'dune-project'),
     join(REPO_ROOT, 'drivers', 'smtp', 'dune-project'),
+    join(REPO_ROOT, 'drivers', 'redis', 'dune-project'),
+    join(REPO_ROOT, 'drivers', 'oauth', 'dune-project'),
   ]
   for (const file of files) {
     if (!existsSync(file)) continue
@@ -180,6 +183,8 @@ function findDriverHtmlRoots() {
     join(REPO_ROOT, 'drivers', '_build', 'drivers_overlay', '_doc', '_html'),
     join(REPO_ROOT, 'drivers', 's3', '_build', 's3_overlay', '_doc', '_html'),
     join(REPO_ROOT, 'drivers', 'smtp', '_build', 'drivers_overlay', '_doc', '_html'),
+    join(REPO_ROOT, 'drivers', 'redis', '_build', 'drivers_overlay', '_doc', '_html'),
+    join(REPO_ROOT, 'drivers', 'oauth', '_build', 'drivers_overlay', '_doc', '_html'),
   ]
   return candidates.filter((dir) => existsSync(dir))
 }
@@ -827,7 +832,7 @@ ${headerHtml}
   <section class="fw-api-hero">
     <p class="fw-stage">Unified odoc API Reference &#183; ${packagesByName.size} packages &#183; ${htmlFileCount} HTML pages</p>
     <h1>Camavel OCaml and Melange API Reference</h1>
-    <p>Complete hyperlinked module signatures generated directly from public <code>.mli</code> interfaces and package <code>index.mld</code> pages across all core MIT packages and isolated S3 and SMTP production drivers.</p>
+    <p>Complete hyperlinked module signatures generated directly from public <code>.mli</code> interfaces and package <code>index.mld</code> pages across all core MIT packages and isolated S3, SMTP, Redis, and OAuth production drivers.</p>
   </section>
   ${sectionHtml}
 </main>

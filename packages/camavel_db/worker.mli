@@ -100,15 +100,29 @@ val default_config :
     [enable_pg_listen = (dialect = Postgres)], and
     [unknown_job_policy = Archive_immediately]. *)
 
+type wakeup_hook =
+  sw:Eio.Switch.t ->
+  queues:string list ->
+  stop:unit Eio.Promise.t ->
+  on_wakeup:(unit -> unit) ->
+  on_ready:(unit -> unit) ->
+  unit
+
 val run :
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
   ?stop:unit Eio.Promise.t ->
+  ?wakeup_hook:wakeup_hook ->
   pool:Pool.t ->
   registry:Jobs.Registry.t ->
   config:config ->
   unit ->
   summary
+(** Runs the worker loop until stopped, [once] completes, or [max_jobs] is
+    reached. When [wakeup_hook] is supplied (and [not config.once]), [run] forks
+    the hook inside the worker switch, triggers immediate claim wakeups and
+    increments [listen_wakeups] on each notification, and keeps fallback polling
+    active so transient broker outages do not stall job processing. *)
 
 val stop_reason_to_string : stop_reason -> string
 val summary_to_yojson : summary -> Yojson.Safe.t

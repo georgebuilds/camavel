@@ -1,0 +1,22 @@
+(env
+ (_
+  (flags
+   (:standard -w +70 -warn-error +70))))
+
+(library
+ (name camavel_driver_redis)
+ (public_name camavel_driver_redis)
+ (modes byte native)
+ (libraries
+  camavel
+  camavel_http
+  camavel_db
+  camavel_shared
+  unix
+  eio
+  cstruct
+  digestif.c
+  eqaf
+  ptime
+  uri
+  yojson))

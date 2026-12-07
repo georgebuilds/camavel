@@ -1,0 +1,366 @@
+(* MIT License. In-process Eio OAuth2/OIDC mock provider server for offline tests. *)
+
+open Camavel_driver_oauth
+
+let b64url s =
+  Base64.encode_string ~pad:false ~alphabet:Base64.uri_safe_alphabet s
+
+let big_endian_bytes_of_z z =
+  let raw_le = Z.to_bits z in
+  let len = String.length raw_le in
+  let rec trim_len n =
+    if n > 0 && raw_le.[n - 1] = '\x00' then trim_len (n - 1) else n
+  in
+  let actual = trim_len len in
+  if actual = 0 then "\x00"
+  else
+    let out = Bytes.create actual in
+    for i = 0 to actual - 1 do
+      Bytes.set out i raw_le.[actual - 1 - i]
+    done;
+    Bytes.unsafe_to_string out
+
+type key_bundle = {
+  rsa_kid : string;
+  rsa_priv : Mirage_crypto_pk.Rsa.priv;
+  ec_kid : string;
+  ec_priv : Mirage_crypto_ec.P256.Dsa.priv;
+  ec_pub : Mirage_crypto_ec.P256.Dsa.pub;
+  ed_kid : string;
+  ed_priv : Mirage_crypto_ec.Ed25519.priv;
+  ed_pub : Mirage_crypto_ec.Ed25519.pub;
+}
+
+let rng_init = Atomic.make false
+
+let ensure_rng () =
+  if Atomic.compare_and_set rng_init false true then
+    Mirage_crypto_rng_unix.use_default ()
+
+let generate_keys ?(suffix = "v1") () =
+  ensure_rng ();
+  let rsa_priv = Mirage_crypto_pk.Rsa.generate ~bits:2048 () in
+  let ec_priv, ec_pub = Mirage_crypto_ec.P256.Dsa.generate () in
+  let ed_priv, ed_pub = Mirage_crypto_ec.Ed25519.generate () in
+  {
+    rsa_kid = "rsa-" ^ suffix;
+    rsa_priv;
+    ec_kid = "ec-" ^ suffix;
+    ec_priv;
+    ec_pub;
+    ed_kid = "ed-" ^ suffix;
+    ed_priv;
+    ed_pub;
+  }
+
+let jwks_of_bundle kb =
+  let rsa_pub = Mirage_crypto_pk.Rsa.pub_of_priv kb.rsa_priv in
+  let rsa_jwk =
+    `Assoc
+      [
+        ("kty", `String "RSA");
+        ("use", `String "sig");
+        ("alg", `String "RS256");
+        ("kid", `String kb.rsa_kid);
+        ("n", `String (b64url (big_endian_bytes_of_z rsa_pub.n)));
+        ("e", `String (b64url (big_endian_bytes_of_z rsa_pub.e)));
+      ]
+  in
+  let ec_octets =
+    Mirage_crypto_ec.P256.Dsa.pub_to_octets ~compress:false kb.ec_pub
+  in
+  let ec_x = String.sub ec_octets 1 32 in
+  let ec_y = String.sub ec_octets 33 32 in
+  let ec_jwk =
+    `Assoc
+      [
+        ("kty", `String "EC");
+        ("crv", `String "P-256");
+        ("use", `String "sig");
+        ("alg", `String "ES256");
+        ("kid", `String kb.ec_kid);
+        ("x", `String (b64url ec_x));
+        ("y", `String (b64url ec_y));
+      ]
+  in
+  let ed_octets = Mirage_crypto_ec.Ed25519.pub_to_octets kb.ed_pub in
+  let ed_jwk =
+    `Assoc
+      [
+        ("kty", `String "OKP");
+        ("crv", `String "Ed25519");
+        ("use", `String "sig");
+        ("alg", `String "EdDSA");
+        ("kid", `String kb.ed_kid);
+        ("x", `String (b64url ed_octets));
+      ]
+  in
+  [ rsa_jwk; ec_jwk; ed_jwk ]
+
+let jwks_json_of_keys bundles =
+  `Assoc [ ("keys", `List (List.concat_map jwks_of_bundle bundles)) ]
+
+let sign_rs256 ~key ~kid payload =
+  let header =
+    `Assoc
+      [ ("alg", `String "RS256"); ("typ", `String "JWT"); ("kid", `String kid) ]
+  in
+  let h_b64 = b64url (Yojson.Safe.to_string header) in
+  let p_b64 = b64url (Yojson.Safe.to_string payload) in
+  let signing_input = h_b64 ^ "." ^ p_b64 in
+  let sig_raw =
+    Mirage_crypto_pk.Rsa.PKCS1.sign ~hash:`SHA256 ~key (`Message signing_input)
+  in
+  signing_input ^ "." ^ b64url sig_raw
+
+let sign_es256 ~key ~kid payload =
+  let header =
+    `Assoc
+      [ ("alg", `String "ES256"); ("typ", `String "JWT"); ("kid", `String kid) ]
+  in
+  let h_b64 = b64url (Yojson.Safe.to_string header) in
+  let p_b64 = b64url (Yojson.Safe.to_string payload) in
+  let signing_input = h_b64 ^ "." ^ p_b64 in
+  let digest = Digestif.SHA256.(digest_string signing_input |> to_raw_string) in
+  let r, s = Mirage_crypto_ec.P256.Dsa.sign ~key digest in
+  signing_input ^ "." ^ b64url (r ^ s)
+
+let sign_eddsa ~key ~kid payload =
+  let header =
+    `Assoc
+      [ ("alg", `String "EdDSA"); ("typ", `String "JWT"); ("kid", `String kid) ]
+  in
+  let h_b64 = b64url (Yojson.Safe.to_string header) in
+  let p_b64 = b64url (Yojson.Safe.to_string payload) in
+  let signing_input = h_b64 ^ "." ^ p_b64 in
+  let sig_raw = Mirage_crypto_ec.Ed25519.sign ~key signing_input in
+  signing_input ^ "." ^ b64url sig_raw
+
+let sign_unsigned_alg ~alg ?kid payload =
+  let hdr_fields =
+    [ ("alg", `String alg); ("typ", `String "JWT") ]
+    @ match kid with Some k -> [ ("kid", `String k) ] | None -> []
+  in
+  let h_b64 = b64url (Yojson.Safe.to_string (`Assoc hdr_fields)) in
+  let p_b64 = b64url (Yojson.Safe.to_string payload) in
+  h_b64 ^ "." ^ p_b64 ^ "." ^ b64url "fake-hmac-or-none-sig"
+
+type code_record = {
+  code_challenge : string;
+  nonce : string;
+  sub : string;
+  email : string;
+  email_verified : bool;
+  alg : [ `RS256 | `ES256 | `EdDSA ];
+}
+
+type t = {
+  port : int;
+  clock : float Eio.Time.clock_ty Eio.Resource.t;
+  client_id : string;
+  client_secret : string;
+  mu : Stdlib.Mutex.t;
+  keys_ref : key_bundle list ref;
+  codes : (string, code_record) Hashtbl.t;
+  github_emails : (string * bool * bool) list ref;
+  stop_u : unit Eio.Promise.u;
+  stop_once : bool Atomic.t;
+}
+
+let close t =
+  if Atomic.compare_and_set t.stop_once false true then
+    Eio.Promise.resolve t.stop_u ()
+
+let parse_form_body raw =
+  Uri.query_of_encoded raw
+  |> List.filter_map (fun (k, vs) ->
+      match vs with v :: _ -> Some (k, v) | [] -> None)
+
+let start ~sw ~net ~clock ~client_id ~client_secret () =
+  let listen_sock =
+    Eio.Net.listen net ~sw ~backlog:32 ~reuse_addr:true
+      (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+  in
+  let port =
+    match Eio.Net.listening_addr listen_sock with
+    | `Tcp (_, p) -> p
+    | _ -> failwith "Oauth_mock_server: expected TCP port"
+  in
+  let stop_p, stop_u = Eio.Promise.create () in
+  let initial_keys = generate_keys ~suffix:"v1" () in
+  let t =
+    {
+      port;
+      clock;
+      client_id;
+      client_secret;
+      mu = Stdlib.Mutex.create ();
+      keys_ref = ref [ initial_keys ];
+      codes = Hashtbl.create 16;
+      github_emails =
+        ref
+          [
+            ("secondary@camavel.test", false, true);
+            ("unverified@camavel.test", true, false);
+            ("mona@camavel.test", true, true);
+          ];
+      stop_u;
+      stop_once = Atomic.make false;
+    }
+  in
+  let base = Printf.sprintf "http://127.0.0.1:%d" port in
+  let handler req =
+    let path = Camavel_http.Request.path req in
+    match (Camavel_http.Request.meth req, path) with
+    | Camavel_http.Method.GET, "/.well-known/openid-configuration" ->
+        Camavel_http.Response.json Camavel_http.Status.ok
+          (`Assoc
+             [
+               ("issuer", `String base);
+               ("authorization_endpoint", `String (base ^ "/authorize"));
+               ("token_endpoint", `String (base ^ "/token"));
+               ("jwks_uri", `String (base ^ "/.well-known/jwks.json"));
+               ("userinfo_endpoint", `String (base ^ "/userinfo"));
+             ])
+    | Camavel_http.Method.GET, "/.well-known/jwks.json" ->
+        let bundles = Stdlib.Mutex.protect t.mu (fun () -> !(t.keys_ref)) in
+        Camavel_http.Response.json Camavel_http.Status.ok
+          (jwks_json_of_keys bundles)
+    | Camavel_http.Method.POST, "/token" -> (
+        let body = Camavel_http.Request.body req in
+        let form = parse_form_body body in
+        let get k = List.assoc_opt k form in
+        match
+          (get "code", get "client_id", get "client_secret", get "code_verifier")
+        with
+        | Some code, Some cid, Some csec, Some verifier
+          when String.equal cid t.client_id && Eqaf.equal csec t.client_secret
+          -> (
+            let rec_opt =
+              Stdlib.Mutex.protect t.mu (fun () ->
+                  let opt = Hashtbl.find_opt t.codes code in
+                  Hashtbl.remove t.codes code;
+                  opt)
+            in
+            match rec_opt with
+            | None ->
+                Camavel_http.Response.json Camavel_http.Status.bad_request
+                  (`Assoc [ ("error", `String "invalid_grant") ])
+            | Some cr ->
+                let computed = Pkce.compute_s256_challenge verifier in
+                if not (String.equal computed cr.code_challenge) then
+                  Camavel_http.Response.json Camavel_http.Status.bad_request
+                    (`Assoc
+                       [
+                         ("error", `String "invalid_grant");
+                         ("error_description", `String "PKCE S256 mismatch");
+                       ])
+                else
+                  let now_s = Eio.Time.now t.clock in
+                  let active =
+                    Stdlib.Mutex.protect t.mu (fun () -> List.hd !(t.keys_ref))
+                  in
+                  let claims =
+                    `Assoc
+                      [
+                        ("iss", `String base);
+                        ("sub", `String cr.sub);
+                        ("aud", `String t.client_id);
+                        ("exp", `Float (now_s +. 3600.0));
+                        ("iat", `Float now_s);
+                        ("nonce", `String cr.nonce);
+                        ("email", `String cr.email);
+                        ("email_verified", `Bool cr.email_verified);
+                        ("name", `String "OAuth Test User");
+                        ( "picture",
+                          `String "https://cdn.camavel.test/avatar.png" );
+                      ]
+                  in
+                  let id_tok =
+                    match cr.alg with
+                    | `RS256 ->
+                        sign_rs256 ~key:active.rsa_priv ~kid:active.rsa_kid
+                          claims
+                    | `ES256 ->
+                        sign_es256 ~key:active.ec_priv ~kid:active.ec_kid claims
+                    | `EdDSA ->
+                        sign_eddsa ~key:active.ed_priv ~kid:active.ed_kid claims
+                  in
+                  Camavel_http.Response.json Camavel_http.Status.ok
+                    (`Assoc
+                       [
+                         ("access_token", `String "gho_secret_access_tok_999");
+                         ("token_type", `String "Bearer");
+                         ("expires_in", `Int 3600);
+                         ("refresh_token", `String "rt_secret_refresh_tok_888");
+                         ("id_token", `String id_tok);
+                         ("scope", `String "openid email profile");
+                       ]))
+        | _ ->
+            Camavel_http.Response.json Camavel_http.Status.unauthorized
+              (`Assoc [ ("error", `String "invalid_client") ]))
+    | Camavel_http.Method.GET, "/user" -> (
+        match Camavel_http.Request.header req "Authorization" with
+        | Some auth when String.starts_with ~prefix:"Bearer " auth ->
+            Camavel_http.Response.json Camavel_http.Status.ok
+              (`Assoc
+                 [
+                   ("id", `Int 987654);
+                   ("login", `String "octocat");
+                   ("name", `String "Mona Octocat");
+                   ("avatar_url", `String "https://avatars.camavel.test/987654");
+                 ])
+        | _ -> Camavel_http.Response.empty Camavel_http.Status.unauthorized)
+    | Camavel_http.Method.GET, "/user/emails" -> (
+        match Camavel_http.Request.header req "Authorization" with
+        | Some auth when String.starts_with ~prefix:"Bearer " auth ->
+            let emails =
+              Stdlib.Mutex.protect t.mu (fun () -> !(t.github_emails))
+            in
+            let json_list =
+              List.map
+                (fun (em, primary, verified) ->
+                  `Assoc
+                    [
+                      ("email", `String em);
+                      ("primary", `Bool primary);
+                      ("verified", `Bool verified);
+                    ])
+                emails
+            in
+            Camavel_http.Response.json Camavel_http.Status.ok (`List json_list)
+        | _ -> Camavel_http.Response.empty Camavel_http.Status.unauthorized)
+    | _ -> Camavel_http.Response.empty Camavel_http.Status.not_found
+  in
+  let ready_p, ready_u = Eio.Promise.create () in
+  Eio.Switch.on_release sw (fun () -> close t);
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+      Camavel_http.Server.serve_socket ~sw ~clock
+        ~config:
+          { Camavel_http.Server.Config.default with shutdown_drain_s = 0.5 }
+        ~socket:
+          (listen_sock
+            :> [ `Generic | `Unix ] Eio.Net.listening_socket_ty Eio.Resource.t)
+        ~stop:stop_p
+        ~on_ready:(fun () -> Eio.Promise.resolve ready_u ())
+        handler;
+      `Stop_daemon);
+  Eio.Promise.await ready_p;
+  t
+
+let port t = t.port
+let base_url t = Printf.sprintf "http://127.0.0.1:%d" t.port
+let issuer t = base_url t
+
+let register_auth_code t ~code ~code_challenge ~nonce ~sub ~email
+    ~email_verified ?(alg = `RS256) () =
+  Stdlib.Mutex.protect t.mu (fun () ->
+      Hashtbl.replace t.codes code
+        { code_challenge; nonce; sub; email; email_verified; alg })
+
+let rotate_keys t =
+  let fresh = generate_keys ~suffix:"v2" () in
+  Stdlib.Mutex.protect t.mu (fun () -> t.keys_ref := [ fresh ])
+
+let set_github_emails t list =
+  Stdlib.Mutex.protect t.mu (fun () -> t.github_emails := list)

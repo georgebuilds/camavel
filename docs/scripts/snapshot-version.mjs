@@ -23,6 +23,11 @@ const MODULE_API_OVERRIDES = {
     'Shim.Pg_bytecode_shim': '/api/camavel_db/Camavel_db_pg_bytecode_shim/Pg_bytecode_shim/index.html',
   },
   camavel_http: {
+    Realtime_broker: '/api/camavel_http/Camavel_http/Realtime/Broker/index.html',
+    Realtime_channel: '/api/camavel_http/Camavel_http/Realtime/Channel/index.html',
+    Realtime_hub: '/api/camavel_http/Camavel_http/Realtime/Hub/index.html',
+    Realtime_sse: '/api/camavel_http/Camavel_http/Realtime/Sse/index.html',
+    Realtime_ws: '/api/camavel_http/Camavel_http/Realtime/Ws/index.html',
     Rng_init: '/api/camavel_http/Camavel_http/index.html',
   },
   camavel_html: {
@@ -191,9 +196,13 @@ function buildSnapshotData(version) {
   const lockedText = readText(join(REPO_ROOT, 'camavel.opam.locked'))
   const s3LockedText = readText(join(REPO_ROOT, 'drivers/s3/camavel_driver_s3.opam.locked'))
   const smtpLockedText = readText(join(REPO_ROOT, 'drivers/smtp/camavel_driver_smtp.opam.locked'))
+  const redisLockedText = readText(join(REPO_ROOT, 'drivers/redis/camavel_driver_redis.opam.locked'))
+  const oauthLockedText = readText(join(REPO_ROOT, 'drivers/oauth/camavel_driver_oauth.opam.locked'))
   const rootDuneText = readText(join(REPO_ROOT, 'dune-project'))
   const s3DunePath = join(REPO_ROOT, 'drivers/s3/dune-project')
   const smtpDunePath = join(REPO_ROOT, 'drivers/smtp/dune-project')
+  const redisDunePath = join(REPO_ROOT, 'drivers/redis/dune-project')
+  const oauthDunePath = join(REPO_ROOT, 'drivers/oauth/dune-project')
   const fmtText = readText(join(REPO_ROOT, '.ocamlformat'))
   const starterPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'starter/package.json'), 'utf8'))
   const ciText = readText(join(REPO_ROOT, '.github/workflows/ci.yml'))
@@ -220,6 +229,8 @@ function buildSnapshotData(version) {
   const defaultLockedCount = (lockedText.match(/^\s*"[^"]+"\s*\{\s*=\s*"/gm) ?? []).length
   const s3LockedCount = (s3LockedText.match(/^\s*"[^"]+"\s*\{\s*=\s*"/gm) ?? []).length
   const smtpLockedCount = (smtpLockedText.match(/^\s*"[^"]+"\s*\{\s*=\s*"/gm) ?? []).length
+  const redisLockedCount = (redisLockedText.match(/^\s*"[^"]+"\s*\{\s*=\s*"/gm) ?? []).length
+  const oauthLockedCount = (oauthLockedText.match(/^\s*"[^"]+"\s*\{\s*=\s*"/gm) ?? []).length
 
   const rootParsed = parseDuneProjectPackages(
     rootDuneText,
@@ -251,6 +262,28 @@ function buildSnapshotData(version) {
       ).packages,
     )
   }
+  if (existsSync(redisDunePath)) {
+    packages.push(
+      ...parseDuneProjectPackages(
+        readText(redisDunePath),
+        false,
+        'redis-overlay',
+        'Redis/Valkey overlay (dune-workspace.drivers)',
+        () => 'drivers/redis',
+      ).packages,
+    )
+  }
+  if (existsSync(oauthDunePath)) {
+    packages.push(
+      ...parseDuneProjectPackages(
+        readText(oauthDunePath),
+        false,
+        'oauth-overlay',
+        'OAuth/OIDC overlay (dune-workspace.drivers)',
+        () => 'drivers/oauth',
+      ).packages,
+    )
+  }
 
   return {
     schemaVersion: 1,
@@ -278,6 +311,8 @@ function buildSnapshotData(version) {
       defaultLockedCount,
       s3LockedCount,
       smtpLockedCount,
+      redisLockedCount,
+      oauthLockedCount,
     },
     workspace: {
       version: rootParsed.version,

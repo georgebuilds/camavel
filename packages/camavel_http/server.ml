@@ -26,6 +26,12 @@ type bind =
   | `Unix_domain of string
   | `Inherited_fd of Unix.file_descr ]
 
+let stop_key : unit Eio.Promise.t Request.Attr.key =
+  Request.Attr.create_key ~name:"camavel.http.server.stop" ()
+
+let clock_key : float Eio.Time.clock_ty Eio.Resource.t Request.Attr.key =
+  Request.Attr.create_key ~name:"camavel.http.server.clock" ()
+
 let default_unix_socket_var = "CAMAVEL_UNIX_SOCKET"
 
 let bind_from_env ?(fd_env = Fd_import.default_listen_fd_var)
@@ -203,14 +209,64 @@ let has_unsafe_wire_chars s =
   in
   loop 0
 
-let write_response ~output ~keep_alive (resp : Response.t) =
-  let resp_headers_list = Headers.to_list resp.headers in
+let is_unbuffered_stream (resp : Response.t) =
+  match resp.body with
+  | Body.Stream { length = None; _ } ->
+      let is_sse =
+        match Response.header resp "Content-Type" with
+        | Some ct ->
+            String.starts_with ~prefix:"text/event-stream"
+              (String.lowercase_ascii (String.trim ct))
+        | None -> false
+      in
+      let no_buffer =
+        match Response.header resp "X-Accel-Buffering" with
+        | Some v -> String.equal (String.lowercase_ascii (String.trim v)) "no"
+        | None -> false
+      in
+      is_sse || no_buffer
+  | _ -> false
+
+let validate_headers_wire_safe resp_headers_list =
   List.iter
     (fun (k, v) ->
       if has_unsafe_wire_chars k || has_unsafe_wire_chars v then
         invalid_arg
           "Camavel_http.Server: refusing to serialize unsafe HTTP header")
-    resp_headers_list;
+    resp_headers_list
+
+let write_upgrade_headers ~output (resp : Response.t) =
+  let resp_headers_list = Headers.to_list resp.headers in
+  validate_headers_wire_safe resp_headers_list;
+  Eio.Buf_write.string output "HTTP/1.1 101 Switching Protocols\r\n";
+  List.iter
+    (fun (k, v) ->
+      let low = String.lowercase_ascii k in
+      if low <> "content-length" && low <> "transfer-encoding" then (
+        Eio.Buf_write.string output k;
+        Eio.Buf_write.string output ": ";
+        Eio.Buf_write.string output v;
+        Eio.Buf_write.string output "\r\n"))
+    (List.rev resp_headers_list);
+  Eio.Buf_write.string output "\r\n";
+  Eio.Buf_write.flush output
+
+let wait_client_eof input =
+  let rec loop () =
+    match Eio.Buf_read.ensure input 1 with
+    | () ->
+        let n = Eio.Buf_read.buffered_bytes input in
+        if n > 0 then Eio.Buf_read.consume input n;
+        loop ()
+    | exception End_of_file -> ()
+    | exception Eio.Io (Eio.Net.E (Connection_reset _), _) -> ()
+  in
+  loop ()
+
+let write_response ~output ?input ?stop ?(unbuffered_stream = false) ~keep_alive
+    (resp : Response.t) =
+  let resp_headers_list = Headers.to_list resp.headers in
+  validate_headers_wire_safe resp_headers_list;
   let base_headers =
     List.fold_left
       (fun acc (k, v) -> Cohttp.Header.add acc k v)
@@ -254,10 +310,35 @@ let write_response ~output ~keep_alive (resp : Response.t) =
       | Body.String "" -> ()
       | Body.String s -> Resp_io.write_body writer s
       | Body.Stream { write; _ } ->
-          let sink =
-            make_writer_sink (fun chunk -> Resp_io.write_body writer chunk)
-          in
-          write sink)
+          if unbuffered_stream then (
+            Eio.Buf_write.flush output;
+            let sink =
+              make_writer_sink (fun chunk ->
+                  Resp_io.write_body writer chunk;
+                  Eio.Buf_write.flush output)
+            in
+            match (input, stop) with
+            | Some inp, Some stop_p ->
+                Eio.Fiber.first
+                  (fun () -> write sink)
+                  (fun () ->
+                    Eio.Fiber.first
+                      (fun () -> wait_client_eof inp)
+                      (fun () -> Eio.Promise.await stop_p))
+            | Some inp, None ->
+                Eio.Fiber.first
+                  (fun () -> write sink)
+                  (fun () -> wait_client_eof inp)
+            | None, Some stop_p ->
+                Eio.Fiber.first
+                  (fun () -> write sink)
+                  (fun () -> Eio.Promise.await stop_p)
+            | None, None -> write sink)
+          else
+            let sink =
+              make_writer_sink (fun chunk -> Resp_io.write_body writer chunk)
+            in
+            write sink)
     cohttp_resp output;
   Eio.Buf_write.flush output
 
@@ -375,6 +456,8 @@ let serve_socket ~sw:_ ~clock ~(config : Config.t) ~socket ~stop
                             ~raw_target:(Cohttp.Request.resource cohttp_req)
                             ~headers ~content_length ~client_addr ~sw:req_sw
                             ~body_source
+                          |> Request.with_attr stop_key stop
+                          |> Request.with_attr clock_key clock
                         in
                         let run_handler () =
                           try
@@ -410,28 +493,44 @@ let serve_socket ~sw:_ ~clock ~(config : Config.t) ~socket ~stop
                       in
                       match resp_opt with
                       | None -> ()
-                      | Some resp ->
-                          let resp_wants_close =
-                            match Response.header resp "Connection" with
-                            | Some v ->
-                                String.equal
-                                  (String.lowercase_ascii (String.trim v))
-                                  "close"
-                            | None -> false
-                          in
-                          let force_close =
-                            draining ()
-                            || resp.status = Status.content_too_large
-                            || resp.status = Status.request_timeout
-                            || (req_has_body && not !body_eof)
-                            || resp_wants_close
-                          in
-                          let keep_alive =
-                            (not force_close)
-                            && Cohttp.Request.is_keep_alive cohttp_req
-                          in
-                          write_response ~output ~keep_alive resp;
-                          if keep_alive then loop ~is_first:false)))
+                      | Some resp -> (
+                          match Response.Internal.take_upgrade resp with
+                          | Some upgrade_handler ->
+                              write_upgrade_headers ~output resp;
+                              Eio.Switch.run (fun conn_sw ->
+                                  upgrade_handler ~sw:conn_sw ~clock ~stop
+                                    ~input ~output)
+                          | None ->
+                              let unbuffered_stream =
+                                is_unbuffered_stream resp
+                              in
+                              let resp_wants_close =
+                                match Response.header resp "Connection" with
+                                | Some v ->
+                                    String.equal
+                                      (String.lowercase_ascii (String.trim v))
+                                      "close"
+                                | None -> false
+                              in
+                              let force_close =
+                                unbuffered_stream || draining ()
+                                || resp.status = Status.content_too_large
+                                || resp.status = Status.request_timeout
+                                || (req_has_body && not !body_eof)
+                                || resp_wants_close
+                              in
+                              let keep_alive =
+                                (not force_close)
+                                && Cohttp.Request.is_keep_alive cohttp_req
+                              in
+                              write_response ~output
+                                ?input:
+                                  (if unbuffered_stream then Some input
+                                   else None)
+                                ?stop:
+                                  (if unbuffered_stream then Some stop else None)
+                                ~unbuffered_stream ~keep_alive resp;
+                              if keep_alive then loop ~is_first:false))))
       in
       loop ~is_first:true
     with

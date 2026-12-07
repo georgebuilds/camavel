@@ -81,11 +81,15 @@ WORKSPACE_MINIMUM_PACKAGES: Set[str] = {
 WORKSPACE_OVERLAY_PACKAGES: Set[str] = {
     "camavel_driver_s3",
     "camavel_driver_smtp",
+    "camavel_driver_redis",
+    "camavel_driver_oauth",
 }
 
 OVERLAY_MODES: Set[str] = {
     "s3-overlay",
     "smtp-overlay",
+    "redis-overlay",
+    "oauth-overlay",
     "drivers-overlay",
 }
 
@@ -132,6 +136,24 @@ FORBIDDEN_SMTP_MINIMUM: Set[str] = {
     "sendmail",
     "sendmail-lwt",
     "letters",
+}
+
+# Redis/Valkey libraries and isolated Redis driver package forbidden inside the minimum starter plan.
+FORBIDDEN_REDIS_MINIMUM: Set[str] = {
+    "camavel_driver_redis",
+    "redis",
+    "redis-lwt",
+    "redis-sync",
+    "redis-eio",
+}
+
+# OAuth2/OIDC/JWT libraries and isolated OAuth driver package forbidden inside the minimum starter plan.
+FORBIDDEN_OAUTH_MINIMUM: Set[str] = {
+    "camavel_driver_oauth",
+    "oidc",
+    "oidc-client",
+    "jose",
+    "jwto",
 }
 
 # Build-watcher RPC libraries permitted strictly in camavel_cli (and CLI tests),
@@ -430,7 +452,12 @@ def audit_packages(
     findings: List[AuditFinding] = []
     forbidden_tier1 = set(FORBIDDEN_RUNTIME_MINIMUM)
     if mode == "minimum":
-        forbidden_tier1 |= FORBIDDEN_S3_MINIMUM | FORBIDDEN_SMTP_MINIMUM
+        forbidden_tier1 |= (
+            FORBIDDEN_S3_MINIMUM
+            | FORBIDDEN_SMTP_MINIMUM
+            | FORBIDDEN_REDIS_MINIMUM
+            | FORBIDDEN_OAUTH_MINIMUM
+        )
 
     # 1. Cross-check that no Tier 2 dev-only tool or forbidden library leaked into native Dune linking.
     for lib in sorted(linked_libs):
@@ -687,7 +714,7 @@ def load_local_opam_packages(
         if dune_dir is not None and dune_dir.exists():
             search_dirs.append(dune_dir)
             for child in sorted(dune_dir.iterdir()):
-                if child.is_dir() and child.name in {"s3", "smtp"}:
+                if child.is_dir() and child.name in {"s3", "smtp", "redis", "oauth"}:
                     search_dirs.append(child)
         for sdir in search_dirs:
             for opam_path in sorted(sdir.glob("*.opam")):
@@ -1448,7 +1475,85 @@ def run_selftest() -> int:
             f"Expected Server-PPX-Forbidden finding, got: {ppx_findings}"
         )
 
-    print("audit-licenses.py selftest: PASS (all fixtures F1..F10 + Melange/PPX isolation verified)")
+    # F11 (Negative): Minimum-mode rejection of camavel_driver_redis, redis, camavel_driver_oauth, and jose.
+    f11_pkgs = dict(
+        baseline_pkgs,
+        **{
+            "camavel_driver_redis": PackageRecord("camavel_driver_redis", "0.1.1", '"MIT"'),
+            "redis": PackageRecord("redis", "0.6.0", '"BSD-3-Clause"'),
+            "camavel_driver_oauth": PackageRecord("camavel_driver_oauth", "0.1.1", '"MIT"'),
+            "jose": PackageRecord("jose", "0.12.0", '"BSD-3-Clause"'),
+        },
+    )
+    for forbidden_pkg in ("camavel_driver_redis", "redis", "camavel_driver_oauth", "jose"):
+        res_f11 = [
+            f
+            for f in audit_packages(
+                f11_pkgs,
+                baseline_runtime | {forbidden_pkg},
+                baseline_linked | {forbidden_pkg},
+                "minimum",
+                stanzas=baseline_stanzas,
+            )
+            if f.severity == "FAIL"
+        ]
+        assert any(f.package == forbidden_pkg for f in res_f11), (
+            f"F11 failed: expected {forbidden_pkg} rejection in minimum mode"
+        )
+
+    # F12 (Overlay): Clean redis-overlay and oauth-overlay pass; copyleft GPL fails in both overlays.
+    f12_clean_pkgs = dict(
+        f10_clean_pkgs,
+        **{
+            "camavel_driver_redis": PackageRecord("camavel_driver_redis", "0.1.1", '"MIT"'),
+            "camavel_driver_oauth": PackageRecord("camavel_driver_oauth", "0.1.1", '"MIT"'),
+            "mirage-crypto-pk": PackageRecord("mirage-crypto-pk", "2.4.1", '"ISC"'),
+            "mirage-crypto-ec": PackageRecord("mirage-crypto-ec", "2.4.1", '"MIT"'),
+            "zarith": PackageRecord("zarith", "1.14", '"LGPL-2.0-only WITH OCaml-LGPL-linking-exception"'),
+        },
+    )
+    res_f12_redis_clean = [
+        f
+        for f in audit_packages(
+            f12_clean_pkgs,
+            f10_overlay_runtime | {"camavel_driver_redis"},
+            {"eio", "yojson"},
+            "redis-overlay",
+        )
+        if f.severity == "FAIL"
+    ]
+    assert not res_f12_redis_clean, f"F12 failed: expected clean redis-overlay pass, got: {res_f12_redis_clean}"
+    res_f12_oauth_clean = [
+        f
+        for f in audit_packages(
+            f12_clean_pkgs,
+            f10_overlay_runtime | {"camavel_driver_oauth", "mirage-crypto-pk", "mirage-crypto-ec", "zarith"},
+            {"eio", "cohttp-eio", "mirage-crypto-pk", "mirage-crypto-ec", "zarith"},
+            "oauth-overlay",
+        )
+        if f.severity == "FAIL"
+    ]
+    assert not res_f12_oauth_clean, f"F12 failed: expected clean oauth-overlay pass, got: {res_f12_oauth_clean}"
+    f12_gpl_pkgs = dict(
+        f12_clean_pkgs,
+        **{"gpl-overlay-helper": PackageRecord("gpl-overlay-helper", "1.0.0", '"GPL-3.0-only"')},
+    )
+    for ov_mode in ("redis-overlay", "oauth-overlay"):
+        res_f12_gpl = [
+            f
+            for f in audit_packages(
+                f12_gpl_pkgs,
+                f10_overlay_runtime | {"gpl-overlay-helper"},
+                {"eio", "gpl-overlay-helper"},
+                ov_mode,
+            )
+            if f.severity == "FAIL"
+        ]
+        assert any(f.package == "gpl-overlay-helper" for f in res_f12_gpl), (
+            f"F12 failed: expected GPL-3.0 rejection in {ov_mode}"
+        )
+
+    print("audit-licenses.py selftest: PASS (all fixtures F1..F12 + Melange/PPX isolation verified)")
     return 0
 
 
@@ -1457,17 +1562,21 @@ def default_package_for_mode(mode: str) -> str:
         return "camavel_driver_s3"
     if mode == "smtp-overlay":
         return "camavel_driver_smtp"
+    if mode == "redis-overlay":
+        return "camavel_driver_redis"
+    if mode == "oauth-overlay":
+        return "camavel_driver_oauth"
     if mode == "drivers-overlay":
-        return "camavel_driver_s3,camavel_driver_smtp"
+        return "camavel_driver_s3,camavel_driver_smtp,camavel_driver_redis,camavel_driver_oauth"
     return "camavel_cli"
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Camavel automated license and dependency audit")
-    parser.add_argument("--selftest", action="store_true", help="Run built-in positive and negative fixtures (F1..F10)")
+    parser.add_argument("--selftest", action="store_true", help="Run built-in positive and negative fixtures (F1..F12)")
     parser.add_argument(
         "--mode",
-        choices=["minimum", "s3-overlay", "smtp-overlay", "drivers-overlay"],
+        choices=["minimum", "s3-overlay", "smtp-overlay", "redis-overlay", "oauth-overlay", "drivers-overlay"],
         default="minimum",
     )
     parser.add_argument(

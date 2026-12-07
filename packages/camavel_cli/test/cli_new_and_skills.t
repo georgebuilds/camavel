@@ -47,7 +47,13 @@ Tests for camavel new scaffolding, package-only --framework-path vendoring, bund
   >         assert tok not in text, f"{sk} contains forbidden token {tok!r}"
   > for f in ["Dockerfile", ".dockerignore", "compose.prod.yaml", "Caddyfile", ".env.production.example"]:
   >     assert (root / f).exists(), f"Missing deployment template {f}"
-  > assert "name: acme-blog-prod" in (root / "compose.prod.yaml").read_text(encoding="utf-8")
+  > compose_text = (root / "compose.prod.yaml").read_text(encoding="utf-8")
+  > assert "name: acme-blog-prod" in compose_text
+  > assert "camavel_internal" not in compose_text
+  > assert "camavel_db_net:" in compose_text and "camavel_egress:" in compose_text
+  > assert "      - camavel_db_net\n      - camavel_egress\n\n  scheduler:" in compose_text
+  > assert "      - camavel_edge\n      - camavel_db_net\n      - camavel_egress\n    healthcheck:" in compose_text
+  > assert "    networks:\n      - camavel_db_net\n    healthcheck:" in compose_text
   > assert "bin/main.exe" in (root / "Dockerfile").read_text(encoding="utf-8")
   > print("skills_invariants_ok", len(skills))
   > PY

@@ -136,4 +136,4 @@ Follow this under-two-minute triage runbook when a user or monitor reports an `e
 python3 scripts/run-pilot-suite.py --mode prod-drill --diagnosis-max-seconds 120 --json
 ```
 
-Every new project scaffolded with `camavel new` includes standalone `Dockerfile`, `.dockerignore`, `compose.prod.yaml`, `Caddyfile`, and `.env.production.example` templates. For a complete step-by-step stack walkthrough, see the [Production Caddy and Docker cookbook](/v0.1/cookbook/production-caddy-docker).
+Every new project scaffolded with `camavel new` includes standalone `Dockerfile`, `.dockerignore`, `compose.prod.yaml`, `Caddyfile`, and `.env.production.example` templates. `compose.prod.yaml` separates `camavel_edge` (`caddy` and `web` for `TRUSTED_PROXIES`), `camavel_db_net` (`internal: true`, isolating `postgres`, `migrate`, `web`, `worker`, and `scheduler`), and `camavel_egress` (outbound NAT for `web` and `worker` to reach external SMTP, HTTPS APIs, and S3 without exposing PostgreSQL). For a complete step-by-step stack walkthrough, see the [Production Caddy and Docker cookbook](/v0.1/cookbook/production-caddy-docker).

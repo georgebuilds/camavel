@@ -400,23 +400,11 @@ body.fw-api-home a:hover {
   text-decoration: none;
 }
 
-.fw-mark {
-  display: inline-grid;
+.fw-api-logo {
+  display: block;
   flex: none;
-  place-items: center;
-  width: 1.5rem;
-  height: 1.5rem;
-  border: 1px solid var(--vp-c-border);
-  border-radius: 0.375rem;
-  background: var(--vp-c-bg-soft);
-}
-
-.fw-mark::before {
-  width: 0.5rem;
-  height: 0.5rem;
-  border-radius: 0.125rem;
-  background: var(--vp-c-text-2);
-  content: '';
+  height: 26px;
+  width: auto;
 }
 
 .fw-api-nav {
@@ -671,9 +659,24 @@ body.odoc .odoc-local-toc {
 `
 }
 
+function buildBrandHeadTags(base) {
+  return [
+    `<link rel="icon" href="${base}favicon.ico" sizes="48x48"/>`,
+    `<link rel="icon" type="image/svg+xml" href="${base}favicon.svg"/>`,
+    `<link rel="icon" type="image/png" sizes="32x32" href="${base}favicon-32x32.png"/>`,
+    `<link rel="icon" type="image/png" sizes="16x16" href="${base}favicon-16x16.png"/>`,
+    `<link rel="apple-touch-icon" sizes="180x180" href="${base}apple-touch-icon.png"/>`,
+    `<link rel="manifest" href="${base}site.webmanifest"/>`,
+    `<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fffcfa"/>`,
+    `<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1c181a"/>`,
+    `<meta name="msapplication-TileColor" content="#1c181a"/>`,
+    `<meta name="msapplication-config" content="${base}browserconfig.xml"/>`,
+  ].join('')
+}
+
 function buildChromeHeader({ base, pins, isHome }) {
   const banner = `<aside class="fw-alpha-banner" role="note" aria-label="Public beta status"><div class="fw-alpha-banner-inner"><span class="fw-alpha-pill">Pre-1.0 Beta</span><span class="fw-alpha-copy">OCaml ${escapeHtml(pins.ocaml)} &#183; Dune ${escapeHtml(pins.dune)} &#183; Eio ${escapeHtml(pins.eio)} &#183; Melange ${escapeHtml(pins.melange)} &#183; MIT License &#183; An independent project inspired by Laravel.</span></div></aside>`
-  const nav = `<header class="fw-api-topbar"><a class="fw-api-brand" href="${base}"><span class="fw-mark" aria-hidden="true"></span><span>Camavel API Reference</span></a><nav class="fw-api-nav" aria-label="Documentation links"><a href="${base}">Documentation Manual</a><a href="${base}api/index.html"${isHome ? ' class="is-current"' : ''}>API Directory</a><a href="${base}reference/packages.html">Package Map</a><a href="https://georgebuilds.github.io/haskavel/">Haskavel</a><a href="https://georgebuilds.github.io/">georgebuilds.github.io</a></nav></header>`
+  const nav = `<header class="fw-api-topbar"><a class="fw-api-brand" href="${base}"><img class="fw-api-logo" src="${base}logo.svg" alt="" aria-hidden="true" width="23" height="26"/><span>Camavel API Reference</span></a><nav class="fw-api-nav" aria-label="Documentation links"><a href="${base}">Documentation Manual</a><a href="${base}api/index.html"${isHome ? ' class="is-current"' : ''}>API Directory</a><a href="${base}reference/packages.html">Package Map</a><a href="https://georgebuilds.github.io/haskavel/">Haskavel</a><a href="https://georgebuilds.github.io/">georgebuilds.github.io</a></nav></header>`
   return `${banner}\n${nav}`
 }
 
@@ -698,6 +701,7 @@ function wrapOdocHtmlFile(filePath, outDir, opts, pins, matomoSnippet) {
   const headerHtml = buildChromeHeader({ base: opts.base, pins, isHome: false })
   const footerHtml = buildChromeFooter()
   const headInject = [
+    buildBrandHeadTags(opts.base),
     `<link rel="stylesheet" href="${relRoot}api-theme.css"/>`,
     `<link rel="canonical" href="${escapeHtml(canonicalHref)}"/>`,
     matomoSnippet,
@@ -811,6 +815,7 @@ function renderDirectoryHtml({ packagesByName, opts, pins, matomoSnippet, htmlFi
 <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
 <title>Camavel API Reference (odoc)</title>
 <meta name="description" content="Unified OCaml 5 and Melange odoc API reference across all Camavel core packages and isolated production drivers."/>
+${buildBrandHeadTags(opts.base)}
 <link rel="stylesheet" href="./odoc.support/odoc.css"/>
 <link rel="stylesheet" href="./api-theme.css"/>
 <link rel="canonical" href="${escapeHtml(canonicalHref)}"/>

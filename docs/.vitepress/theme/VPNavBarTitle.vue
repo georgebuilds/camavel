@@ -43,6 +43,14 @@ const target = computed(() =>
         :target="target"
       >
         <slot name="nav-bar-title-before" />
+        <img
+          class="fw-nav-logo"
+          :src="withBase('/logo.svg')"
+          alt=""
+          aria-hidden="true"
+          width="23"
+          height="26"
+        />
         <VPImage v-if="theme.logo" class="logo" :image="theme.logo" />
         <span v-if="theme.siteTitle" v-html="theme.siteTitle"></span>
         <span v-else-if="theme.siteTitle === undefined">{{ site.title }}</span>
@@ -76,6 +84,14 @@ const target = computed(() =>
   .VPNavBarTitle.has-sidebar .fw-brand-group {
     border-bottom-color: var(--vp-c-divider);
   }
+}
+
+.fw-nav-logo {
+  display: block;
+  flex-shrink: 0;
+  height: 26px;
+  width: auto;
+  margin-right: 8px;
 }
 
 :deep(.logo) {

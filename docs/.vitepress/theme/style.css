@@ -180,27 +180,6 @@
   }
 }
 
-/* Geometric header brand mark matching sibling VitePress sites 1-to-1. */
-.fw-mark {
-  display: inline-grid;
-  flex: none;
-  place-items: center;
-  width: 1.5rem;
-  height: 1.5rem;
-  margin-right: 0.5rem;
-  border: 1px solid var(--vp-c-border);
-  border-radius: 0.375rem;
-  background: var(--vp-c-bg-soft);
-}
-
-.fw-mark::before {
-  width: 0.5rem;
-  height: 0.5rem;
-  border-radius: 0.125rem;
-  background: var(--vp-c-text-2);
-  content: '';
-}
-
 .VPHome:has(.fw-home) {
   margin-bottom: 0;
 }
@@ -240,9 +219,24 @@
   content: '';
 }
 
-.fw-hero h1 {
+.fw-hero-brand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: clamp(1rem, 2.2vw, 1.5rem);
   margin: 1.125rem 0 1.25rem;
-  font-size: clamp(3.4rem, 7.2vw, 6.4rem);
+}
+
+.fw-hero-logo {
+  display: block;
+  flex-shrink: 0;
+  height: clamp(4.75rem, 8.2vw, 6.75rem);
+  width: auto;
+}
+
+.fw-hero h1 {
+  margin: 0;
+  font-size: clamp(2.9rem, 5.8vw, 5.4rem);
   font-weight: 750;
   letter-spacing: -0.04em;
   line-height: 0.98;

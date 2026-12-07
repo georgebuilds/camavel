@@ -1,0 +1,30 @@
+{
+  "name": "Camavel",
+  "short_name": "Camavel",
+  "description": "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml.",
+  "start_url": "/camavel/",
+  "scope": "/camavel/",
+  "display": "standalone",
+  "theme_color": "#e77200",
+  "background_color": "#fffcfa",
+  "icons": [
+    {
+      "src": "/camavel/android-chrome-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/camavel/android-chrome-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/camavel/android-chrome-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

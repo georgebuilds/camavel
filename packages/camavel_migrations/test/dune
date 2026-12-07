@@ -1,24 +1,29 @@
 (test
  (name test_splitter)
  (modules test_splitter)
+ (package camavel_migrations)
  (modes exe)
  (libraries camavel_migrations alcotest qcheck-core))
 
 (test
  (name test_discovery)
  (modules test_discovery)
+ (package camavel_migrations)
  (modes exe)
  (libraries camavel_migrations camavel_db unix alcotest))
 
 (test
  (name test_generator)
  (modules test_generator)
+ (package camavel_migrations)
  (modes exe)
  (libraries camavel_migrations ptime unix yojson alcotest))
 
 (test
  (name test_migrations)
  (modules test_migrations)
+ (enabled_if
+  (<> %{profile} release))
  (modes byte exe)
  (deps
   (package camavel_db)
@@ -43,6 +48,8 @@
 (test
  (name test_drift)
  (modules test_drift)
+ (enabled_if
+  (<> %{profile} release))
  (modes exe)
  (deps
   (package camavel_db)

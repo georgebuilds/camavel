@@ -200,6 +200,7 @@ def export_clean_snapshot(repo: pathlib.Path, dst: pathlib.Path) -> None:
                         rel.startswith("packages/")
                         or rel.startswith("drivers/")
                         or rel.endswith(".opam")
+                        or rel.endswith(".opam.template")
                         or rel == "LICENSE"
                     ):
                         continue
@@ -498,14 +499,53 @@ def run_ephemeral_dune_subst(src_dir: pathlib.Path, version: str) -> tuple[bool,
     return True, commit_sha, ""
 
 
+CORE_ARCHIVE_EXCLUDED_TOP_DIRS = {
+    "docs",
+    "pilots",
+    "drivers",
+    "scripts",
+    ".github",
+}
+
+CORE_ARCHIVE_EXCLUDED_TOP_FILES = {
+    "AGENTS.md",
+    "Dockerfile",
+}
+
+
+def prepare_core_tarball_dune(stage_src: pathlib.Path) -> None:
+    """Mark all subdirectories of starter/ and starter-melange/ as data_only_dirs inside
+    the staged core tarball (while preserving starter/.agents visibility) so
+    dune build -p <pkg> @runtest ignores them as active Dune projects while
+    packages/camavel_cli/dune and packages/camavel_http/test/dune still read all their files."""
+    starter_dune = stage_src / "starter" / "dune"
+    if starter_dune.is_file():
+        starter_dune.write_text(
+            "(dirs :standard .agents public \\ storage node_modules)\n\n"
+            "(data_only_dirs .agents app bin database public resources shared test)\n",
+            encoding="utf-8",
+        )
+    starter_melange_dune = stage_src / "starter-melange" / "dune"
+    if starter_melange_dune.is_file():
+        starter_melange_dune.write_text(
+            "(dirs :standard public \\ storage node_modules)\n\n"
+            "(data_only_dirs bin frontend public resources test)\n",
+            encoding="utf-8",
+        )
+
+
 def write_deterministic_targz(
     src_root: pathlib.Path,
     archive_path: pathlib.Path,
     prefix: str,
     *,
     extra_root_files: dict[str, pathlib.Path] | None = None,
+    excluded_top_dirs: set[str] | None = None,
+    excluded_top_files: set[str] | None = None,
 ) -> dict[str, Any]:
     archive_path.parent.mkdir(parents=True, exist_ok=True)
+    top_dir_excl = excluded_top_dirs or set()
+    top_file_excl = excluded_top_files or set()
     files_to_pack: list[tuple[str, pathlib.Path]] = []
     for root, dirs, files in os.walk(src_root):
         rel_root = pathlib.Path(root).relative_to(src_root).as_posix()
@@ -514,8 +554,13 @@ def write_deterministic_targz(
             d
             for d in dirs
             if not is_excluded_rel(f"{rel_root}/{d}" if rel_root else d)
+            and not (rel_root == "" and d in top_dir_excl)
         )
         for fname in sorted(files):
+            if fname.endswith(".opam.locked"):
+                continue
+            if rel_root == "" and fname in top_file_excl:
+                continue
             rel = f"{rel_root}/{fname}" if rel_root else fname
             if is_excluded_rel(rel):
                 continue
@@ -677,11 +722,108 @@ def extract_tarball(archive: pathlib.Path, dst: pathlib.Path) -> pathlib.Path:
     return entries[0]
 
 
+def _stage_installed_package(build_dir: pathlib.Path, pkg: str, staged_lib: pathlib.Path, staged_bin: pathlib.Path) -> None:
+    """Copy Dune's _build/install/default/lib/<pkg>, stublibs/*, and bin/* into cumulative staging dirs."""
+    src_lib = build_dir / "install" / "default" / "lib" / pkg
+    if src_lib.is_dir():
+        dst_lib = staged_lib / pkg
+        if dst_lib.exists():
+            shutil.rmtree(dst_lib)
+        shutil.copytree(src_lib, dst_lib, symlinks=False)
+    src_stubs = build_dir / "install" / "default" / "lib" / "stublibs"
+    if src_stubs.is_dir():
+        dst_stubs = staged_lib / "stublibs"
+        dst_stubs.mkdir(parents=True, exist_ok=True)
+        for entry in src_stubs.iterdir():
+            if entry.is_file():
+                shutil.copy2(entry.resolve(), dst_stubs / entry.name)
+    src_bin = build_dir / "install" / "default" / "bin"
+    if src_bin.is_dir():
+        staged_bin.mkdir(parents=True, exist_ok=True)
+        for entry in src_bin.iterdir():
+            if entry.is_file():
+                dst = staged_bin / entry.name
+                shutil.copy2(entry.resolve(), dst)
+
+
+def _make_no_node_bin_dir(scratch_dir: pathlib.Path) -> pathlib.Path:
+    """Create a shim bin dir that blocks node invocations during opam-repo-ci @runtest checks."""
+    shim_dir = scratch_dir / "no_node_bin"
+    shim_dir.mkdir(parents=True, exist_ok=True)
+    node_shim = shim_dir / "node"
+    node_shim.write_text(
+        "#!/bin/sh\necho 'node is unavailable during opam-repo-ci @runtest' >&2\nexit 127\n",
+        encoding="utf-8",
+    )
+    os.chmod(node_shim, 0o755)
+    return shim_dir
+
+
+def _verify_camavel_shared_without_melange(
+    core_dir: pathlib.Path,
+    scratch_dir: pathlib.Path,
+) -> str | None:
+    """Verify camavel_shared builds and tests cleanly when melange is NOT installed."""
+    switch_prefix = os.environ.get("OPAM_SWITCH_PREFIX", "")
+    if not switch_prefix or not pathlib.Path(switch_prefix, "lib").is_dir():
+        return None
+    fake_root = scratch_dir / "no_melange_switch"
+    fake_lib = fake_root / "lib"
+    fake_bin = fake_root / "bin"
+    fake_lib.mkdir(parents=True, exist_ok=True)
+    fake_bin.mkdir(parents=True, exist_ok=True)
+    for entry in pathlib.Path(switch_prefix, "lib").iterdir():
+        if entry.name.startswith("melange"):
+            continue
+        os.symlink(entry, fake_lib / entry.name)
+    for entry in pathlib.Path(switch_prefix, "bin").iterdir():
+        if entry.name.startswith("melc"):
+            continue
+        os.symlink(entry, fake_bin / entry.name)
+
+    bdir = scratch_dir / "build_camavel_shared_nomelange"
+    env = {
+        "PATH": f"{fake_bin}:/usr/bin:/bin",
+        "OCAMLPATH": str(fake_lib),
+        "OPAM_SWITCH_PREFIX": str(fake_root),
+        "ODOC_WARN_ERROR": "true",
+        "DATABASE_URL": "",
+        "TEST_DATABASE_URL": "",
+        "CAMAVEL_TEST_PG_URL": "",
+    }
+    res = run_cmd(
+        [
+            "dune",
+            "build",
+            "--build-dir",
+            str(bdir),
+            "-p",
+            "camavel_shared",
+            "-j",
+            "2",
+            "@install",
+            "@runtest",
+            "@doc",
+        ],
+        cwd=core_dir,
+        env=env,
+    )
+    if res.returncode != 0:
+        return (
+            "camavel_shared failed without melange installed:\n"
+            + (res.stderr.strip() or res.stdout.strip())
+        )
+    if not (bdir / "default" / "camavel_shared.install").is_file():
+        return "camavel_shared.install missing when built without melange"
+    return None
+
+
 def verify_unpacked_builds(
     archives_dir: pathlib.Path,
     version: str,
     scratch_dir: pathlib.Path,
 ) -> tuple[dict[str, bool], list[dict[str, str]]]:
+    """Build, test (no PG/no Node), and strict-odoc all 12 packages one-by-one in topological order."""
     results: dict[str, bool] = {pkg: False for pkg in EXPECTED_ALL_PACKAGES}
     errors: list[dict[str, str]] = []
 
@@ -702,69 +844,157 @@ def verify_unpacked_builds(
                 }
             )
 
-    core_csv = ",".join(CORE_PACKAGES)
-    core_build = run_cmd(
-        ["dune", "build", "-p", core_csv, "@install"],
-        cwd=core_dir,
-    )
-    if core_build.returncode != 0:
+    # Verify camavel_shared compiles cleanly without melange (server-only install path).
+    no_mel_err = _verify_camavel_shared_without_melange(core_dir, scratch_dir)
+    if no_mel_err:
         errors.append(
             {
                 "code": "unpacked_build_failed",
-                "package": "camavel",
-                "message": f"Unpacked core build failed:\n{core_build.stderr.strip() or core_build.stdout.strip()}",
+                "package": "camavel_shared",
+                "message": no_mel_err,
             }
         )
-    else:
-        for pkg in CORE_PACKAGES:
-            install_file = core_dir / "_build" / "default" / f"{pkg}.install"
-            if install_file.is_file():
-                results[pkg] = True
-            else:
+
+    staged_lib = scratch_dir / "staged_lib"
+    staged_bin = scratch_dir / "staged_bin"
+    staged_lib.mkdir(parents=True, exist_ok=True)
+    staged_bin.mkdir(parents=True, exist_ok=True)
+    no_node_bin = _make_no_node_bin_dir(scratch_dir)
+
+    existing_ocamlpath = os.environ.get("OCAMLPATH", "")
+    existing_path = os.environ.get("PATH", "")
+    existing_caml_ld = os.environ.get("CAML_LD_LIBRARY_PATH", "")
+    staged_stublibs = staged_lib / "stublibs"
+    staged_stublibs.mkdir(parents=True, exist_ok=True)
+
+    def build_env(*, block_node: bool = False, strict_odoc: bool = False) -> dict[str, str]:
+        ocamlpath = f"{staged_lib}:{existing_ocamlpath}" if existing_ocamlpath else str(staged_lib)
+        caml_ld = (
+            f"{staged_stublibs}:{existing_caml_ld}"
+            if existing_caml_ld
+            else str(staged_stublibs)
+        )
+        path_parts = [str(staged_bin), existing_path]
+        if block_node:
+            path_parts.insert(0, str(no_node_bin))
+        env = os.environ.copy()
+        env["OCAMLPATH"] = ocamlpath
+        env["CAML_LD_LIBRARY_PATH"] = caml_ld
+        env["PATH"] = ":".join(p for p in path_parts if p)
+        env.pop("DATABASE_URL", None)
+        env.pop("TEST_DATABASE_URL", None)
+        env.pop("CAMAVEL_TEST_PG_URL", None)
+        if strict_odoc:
+            env["ODOC_WARN_ERROR"] = "true"
+            env["DUNE_CACHE"] = "disabled"
+        return env
+
+    def run_single_pkg(pkg: str, workdir: pathlib.Path) -> bool:
+        bdir = scratch_dir / f"build_{pkg}"
+
+        # 1. @install
+        r_inst = subprocess.run(
+            ["dune", "build", "--build-dir", str(bdir), "-p", pkg, "-j", "2", "@install"],
+            cwd=str(workdir),
+            env=build_env(),
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if r_inst.returncode != 0:
+            errors.append(
+                {
+                    "code": "unpacked_build_failed",
+                    "package": pkg,
+                    "message": f"Unpacked @install failed for {pkg}:\n{r_inst.stderr.strip() or r_inst.stdout.strip()}",
+                }
+            )
+            return False
+
+        install_file = bdir / "default" / f"{pkg}.install"
+        if not install_file.is_file():
+            errors.append(
+                {
+                    "code": "unpacked_build_failed",
+                    "package": pkg,
+                    "message": f"Missing {pkg}.install after unpacked @install build",
+                }
+            )
+            return False
+
+        if pkg == "camavel_shared":
+            mel_dir = bdir / "install" / "default" / "lib" / "camavel_shared" / "melange"
+            if not mel_dir.is_dir():
                 errors.append(
                     {
                         "code": "unpacked_build_failed",
                         "package": pkg,
-                        "message": f"Missing {pkg}.install after unpacked @install build",
+                        "message": "camavel_shared built with melange installed did not produce lib/camavel_shared/melange/",
                     }
                 )
+                return False
 
-    core_install_lib = core_dir / "_build" / "install" / "default" / "lib"
-    existing_ocamlpath = os.environ.get("OCAMLPATH", "")
-    driver_ocamlpath = (
-        f"{core_install_lib}:{existing_ocamlpath}"
-        if existing_ocamlpath
-        else str(core_install_lib)
-    )
+        # 2. @runtest (DATABASE_URL unset, no node in PATH)
+        r_test = subprocess.run(
+            ["dune", "runtest", "--build-dir", str(bdir), "-p", pkg, "-j", "2"],
+            cwd=str(workdir),
+            env=build_env(block_node=True),
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if r_test.returncode != 0:
+            errors.append(
+                {
+                    "code": "unpacked_test_failed",
+                    "package": pkg,
+                    "message": f"Unpacked @runtest failed for {pkg}:\n{r_test.stderr.strip() or r_test.stdout.strip()}",
+                }
+            )
+            return False
+
+        # 3. ODOC_WARN_ERROR=true @doc (uncached)
+        r_doc = subprocess.run(
+            ["dune", "build", "--build-dir", str(bdir), "-p", pkg, "-j", "2", "@doc"],
+            cwd=str(workdir),
+            env=build_env(strict_odoc=True),
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if r_doc.returncode != 0:
+            errors.append(
+                {
+                    "code": "unpacked_doc_failed",
+                    "package": pkg,
+                    "message": f"Unpacked ODOC_WARN_ERROR=true @doc failed for {pkg}:\n{r_doc.stderr.strip() or r_doc.stdout.strip()}",
+                }
+            )
+            return False
+
+        _stage_installed_package(bdir, pkg, staged_lib, staged_bin)
+        return True
+
+    # Build core packages strictly in topological order.
+    core_topo = [
+        "camavel_shared",
+        "camavel_db",
+        "camavel_migrations",
+        "camavel_http",
+        "camavel_html",
+        "camavel_inertia",
+        "camavel_inertia_melange",
+        "camavel",
+        "camavel_test",
+        "camavel_cli",
+    ]
+    for pkg in core_topo:
+        results[pkg] = run_single_pkg(pkg, core_dir)
 
     for drv_pkg, _drv_rel in DRIVER_PACKAGES:
         drv_archive = archives_dir / f"{drv_pkg}-{version}.tar.gz"
         drv_dir = extract_tarball(drv_archive, unpack_root / drv_pkg)
-        drv_build = run_cmd(
-            ["dune", "build", "-p", drv_pkg, "@install"],
-            cwd=drv_dir,
-            env={"OCAMLPATH": driver_ocamlpath},
-        )
-        if drv_build.returncode != 0:
-            errors.append(
-                {
-                    "code": "unpacked_build_failed",
-                    "package": drv_pkg,
-                    "message": f"Unpacked driver build failed for {drv_pkg}:\n{drv_build.stderr.strip() or drv_build.stdout.strip()}",
-                }
-            )
-        else:
-            install_file = drv_dir / "_build" / "default" / f"{drv_pkg}.install"
-            if install_file.is_file():
-                results[drv_pkg] = True
-            else:
-                errors.append(
-                    {
-                        "code": "unpacked_build_failed",
-                        "package": drv_pkg,
-                        "message": f"Missing {drv_pkg}.install after unpacked @install build",
-                    }
-                )
+        results[drv_pkg] = run_single_pkg(drv_pkg, drv_dir)
 
     return results, errors
 
@@ -865,6 +1095,9 @@ def run_verification(
                     }
                 )
 
+            # Step 2b: Rewrite staged root dune so starter/ and starter-melange/ stay data-only in core tarball
+            prepare_core_tarball_dune(stage_src)
+
             # Step 3: Pack three deterministic .tar.gz release archives
             archives_dir = resolved_out / "archives"
             archives_dir.mkdir(parents=True, exist_ok=True)
@@ -877,6 +1110,8 @@ def run_verification(
                     f"camavel-{version}",
                     [p for p in CORE_PACKAGES if p in discovered],
                     None,
+                    CORE_ARCHIVE_EXCLUDED_TOP_DIRS,
+                    CORE_ARCHIVE_EXCLUDED_TOP_FILES,
                 ),
                 (
                     f"camavel_driver_s3-{version}.tar.gz",
@@ -884,6 +1119,8 @@ def run_verification(
                     f"camavel_driver_s3-{version}",
                     ["camavel_driver_s3"] if "camavel_driver_s3" in discovered else [],
                     {"LICENSE": license_host},
+                    None,
+                    None,
                 ),
                 (
                     f"camavel_driver_smtp-{version}.tar.gz",
@@ -891,16 +1128,23 @@ def run_verification(
                     f"camavel_driver_smtp-{version}",
                     ["camavel_driver_smtp"] if "camavel_driver_smtp" in discovered else [],
                     {"LICENSE": license_host},
+                    None,
+                    None,
                 ),
             ]
 
             pkg_to_archive: dict[str, dict[str, Any]] = {}
-            for filename, src_root, prefix, pkgs, extra_files in archive_specs:
+            for filename, src_root, prefix, pkgs, extra_files, excl_dirs, excl_files in archive_specs:
                 if not src_root.is_dir():
                     continue
                 archive_abs = archives_dir / filename
                 meta = write_deterministic_targz(
-                    src_root, archive_abs, prefix, extra_root_files=extra_files
+                    src_root,
+                    archive_abs,
+                    prefix,
+                    extra_root_files=extra_files,
+                    excluded_top_dirs=excl_dirs,
+                    excluded_top_files=excl_files,
                 )
                 release_url = f"{RELEASE_BASE_URL}/{release_tag}/{filename}"
                 entry = {
@@ -1087,14 +1331,18 @@ def stage_selftest_fixture(src_repo: pathlib.Path, dst_repo: pathlib.Path) -> No
     for opam in src_repo.glob("*.opam"):
         if not opam.name.endswith(".opam.locked"):
             shutil.copy2(opam, dst_repo / opam.name)
+    for tmpl in src_repo.glob("*.opam.template"):
+        shutil.copy2(tmpl, dst_repo / tmpl.name)
     # Copy CLI dune file (for public_name audit) and version.ml (for dune subst check)
     for rel in (
         "packages/camavel_cli/bin/dune",
         "packages/camavel/version.ml",
         "drivers/s3/dune-project",
         "drivers/s3/camavel_driver_s3.opam",
+        "drivers/s3/camavel_driver_s3.opam.template",
         "drivers/smtp/dune-project",
         "drivers/smtp/camavel_driver_smtp.opam",
+        "drivers/smtp/camavel_driver_smtp.opam.template",
     ):
         src = src_repo / rel
         if src.is_file():

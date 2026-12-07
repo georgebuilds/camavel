@@ -8,8 +8,18 @@
 #include <caml/mlvalues.h>
 #include <caml/memory.h>
 #include <caml/fail.h>
-#include <dlfcn.h>
 #include <string.h>
+
+#ifdef _WIN32
+
+CAMLprim value camavel_pg_bytecode_shim_init(value v_unit) {
+  (void)v_unit;
+  return Val_unit;
+}
+
+#else
+
+#include <dlfcn.h>
 
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -70,3 +80,5 @@ CAMLprim value PQsendQueryParams_stub_bc(value *argv, int argn) {
   pq_send_query_params_native_fn fn = resolve_native_stub();
   return Val_int(fn(argv[0], argv[1], argv[2], argv[3], argv[4], argv[5]));
 }
+
+#endif

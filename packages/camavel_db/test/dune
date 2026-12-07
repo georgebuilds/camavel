@@ -1,6 +1,15 @@
 (test
+ (name test_db_unit)
+ (modules test_db_unit)
+ (package camavel_db)
+ (modes exe)
+ (libraries camavel_db caqti caqti.classic eio eio_main uri alcotest))
+
+(test
  (name test_pg_bytecode)
  (modules test_pg_bytecode)
+ (enabled_if
+  (<> %{profile} release))
  (modes byte exe)
  (deps
   (package camavel_db))
@@ -17,6 +26,8 @@
 (test
  (name test_pool_and_tx)
  (modules test_pool_and_tx)
+ (enabled_if
+  (<> %{profile} release))
  (modes exe)
  (deps
   (package camavel_db)
@@ -35,6 +46,8 @@
 (test
  (name test_cancel_stress)
  (modules test_cancel_stress)
+ (enabled_if
+  (<> %{profile} release))
  (modes exe)
  (deps
   (package camavel_db)
@@ -53,6 +66,8 @@
 (test
  (name test_jobs_atomic)
  (modules test_jobs_atomic)
+ (enabled_if
+  (<> %{profile} release))
  (modes exe)
  (deps
   (package camavel_db)
@@ -73,6 +88,8 @@
 (test
  (name test_query_layer)
  (modules test_query_layer)
+ (enabled_if
+  (<> %{profile} release))
  (modes exe)
  (deps
   (package camavel_db)
@@ -91,6 +108,8 @@
 (test
  (name test_db_check)
  (modules test_db_check)
+ (enabled_if
+  (<> %{profile} release))
  (modes exe)
  (deps
   (package camavel_db)
@@ -113,6 +132,8 @@
 (test
  (name test_worker)
  (modules test_worker)
+ (enabled_if
+  (<> %{profile} release))
  (modes exe)
  (deps
   (package camavel_db)

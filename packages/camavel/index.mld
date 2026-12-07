@@ -13,9 +13,9 @@ shutdown coordination.
 
 {1 Companion packages}
 
-- {!Camavel_shared}: Dual-mode [Stdlib]-only contracts, 3-state [Patch], and access-indexed GADT routes.
-- {!Camavel_db}: Cancellation-safe [Pool.t], single-connection [Tx.t], batch loaders, and [Db_check].
-- {!Camavel_migrations}: Plain SQL migrations, advisory locks, and schema drift checks.
-- {!Camavel_http}: Cohttp-eio server, GADT router, sessions, CSRF, multipart streaming, and TypeScript codegen.
-- {!Camavel_html}: Escaped zero-PPX HTML5 and HTMX view combinators.
-- {!Camavel_inertia}: Inertia v3 wire adapter and Vite manifest resolver.
+- [Camavel_shared]: Dual-mode [Stdlib]-only contracts, 3-state [Patch], and access-indexed GADT routes.
+- [Camavel_db]: Cancellation-safe [Pool.t], single-connection [Tx.t], batch loaders, and [Db_check].
+- [Camavel_migrations]: Plain SQL migrations, advisory locks, and schema drift checks.
+- [Camavel_http]: Cohttp-eio server, GADT router, sessions, CSRF, multipart streaming, and TypeScript codegen.
+- [Camavel_html]: Escaped zero-PPX HTML5 and HTMX view combinators.
+- [Camavel_inertia]: Inertia v3 wire adapter and Vite manifest resolver.

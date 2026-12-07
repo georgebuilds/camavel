@@ -1,12 +1,15 @@
 (test
  (name test_cli_http_commands)
  (modules test_cli_http_commands)
+ (package camavel_cli)
  (modes exe)
  (libraries camavel_cli camavel_shared camavel_http unix yojson alcotest))
 
 (test
  (name test_cli_unit)
  (modules test_cli_unit)
+ (enabled_if
+  (<> %{profile} release))
  (modes exe)
  (deps
   (package camavel_db)
@@ -29,6 +32,8 @@
 (test
  (name test_cli_schedule)
  (modules test_cli_schedule)
+ (enabled_if
+  (<> %{profile} release))
  (modes exe)
  (deps
   (package camavel_db)
@@ -50,6 +55,8 @@
 (test
  (name test_app_bin_exec)
  (modules test_app_bin_exec)
+ (enabled_if
+  (<> %{profile} release))
  (modes exe)
  (deps
   (package camavel_db)
@@ -62,6 +69,8 @@
 (executable
  (name dev_reload_stress_test)
  (modules dev_reload_stress_test)
+ (enabled_if
+  (<> %{profile} release))
  (modes exe)
  (libraries
   camavel
@@ -82,11 +91,15 @@
 (executable
  (name test_melange_dev_watch)
  (modules test_melange_dev_watch)
+ (enabled_if
+  (<> %{profile} release))
  (modes exe)
  (libraries camavel_cli unix yojson))
 
 (rule
  (target starter_migrations)
+ (enabled_if
+  (<> %{profile} release))
  (deps
   (source_tree ../../../starter/database/migrations))
  (action
@@ -95,6 +108,8 @@
    (bash "cp ../../../starter/database/migrations/* %{target}/"))))
 
 (cram
+ (enabled_if
+  (<> %{profile} release))
  (deps
   (package camavel)
   (package camavel_shared)

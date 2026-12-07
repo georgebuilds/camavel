@@ -13,4 +13,4 @@ helpers, query ceilings for N+1 regression checks, and mail assertions.
 
 - {!Camavel_test.Test_client} and {!Camavel_test.Auth_harness}: In-process HTTP and authenticated feature tests.
 - {!Camavel_test.Db_harness} and {!Camavel_test.Query_counter}: Transactional database isolation and SQL query budgets.
-- {!Camavel_test.Env_mock}, {!Camavel_test.Harness}, and {!Camavel_test.Mail_assertions}: Isolated {!Camavel.Env} fixtures and mail delivery assertions.
+- {!Camavel_test.Env_mock}, {!Camavel_test.Harness}, and {!Camavel_test.Mail_assertions}: Isolated [Camavel.Env] fixtures and mail delivery assertions.

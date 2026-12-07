@@ -14,4 +14,4 @@ hot-reload development supervisor.
 
 - {!Camavel_cli.Cli_runner}, {!Camavel_cli.Cli_json}, and {!Camavel_cli.Exit_code}: Command dispatch, JSON envelopes, and exit status conventions.
 - {!Camavel_cli.Dev_supervisor} and {!Camavel_cli.Cmd_dev}: Zero-drop port-holding development server backed by Dune RPC.
-- {!Camavel_cli.Cmd_new}, {!Camavel_cli.Cmd_make}, {!Camavel_cli.Cmd_migrations}, and {!Camavel_cli.Cmd_skills}: Application scaffolding, generators, migration runners, and documentation snippet checks over {!Camavel}.
+- {!Camavel_cli.Cmd_new}, {!Camavel_cli.Cmd_make}, {!Camavel_cli.Cmd_migrations}, and {!Camavel_cli.Cmd_skills}: Application scaffolding, generators, migration runners, and documentation snippet checks over [Camavel].

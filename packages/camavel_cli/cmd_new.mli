@@ -1,5 +1,5 @@
-(** Project scaffolding subcommand implementing [camavel new] for Vue 3 and
-    Melange React starter profiles. *)
+(** Project scaffolding subcommand implementing [camavel new] for Vue 3, Melange
+    React, and TypeScript React starter profiles. *)
 
 (** {1 Types and operations} *)
 
@@ -10,6 +10,7 @@ type options = {
   package_name : string option;
   db : db_profile;
   melange : bool;
+  react : bool;
   framework_path : string option;
   force : bool;
   json : bool;
@@ -31,7 +32,7 @@ val setup_framework_vendor :
 
     - [dune]: ["(dirs packages)\n"] so Dune inside [<target_dir>] vendors
       strictly the framework libraries under [packages/] and ignores [starter/],
-      [starter-melange/], [drivers/], [pilots/], and [docs/].
+      [starter-melange/], [starter-react/], [drivers/], [pilots/], and [docs/].
     - [dune-project] symlinked to [<resolved_fw>/dune-project].
     - [packages] symlinked to [<resolved_fw>/packages]. *)
 

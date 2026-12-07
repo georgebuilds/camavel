@@ -9,7 +9,7 @@
   "files": [
     {
       "file": "01_initial_html_boot_and_escaping.json",
-      "sha256": "2c4cfb14315d23b515fcf3e94cad04d9aba78a3d41895d2fde703f194502c46e",
+      "sha256": "5e92445d5d1113c1e046dcd95936f7308299a2a7e04fd5e6e023cc9f5166fc90",
       "caseIds": [
         "PV3-01A",
         "PV3-01B",
@@ -66,7 +66,7 @@
     },
     {
       "file": "07_bigint_wire_and_patch_roundtrip.json",
-      "sha256": "f18adffbe24501ac89d6788fbf0dade43844e853fc6780e8a688cc0ecaa6895a",
+      "sha256": "929907a58de9b770161db7eea17c4a1a6f719f017f30b4d044c7a3bbe7f9b753",
       "caseIds": [
         "PV3-07A",
         "PV3-07B",

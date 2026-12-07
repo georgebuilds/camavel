@@ -1,4 +1,4 @@
-(** Coding-agent skill and documentation OCaml/MLX snippet verification
+(** Coding-agent skill and documentation OCaml/MLX/TSX snippet verification
     subcommand implementing [camavel skills:check]. *)
 
 (** {1 Types and operations} *)
@@ -11,7 +11,7 @@ type finding = {
   detail : string;
 }
 
-type snippet_lang = Ocaml | Mlx
+type snippet_lang = Ocaml | Mlx | Tsx
 
 type snippet = {
   lang : snippet_lang;

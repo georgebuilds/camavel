@@ -82,3 +82,10 @@
   unix
   yojson
   alcotest))
+
+(test
+ (name test_contract_ts)
+ (modules test_contract_ts)
+ (package camavel_http)
+ (modes exe)
+ (libraries camavel_http camavel_shared unix yojson alcotest))

@@ -392,7 +392,7 @@ let test_custom_fixture_verification () =
          Contract_ts.generate
            ~output_dir:(Filename.concat tmp "out")
            ~fixtures_dir:tmp ~check:false ~contracts:Posts_contract.all
-           ~routes:Starter_shared.Web_paths.all_meta
+           ~routes:Starter_shared.Web_paths.all_meta ()
        with
       | Error (Contract_ts.Fixture_errors [ _ ]) -> ()
       | _ -> Alcotest.fail "Expected Fixture_errors for missing fixture");
@@ -434,7 +434,7 @@ let test_contract_ts_codegen_and_drift () =
       (* Check before generation must NOT create output_dir and must report Drift *)
       (match
          Contract_ts.generate ~output_dir:out_dir ~fixtures_dir ~check:true
-           ~contracts:Posts_contract.all ~routes
+           ~contracts:Posts_contract.all ~routes ()
        with
       | Error (Contract_ts.Drift drifted) ->
           Alcotest.(check bool)
@@ -447,7 +447,7 @@ let test_contract_ts_codegen_and_drift () =
       let manifest =
         match
           Contract_ts.generate ~output_dir:out_dir ~fixtures_dir ~check:false
-            ~contracts:Posts_contract.all ~routes
+            ~contracts:Posts_contract.all ~routes ()
         with
         | Ok m -> m
         | Error _ -> Alcotest.fail "Expected Contract_ts.generate Ok"
@@ -458,7 +458,7 @@ let test_contract_ts_codegen_and_drift () =
       (* Check passes *)
       (match
          Contract_ts.generate ~output_dir:out_dir ~fixtures_dir ~check:true
-           ~contracts:Posts_contract.all ~routes
+           ~contracts:Posts_contract.all ~routes ()
        with
       | Ok m ->
           Alcotest.(check int) "check schema_version" 1 m.schema_version;
@@ -474,7 +474,7 @@ let test_contract_ts_codegen_and_drift () =
       write_text routes_path mutated;
       (match
          Contract_ts.generate ~output_dir:out_dir ~fixtures_dir ~check:true
-           ~contracts:Posts_contract.all ~routes
+           ~contracts:Posts_contract.all ~routes ()
        with
       | Error (Contract_ts.Drift drifted) ->
           Alcotest.(check (list string)) "drifted files" [ "routes.ts" ] drifted
@@ -500,7 +500,7 @@ let test_contract_ts_codegen_and_drift () =
         Result.get_ok
           (Contract_ts.generate ~output_dir:out2 ~fixtures_dir ~check:false
              ~contracts:[ Contract.Any inv_contract ]
-             ~routes:[])
+             ~routes:[] ())
       in
       let ic3 = open_in_bin (Filename.concat out2 "scalars.ts") in
       let scalars = really_input_string ic3 (in_channel_length ic3) in

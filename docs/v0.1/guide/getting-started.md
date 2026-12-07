@@ -25,8 +25,8 @@ The workspace locks exact compiler, build, and runtime versions in `camavel.opam
 | `cohttp-eio` | `{{ pins.cohttpEio }}` | Default HTTP/1.1 streaming server engine |
 | `ocamlformat` | `{{ pins.ocamlformat }}` | Canonical OCaml code formatting |
 | Melange | `{{ pins.melange }}` | Dual-mode JS emission for `camavel_shared` and `--melange` frontends |
-| Node.js | `{{ pins.node }}+` | Vite 6, Vue 3 / React 19, and `vue-tsc` toolchain |
-| `@inertiajs/vue3` / `@inertiajs/react` | `{{ pins.inertiaVue }}` (`{{ pins.inertia }}`) | Inertia v3 Vue 3 and Melange + `reason-react` client adapters |
+| Node.js | `{{ pins.node }}+` | Vite 6, Vue 3 / React 19, `vue-tsc`, and `tsc` toolchain |
+| `@inertiajs/vue3` / `@inertiajs/react` | `{{ pins.inertiaVue }}` (`{{ pins.inertia }}`) | Inertia v3 Vue 3, TypeScript React, and Melange + `reason-react` client adapters |
 | PostgreSQL | `{{ pins.postgres }}` | Canonical production and `db:check` database |
 
 ## Install system libraries
@@ -64,7 +64,7 @@ opam install . --deps-only --locked --with-test --with-dev-setup --yes
 dune exec camavel -- doctor
 ```
 
-`camavel doctor` checks your OCaml compiler, Dune version, `ocamlformat`, Node.js, Melange (`melc`, `mlx-pp`), native C libraries (`libpq`, `sqlite3`, `libargon2`, `libffi`), and optional PostgreSQL connectivity. Pass `--json` for machine-readable output or `--require-postgres` when validating a PostgreSQL 16 setup.
+`camavel doctor` checks your OCaml compiler, Dune version, `ocamlformat`, Node.js, TypeScript (`tsc`), Melange (`melc`, `mlx-pp`), native C libraries (`libpq`, `sqlite3`, `libargon2`, `libffi`), and optional PostgreSQL connectivity. Pass `--json` for machine-readable output or `--require-postgres` when validating a PostgreSQL 16 setup.
 
 ## Scaffold a new application (zero Docker)
 
@@ -76,14 +76,21 @@ camavel new ./my-app --db sqlite
 cd my-app
 ```
 
-To scaffold an end-to-end OCaml frontend with Melange, `reason-react`, `mlx`, and `@inertiajs/react` instead of Vue 3 and TypeScript, pass `--melange`:
+To scaffold a TypeScript React (`.tsx`) Inertia v3 frontend instead of Vue 3 (without requiring Melange or `mlx`), pass `--react`:
+
+```bash
+camavel new ./my-react-app --react --db sqlite
+cd my-react-app
+```
+
+To scaffold an end-to-end OCaml frontend with Melange, `reason-react`, `mlx`, and `@inertiajs/react` instead of Vue 3 and TypeScript, pass `--melange` (`--react` and `--melange` are mutually exclusive and passing both exits `2` with `conflicting_frontend_flags`):
 
 ```bash
 camavel new ./my-melange-app --melange --db sqlite
 cd my-melange-app
 ```
 
-Both `--melange` and Vue 3 apps share the exact same `Starter_shared` routes and contracts:
+Vue 3, TypeScript React (`--react`), and Melange (`--melange`) apps all share the exact same `Starter_shared` routes and contracts:
 
 ```ocaml melange-check
 open Camavel_shared
@@ -146,7 +153,7 @@ dune runtest
 npm run build
 ```
 
-On Vue 3 projects, also run `npm run typecheck` to verify TypeScript and Vue SFC types. On Melange projects, `camavel contract:generate --check --json` reports `status: "melange_direct"` because `Contract_melange` interprets `Contract.t` directly without TypeScript codegen.
+On Vue 3 and TypeScript React (`--react`) projects, also run `npm run typecheck` to verify TypeScript, Vue SFC, or React `.tsx` types (`camavel contract:generate` auto-selects `--target vue` or `--target react`). On Melange projects, `camavel contract:generate --check --json` reports `status: "melange_direct"` because `Contract_melange` interprets `Contract.t` directly without TypeScript codegen.
 
 ## Zero-Docker onboarding benchmark and external pilots
 

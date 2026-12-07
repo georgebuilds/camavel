@@ -605,6 +605,69 @@ let check_mlx_react_ppx ~require_melange (r : probe_runner) : check_result =
         remediation = Some remediation;
       }
 
+let check_typescript_compiler (r : probe_runner) : check_result =
+  let expected = ">= 5.9.0" in
+  let local_candidates =
+    let from_ctx =
+      match Project_context.detect () with
+      | Ok ctx -> [ Filename.concat ctx.app_root "node_modules/.bin/tsc" ]
+      | Error _ -> []
+    in
+    from_ctx
+    @ [
+        "node_modules/.bin/tsc";
+        "starter-react/node_modules/.bin/tsc";
+        "starter/node_modules/.bin/tsc";
+      ]
+  in
+  let detected_raw =
+    match
+      List.find_map
+        (fun cand ->
+          if r.file_exists cand then r.capture_line cand [ "--version" ]
+          else None)
+        local_candidates
+    with
+    | Some _ as v -> v
+    | None -> r.capture_line "tsc" [ "--version" ]
+  in
+  match detected_raw with
+  | None ->
+      {
+        id = "typescript_compiler";
+        label = "TypeScript compiler (tsc)";
+        required = false;
+        status = Warn;
+        detected = None;
+        expected;
+        remediation =
+          Some
+            "Run 'npm install' to install TypeScript >= 5.9.0 (pinned: 5.9.3).";
+      }
+  | Some raw -> (
+      match extract_semver raw with
+      | Some (maj, min, patch, tok)
+        when compare_ver (maj, min, patch) (5, 9, 0) >= 0 ->
+          {
+            id = "typescript_compiler";
+            label = "TypeScript compiler (tsc)";
+            required = false;
+            status = Pass;
+            detected = Some tok;
+            expected;
+            remediation = None;
+          }
+      | _ ->
+          {
+            id = "typescript_compiler";
+            label = "TypeScript compiler (tsc)";
+            required = false;
+            status = Warn;
+            detected = Some raw;
+            expected;
+            remediation = Some "Upgrade TypeScript to >= 5.9.0 (pinned: 5.9.3).";
+          })
+
 let evaluate_for_project ~require_melange ~runner ~require_postgres =
   let command = "doctor" in
   let checks =
@@ -620,6 +683,7 @@ let evaluate_for_project ~require_melange ~runner ~require_postgres =
       check_native_c_env runner;
       check_melange_compiler ~require_melange runner;
       check_mlx_react_ppx ~require_melange runner;
+      check_typescript_compiler runner;
     ]
   in
   let passed = List.length (List.filter (fun c -> c.status = Pass) checks) in

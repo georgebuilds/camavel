@@ -5,6 +5,9 @@
     {
       "id": "PV3-01A",
       "capabilityId": "html-json-script-boot",
+      "additionalCapabilityIds": [
+        "typescript-react-starter"
+      ],
       "description": "Initial GET without X-Inertia returns 200 HTML5 root shell with mount div lacking legacy data-page, hashed Vite CSS and module tags, Vary: X-Inertia, and JSON script payload.",
       "operation": "render",
       "contractFixture": "sample_props",

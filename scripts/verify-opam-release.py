@@ -70,6 +70,7 @@ EXCLUDED_REL_PREFIXES = (
     "docs/node_modules/",
     "starter/node_modules/",
     "starter-melange/node_modules/",
+    "starter-react/node_modules/",
 )
 
 FORBIDDEN_DASHES = ("\u2013", "\u2014", "\u2015")
@@ -530,6 +531,13 @@ def prepare_core_tarball_dune(stage_src: pathlib.Path) -> None:
         starter_melange_dune.write_text(
             "(dirs :standard public \\ storage node_modules)\n\n"
             "(data_only_dirs bin frontend public resources test)\n",
+            encoding="utf-8",
+        )
+    starter_react_dune = stage_src / "starter-react" / "dune"
+    if starter_react_dune.is_file():
+        starter_react_dune.write_text(
+            "(dirs :standard public \\ storage node_modules)\n\n"
+            "(data_only_dirs bin public resources test)\n",
             encoding="utf-8",
         )
 

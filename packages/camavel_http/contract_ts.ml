@@ -1,6 +1,19 @@
 module Contract = Camavel_shared.Contract
 module Route = Camavel_shared.Route
 
+type target = Vue | React
+
+let target_to_string = function Vue -> "vue" | React -> "react"
+
+let target_of_string raw =
+  match String.lowercase_ascii (String.trim raw) with
+  | "vue" -> Ok Vue
+  | "react" -> Ok React
+  | other ->
+      Error
+        (Printf.sprintf
+           "Unsupported contract target %S (expected vue or react)." other)
+
 type manifest = {
   schema_version : int;
   files : (string * string) list;
@@ -101,7 +114,7 @@ let render_scalars_ts ~brands ~customs =
   in
   banner ^ "\n\n" ^ String.concat "\n\n" sections ^ "\n"
 
-let patch_ts =
+let patch_ts_vue =
   banner
   ^ {|
 
@@ -277,6 +290,101 @@ export function usePatchForm<
   };
 }
 |}
+
+let patch_ts_react =
+  banner
+  ^ {|
+
+export type PatchState<T> =
+  | { readonly kind: "keep" }
+  | { readonly kind: "clear" }
+  | { readonly kind: "set"; readonly value: T };
+
+export type Patch<T> = PatchState<T>;
+
+export interface VersionConflictFlash {
+  readonly resource: string;
+  readonly id: string;
+  readonly expectedVersion: number;
+  readonly actualVersion: number;
+}
+
+export interface VersionConflictPayload<T = unknown> {
+  readonly error: "version_conflict";
+  readonly message: string;
+  readonly resource: string;
+  readonly id: string;
+  readonly expectedVersion: number;
+  readonly actualVersion: number;
+  readonly latest: T;
+}
+
+export function keep<T>(): Patch<T> {
+  return { kind: "keep" };
+}
+
+export function clear<T>(): Patch<T> {
+  return { kind: "clear" };
+}
+
+export function set<T>(value: T): Patch<T> {
+  return { kind: "set", value };
+}
+
+export type PatchFieldValue<T> = Exclude<T, null | undefined>;
+
+export type PatchStateMap<TPatch extends Record<string, unknown>> = {
+  [K in keyof TPatch]: Patch<PatchFieldValue<TPatch[K]>>;
+};
+
+export type PatchPayload<
+  TPatch extends Record<string, unknown>,
+  TFixed extends Record<string, unknown>,
+> = Partial<{ [K in keyof TPatch]: PatchFieldValue<TPatch[K]> | null }> & TFixed;
+
+export interface PatchSubmitOptions {
+  errorBag?: string;
+  preserveScroll?: boolean;
+  preserveState?: boolean;
+  onSuccess?: () => void;
+  onError?: (errors: Record<string, string>) => void;
+  onFinish?: () => void;
+}
+
+export function createInitialPatchStates<TPatch extends Record<string, unknown>>(
+  patchKeys: readonly (keyof TPatch)[],
+): PatchStateMap<TPatch> {
+  const initial = {} as PatchStateMap<TPatch>;
+  for (const key of patchKeys) {
+    initial[key] = keep();
+  }
+  return initial;
+}
+
+export function buildPatchPayload<
+  TPatch extends Record<string, unknown>,
+  TFixed extends Record<string, unknown>,
+>(
+  patchKeys: readonly (keyof TPatch)[],
+  states: PatchStateMap<TPatch>,
+  fixed: TFixed,
+): PatchPayload<TPatch, TFixed> {
+  const out: Record<string, unknown> = { ...fixed };
+  for (const key of patchKeys) {
+    const st = states[key];
+    if (st.kind === "clear") {
+      out[key as string] = null;
+    } else if (st.kind === "set") {
+      out[key as string] = st.value;
+    }
+  }
+  return out as PatchPayload<TPatch, TFixed>;
+}
+|}
+
+let patch_ts_of_target = function
+  | Vue -> patch_ts_vue
+  | React -> patch_ts_react
 
 type emitted_field = { field_name : string; ts_type : string; optional : bool }
 type decl = { body : string }
@@ -489,7 +597,8 @@ let write_file path content =
     ~finally:(fun () -> close_out oc)
     (fun () -> output_string oc content)
 
-let generate ~output_dir ~fixtures_dir ~check ~contracts ~routes =
+let generate ?(target = Vue) ~output_dir ~fixtures_dir ~check ~contracts ~routes
+    () =
   match Route.Meta.validate_unique routes with
   | Error errs -> Error (Route_errors errs)
   | Ok () -> (
@@ -500,6 +609,7 @@ let generate ~output_dir ~fixtures_dir ~check ~contracts ~routes =
           let scalars_ts = render_scalars_ts ~brands ~customs in
           let types_ts = render_types_ts contracts in
           let routes_ts = render_routes_ts routes in
+          let patch_ts = patch_ts_of_target target in
           let code_files =
             [
               ("patch.ts", patch_ts);

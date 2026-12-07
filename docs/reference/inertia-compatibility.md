@@ -1,11 +1,11 @@
 ---
 title: Inertia v3 compatibility
-description: "Audited Inertia v3 protocol compatibility matrix across Camavel_inertia, Vue 3, and Melange + React, backed by golden wire fixtures."
+description: "Audited Inertia v3 protocol compatibility matrix across Camavel_inertia, Vue 3, TypeScript React, and Melange + React, backed by golden wire fixtures."
 ---
 
 # Inertia v3 compatibility
 
-`Camavel_inertia` implements the Inertia v3 server wire protocol without coupling your OCaml server to a specific JavaScript UI framework. This reference classifies all nineteen Inertia v3 protocol and client capabilities across both shipped starter frontends, linking every `Supported` claim directly to executable golden wire fixtures in `packages/camavel_inertia/test/fixtures/protocol_v3/`.
+`Camavel_inertia` implements the Inertia v3 server wire protocol without coupling your OCaml server to a specific JavaScript UI framework. This reference classifies all nineteen Inertia v3 protocol and client capabilities across all three shipped starter frontends, linking every `Supported` claim directly to executable golden wire fixtures in `packages/camavel_inertia/test/fixtures/protocol_v3/`.
 
 ## Audited upstream adapters
 
@@ -13,7 +13,7 @@ description: "Audited Inertia v3 protocol compatibility matrix across Camavel_in
 | --- | --- | --- |
 | `@inertiajs/core` | `3.11.0` | Shared Inertia v3 client protocol runtime and `$bigint` JSON parser |
 | `@inertiajs/vue3` | `3.11.0` | Default `starter/` (Vue 3 + TypeScript + `Contract_ts`) |
-| `@inertiajs/react` | `3.11.0` | Optional `starter-melange/` (`camavel new --melange` + `Camavel_inertia_melange`) |
+| `@inertiajs/react` | `3.11.0` | Optional `starter-react/` (`camavel new --react` + `Contract_ts --target react`) and `starter-melange/` (`camavel new --melange` + `Camavel_inertia_melange`) |
 
 ## Capability tiers
 
@@ -43,7 +43,7 @@ description: "Audited Inertia v3 protocol compatibility matrix across Camavel_in
 | `history-encryption` | Browser `history.state` WebCrypto payload encryption (`encryptHistory` and `clearHistory`) | `Planned` | Post-0.1 roadmap; rely on server `Session.t` and `Secret.t` | Omit sensitive secrets from client page props | Post-0.1 roadmap |
 | `precognition-live-validation` | Real-time field validation via `Precognition: true` and `Precognition-Validate-Only` headers | `Planned` | Post-0.1 roadmap; validate via `Camavel.Validation` on submit | Submit via `useForm` / `use_form` or a typed JSON endpoint | Post-0.1 roadmap |
 | `node-ssr-sidecar` | JavaScript DOM pre-rendering through an external Node.js SSR daemon (`createServer`) | `Planned` | Post-0.1 optional sidecar; `Camavel_html` renders pure-OCaml SSR today | Pair `Camavel_html` public pages with Inertia workspaces in one router | Post-0.1 roadmap |
-| `typescript-react-starter` | Dedicated `.tsx` TypeScript and `@inertiajs/react` scaffold alongside Vue 3 and `--melange` | `Planned` | `Camavel_inertia` and `camavel contract:generate` are already client-agnostic | Use Vue 3 + TypeScript (default) or Melange + React (`--melange`) in `0.1.x` | Post-0.1 roadmap |
+| `typescript-react-starter` | Dedicated `.tsx` TypeScript and `@inertiajs/react` scaffold alongside Vue 3 and `--melange` | `Supported` | `Camavel_inertia.render`, `Camavel_http.Contract_ts` (`?target:React`), `camavel new --react` | `starter-react/` (`@inertiajs/react@3.11.0`, `usePatchForm.ts`, `Posts/Edit.tsx`, `routes.ts`) | `PV3-01A`, `PV3-07A`, `PV3-07D` |
 
 ## Typed partial reloads and named error bags
 
@@ -97,15 +97,38 @@ export function patchPostTitle(postId: PostId, title: string, version: number): 
 }
 ```
 
-## Post-0.1 boundaries and recommended `v0.1` patterns
+On the TypeScript React client (`camavel new --react`), `@inertiajs/react` uses the same generated `routes.ts` helpers and `errorBag` protocol:
 
-Five Inertia v3 capabilities are intentionally outside the `v0.1` public beta so the core server protocol remains small, deterministic, and free of a mandatory JavaScript runtime in production:
+```tsx check
+import { router } from '@inertiajs/react'
+import { routes } from '@/generated/routes'
+import type { PostId } from '@/generated/scalars'
 
-- **Deferred and merged props (`deferredProps`, `mergeProps`, `deepMergeProps`, `scrollProps`):** `Camavel_inertia.render` does not emit post-mount deferred fetch groups or client array merge markers in `v0.1`. Use `Camavel_inertia.render ?lazy_props` paired with explicit `router.reload({ only: ['auditLog'] })` calls or render incremental fragments with `Camavel_html` and HTMX.
-- **Precognition live validation (`Precognition: true`, `Precognition-Validate-Only`):** `Camavel_inertia` does not negotiate mid-keystroke `204` Precognition probes in `v0.1`. Validate on submission with `Camavel.Validation` and `Camavel_inertia.redirect_with_errors` (using named `X-Inertia-Error-Bag` headers when a page hosts multiple forms), or expose a typed `Contract.t` JSON validation endpoint.
-- **Client history encryption (`encryptHistory`, `clearHistory`):** Camavel does not encrypt browser `history.state` blobs with WebCrypto in `v0.1`. Keep credentials, tokens, and private configuration inside `HttpOnly` server sessions (`Camavel_http.Session.t`) and `Camavel.Config.Secret.t` rather than serializing them into page props.
-- **Node.js SSR sidecar (`createServer`):** Camavel does not require a Node.js SSR daemon in `v0.1`. Render public, SEO-sensitive routes directly in OCaml with zero-PPX `Camavel_html` alongside authenticated Inertia workspaces inside the same `Camavel_http.Router`.
-- **TypeScript `.tsx` React starter:** The default starter ships Vue 3 + TypeScript (`starter/`) and the `--melange` starter ships OCaml + Melange + `reason-react` (`starter-melange/`). Because `Camavel_inertia` and `camavel contract:generate` are client-agnostic, teams can attach a custom `@inertiajs/react` `.tsx` Vite entry today while an official `.tsx` scaffold remains planned for post-0.1.
+export function ReloadAuditButton({ postId }: { postId: PostId }) {
+  const reload = () => router.reload({ only: ['auditLog'] })
+  const save = () =>
+    router.patch(
+      routes.postsUpdate(postId),
+      { version: 1 },
+      { errorBag: 'postEdit', preserveScroll: true },
+    )
+  return (
+    <div>
+      <button type="button" onClick={reload}>Reload audit log</button>
+      <button type="button" onClick={save}>Save version</button>
+    </div>
+  )
+}
+```
+
+## Post-0.1 boundaries and recommended patterns
+
+Four Inertia v3 capabilities are intentionally outside the current protocol core so the server runtime remains small, deterministic, and free of a mandatory JavaScript runtime in production:
+
+- **Deferred and merged props (`deferredProps`, `mergeProps`, `deepMergeProps`, `scrollProps`):** `Camavel_inertia.render` does not emit post-mount deferred fetch groups or client array merge markers yet. Use `Camavel_inertia.render ?lazy_props` paired with explicit `router.reload({ only: ['auditLog'] })` calls or render incremental fragments with `Camavel_html` and HTMX.
+- **Precognition live validation (`Precognition: true`, `Precognition-Validate-Only`):** `Camavel_inertia` does not negotiate mid-keystroke `204` Precognition probes yet. Validate on submission with `Camavel.Validation` and `Camavel_inertia.redirect_with_errors` (using named `X-Inertia-Error-Bag` headers when a page hosts multiple forms), or expose a typed `Contract.t` JSON validation endpoint.
+- **Client history encryption (`encryptHistory`, `clearHistory`):** Camavel does not encrypt browser `history.state` blobs with WebCrypto yet. Keep credentials, tokens, and private configuration inside `HttpOnly` server sessions (`Camavel_http.Session.t`) and `Camavel.Config.Secret.t` rather than serializing them into page props.
+- **Node.js SSR sidecar (`createServer`):** Camavel does not require a Node.js SSR daemon. Render public, SEO-sensitive routes directly in OCaml with zero-PPX `Camavel_html` alongside authenticated Inertia workspaces inside the same `Camavel_http.Router`.
 
 ## Verifying wire conformance locally
 

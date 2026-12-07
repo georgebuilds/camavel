@@ -26,11 +26,28 @@ let _bad_mount =
 ## Streaming uploads and hardened downloads (`Multipart`, `Mime_sniff`, `Content_disposition`)
 - Authorize `Attachment_policy.upload` before reading multipart bodies, stream with `Camavel_http.Multipart.parse_request` (512-byte magic-byte `Mime_sniff`, early `413` caps, `0o600` `.tmp/*.part` staging), and serve authorized downloads with `Camavel_http.Content_disposition.download_headers` (RFC 5987 `filename*=UTF-8''...`, `nosniff`, `Content-Security-Policy: sandbox`).
 
-## Inertia v3 (Vue 3 or Melange + `reason-react`) and `Camavel_html` + HTMX
-- Render typed `Inertia.Page.t` values from the same server controllers regardless of frontend: Vue 3 SFCs import URL builders from `resources/js/generated/routes.ts`, while Melange + `reason-react` `.mlx` pages (`camavel new <dir> --melange`) call `Camavel_shared.Route.url` directly in OCaml and mount pages with `Camavel_inertia_melange.{App,Page,Link,Head,Dom_attrs,use_form}`.
-- Enable Vite React Fast Refresh in development on Melange apps via `Camavel_inertia.Config.make ~react_refresh:true ...`; the server omits the preamble in production manifests and when `react_refresh:false` on Vue 3 apps.
+## Inertia v3 (Vue 3, TypeScript React, or Melange + `reason-react`) and `Camavel_html` + HTMX
+- Render typed `Inertia.Page.t` values from the same server controllers regardless of frontend: Vue 3 SFCs (`starter/`) and TypeScript React `.tsx` pages (`starter-react/`, `camavel new <dir> --react`) import URL builders from `resources/js/generated/routes.ts`, while Melange + `reason-react` `.mlx` pages (`camavel new <dir> --melange`) call `Camavel_shared.Route.url` directly in OCaml and mount pages with `Camavel_inertia_melange.{App,Page,Link,Head,Dom_attrs,use_form}`.
+- Enable Vite React Fast Refresh in development on TypeScript React (`entry_key:"resources/js/app.tsx"`) and Melange (`entry_key:"resources/js/app.js"`) apps via `Camavel_inertia.Config.make ~react_refresh:true ...`; the server omits the preamble in production manifests and when `react_refresh:false` on Vue 3 apps.
 - Build escaped HTMX companion views with zero-PPX `Camavel_html` and `Hx.*`.
 - Keep all server packages (`packages/camavel*`, `app/`) free of PPX preprocessing; isolate `mlx` and `reason-react-ppx` strictly inside `(modes melange)` frontend stanzas.
+
+```tsx
+import { Head, Link } from "@inertiajs/react";
+import type { PostDto } from "@/generated/types";
+import { routes } from "@/generated/routes";
+
+export function PostHeader({ post }: { post: PostDto }) {
+  return (
+    <section className="cm-header-row">
+      <Head title={post.title} />
+      <Link href={routes.postsEdit(post.id)} data-testid="edit-link">
+        Edit {post.title}
+      </Link>
+    </section>
+  );
+}
+```
 
 ```mlx
 let render_posts_header ~(title : string) ~(create_href : string) () =
@@ -59,4 +76,4 @@ let authorize_and_render_download_headers
 ```
 
 ## Verification
-- Run `camavel route:list --json`, `camavel contract:generate --check --json` (checks TypeScript drift on Vue 3 apps or reports `melange_direct` on Melange apps), and `npm run build` (plus `npm run typecheck` on Vue 3 or `dune build @melange` on Melange).
+- Run `camavel route:list --json`, `camavel contract:generate --check --json` (checks TypeScript drift on Vue 3 and React apps with auto-detected `--target vue|react`, or reports `melange_direct` on Melange apps), and `npm run build` (plus `npm run typecheck` on Vue 3 or React, or `dune build @melange` on Melange).

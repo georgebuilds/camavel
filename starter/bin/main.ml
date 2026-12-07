@@ -35,6 +35,7 @@ let parse_contract_gen_args argv =
   let out = ref "starter/resources/js/generated" in
   let fixtures = ref "starter/test/fixtures/contracts" in
   let check = ref false in
+  let target = ref "vue" in
   let len = Array.length argv in
   let i = ref 2 in
   while !i < len do
@@ -45,18 +46,44 @@ let parse_contract_gen_args argv =
     | "--fixtures-dir" when !i + 1 < len ->
         fixtures := argv.(!i + 1);
         i := !i + 2
+    | "--target" when !i + 1 < len ->
+        target := argv.(!i + 1);
+        i := !i + 2
     | "--check" ->
         check := true;
         incr i
     | _ -> incr i
   done;
-  (!out, !fixtures, !check)
+  (!out, !fixtures, !check, !target)
 
 let handle_contract_generate argv =
-  let output_dir, fixtures_dir, check = parse_contract_gen_args argv in
+  let output_dir, fixtures_dir, check, target_raw =
+    parse_contract_gen_args argv
+  in
+  let target =
+    match Camavel_http.Contract_ts.target_of_string target_raw with
+    | Ok t -> t
+    | Error msg ->
+        let doc =
+          `Assoc
+            [
+              ("schemaVersion", `Int 1);
+              ("status", `String "invalid_target");
+              ("target", `String target_raw);
+              ("outputDir", `String output_dir);
+              ("customFixturesVerified", `Int 0);
+              ("driftedFiles", `List []);
+              ("files", `Assoc []);
+              ("messages", `List [ `String msg ]);
+            ]
+        in
+        print_endline (Yojson.Safe.to_string doc);
+        exit 2
+  in
+  let target_str = Camavel_http.Contract_ts.target_to_string target in
   match
-    Camavel_http.Contract_ts.generate ~output_dir ~fixtures_dir ~check
-      ~contracts:all_contracts ~routes:all_routes
+    Camavel_http.Contract_ts.generate ~target ~output_dir ~fixtures_dir ~check
+      ~contracts:all_contracts ~routes:all_routes ()
   with
   | Ok manifest ->
       let status = if check then "up_to_date" else "generated" in
@@ -65,6 +92,7 @@ let handle_contract_generate argv =
           [
             ("schemaVersion", `Int manifest.schema_version);
             ("status", `String status);
+            ("target", `String target_str);
             ("outputDir", `String output_dir);
             ("customFixturesVerified", `Int manifest.custom_fixtures_verified);
             ("driftedFiles", `List []);
@@ -87,6 +115,7 @@ let handle_contract_generate argv =
           [
             ("schemaVersion", `Int 1);
             ("status", `String "drift");
+            ("target", `String target_str);
             ("outputDir", `String output_dir);
             ("customFixturesVerified", `Int 0);
             ("driftedFiles", `List (List.map (fun f -> `String f) drifted));
@@ -108,6 +137,7 @@ let handle_contract_generate argv =
           [
             ("schemaVersion", `Int 1);
             ("status", `String "fixture_error");
+            ("target", `String target_str);
             ("outputDir", `String output_dir);
             ("customFixturesVerified", `Int 0);
             ("driftedFiles", `List []);
@@ -123,6 +153,7 @@ let handle_contract_generate argv =
           [
             ("schemaVersion", `Int 1);
             ("status", `String "route_error");
+            ("target", `String target_str);
             ("outputDir", `String output_dir);
             ("customFixturesVerified", `Int 0);
             ("driftedFiles", `List []);
@@ -138,6 +169,7 @@ let handle_contract_generate argv =
           [
             ("schemaVersion", `Int 1);
             ("status", `String "io_error");
+            ("target", `String target_str);
             ("outputDir", `String output_dir);
             ("customFixturesVerified", `Int 0);
             ("driftedFiles", `List []);

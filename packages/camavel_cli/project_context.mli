@@ -4,7 +4,7 @@
 (** {1 Types and operations} *)
 
 type layout = Monorepo_starter | Standalone_app
-type frontend = Vue_ts | Melange_react
+type frontend = Vue_ts | Melange_react | React_ts
 
 val frontend_to_string : frontend -> string
 
@@ -13,8 +13,9 @@ type t = {
   frontend : frontend;
   dune_root : string;  (** Directory containing root dune-project *)
   app_root : string;
-      (** [<dune_root>/starter] or [<dune_root>/starter-melange] in monorepo;
-          [<dune_root>] in standalone *)
+      (** [<dune_root>/starter], [<dune_root>/starter-melange], or
+          [<dune_root>/starter-react] in monorepo; [<dune_root>] in standalone
+      *)
   package_slug : string;
       (** ["camavel"] in monorepo; e.g. ["acme-blog"] in standalone *)
   shared_lib : string;  (** ["starter_shared"] or ["<snake>_shared"] *)

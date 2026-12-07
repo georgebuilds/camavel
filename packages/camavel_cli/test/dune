@@ -19,6 +19,7 @@
   camavel
   camavel_cli
   camavel_db
+  camavel_http
   camavel_shared
   camavel_test
   starter_app
@@ -96,6 +97,14 @@
  (modes exe)
  (libraries camavel_cli unix yojson))
 
+(executable
+ (name test_react_dev_hmr)
+ (modules test_react_dev_hmr)
+ (enabled_if
+  (<> %{profile} release))
+ (modes exe)
+ (libraries camavel_cli unix yojson))
+
 (rule
  (target starter_migrations)
  (enabled_if
@@ -122,5 +131,6 @@
   (package camavel_test)
   (package camavel_cli)
   ../../../starter-melange/bin/main.exe
+  ../../../starter-react/bin/main.exe
   %{bin:camavel}
   starter_migrations))

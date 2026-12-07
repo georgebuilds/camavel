@@ -1,15 +1,16 @@
 ---
 title: Frontend, Inertia, and views
-description: "Inertia v3 wire protocol with Vue 3 or Melange + reason-react (.mlx) and Vite 6 alongside zero-PPX Camavel_html and Hx.* HTMX server-rendered views."
+description: "Inertia v3 wire protocol with Vue 3, TypeScript React (.tsx), or Melange + reason-react (.mlx) and Vite 6 alongside zero-PPX Camavel_html and Hx.* HTMX server-rendered views."
 ---
 
 # Frontend, Inertia, and views
 
-Camavel supports three first-class frontend paths that share the exact same domain layer, GADT routes, CSRF guards, and validation error bags:
+Camavel supports four first-class frontend paths that share the exact same domain layer, GADT routes, CSRF guards, and validation error bags:
 
-1. **Inertia v3 + Vue 3 + Vite 6 (`Camavel_inertia` + `Contract_ts`):** SPA navigation with typed TypeScript contracts generated from OCaml.
-2. **Inertia v3 + Melange + `reason-react` + Vite 6 (`Camavel_inertia` + `Camavel_inertia_melange`):** End-to-end OCaml `.mlx` components that decode `Camavel_shared.Contract.t` directly in the browser without TypeScript code generation.
-3. **Zero-PPX server HTML + HTMX 2 (`Camavel_html`):** Pure OCaml HTML5 combinators with automatic escaping and typed route and form helpers.
+1. **Inertia v3 + Vue 3 + Vite 6 (`Camavel_inertia` + `Contract_ts`):** SPA navigation with typed TypeScript contracts generated from OCaml (`starter/`, default).
+2. **Inertia v3 + TypeScript React + Vite 6 (`Camavel_inertia` + `Contract_ts --target react`):** React 19 `.tsx` components using framework-agnostic generated `Patch<T>`, `types.ts`, and `routes.ts` paired with a typed `usePatchForm` hook over `@inertiajs/react` (`starter-react/`, `camavel new --react`).
+3. **Inertia v3 + Melange + `reason-react` + Vite 6 (`Camavel_inertia` + `Camavel_inertia_melange`):** End-to-end OCaml `.mlx` components that decode `Camavel_shared.Contract.t` directly in the browser without TypeScript code generation (`starter-melange/`, `camavel new --melange`).
+4. **Zero-PPX server HTML + HTMX 2 (`Camavel_html`):** Pure OCaml HTML5 combinators with automatic escaping and typed route and form helpers.
 
 ## Inertia v3 wire protocol (`Camavel_inertia`)
 
@@ -150,11 +151,88 @@ const save = () =>
 </template>
 ```
 
+## Inertia v3 + TypeScript React (`.tsx`, `@inertiajs/react`)
+
+Scaffold a TypeScript React frontend with `camavel new ./my-app --react` (no Melange, `mlx`, or Vue dependencies are installed). `Camavel_http.Contract_ts` with `~target:React` (auto-selected by `camavel contract:generate` inside React projects) emits framework-agnostic `Patch<T>`, `keep`, `clear`, `set`, and `buildPatchPayload` in `resources/js/generated/patch.ts`, paired with the typed React hook `usePatchForm` in `resources/js/lib/usePatchForm.ts`:
+
+```tsx check
+import type { FormEvent } from 'react'
+import { Link, useForm } from '@inertiajs/react'
+import type { CreatePostInput, PostsCreateProps } from '@/generated/types'
+import { routes } from '@/generated/routes'
+
+export function CreatePostForm({ store_url }: PostsCreateProps) {
+  const form = useForm<CreatePostInput>({
+    title: '',
+    slug: '',
+    subtitle: null,
+    body: '',
+    publish_now: false,
+  })
+
+  function onSubmit(ev: FormEvent) {
+    ev.preventDefault()
+    form.post(store_url, { errorBag: 'postCreate', preserveScroll: true })
+  }
+
+  return (
+    <form onSubmit={onSubmit}>
+      <Link href={routes.postsIndex()}>Back to posts</Link>
+      <button type="submit" disabled={form.processing}>Create</button>
+    </form>
+  )
+}
+```
+
+For partial updates on existing posts, `usePatchForm` mirrors patch state and optimistic `version` into refs synchronously so `clearField`, `setField`, and `rebaseVersion` followed immediately by `submit` do not read stale React closure state:
+
+```tsx check
+import type { PostsEditProps } from '@/generated/types'
+import { routes } from '@/generated/routes'
+import { usePatchForm } from '@/lib/usePatchForm'
+
+const PATCH_KEYS = ['title', 'subtitle', 'body'] as const
+
+export function SavePatchButton({ post }: PostsEditProps) {
+  const patchForm = usePatchForm<
+    { title: string; subtitle: string; body: string },
+    { version: number }
+  >(PATCH_KEYS, { version: post.version })
+
+  return (
+    <button
+      type="button"
+      disabled={patchForm.processing}
+      onClick={() => {
+        patchForm.clearField('subtitle')
+        patchForm.submit('patch', routes.postsUpdate(post.id), {
+          errorBag: 'postEdit',
+        })
+      }}
+    >
+      Clear subtitle (rev {String(post.revision_seq)})
+    </button>
+  )
+}
+```
+
+Branded route parameters reject unbranded raw strings at compile time under `tsc --noEmit`:
+
+```tsx check compile-fail
+// expect-error: is not assignable to parameter of type 'PostId'
+import { Link } from '@inertiajs/react'
+import { routes } from '@/generated/routes'
+
+export function BrokenPostLink() {
+  return <Link href={routes.postsEdit('raw-unbranded-string')}>Broken</Link>
+}
+```
+
 ## Vite 6 dev and production assets
 
 `Camavel_inertia.Vite` resolves assets automatically:
 
-- When `CAMAVEL_VITE_ORIGIN` is set (automatically injected by `camavel dev`), root shells load `@vite/client` and the configured entry (`resources/js/app.ts` on Vue 3 or `resources/js/app.js` on Melange) directly from Vite HMR.
+- When `CAMAVEL_VITE_ORIGIN` is set (automatically injected by `camavel dev`, defaulting to port `18350` on Vue 3, `18351` on Melange, and `18352` on TypeScript React), root shells load `@vite/client` (preceded by `/@react-refresh` when `react_refresh:true`) and the configured entry (`resources/js/app.ts` on Vue 3, `resources/js/app.tsx` on TypeScript React, or `resources/js/app.js` on Melange) directly from Vite HMR.
 - In production, `Camavel_inertia.Vite` reads `public/build/.vite/manifest.json`, emits hashed CSS `<link>` and deferred `<script type="module">` tags, and hashes the manifest into `asset_version`.
 
 ## Zero-PPX server HTML and HTMX (`Camavel_html`)
@@ -188,4 +266,4 @@ let render_post_row (post_id : Starter_shared.Ids.Post_id.t)
 
 ## Choosing a frontend path
 
-Use `starter/` for Inertia v3 + Vue 3 + TypeScript alongside `/html/posts` (`Camavel_html` + HTMX), or `starter-melange/` (`camavel new <dir> --melange`) for end-to-end OCaml Inertia v3 + Melange + `reason-react` pages sharing the exact same server backend and `/html/posts` companion views.
+Use `starter/` for Inertia v3 + Vue 3 + TypeScript (default), `starter-react/` (`camavel new <dir> --react`) for Inertia v3 + React 19 + TypeScript `.tsx` with Vite React Fast Refresh, or `starter-melange/` (`camavel new <dir> --melange`) for end-to-end OCaml Inertia v3 + Melange + `reason-react` pages. All three starters share the exact same server backend and `/html/posts` (`Camavel_html` + HTMX) companion views.

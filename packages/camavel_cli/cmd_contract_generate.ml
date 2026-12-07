@@ -1,9 +1,26 @@
 module Contract_ts = Camavel_http.Contract_ts
 module Contract_yojson = Camavel_http.Contract_yojson
 
-let default_output_dir () =
-  if Sys.file_exists "starter/shared" then "starter/resources/js/generated"
-  else "resources/js/generated"
+let default_output_dir ~(target : Contract_ts.target) () =
+  match Project_context.detect () with
+  | Ok ctx when ctx.layout = Project_context.Monorepo_starter -> (
+      match target with
+      | Contract_ts.React ->
+          if Sys.file_exists "starter-react/resources/js" then
+            "starter-react/resources/js/generated"
+          else "resources/js/generated"
+      | Contract_ts.Vue ->
+          if Sys.file_exists "starter/shared" then
+            "starter/resources/js/generated"
+          else "resources/js/generated")
+  | _ ->
+      if
+        target = Contract_ts.React
+        && Sys.file_exists "starter-react/resources/js"
+      then "starter-react/resources/js/generated"
+      else if Sys.file_exists "starter/shared" then
+        "starter/resources/js/generated"
+      else "resources/js/generated"
 
 let default_fixtures_dir () =
   if Sys.file_exists "starter/test" then "starter/test/fixtures/contracts"
@@ -13,11 +30,16 @@ let default_fixtures_dir () =
         Filename.concat ctx.dune_root "starter/test/fixtures/contracts"
     | _ -> "test/fixtures/contracts"
 
-let format_manifest_data ?codegen_skipped ~output_dir ~status
+let format_manifest_data ?codegen_skipped ?target ~output_dir ~status
     ~custom_fixtures_verified ~drifted_files ~files () =
   let skipped_field =
     match codegen_skipped with
     | Some b -> [ ("codegenSkipped", `Bool b) ]
+    | None -> []
+  in
+  let target_field =
+    match target with
+    | Some t -> [ ("target", `String (Contract_ts.target_to_string t)) ]
     | None -> []
   in
   let out_field =
@@ -26,7 +48,7 @@ let format_manifest_data ?codegen_skipped ~output_dir ~status
   in
   `Assoc
     ([ ("status", `String status) ]
-    @ skipped_field @ out_field
+    @ skipped_field @ target_field @ out_field
     @ [
         ("customFixturesVerified", `Int custom_fixtures_verified);
         ("driftedFiles", `List (List.map (fun f -> `String f) drifted_files));
@@ -99,15 +121,17 @@ let run_in_process_melange_direct ~fixtures_dir ~contracts =
       in
       (Exit_code.Validation_failed, envelope, human)
 
-let run_in_process ~output_dir ~fixtures_dir ~check ~contracts ~routes =
+let run_in_process_for_target ~target ~output_dir ~fixtures_dir ~check
+    ~contracts ~routes =
   let command = "contract:generate" in
   match
-    Contract_ts.generate ~output_dir ~fixtures_dir ~check ~contracts ~routes
+    Contract_ts.generate ~target ~output_dir ~fixtures_dir ~check ~contracts
+      ~routes ()
   with
   | Ok manifest ->
       let status = if check then "up_to_date" else "generated" in
       let data =
-        format_manifest_data ~output_dir ~status
+        format_manifest_data ~target ~output_dir ~status
           ~custom_fixtures_verified:manifest.custom_fixtures_verified
           ~drifted_files:[] ~files:manifest.files ()
       in
@@ -115,9 +139,10 @@ let run_in_process ~output_dir ~fixtures_dir ~check ~contracts ~routes =
       let human =
         [
           Printf.sprintf
-            "contract:generate %s (%d files, %d custom fixture(s) verified) in \
-             %s"
+            "contract:generate %s (%s, %d files, %d custom fixture(s) \
+             verified) in %s"
             status
+            (Contract_ts.target_to_string target)
             (List.length manifest.files)
             manifest.custom_fixtures_verified output_dir;
         ]
@@ -125,7 +150,7 @@ let run_in_process ~output_dir ~fixtures_dir ~check ~contracts ~routes =
       (Exit_code.Ok, envelope, human)
   | Error (Contract_ts.Drift drifted) ->
       let data =
-        format_manifest_data ~output_dir ~status:"drift"
+        format_manifest_data ~target ~output_dir ~status:"drift"
           ~custom_fixtures_verified:0 ~drifted_files:drifted ~files:[] ()
       in
       let msg =
@@ -150,6 +175,7 @@ let run_in_process ~output_dir ~fixtures_dir ~check ~contracts ~routes =
         `Assoc
           [
             ("status", `String "fixture_error");
+            ("target", `String (Contract_ts.target_to_string target));
             ("outputDir", `String output_dir);
             ("fixtureErrors", `List (List.map fixture_error_to_yojson errs));
           ]
@@ -175,6 +201,7 @@ let run_in_process ~output_dir ~fixtures_dir ~check ~contracts ~routes =
         `Assoc
           [
             ("status", `String "route_error");
+            ("target", `String (Contract_ts.target_to_string target));
             ("routeErrors", `List (List.map (fun s -> `String s) errs));
           ]
       in
@@ -191,7 +218,11 @@ let run_in_process ~output_dir ~fixtures_dir ~check ~contracts ~routes =
   | Error (Contract_ts.Io_error msg) ->
       let data =
         `Assoc
-          [ ("status", `String "io_error"); ("outputDir", `String output_dir) ]
+          [
+            ("status", `String "io_error");
+            ("target", `String (Contract_ts.target_to_string target));
+            ("outputDir", `String output_dir);
+          ]
       in
       let envelope =
         Cli_json.error_envelope ~command ~data
@@ -201,7 +232,12 @@ let run_in_process ~output_dir ~fixtures_dir ~check ~contracts ~routes =
       in
       (Exit_code.Usage_error, envelope, [ msg ])
 
-let run_via_app ~melange_direct ~app_bin ~output_dir ~fixtures_dir ~check =
+let run_in_process ~output_dir ~fixtures_dir ~check ~contracts ~routes =
+  run_in_process_for_target ~target:Contract_ts.Vue ~output_dir ~fixtures_dir
+    ~check ~contracts ~routes
+
+let run_via_app ~melange_direct ~target ~app_bin ~output_dir ~fixtures_dir
+    ~check =
   let command = "contract:generate" in
   match App_introspect.resolve_app_binary ?app_bin () with
   | Error msg ->
@@ -231,6 +267,8 @@ let run_via_app ~melange_direct ~app_bin ~output_dir ~fixtures_dir ~check =
         else
           [
             "--camavel-contract-generate";
+            "--target";
+            Contract_ts.target_to_string target;
             "--out";
             output_dir;
             "--fixtures-dir";
@@ -279,10 +317,12 @@ let run_via_app ~melange_direct ~app_bin ~output_dir ~fixtures_dir ~check =
             with _ -> []
           in
           let eff_out = if melange_direct then "" else output_dir in
+          let eff_target = if melange_direct then None else Some target in
           if rc = 0 then
             let data =
-              format_manifest_data ?codegen_skipped ~output_dir:eff_out ~status
-                ~custom_fixtures_verified:verified ~drifted_files:[] ~files ()
+              format_manifest_data ?codegen_skipped ?target:eff_target
+                ~output_dir:eff_out ~status ~custom_fixtures_verified:verified
+                ~drifted_files:[] ~files ()
             in
             let envelope = Cli_json.ok_envelope ~command ~data in
             let human =
@@ -309,9 +349,9 @@ let run_via_app ~melange_direct ~app_bin ~output_dir ~fixtures_dir ~check =
               else Exit_code.Usage_error
             in
             let data =
-              format_manifest_data ?codegen_skipped ~output_dir:eff_out ~status
-                ~custom_fixtures_verified:verified ~drifted_files:drifted ~files
-                ()
+              format_manifest_data ?codegen_skipped ?target:eff_target
+                ~output_dir:eff_out ~status ~custom_fixtures_verified:verified
+                ~drifted_files:drifted ~files ()
             in
             let err_code =
               match status with
@@ -342,6 +382,15 @@ let entry ?contracts ?routes () : Subcommand_registry.entry =
       & info [ "json" ]
           ~doc:"Emit deterministic schemaVersion 1 JSON on stdout.")
   in
+  let target_arg =
+    Cmdliner.Arg.(
+      value
+      & opt (some string) None
+      & info [ "target" ] ~docv:"TARGET"
+          ~doc:
+            "Frontend contract target: vue or react (defaults from detected \
+             project frontend).")
+  in
   let out_arg =
     Cmdliner.Arg.(
       value
@@ -370,33 +419,68 @@ let entry ?contracts ?routes () : Subcommand_registry.entry =
           ~doc:
             "Path to built application executable for contract introspection.")
   in
-  let action _json out_opt fixtures_opt check app_bin =
-    let is_melange_project =
-      match Project_context.detect () with
-      | Ok ctx -> ctx.frontend = Project_context.Melange_react
-      | Error _ -> false
+  let action _json target_opt out_opt fixtures_opt check app_bin =
+    let detected_ctx = Project_context.detect () in
+    let target_res =
+      match target_opt with
+      | Some raw -> Contract_ts.target_of_string raw
+      | None -> (
+          match detected_ctx with
+          | Ok ctx when ctx.frontend = Project_context.React_ts ->
+              Ok Contract_ts.React
+          | _ -> Ok Contract_ts.Vue)
     in
-    let melange_direct = is_melange_project && Option.is_none out_opt in
-    let output_dir =
-      match out_opt with Some d -> d | None -> default_output_dir ()
-    in
-    let fixtures_dir =
-      match fixtures_opt with Some d -> d | None -> default_fixtures_dir ()
-    in
-    match (contracts, routes) with
-    | Some cs, Some rs ->
-        if melange_direct then
-          run_in_process_melange_direct ~fixtures_dir ~contracts:cs
-        else
-          run_in_process ~output_dir ~fixtures_dir ~check ~contracts:cs
-            ~routes:rs
-    | _ -> run_via_app ~melange_direct ~app_bin ~output_dir ~fixtures_dir ~check
+    match target_res with
+    | Error msg ->
+        let envelope =
+          Cli_json.error_envelope ~command:name
+            ~errors:
+              [
+                {
+                  Cli_json.code = "invalid_target";
+                  message = msg;
+                  details = None;
+                };
+              ]
+            ()
+        in
+        (Exit_code.Usage_error, envelope, [ msg ])
+    | Ok target -> (
+        let is_melange_project =
+          match detected_ctx with
+          | Ok ctx -> ctx.frontend = Project_context.Melange_react
+          | Error _ -> false
+        in
+        let melange_direct =
+          is_melange_project && Option.is_none out_opt
+          && Option.is_none target_opt
+        in
+        let output_dir =
+          match out_opt with
+          | Some d -> d
+          | None -> default_output_dir ~target ()
+        in
+        let fixtures_dir =
+          match fixtures_opt with
+          | Some d -> d
+          | None -> default_fixtures_dir ()
+        in
+        match (contracts, routes) with
+        | Some cs, Some rs ->
+            if melange_direct then
+              run_in_process_melange_direct ~fixtures_dir ~contracts:cs
+            else
+              run_in_process_for_target ~target ~output_dir ~fixtures_dir ~check
+                ~contracts:cs ~routes:rs
+        | _ ->
+            run_via_app ~melange_direct ~target ~app_bin ~output_dir
+              ~fixtures_dir ~check)
   in
   let info = Cmdliner.Cmd.info name ~doc:synopsis in
   let cmd =
     Cmdliner.Cmd.v info
       Cmdliner.Term.(
-        const action $ json_flag $ out_arg $ fixtures_arg $ check_flag
-        $ app_bin_arg)
+        const action $ json_flag $ target_arg $ out_arg $ fixtures_arg
+        $ check_flag $ app_bin_arg)
   in
   { Subcommand_registry.name; synopsis; implemented = true; cmd }

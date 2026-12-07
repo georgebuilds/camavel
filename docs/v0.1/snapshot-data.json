@@ -620,10 +620,13 @@
           "Auth_password",
           "Auth_reset_token",
           "Auth_throttle",
+          "Auth_totp",
           "Cache",
           "Camavel",
           "Config",
           "Config_check",
+          "Crypto",
+          "Crypto_field_aead",
           "Dev",
           "Dotenv",
           "Env",
@@ -683,6 +686,10 @@
             "apiHref": "/api/camavel/Camavel/Auth/Throttle/index.html"
           },
           {
+            "name": "Auth_totp",
+            "apiHref": "/api/camavel/Camavel/Auth/Totp/index.html"
+          },
+          {
             "name": "Cache",
             "apiHref": "/api/camavel/Camavel/Cache/index.html"
           },
@@ -697,6 +704,14 @@
           {
             "name": "Config_check",
             "apiHref": "/api/camavel/Camavel/Config_check/index.html"
+          },
+          {
+            "name": "Crypto",
+            "apiHref": "/api/camavel/Camavel/Crypto/index.html"
+          },
+          {
+            "name": "Crypto_field_aead",
+            "apiHref": "/api/camavel/Camavel/Crypto/Field_aead/index.html"
           },
           {
             "name": "Dev",

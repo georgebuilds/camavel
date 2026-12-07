@@ -184,8 +184,8 @@ let format_phc ~m_cost_kib ~t_cost ~parallelism ~salt ~tag =
   Printf.sprintf "$argon2id$v=19$m=%d,t=%d,p=%d$%s$%s" m_cost_kib t_cost
     parallelism b64_salt b64_tag
 
-let hash ~pool ?(cost = owasp_production) plaintext =
-  match validate_plain plaintext with
+let hash_with_min_bytes ~min_bytes ~pool ?(cost = owasp_production) plaintext =
+  match validate_plain ~min_bytes plaintext with
   | Error pe -> Error (`Plain pe)
   | Ok pwd -> (
       match validate_cost cost with
@@ -202,6 +202,12 @@ let hash ~pool ?(cost = owasp_production) plaintext =
                 (format_phc ~m_cost_kib:c.m_cost_kib ~t_cost:c.t_cost
                    ~parallelism:c.parallelism ~salt ~tag)
           | Error (`Crypto_failure msg) -> Error (`Crypto_failure msg)))
+
+let hash ~pool ?cost plaintext =
+  hash_with_min_bytes ~min_bytes:min_password_bytes ~pool ?cost plaintext
+
+let rehash_verified ~pool ?cost plaintext =
+  hash_with_min_bytes ~min_bytes:1 ~pool ?cost plaintext
 
 let bounded_dummy_input = "camavel-bounded-dummy-password-placeholder"
 

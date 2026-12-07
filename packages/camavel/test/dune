@@ -45,6 +45,20 @@
  (libraries camavel argon2 eio eio_main alcotest))
 
 (test
+ (name test_crypto_field_aead)
+ (modules test_crypto_field_aead)
+ (package camavel)
+ (modes exe)
+ (libraries camavel base64 alcotest))
+
+(test
+ (name test_auth_totp)
+ (modules test_auth_totp)
+ (package camavel)
+ (modes exe)
+ (libraries camavel ptime alcotest))
+
+(test
  (name test_auth_flows)
  (modules test_auth_flows)
  (enabled_if

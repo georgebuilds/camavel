@@ -46,6 +46,8 @@ const MODULE_API_OVERRIDES = {
     Auth_password: '/api/camavel/Camavel/Auth/Password/index.html',
     Auth_reset_token: '/api/camavel/Camavel/Auth/Reset_token/index.html',
     Auth_throttle: '/api/camavel/Camavel/Auth/Throttle/index.html',
+    Auth_totp: '/api/camavel/Camavel/Auth/Totp/index.html',
+    Crypto_field_aead: '/api/camavel/Camavel/Crypto/Field_aead/index.html',
     Mail_address: '/api/camavel/Camavel/Mail/Address/index.html',
     Mail_capture: '/api/camavel/Camavel/Mail/Capture_driver/index.html',
     Mail_dev_inspector: '/api/camavel/Camavel/Mail/Dev_inspector/index.html',

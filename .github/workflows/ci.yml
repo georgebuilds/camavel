@@ -376,6 +376,7 @@ jobs:
           opam exec -- dune runtest packages/camavel_inertia packages/camavel_inertia_melange
           node scripts/verify-inertia-fixtures.mjs --selftest --json > /dev/null
           node scripts/verify-inertia-fixtures.mjs --json > /dev/null
+          opam exec -- python3 scripts/run-pilot-suite.py --mode selftest --json > /dev/null
 
           (
             npm --prefix starter run typecheck

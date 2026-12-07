@@ -91,7 +91,7 @@ open Camavel_shared
 let posts_index_href () = Route.url Starter_shared.Web_paths.posts_index ()
 ```
 
-When working against a local Camavel monorepo checkout without installing packages globally, pass `--framework-path /path/to/camavel` so `camavel new` symlinks `vendor/camavel` automatically.
+When working against a local Camavel monorepo checkout without installing packages globally, pass `--framework-path /path/to/camavel`. `camavel new` validates that `<repo>/dune-project` and `<repo>/packages/camavel/dune` exist, rejects self-targeting paths with exit code `2`, and creates an acyclic package-only `vendor/camavel/` directory (`dune`, `dune-project`, and `packages` symlink excluding monorepo-only `camavel_cli`) so your app does not scan `starter/`, `docs/node_modules/`, or `pilots/`.
 
 Pass `--db postgres` if you want `.env` preconfigured for PostgreSQL 16 from the start:
 
@@ -134,16 +134,33 @@ Inside `tinker`, `Camavel.Dev.with_env` and `Camavel.Dev.with_tx` are preloaded.
 
 ## Run tests and contract checks
 
-Verify OCaml compilation, tests, contracts, and frontend bundles:
+Build the application binary, generate and verify contracts and skill snippets, and run tests and frontend builds:
 
 ```bash
+dune build bin/main.exe
+camavel contract:generate --json
+camavel contract:generate --check --json
+camavel skills:check --json
 dune build --profile ci @all @melange @check @fmt
 dune runtest
-camavel contract:generate --check --json
 npm run build
 ```
 
 On Vue 3 projects, also run `npm run typecheck` to verify TypeScript and Vue SFC types. On Melange projects, `camavel contract:generate --check --json` reports `status: "melange_direct"` because `Contract_melange` interprets `Contract.t` directly without TypeScript codegen.
+
+## Zero-Docker onboarding benchmark and external pilots
+
+To validate the complete ten-phase zero-Docker developer workflow end to end (`camavel doctor`, `camavel new`, `npm ci`, baseline `camavel migrate`, `camavel make:{model,request,policy,job,mail,controller}`, custom slice migration and drift verification, `contract:generate` and `skills:check`, `dune runtest`, `npm run build`, and live `/healthz`, `/readyz`, HTML, and `X-Inertia` probes) from a repository checkout:
+
+```bash
+env -u DOCKER_HOST python3 scripts/run-pilot-suite.py --mode onboarding --json
+```
+
+To materialize and verify both standalone reference pilots outside `starter/` (`helpdesk` on Vue 3 + TypeScript and `changelog` on Melange + `reason-react`), run:
+
+```bash
+python3 scripts/run-pilot-suite.py --mode pilots --json
+```
 
 ## Next steps
 

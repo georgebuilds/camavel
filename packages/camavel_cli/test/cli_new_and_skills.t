@@ -1,4 +1,7 @@
-Tests for camavel new scaffolding, bundled .agents/skills/ invariants, and camavel skills:check error reporting:
+Tests for camavel new scaffolding, package-only --framework-path vendoring, bundled .agents/skills/ invariants, and camavel skills:check error reporting:
+
+  $ unset CLICOLOR_FORCE OCAML_COLOR
+  $ export OCAML_COLOR=never
 
 1. camavel new scaffolds a complete standalone SQLite app with 6 skills and CSPRNG APP_KEY:
 
@@ -62,3 +65,41 @@ Tests for camavel new scaffolding, bundled .agents/skills/ invariants, and camav
 
   $ camavel skills:check --root ./acme-blog --json 2>/dev/null | python3 -c 'import json, sys; d = json.load(sys.stdin); assert d["schemaVersion"] == 1 and d["ok"] is False and d["data"]["findingCount"] >= 1; hits = [x for x in d["data"]["findings"] if x["skill"] == "env-and-tx" and x["rule"] == "ocaml_typecheck_failed" and x["line"] > 35]; assert hits, d["data"]["findings"]; print("broken_snippet_caught", hits[0]["skill"], hits[0]["rule"], hits[0]["line"] > 35)'
   broken_snippet_caught env-and-tx ocaml_typecheck_failed True
+
+5. Invalid --framework-path exits 2 with invalid_framework_path without creating target directory:
+
+  $ camavel new ./bad-fw-app --framework-path ./does-not-exist --json 2>/dev/null > bad_fw.json; echo "rc=$?"
+  rc=2
+
+  $ python3 - <<'PY'
+  > import json
+  > from pathlib import Path
+  > d = json.loads(Path("bad_fw.json").read_text(encoding="utf-8"))
+  > assert d["schemaVersion"] == 1 and d["ok"] is False
+  > assert d["errors"][0]["code"] == "invalid_framework_path", d["errors"]
+  > assert not Path("bad-fw-app").exists()
+  > print("invalid_fw_ok")
+  > PY
+  invalid_fw_ok
+
+6. Valid --framework-path creates acyclic package-only vendor/camavel/{dune,dune-project,packages}:
+
+  $ mkdir -p fake_fw/packages/camavel fake_fw/starter fake_fw/pilots
+  $ printf '(lang dune 3.25)\n' > fake_fw/dune-project
+  $ printf '(library (name camavel))\n' > fake_fw/packages/camavel/dune
+  $ camavel new ./vendored-app --db sqlite --framework-path ./fake_fw --json | python3 -c 'import json, sys; d = json.load(sys.stdin); assert d["schemaVersion"] == 1 and d["ok"] is True; print("vendored_new_ok")'
+  vendored_new_ok
+
+  $ python3 - <<'PY'
+  > from pathlib import Path
+  > vc = Path("vendored-app/vendor/camavel")
+  > assert vc.is_dir() and not vc.is_symlink()
+  > dune_txt = (vc / "dune").read_text(encoding="utf-8")
+  > assert "(dirs packages)" in dune_txt and "camavel_cli" in dune_txt, dune_txt
+  > assert (vc / "dune-project").is_symlink()
+  > assert (vc / "packages").is_symlink()
+  > assert not (vc / "starter").exists()
+  > assert not (vc / "pilots").exists()
+  > print("vendor_layout_ok")
+  > PY
+  vendor_layout_ok

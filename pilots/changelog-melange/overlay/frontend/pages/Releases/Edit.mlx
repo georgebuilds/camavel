@@ -1,0 +1,270 @@
+(* MIT License. Edit Release page in Melange + reason-react with 3-state Patch.t,
+   lossless 64-bit view_count, and optimistic version conflict recovery. *)
+
+open Camavel_inertia_melange
+module Ids = Camavel_shared.Ids
+module Patch = Camavel_shared.Patch
+module Route = Camavel_shared.Route
+module Web_paths = Changelog_shared.Web_paths
+module Releases_contract = Changelog_shared.Releases_contract
+
+let input_class ~has_error base = if has_error then base ^ " is-invalid" else base
+
+let state_value = function
+  | Releases_contract.Draft -> "draft"
+  | Releases_contract.Published -> "published"
+
+let render ~(props : Releases_contract.releases_edit_props)
+    ~(page : Releases_contract.releases_edit_props Page.t) =
+  let initial : Releases_contract.update_release_input =
+    {
+      title = Patch.Keep;
+      highlights_md = Patch.Keep;
+      breaking_notes = Patch.Keep;
+      state = Patch.Keep;
+      version = props.release.version;
+    }
+  in
+  let form =
+    use_form ~error_bag:"releaseEdit"
+      ~contract:Releases_contract.update_release_input ~initial ()
+  in
+  let err field =
+    match Page.field_error ~bag:"releaseEdit" page field with
+    | Some _ as e -> e
+    | None -> form.field_error field
+  in
+  let version_err = err "version" in
+  let title_err = err "title" in
+  let highlights_err = err "highlights_md" in
+  let has_conflict =
+    Option.is_some version_err || Option.is_some props.conflict_latest
+  in
+  let version_i32 = Ids.Int32_count.to_int32 props.release.version in
+  let version_key =
+    Printf.sprintf "%s:%ld"
+      (Releases_contract.Release_id.to_string props.release.id)
+      version_i32
+  in
+  React.useEffect1
+    (fun () ->
+      if not has_conflict then
+        form.set_data (fun _ ->
+            {
+              title = Patch.Keep;
+              highlights_md = Patch.Keep;
+              breaking_notes = Patch.Keep;
+              state = Patch.Keep;
+              version = props.release.version;
+            });
+      None)
+    [| version_key |];
+  let title_val =
+    Form.draft_string ~current:props.release.title form.data.title
+  in
+  let highlights_val =
+    Form.draft_string ~current:props.release.highlights_md
+      form.data.highlights_md
+  in
+  let breaking_val =
+    Form.draft_optional_string ~current:props.release.breaking_notes
+      form.data.breaking_notes
+  in
+  let current_state_str =
+    match form.data.state with
+    | Patch.Set s -> state_value s
+    | Patch.Keep | Patch.Clear -> state_value props.release.state
+  in
+  let view_count_str = Int64.to_string props.release.view_count in
+  let on_submit ev =
+    React.Event.Form.preventDefault ev;
+    form.patch ~preserve_scroll:true ~preserve_state:true props.update_url
+  in
+  let adopt_latest_and_submit _ev =
+    let next_ver =
+      match props.conflict_latest with
+      | Some latest -> latest.version
+      | None -> props.release.version
+    in
+    form.set_data (fun d -> { d with version = next_ver });
+    form.patch ~preserve_scroll:true ~preserve_state:true props.update_url
+  in
+  let nav_links =
+    <nav className="cm-nav" ariaLabel="Primary">
+      <Link
+        href=(Route.url Web_paths.releases_index ())
+        class_name="cm-nav-link"
+        testid="back-to-releases">
+        (React.string "Back to releases")
+      </Link>
+    </nav>
+  in
+  Dom_attrs.with_data [ ("data-page-component", "Releases/Edit") ]
+    <div>
+      <Head title=("Edit " ^ props.release.semver_tag) />
+      <Components.Layout_shell badge="Melange 3-State Patch" nav_links page>
+        <div className="cm-header-row">
+          <h1>
+            (React.string
+               (props.release.semver_tag ^ " - " ^ props.release.title))
+          </h1>
+        </div>
+        (match Page.flash_string page "success" with
+        | Some msg ->
+            Dom_attrs.with_testid "flash-success"
+              <div role="status" className="cm-flash cm-flash-success">
+                (React.string msg)
+              </div>
+        | None -> React.null)
+        (if has_conflict then
+           Dom_attrs.with_testid "error-version"
+             <div role="alert" className="cm-error-summary">
+               <p>
+                 (React.string
+                    (Option.value
+                       ~default:
+                         "Another author updated this release while you were \
+                          editing."
+                       version_err))
+               </p>
+               (match props.conflict_latest with
+               | Some latest ->
+                   Dom_attrs.with_testid "conflict-latest-banner"
+                     <p className="cm-post-meta">
+                       (React.string
+                          (Printf.sprintf "Latest server version: v%ld (%s)"
+                             (Ids.Int32_count.to_int32 latest.version)
+                             latest.title))
+                     </p>
+               | None -> React.null)
+               <div className="cm-actions">
+                 (Dom_attrs.with_testid "adopt-latest-and-submit"
+                    <button
+                      type_="button"
+                      className="cm-btn cm-btn-primary"
+                      onClick=adopt_latest_and_submit>
+                      (React.string "Adopt latest version and apply my edits")
+                    </button>)
+               </div>
+             </div>
+         else React.null)
+        <section className="cm-card">
+          (Dom_attrs.with_testid "release-version"
+             <p className="cm-post-meta">
+               (React.string ("Version: " ^ Int32.to_string version_i32))
+             </p>)
+          (Dom_attrs.with_data
+             [ ("data-testid", "release-view-count"); ("data-typeof", "int64") ]
+             <p className="cm-post-meta">
+               (React.string ("View Count: " ^ view_count_str ^ " (int64)"))
+             </p>)
+          (Dom_attrs.with_testid "current-breaking-notes"
+             <p className="cm-post-meta">
+               (React.string
+                  ("Breaking notes: "
+                   ^ Option.value ~default:"<null>" props.release.breaking_notes))
+             </p>)
+          (Dom_attrs.with_testid "edit-release-form"
+             <form onSubmit=on_submit noValidate=true>
+               <div className="cm-field">
+                 <label htmlFor="title" className="cm-label">
+                   (React.string "Title")
+                 </label>
+                 (Dom_attrs.with_testid "input-title"
+                    <input
+                      id="title"
+                      type_="text"
+                      className=(input_class ~has_error:(Option.is_some title_err)
+                                   "cm-input")
+                      value=title_val
+                      onChange=(fun ev ->
+                        let v = (React.Event.Form.target ev)##value in
+                        form.set_data (fun d -> { d with title = Patch.Set v }))
+                    />)
+                 (match title_err with
+                 | Some msg ->
+                     Dom_attrs.with_testid "error-title"
+                       <p role="alert" className="cm-field-errors">
+                         (React.string msg)
+                       </p>
+                 | None -> React.null)
+               </div>
+               <div className="cm-field">
+                 <label htmlFor="highlights" className="cm-label">
+                   (React.string "Highlights")
+                 </label>
+                 (Dom_attrs.with_testid "input-highlights"
+                    <textarea
+                      id="highlights"
+                      rows=5
+                      className=(input_class
+                                   ~has_error:(Option.is_some highlights_err)
+                                   "cm-textarea")
+                      value=highlights_val
+                      onChange=(fun ev ->
+                        let v = (React.Event.Form.target ev)##value in
+                        form.set_data (fun d ->
+                            { d with highlights_md = Patch.Set v }))
+                    />)
+               </div>
+               <div className="cm-field">
+                 <label htmlFor="breaking_notes" className="cm-label">
+                   (React.string "Breaking Notes (optional)")
+                 </label>
+                 <div className="cm-actions">
+                   (Dom_attrs.with_testid "input-breaking-notes"
+                      <input
+                        id="breaking_notes"
+                        type_="text"
+                        className="cm-input"
+                        value=breaking_val
+                        onChange=(fun ev ->
+                          let v = (React.Event.Form.target ev)##value in
+                          form.set_data (fun d ->
+                              { d with breaking_notes = Patch.Set v }))
+                      />)
+                   (Dom_attrs.with_testid "clear-breaking-notes"
+                      <button
+                        type_="button"
+                        className="cm-btn cm-btn-secondary"
+                        onClick=(fun _ ->
+                          form.set_data (fun d ->
+                              { d with breaking_notes = Patch.Clear }))>
+                        (React.string "Clear breaking notes")
+                      </button>)
+                 </div>
+               </div>
+               <div className="cm-field">
+                 <label htmlFor="state" className="cm-label">
+                   (React.string "Release State")
+                 </label>
+                 (Dom_attrs.with_testid "select-state"
+                    <select
+                      id="state"
+                      className="cm-input"
+                      value=current_state_str
+                      onChange=(fun ev ->
+                        let v = (React.Event.Form.target ev)##value in
+                        let st =
+                          if String.equal v "published" then
+                            Releases_contract.Published
+                          else Releases_contract.Draft
+                        in
+                        form.set_data (fun d -> { d with state = Patch.Set st }))>
+                      <option value="draft">(React.string "Draft")</option>
+                      <option value="published">(React.string "Published")</option>
+                    </select>)
+               </div>
+               <div className="cm-actions">
+                 (Dom_attrs.with_testid "submit-release"
+                    <button
+                      type_="submit"
+                      className="cm-btn cm-btn-primary"
+                      disabled=form.processing>
+                      (React.string "Save release")
+                    </button>)
+               </div>
+             </form>)
+        </section>
+      </Components.Layout_shell>
+    </div>

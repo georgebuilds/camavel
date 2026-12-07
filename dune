@@ -1,6 +1,6 @@
-;; Exclude optional isolated driver overlays from the default build.
+;; Exclude optional isolated driver overlays and external pilot overlays from the default build.
 
-(dirs :standard \ drivers)
+(dirs :standard \ drivers pilots)
 
 (env
  (dev
@@ -15,6 +15,6 @@
     +a-4-40-41-42-44-45-48-70)))
  (release
   (flags
-   (:standard -w +a-4-40-41-42-44-45-48-70))
+   (:standard -w +a-4-40-41-42-44-45-48-70 -g))
   (ocamlopt_flags
-   (:standard -O3))))
+   (:standard -O3 -g))))

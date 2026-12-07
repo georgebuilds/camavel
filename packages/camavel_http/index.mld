@@ -14,4 +14,4 @@ Yojson and TypeScript contract emitters.
 - {!Camavel_http.Router}, {!Camavel_http.Request}, {!Camavel_http.Response}, and {!Camavel_http.Server}: Direct-style request handling and routing.
 - {!Camavel_http.Session}, {!Camavel_http.Session_store}, {!Camavel_http.Csrf}, {!Camavel_http.Security}, and {!Camavel_http.Trusted_proxy}: Browser security and session lifecycle.
 - {!Camavel_http.Multipart}, {!Camavel_http.Mime_sniff}, and {!Camavel_http.Content_disposition}: Streaming uploads and safe downloads.
-- {!Camavel_http.Contract_yojson} and {!Camavel_http.Contract_ts}: JSON codecs and TypeScript contract code generation over {!Camavel_shared.Contract}.
+- {!Camavel_http.Contract_yojson} and {!Camavel_http.Contract_ts}: JSON codecs and TypeScript contract code generation over [Camavel_shared.Contract].

@@ -7,28 +7,29 @@ description:
 maintainer: ["opensource@georgebuilds.com"]
 authors: ["George Fernandez and contributors"]
 license: "MIT"
+tags: ["web" "s3" "storage" "eio"]
 homepage: "https://georgebuilds.github.io/camavel/"
 doc: "https://georgebuilds.github.io/camavel/"
 bug-reports: "https://github.com/georgebuilds/camavel/issues"
 depends: [
-  "ocaml" {>= "5.5.0" & < "5.6.0"}
-  "dune" {>= "3.25" & < "4.0"}
+  "ocaml" {>= "5.5.0"}
+  "dune" {>= "3.25"}
   "camavel" {= version}
-  "eio" {>= "1.6" & < "1.7"}
-  "cstruct" {>= "6.0.0" & < "7.0.0"}
-  "http" {>= "6.0.0" & < "7.0.0"}
-  "cohttp" {>= "6.3.0" & < "7.0.0"}
-  "cohttp-eio" {>= "6.3.0" & < "7.0.0"}
-  "mirage-crypto" {>= "2.0.0" & < "3.0.0"}
-  "mirage-crypto-rng" {>= "1.0.0" & < "3.0.0"}
-  "digestif" {>= "1.2.0" & < "2.0.0"}
-  "eqaf" {>= "0.9" & < "1.0"}
-  "ptime" {>= "1.1.0" & < "2.0.0"}
-  "uri" {>= "4.4.0" & < "5.0.0"}
-  "eio_main" {with-test & >= "1.6" & < "1.7"}
-  "alcotest" {with-test & >= "1.7.0" & < "2.0.0"}
-  "qcheck-core" {with-test & >= "0.21" & < "1.0"}
-  "odoc" {with-doc & >= "2.4.0" & < "4.0.0"}
+  "eio" {>= "1.6"}
+  "cstruct" {>= "6.2.0"}
+  "http" {>= "6.3.0"}
+  "cohttp" {>= "6.3.0"}
+  "cohttp-eio" {>= "6.3.0"}
+  "mirage-crypto" {>= "2.0.0"}
+  "mirage-crypto-rng" {>= "2.0.0"}
+  "digestif" {>= "1.2.0"}
+  "eqaf" {>= "0.9"}
+  "ptime" {>= "1.2.0"}
+  "uri" {>= "4.4.0"}
+  "eio_main" {with-test & >= "1.6"}
+  "alcotest" {with-test & >= "1.8.0"}
+  "qcheck-core" {with-test & >= "0.27"}
+  "odoc" {with-doc & >= "3.0.0"}
 ]
 build: [
   ["dune" "subst"] {dev}
@@ -46,3 +47,4 @@ build: [
 ]
 dev-repo: "git+https://github.com/georgebuilds/camavel.git"
 x-maintenance-intent: ["(latest)"]
+available: os != "win32"

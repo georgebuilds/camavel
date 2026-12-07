@@ -11,5 +11,5 @@ bags) together with Vite 6 development server and production manifest resolution
 {1 Key subsystems}
 
 - {!Camavel_inertia.Vite}: Vite 6 dev server and hashed production manifest resolver.
-- {!Camavel_inertia.Root_view}: Escaped root HTML shell powered by {!Camavel_html}.
-- {!Camavel_http}: Underlying HTTP request, response, and session primitives.
+- {!Camavel_inertia.Root_view}: Escaped root HTML shell powered by [Camavel_html].
+- [Camavel_http]: Underlying HTTP request, response, and session primitives.

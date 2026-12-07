@@ -13,4 +13,4 @@ serializes concurrent runs with advisory locks, and detects live catalog drift.
 - {!Camavel_migrations.Runner} and {!Camavel_migrations.Ledger}: Transactional and non-transactional migration execution with checksum enforcement.
 - {!Camavel_migrations.Migration_source} and {!Camavel_migrations.Splitter}: Dialect-aware SQL loading and statement splitting.
 - {!Camavel_migrations.Drift}: Live schema catalog diffing for CI and deployment gates.
-- {!Camavel_db}: Underlying connection pool and transaction primitives.
+- [Camavel_db]: Underlying connection pool and transaction primitives.

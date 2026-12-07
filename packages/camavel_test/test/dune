@@ -6,7 +6,8 @@
 (test
  (name test_square_1_1)
  (modules test_square_1_1)
- (package camavel_test)
+ (enabled_if
+  (<> %{profile} release))
  (modes byte exe)
  (deps
   (package camavel_db))

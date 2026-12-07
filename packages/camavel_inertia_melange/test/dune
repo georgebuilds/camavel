@@ -15,7 +15,8 @@
 
 (rule
  (alias runtest)
- (package camavel_inertia_melange)
+ (enabled_if
+  (<> %{profile} release))
  (deps
   test_loader.mjs
   (alias melange)
@@ -29,7 +30,8 @@
 
 (rule
  (alias runtest)
- (package camavel_inertia_melange)
+ (enabled_if
+  (<> %{profile} release))
  (deps
   test_loader.mjs
   ../../camavel_inertia/test/fixtures/protocol_v3/02_xhr_inertia_json_and_shared_flash.json
@@ -43,3 +45,10 @@
    --import
    ./test_loader.mjs
    ./test_output/packages/camavel_inertia_melange/test/test_protocol_v3_melange.mjs)))
+
+(alias
+ (name melange-runtest)
+ (enabled_if
+  (<> %{profile} release))
+ (deps
+  (alias runtest)))

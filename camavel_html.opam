@@ -7,17 +7,21 @@ description:
 maintainer: ["opensource@georgebuilds.com"]
 authors: ["George Fernandez and contributors"]
 license: "MIT"
+tags: ["web" "http" "eio" "inertia" "htmx" "sql"]
 homepage: "https://georgebuilds.github.io/camavel/"
 doc: "https://georgebuilds.github.io/camavel/"
 bug-reports: "https://github.com/georgebuilds/camavel/issues"
 depends: [
-  "ocaml" {>= "5.5.0" & < "5.6.0"}
-  "dune" {>= "3.25" & < "4.0"}
+  "ocaml" {>= "5.5.0"}
+  "dune" {>= "3.25"}
   "camavel_shared" {= version}
   "camavel_http" {= version}
-  "alcotest" {with-test & >= "1.7.0" & < "2.0.0"}
-  "qcheck-core" {with-test & >= "0.21" & < "1.0"}
-  "odoc" {with-doc & >= "2.4.0" & < "4.0.0"}
+  "yojson" {with-test & >= "2.2.0"}
+  "eio" {with-test & >= "1.6"}
+  "eio_main" {with-test & >= "1.6"}
+  "alcotest" {with-test & >= "1.8.0"}
+  "qcheck-core" {with-test & >= "0.27"}
+  "odoc" {with-doc & >= "3.0.0"}
 ]
 build: [
   ["dune" "subst"] {dev}
@@ -35,3 +39,4 @@ build: [
 ]
 dev-repo: "git+https://github.com/georgebuilds/camavel.git"
 x-maintenance-intent: ["(latest)"]
+available: os != "win32"

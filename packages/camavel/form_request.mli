@@ -35,7 +35,7 @@ end
 type parse_failure =
   | Payload_too_large of int
   | Unsupported_media_type of string option
-  | Malformed_body of Validation.Field_errors.t
+  | Malformed_body of Camavel_http.Field_errors.t
 
 val decode_raw :
   ?max_bytes:int ->

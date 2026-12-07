@@ -1,10 +1,40 @@
+let is_lower_hex_40 s =
+  String.length s = 40
+  && String.for_all
+       (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
+       s
+
+let is_valid_version s =
+  if String.equal s "dev" then true
+  else
+    let base =
+      match String.index_opt s '-' with
+      | Some idx -> String.sub s 0 idx
+      | None -> s
+    in
+    match String.split_on_char '.' base with
+    | [ maj; min; pat ] ->
+        let is_digits p =
+          String.length p > 0
+          && String.for_all (fun c -> c >= '0' && c <= '9') p
+        in
+        is_digits maj && is_digits min && is_digits pat
+    | _ -> false
+
 let test_working_tree_defaults () =
+  Alcotest.(check bool)
+    "current is dev or valid SemVer" true
+    (is_valid_version Camavel.Version.current);
   Alcotest.(check string)
     "current defaults to 0.1.0" "0.1.0" Camavel.Version.current;
   Alcotest.(check string)
     "release_tag matches v0.1.0" "v0.1.0" Camavel.Version.release_tag;
-  Alcotest.(check (option string))
-    "vcs_commit_id is None in working tree" None Camavel.Version.vcs_commit_id;
+  (match Camavel.Version.vcs_commit_id with
+  | None -> ()
+  | Some sha ->
+      Alcotest.(check bool)
+        "substituted vcs_commit_id is 40 lowercase hex chars" true
+        (is_lower_hex_40 sha));
   Alcotest.(check string)
     "ocaml_target pinned" "5.5.2" Camavel.Version.ocaml_target
 

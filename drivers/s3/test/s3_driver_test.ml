@@ -332,26 +332,33 @@ let test_endpoint_resolution_and_config_redaction () =
 (* ---- 3. Streaming_put_get ---- *)
 
 let read_vm_rss_kib () =
-  let ic = open_in "/proc/self/status" in
-  Fun.protect
-    ~finally:(fun () -> close_in_noerr ic)
-    (fun () ->
-      let rec loop () =
-        match input_line ic with
-        | line ->
-            if String.starts_with ~prefix:"VmRSS:" line then
-              let parts =
-                String.split_on_char ' '
-                  (String.trim (String.sub line 6 (String.length line - 6)))
-                |> List.filter (fun s -> s <> "")
-              in
-              match parts with
-              | num :: _ -> Option.value (int_of_string_opt num) ~default:0
-              | [] -> 0
-            else loop ()
-        | exception End_of_file -> 0
-      in
-      loop ())
+  if Sys.file_exists "/proc/self/status" then
+    let ic = open_in "/proc/self/status" in
+    Fun.protect
+      ~finally:(fun () -> close_in_noerr ic)
+      (fun () ->
+        let rec loop () =
+          match input_line ic with
+          | line ->
+              if String.starts_with ~prefix:"VmRSS:" line then
+                let parts =
+                  String.split_on_char ' '
+                    (String.trim (String.sub line 6 (String.length line - 6)))
+                  |> List.filter (fun s -> s <> "")
+                in
+                match parts with
+                | num :: _ -> Option.value (int_of_string_opt num) ~default:0
+                | [] -> 0
+              else loop ()
+          | exception End_of_file -> 0
+        in
+        loop ())
+  else (
+    (* On macOS/BSD where /proc/self/status is absent and Darwin MADV_FREE
+       defers OS RSS reclamation, measure exact compacted OCaml live heap. *)
+    Gc.compact ();
+    let st = Gc.stat () in
+    st.live_words * (Sys.word_size / 8) / 1024)
 
 (* Deterministic pattern generator streaming N bytes without allocating N bytes in heap. *)
 module Pattern_source = struct

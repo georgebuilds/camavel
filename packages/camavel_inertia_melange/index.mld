@@ -1,7 +1,7 @@
 {0 camavel_inertia_melange: Melange Inertia v3 React bindings and Js.Json contract codecs}
 
 [camavel_inertia_melange] compiles exclusively under Melange for browser
-frontends. It interprets {!Camavel_shared.Contract} schemas directly to and
+frontends. It interprets [Camavel_shared.Contract] schemas directly to and
 from [Js.Json.t] values and provides strongly typed [@inertiajs/react] v3 page,
 router, form, head, link, and app mounting bindings.
 
@@ -11,6 +11,6 @@ router, form, head, link, and app mounting bindings.
 
 {1 Key subsystems}
 
-- {!Camavel_inertia_melange.Contract_melange}: Zero-codegen [Js.Json.t] codec interpreter over {!Camavel_shared.Contract}.
+- {!Camavel_inertia_melange.Contract_melange}: Zero-codegen [Js.Json.t] codec interpreter over [Camavel_shared.Contract].
 - {!Camavel_inertia_melange.Page}, {!Camavel_inertia_melange.Router}, and {!Camavel_inertia_melange.Form}: Typed Inertia v3 page props, visits, and form state hooks.
 - {!Camavel_inertia_melange.Link}, {!Camavel_inertia_melange.Head}, and {!Camavel_inertia_melange.App}: React components and Inertia app mount entry points.

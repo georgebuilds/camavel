@@ -852,6 +852,12 @@ def check_bounds(repo: Path, pkgs: List[PackageInfo]) -> Dict[str, Any]:
             continue
         manifest = parse_opam_file(pkg.opam_path)
         deps_by_name: Dict[str, OpamDep] = {}
+        # Policy 5 allowed upstream-justified upper bounds (only where upstream
+        # itself requires a hard upper bound, e.g. melange.7.0.1-55 -> ocaml < 5.6).
+        allowed_upper_bounds: Set[Tuple[str, str]] = {
+            ("camavel_inertia_melange", "ocaml"),
+        }
+
         for dep in manifest.depends:
             deps_by_name[dep.name] = dep
             if dep.name in workspace_pkg_names:
@@ -872,27 +878,36 @@ def check_bounds(repo: Path, pkgs: List[PackageInfo]) -> Dict[str, Any]:
                 has_exact = "=" in ops
                 has_lower = (">=" in ops) or (">" in ops)
                 has_upper = ("<" in ops) or ("<=" in ops)
-                if not has_exact:
-                    if not has_lower:
-                        findings.append(
-                            Finding(
-                                "bounds",
-                                "missing_lower_bound",
-                                pkg.name,
-                                rel_opam,
-                                f'{rel_opam}: dependency "{dep.name}" is missing a lower version bound',
-                            )
+                if has_exact:
+                    findings.append(
+                        Finding(
+                            "bounds",
+                            "strict_eq_pin_forbidden",
+                            pkg.name,
+                            rel_opam,
+                            f'{rel_opam}: external dependency "{dep.name}" must not use strict "=" pin (Policy 5)',
                         )
-                    if not has_upper:
-                        findings.append(
-                            Finding(
-                                "bounds",
-                                "missing_upper_bound",
-                                pkg.name,
-                                rel_opam,
-                                f'{rel_opam}: dependency "{dep.name}" is missing an upper version bound',
-                            )
+                    )
+                if not has_lower:
+                    findings.append(
+                        Finding(
+                            "bounds",
+                            "missing_lower_bound",
+                            pkg.name,
+                            rel_opam,
+                            f'{rel_opam}: dependency "{dep.name}" is missing a lower version bound',
                         )
+                    )
+                if has_upper and (pkg.name, dep.name) not in allowed_upper_bounds:
+                    findings.append(
+                        Finding(
+                            "bounds",
+                            "speculative_upper_bound",
+                            pkg.name,
+                            rel_opam,
+                            f'{rel_opam}: external dependency "{dep.name}" must not carry speculative upper bound (Policy 5)',
+                        )
+                    )
 
         # Verify every library linked in non-test dune files is declared in .opam
         for dune_file in _collect_package_dune_files(pkg):
@@ -1869,34 +1884,43 @@ def _build_synthetic_repo(base: Path) -> Path:
  (name camavel_shared)
  (synopsis "Shared Stdlib contracts for synthetic test")
  (description "Synthetic shared package.")
+ (tags ("web" "http"))
  (depends
-  (ocaml (and (>= 5.5.0) (< 5.6.0)))
-  (dune (< 4.0))
-  (odoc (and :with-doc (>= 2.4.0) (< 4.0.0)))))
+  (ocaml (>= 5.5.0))
+  dune
+  (odoc (and :with-doc (>= 3.0.0))))
+ (depopts melange)
+ (conflicts
+  (melange (< 7.0.0))))
 
 (package
  (name camavel_inertia_melange)
  (synopsis "Melange browser bindings for synthetic test")
  (description "Synthetic Melange package.")
+ (tags ("web" "melange"))
  (depends
   (ocaml (and (>= 5.5.0) (< 5.6.0)))
-  (dune (< 4.0))
+  dune
   (camavel_shared (= :version))
-  (melange (and (>= 7.0.1-55) (< 7.1.0)))
-  (reason-react (and (>= 0.17.0) (< 0.18.0)))
-  (reason-react-ppx (and (>= 0.17.0) (< 0.18.0)))
-  (odoc (and :with-doc (>= 2.4.0) (< 4.0.0)))))
+  (melange (>= 7.0.1-55))
+  (reason-react (>= 0.17.0))
+  (reason-react-ppx (>= 0.17.0))
+  (odoc (and :with-doc (>= 3.0.0)))))
 
 (package
  (name camavel)
  (synopsis "Core runtime for synthetic test")
  (description "Synthetic core package.")
+ (tags ("web" "http"))
  (depends
-  (ocaml (and (>= 5.5.0) (< 5.6.0)))
-  (dune (< 4.0))
+  (ocaml (>= 5.5.0))
+  dune
   (camavel_shared (= :version))
-  (eio (and (>= 1.6) (< 1.7)))
-  (odoc (and :with-doc (>= 2.4.0) (< 4.0.0)))))
+  (eio (>= 1.6))
+  (odoc (and :with-doc (>= 3.0.0))))
+ (depopts melange)
+ (conflicts
+  (melange (< 7.0.0))))
 """
     (repo / "dune-project").write_text(root_dp, encoding="utf-8")
 
@@ -1917,12 +1941,13 @@ def _build_synthetic_repo(base: Path) -> Path:
  (name camavel_driver_s3)
  (synopsis "S3 driver overlay for synthetic test")
  (description "Synthetic S3 driver package.")
+ (tags ("web" "s3"))
  (depends
-  (ocaml (and (>= 5.5.0) (< 5.6.0)))
-  (dune (< 4.0))
+  (ocaml (>= 5.5.0))
+  dune
   (camavel (= :version))
-  (eio (and (>= 1.6) (< 1.7)))
-  (odoc (and :with-doc (>= 2.4.0) (< 4.0.0)))))
+  (eio (>= 1.6))
+  (odoc (and :with-doc (>= 3.0.0)))))
 """
     (repo / "drivers" / "s3").mkdir(parents=True, exist_ok=True)
     (repo / "drivers" / "s3" / "dune-project").write_text(s3_dp, encoding="utf-8")
@@ -2072,26 +2097,36 @@ def run_selftest() -> int:
         assert r1["stages"]["dag"]["ppxPackages"] == ["camavel_inertia_melange"]
         results.append(("M1_clean_baseline", True, "all offline checks passed"))
 
-        # Fixture 2: Missing upper bound detected by bounds
+        # Fixture 2: Policy 5 violations (speculative upper bound & missing lower bound)
         repo2 = clone_repo("m2")
         p2 = repo2 / "camavel.opam"
         p2.write_text(
             p2.read_text(encoding="utf-8").replace(
-                '"eio" {>= "1.6" & < "1.7"}', '"eio" {>= "1.6"}'
+                '"eio" {>= "1.6"}', '"eio" {>= "1.6" & < "1.7"}'
             ),
             encoding="utf-8",
         )
         r2 = run_matrix(repo2, ["bounds"], skip_opam_solve=True)
         assert r2["ok"] is False and any(
-            f["code"] == "missing_upper_bound" for f in r2["findings"]
+            f["code"] == "speculative_upper_bound" for f in r2["findings"]
         ), r2
-        results.append(("M2_missing_upper_bound", True, "caught missing_upper_bound"))
+        p2.write_text(
+            p2.read_text(encoding="utf-8").replace(
+                '"eio" {>= "1.6" & < "1.7"}', '"eio"'
+            ),
+            encoding="utf-8",
+        )
+        r2b = run_matrix(repo2, ["bounds"], skip_opam_solve=True)
+        assert r2b["ok"] is False and any(
+            f["code"] == "missing_lower_bound" for f in r2b["findings"]
+        ), r2b
+        results.append(("M2_policy5_bounds", True, "caught speculative_upper_bound and missing_lower_bound"))
 
         # Fixture 3: Out-of-range lock pin detected by lockfiles
         repo3 = clone_repo("m3")
         l3 = repo3 / "camavel.opam.locked"
         l3.write_text(
-            l3.read_text(encoding="utf-8").replace('"eio" {= "1.6"}', '"eio" {= "1.7"}'),
+            l3.read_text(encoding="utf-8").replace('"eio" {= "1.6"}', '"eio" {= "1.5"}'),
             encoding="utf-8",
         )
         r3 = run_matrix(repo3, ["lockfiles"], skip_opam_solve=True)
@@ -2116,8 +2151,8 @@ def run_selftest() -> int:
         p5 = repo5 / "camavel_shared.opam"
         p5.write_text(
             p5.read_text(encoding="utf-8").replace(
-                '"dune" {>= "3.25" & < "4.0"}\n',
-                '"dune" {>= "3.25" & < "4.0"}\n  "camavel" {= version}\n',
+                '"dune" {>= "3.25"}\n',
+                '"dune" {>= "3.25"}\n  "camavel" {= version}\n',
             ),
             encoding="utf-8",
         )

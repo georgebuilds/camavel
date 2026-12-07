@@ -178,7 +178,7 @@ let run_worker_mode () =
     match (Http.Request.meth req, Http.Request.path req) with
     | GET, "/healthz" -> Http.Response.text Http.Status.ok "worker-ok"
     | GET, "/slow-drain" ->
-        Eio.Time.sleep clock 0.18;
+        Eio.Time.sleep clock 0.45;
         Http.Response.text Http.Status.ok "drained-ok"
     | _ -> Http.Response.empty Http.Status.not_found
   in
@@ -546,6 +546,7 @@ let verify_two_worker_handoff ~listen_fd ~connect_client =
   let pid1, ready1 = spawn_worker ~listen_fd in
   Alcotest.(check string) "worker 1 READY\\n" "READY\n" ready1;
   let inflight_res = ref None in
+  let request_sent = Atomic.make false in
   let inflight_thread =
     Thread.create
       (fun () ->
@@ -558,10 +559,14 @@ let verify_two_worker_handoff ~listen_fd ~connect_client =
                Host: localhost\r\n\
                Connection: keep-alive\r\n\
                \r\n";
+            Atomic.set request_sent true;
             inflight_res := Some (read_http_response_fd fd)))
       ()
   in
-  Unix.sleepf 0.04;
+  while not (Atomic.get request_sent) do
+    Unix.sleepf 0.005
+  done;
+  Unix.sleepf 0.05;
   Unix.kill pid1 Sys.sigterm;
   Thread.join inflight_thread;
   let _, status1 = waitpid_eintr pid1 in

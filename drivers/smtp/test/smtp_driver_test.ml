@@ -217,7 +217,15 @@ let test_smtp_starttls_and_implicit_tls () =
       Alcotest.(check bool)
         "non-empty message_id" true
         (String.length receipt.message_id > 5);
-      let sessions = Smtp_mock_server.sessions mock in
+      let rec wait_sessions attempts =
+        match Smtp_mock_server.sessions mock with
+        | _ :: _ as ss -> ss
+        | [] when attempts > 0 ->
+            Eio.Time.sleep clock 0.01;
+            wait_sessions (attempts - 1)
+        | [] -> []
+      in
+      let sessions = wait_sessions 100 in
       Alcotest.(check int) "1 SMTP session recorded" 1 (List.length sessions);
       let s = List.hd sessions in
       Alcotest.(check (option string))
@@ -263,7 +271,15 @@ let test_smtp_starttls_and_implicit_tls () =
         Result.get_ok ((Smtp_driver.to_mail drv).send sample_message)
       in
       Alcotest.(check string) "implicit TLS driver" "smtp" receipt.driver;
-      let s = List.hd (Smtp_mock_server.sessions mock) in
+      let rec wait_first attempts =
+        match Smtp_mock_server.sessions mock with
+        | s :: _ -> s
+        | [] when attempts > 0 ->
+            Eio.Time.sleep clock 0.01;
+            wait_first (attempts - 1)
+        | [] -> Alcotest.fail "Expected mock SMTP server to record a session"
+      in
+      let s = wait_first 100 in
       Alcotest.(check (option string))
         "no pre-TLS EHLO on Implicit_tls" None s.ehlo_before_tls;
       Alcotest.(check bool) "TLS upgraded immediately" true s.tls_upgraded;
@@ -324,7 +340,15 @@ let test_smtp_security_and_error_guards () =
             "no password leak" false
             (contains_sub ~sub:pw_raw msg)
       | _ -> Alcotest.fail "Expected Transport_failed when STARTTLS omitted");
-      let s = List.hd (Smtp_mock_server.sessions mock) in
+      let rec wait_first attempts =
+        match Smtp_mock_server.sessions mock with
+        | s :: _ -> s
+        | [] when attempts > 0 ->
+            Eio.Time.sleep clock 0.01;
+            wait_first (attempts - 1)
+        | [] -> Alcotest.fail "Expected mock SMTP server to record a session"
+      in
+      let s = wait_first 100 in
       Alcotest.(check (option string))
         "AUTH PLAIN was never sent" None s.authenticated_user);
 
@@ -351,7 +375,15 @@ let test_smtp_security_and_error_guards () =
             "mentions pipelined injection" true
             (contains_sub ~sub:"CVE-2011-0411" msg)
       | _ -> Alcotest.fail "Expected Transport_failed for CVE-2011-0411");
-      let s = List.hd (Smtp_mock_server.sessions mock) in
+      let rec wait_first attempts =
+        match Smtp_mock_server.sessions mock with
+        | s :: _ -> s
+        | [] when attempts > 0 ->
+            Eio.Time.sleep clock 0.01;
+            wait_first (attempts - 1)
+        | [] -> Alcotest.fail "Expected mock SMTP server to record a session"
+      in
+      let s = wait_first 100 in
       Alcotest.(check bool)
         "TLS not upgraded after injection" false s.tls_upgraded;
       Alcotest.(check (option string))

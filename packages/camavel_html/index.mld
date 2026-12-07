@@ -12,4 +12,4 @@ compilers.
 
 - {!Camavel_html}: Core escaped HTML5 element and attribute combinators.
 - {!Camavel_html.Hx}: Typed HTMX attribute helpers.
-- {!Camavel_html.Forms} and {!Camavel_html.Layout}: Reusable form controls, CSRF tokens, and page shells built with {!Camavel_http}.
+- {!Camavel_html.Forms} and {!Camavel_html.Layout}: Reusable form controls, CSRF tokens, and page shells built with [Camavel_http].

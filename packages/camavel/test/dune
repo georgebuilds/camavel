@@ -1,6 +1,8 @@
 (test
  (name test_camavel_core)
  (modules test_camavel_core)
+ (enabled_if
+  (<> %{profile} release))
  (modes byte exe)
  (deps
   (package camavel_db))
@@ -23,9 +25,8 @@
 (test
  (name test_validation)
  (modules test_validation)
- (modes byte exe)
- (deps
-  (package camavel_db))
+ (package camavel)
+ (modes exe)
  (libraries
   camavel
   camavel_shared
@@ -39,14 +40,15 @@
 (test
  (name test_auth_password)
  (modules test_auth_password)
- (modes byte exe)
- (deps
-  (package camavel_db))
+ (package camavel)
+ (modes exe)
  (libraries camavel argon2 eio eio_main alcotest))
 
 (test
  (name test_auth_flows)
  (modules test_auth_flows)
+ (enabled_if
+  (<> %{profile} release))
  (modes byte exe)
  (deps
   (package camavel_db)
@@ -68,9 +70,8 @@
 (test
  (name test_gate_and_redaction)
  (modules test_gate_and_redaction)
- (modes byte exe)
- (deps
-  (package camavel_db))
+ (package camavel)
+ (modes exe)
  (libraries
   camavel
   camavel_db
@@ -87,9 +88,8 @@
 (test
  (name test_mail_mailable)
  (modules test_mail_mailable)
- (modes byte exe)
- (deps
-  (package camavel_db))
+ (package camavel)
+ (modes exe)
  (libraries
   camavel
   camavel_db
@@ -107,17 +107,16 @@
 (test
  (name test_schedule_cron)
  (modules test_schedule_cron)
- (modes byte exe)
- (deps
-  (package camavel_db))
+ (package camavel)
+ (modes exe)
  (libraries camavel ptime alcotest qcheck-core))
 
 (test
  (name test_schedule_runner)
  (modules test_schedule_runner)
- (modes byte exe)
+ (package camavel)
+ (modes exe)
  (deps
-  (package camavel_db)
   (source_tree ../../../starter/database/migrations))
  (libraries
   camavel
@@ -139,9 +138,9 @@
 (test
  (name test_cache_tiers)
  (modules test_cache_tiers)
- (modes byte exe)
+ (package camavel)
+ (modes exe)
  (deps
-  (package camavel_db)
   (source_tree ../../../starter/database/migrations))
  (libraries
   camavel
@@ -164,9 +163,8 @@
 (test
  (name test_telemetry)
  (modules test_telemetry)
- (modes byte exe)
- (deps
-  (package camavel_db))
+ (package camavel)
+ (modes exe)
  (libraries
   camavel
   camavel_db
@@ -188,9 +186,8 @@
 (test
  (name test_config_check)
  (modules test_config_check)
- (modes byte exe)
- (deps
-  (package camavel_db))
+ (package camavel)
+ (modes exe)
  (libraries
   camavel
   camavel_db
@@ -204,12 +201,13 @@
 (test
  (name test_version_watermark)
  (modules test_version_watermark)
- (modes byte exe)
- (deps
-  (package camavel_db))
+ (package camavel)
+ (modes exe)
  (libraries camavel alcotest))
 
 (cram
+ (enabled_if
+  (<> %{profile} release))
  (deps
   (package camavel)
   (package camavel_shared)

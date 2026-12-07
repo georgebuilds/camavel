@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "releaseVersion": "0.1.0",
-  "ocamlBound": ">= 5.5.0 & < 5.6.0",
-  "duneBound": ">= 3.25 & < 4.0",
+  "ocamlBound": ">= 5.5.0",
+  "duneBound": ">= 3.25",
   "packages": [
     {
       "name": "camavel_shared",
@@ -1844,10 +1844,10 @@
         {
           "module": "Camavel.Form_request",
           "mliPath": "packages/camavel/form_request.mli",
-          "normalizedSha256": "02d3f0d0f89e5258a7a229a40a0ed3bbe4cad394e45be429fa506664eab0526c",
+          "normalizedSha256": "0095120b8721868cc26c88aab09b292a64c2840a060c1705e13b5200335a97fa",
           "declarations": [
             "module Raw_input : sig ... end",
-            "type parse_failure = | Payload_too_large of int | Unsupported_media_type of string option | Malformed_body of Validation.Field_errors.t",
+            "type parse_failure = | Payload_too_large of int | Unsupported_media_type of string option | Malformed_body of Camavel_http.Field_errors.t",
             "val decode_raw : ?max_bytes:int -> Camavel_http.Request.t -> (Raw_input.t, parse_failure) result",
             "val validate_raw : ?max_bytes:int -> Camavel_http.Request.t -> (Raw_input.t -> 'a Validation.t) -> ( 'a, [ `Payload_too_large of int | `Unsupported_media_type of string option | `Invalid of Validation.Field_errors.t ] ) result",
             "val validate_contract : ?max_bytes:int -> 'raw Camavel_shared.Contract.t -> ('raw -> 'domain Validation.t) -> Camavel_http.Request.t -> ( 'domain, [ `Payload_too_large of int | `Unsupported_media_type of string option | `Invalid of Validation.Field_errors.t ] ) result",

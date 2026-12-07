@@ -8,46 +8,46 @@ description:
 maintainer: ["opensource@georgebuilds.com"]
 authors: ["George Fernandez and contributors"]
 license: "MIT"
+tags: ["web" "http" "eio" "inertia" "htmx" "sql"]
 homepage: "https://georgebuilds.github.io/camavel/"
 doc: "https://georgebuilds.github.io/camavel/"
 bug-reports: "https://github.com/georgebuilds/camavel/issues"
 depends: [
-  "ocaml" {>= "5.5.0" & < "5.6.0"}
-  "dune" {>= "3.25" & < "4.0"}
+  "ocaml" {>= "5.5.0"}
+  "dune" {>= "3.25"}
   "camavel_shared" {= version}
   "camavel_db" {= version}
   "camavel_migrations" {= version}
   "camavel_http" {= version}
   "camavel_html" {= version}
   "camavel_inertia" {= version}
-  "caqti" {>= "3.1.0" & < "4.0.0"}
-  "eio" {>= "1.6" & < "1.7"}
-  "eio_main" {>= "1.6" & < "1.7"}
-  "cstruct" {>= "6.0.0" & < "7.0.0"}
-  "ctypes" {>= "0.22.0" & < "0.25.0"}
-  "ctypes-foreign" {>= "0.22.0" & < "0.25.0"}
-  "argon2" {>= "1.0.2" & < "2.0.0"}
-  "mirage-crypto" {>= "2.0.0" & < "3.0.0"}
-  "mirage-crypto-rng" {>= "1.0.0" & < "3.0.0"}
-  "kdf" {>= "1.0.0" & < "2.0.0"}
-  "digestif" {>= "1.2.0" & < "2.0.0"}
-  "base64" {>= "3.5.0" & < "4.0.0"}
-  "eqaf" {>= "0.9" & < "1.0"}
-  "logs" {>= "0.7.0" & < "1.0.0"}
-  "fmt" {>= "0.9.0" & < "1.0.0"}
-  "uri" {>= "4.4.0" & < "5.0.0"}
-  "ptime" {>= "1.1.0" & < "2.0.0"}
-  "yojson" {>= "2.1.0" & < "4.0.0"}
-  "alcotest" {with-test & >= "1.7.0" & < "2.0.0"}
-  "qcheck-core" {with-test & >= "0.21" & < "1.0"}
-  "melange" {with-dev-setup & >= "7.0.1-55" & < "7.1.0"}
-  "reason-react" {with-dev-setup & >= "0.17.0" & < "0.18.0"}
-  "reason-react-ppx" {with-dev-setup & >= "0.17.0" & < "0.18.0"}
-  "mlx" {with-dev-setup & >= "0.12" & < "1.0"}
-  "ocaml-lsp-server" {with-dev-setup & >= "1.25.0" & < "2.0.0"}
-  "ocamlformat" {with-dev-setup & = "0.30.0"}
-  "utop" {with-dev-setup & >= "2.14.0" & < "3.0.0"}
-  "odoc" {with-doc & >= "2.4.0" & < "4.0.0"}
+  "caqti" {>= "3.1.0"}
+  "eio" {>= "1.6"}
+  "eio_main" {>= "1.6"}
+  "cstruct" {>= "6.2.0"}
+  "ctypes" {>= "0.24.0"}
+  "ctypes-foreign" {>= "0.24.0"}
+  "argon2" {>= "1.0.2"}
+  "mirage-crypto" {>= "2.0.0"}
+  "mirage-crypto-rng" {>= "2.0.0"}
+  "kdf" {>= "1.1.0"}
+  "digestif" {>= "1.2.0"}
+  "base64" {>= "3.5.0"}
+  "eqaf" {>= "0.9"}
+  "logs" {>= "0.7.0"}
+  "fmt" {>= "0.9.0"}
+  "uri" {>= "4.4.0"}
+  "ptime" {>= "1.2.0"}
+  "yojson" {>= "2.2.0"}
+  "caqti-eio" {with-test & >= "3.1.0"}
+  "postgresql" {with-test & >= "5.2.0"}
+  "alcotest" {with-test & >= "1.8.0"}
+  "qcheck-core" {with-test & >= "0.27"}
+  "odoc" {with-doc & >= "3.0.0"}
+]
+depopts: ["melange"]
+conflicts: [
+  "melange" {< "7.0.0"}
 ]
 build: [
   ["dune" "subst"] {dev}
@@ -65,3 +65,4 @@ build: [
 ]
 dev-repo: "git+https://github.com/georgebuilds/camavel.git"
 x-maintenance-intent: ["(latest)"]
+available: os != "win32"

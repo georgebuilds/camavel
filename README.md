@@ -7,9 +7,9 @@
 
 An MIT-licensed, Laravel-inspired full-stack web framework for OCaml.
 
-Camavel pairs familiar full-stack web ergonomics with OCaml 5.5 and direct-style Eio concurrency: access-indexed GADT routes, dual-mode `camavel.shared` contracts driving Yojson codecs, deterministic TypeScript declarations, and Melange builds, cancellation-safe single-connection `Camavel_db.Tx.t` transactions over Caqti 3.1, dual SQLite 3 and PostgreSQL 16 support with live `db:check` and `migrate:check-drift`, Inertia v3 + Vue 3 alongside zero-PPX `Camavel_html` + HTMX, and a port-holding `camavel dev` hot-reload supervisor.
+Camavel pairs familiar full-stack web ergonomics with OCaml 5.5 and direct-style Eio concurrency: access-indexed GADT routes, dual-mode `camavel_shared` contracts driving Yojson codecs, deterministic TypeScript declarations, and Melange React builds, cancellation-safe single-connection `Camavel_db.Tx.t` transactions over Caqti 3.1, dual SQLite 3 and PostgreSQL 16 support with live `db:check` and `migrate:check-drift`, Inertia v3 + Vue 3 and Melange + React alongside zero-PPX `Camavel_html` + HTMX, and a port-holding `camavel dev` hot-reload supervisor.
 
-> **Pre-1.0 status:** Camavel is in active pre-1.0 alpha development. The core runtime and application slice are implemented and tested across OCaml 5.5.2 and Dune 3.25 (applicative configuration and redacted secrets, `cohttp-eio` HTTP/1.1 engine and access-indexed GADT routing, shared contracts and TypeScript codegen, cancellation-safe SQLite 3 and PostgreSQL 16 pools and transactions, SQL migrations and schema-drift verification, Inertia v3 + Vue 3 and zero-PPX `Camavel_html` + HTMX starter CRUD, interactive `camavel tinker` REPL, `camavel dev` hot-reload supervisor, `camavel new` scaffolding, `camavel make:*` generators, and compiled `.agents/skills/` verification). Upcoming milestones include full Argon2id authentication flows, streaming uploads, durable multi-worker background queues, overlap-safe scheduling, observability and deployment containers, and the published VitePress documentation site.
+> **Public Beta `v0.1.0`:** Camavel `v0.1.0` is available in public beta for OCaml `5.5` and Dune `3.25` across twelve MIT-licensed packages (`camavel_shared`, `camavel_db`, `camavel_migrations`, `camavel_http`, `camavel_html`, `camavel_inertia`, `camavel_inertia_melange`, `camavel`, `camavel_test`, `camavel_cli`, and the isolated optional overlays `camavel_driver_s3` and `camavel_driver_smtp`). The release ships applicative configuration and redacted secrets, `cohttp-eio` HTTP/1.1 routing and security middleware, Argon2id authentication and pure authorization policies, streaming multipart uploads and local/S3 storage, typed mail and SMTP/HTTP mail drivers, durable multi-worker background queues and overlap-safe cron scheduling, structured JSON telemetry and readiness probes, SQLite 3 and PostgreSQL 16 pools with migrations and schema-drift checks, Inertia v3 (Vue 3 and Melange React) and HTMX frontends, production Docker containers, and the published VitePress documentation site with unified `odoc` API reference.
 >
 > **Documentation:** [https://georgebuilds.github.io/camavel/](https://georgebuilds.github.io/camavel/)
 
@@ -26,36 +26,39 @@ camavel migrate
 camavel dev
 ```
 
-Pass `--db postgres` to `camavel new` when you want a PostgreSQL 16 scaffold from the start. Switching an existing SQLite application to PostgreSQL 16 only requires setting `DB_CONNECTION=postgres` and `DATABASE_URL` in `.env` and running `camavel migrate`.
+Pass `--db postgres` to `camavel new` when you want a PostgreSQL 16 scaffold from the start, or `--melange` to scaffold an Inertia v3 + Melange React frontend alongside shared OCaml contracts. Switching an existing SQLite application to PostgreSQL 16 only requires setting `DB_CONNECTION=postgres` and `DATABASE_URL` in `.env` and running `camavel migrate`.
 
 ## What is included
 
-- **Multi-package MIT architecture:** `camavel_shared`, `camavel_db`, `camavel_migrations`, `camavel_http`, `camavel_html`, `camavel_inertia`, `camavel`, `camavel_test`, `camavel_cli`, isolated optional `drivers/s3` (`camavel_driver_s3`), and the `starter/` reference application. The default build plan does not pull in cloud SDKs, `Dream`, `Lwt`, or copyleft runtime dependencies.
-- **Typed configuration and lifecycle:** Applicative `.env` and process environment decoding, redacted `Camavel.Secret.t` and `Camavel_db.Database_url.t` values with compile-time serialization guards, LIFO `Camavel.Application` resource cleanup, request deadlines, streaming body size limits, and graceful `SIGTERM` draining.
-- **Access-indexed GADT routes and shared contracts:** Pure `Stdlib`-only `camavel.shared` (`(modes :standard melange)`) driving Yojson codecs, deterministic `camavel contract:generate` (`scalars.ts`, `patch.ts`, `types.ts`, `routes.ts`, `manifest.json`) with `--check` drift detection, tri-state `Patch.t` (`Keep | Clear | Set`), and `camavel route:list --json`.
-- **Two complete frontend paths:** An Inertia v3 server adapter (`Camavel_inertia`) paired with Vite 6, Vue 3 (`<script setup lang="ts">`), and generated typed route helpers, alongside zero-PPX `Camavel_html` + HTMX companion views.
-- **Cancellation-safe transactions, migrations, and drift checks:** Owned Eio connection pooling (`Camavel_db.Pool`), opaque single-connection `Camavel_db.Tx.t` with bounded rollback and connection poisoning on mid-query cancellation, savepoints and unique-constraint mapping, composable scopes, offset and keyset pagination, explicit `Batch_loader` N+1 prevention, `libpq` `PQprepare` query validation (`camavel db:check`), ordered SQL migrations with SHA-256 history and PostgreSQL advisory locking (`1819436652`), and live catalog parity verification (`camavel migrate:check-drift`).
-- **Unified CLI and developer inner loop:** `camavel new`, `doctor`, `dev` (port-holding `proxy-unix-fd` hot-reload supervisor over Dune RPC v1, direct `ocamlrun`, HTML/JSON `500` compile overlays, and Vite HMR), `tinker` (`dune utop` preloading `Dev.with_env` and `Dev.with_tx`), `migrate*`, `db:check`, `route:list`, `contract:generate`, `skills:check`, and `make:*` formatted OCaml generators.
+- **Twelve-package MIT architecture:** Ten core packages (`camavel_shared`, `camavel_db`, `camavel_migrations`, `camavel_http`, `camavel_html`, `camavel_inertia`, `camavel_inertia_melange`, `camavel`, `camavel_test`, `camavel_cli`) plus two isolated optional driver overlays (`drivers/s3` for `camavel_driver_s3` and `drivers/smtp` for `camavel_driver_smtp`), accompanied by the `starter/` and `starter-melange/` reference applications. The default runtime closure does not pull in cloud SDKs, `Dream`, `Lwt`, or copyleft dependencies.
+- **Typed configuration, security, and lifecycle:** Applicative `.env` and process environment decoding, redacted `Camavel.Secret.t` and `Camavel_db.Database_url.t` values with compile-time serialization guards, Argon2id password hashing and session-backed authentication flows, pure `Camavel.Gate` authorization policies, AEAD sessions, CSRF and CSP middleware, trusted-proxy CIDR resolution, rate limiting, LIFO `Camavel.Application` resource cleanup, request deadlines, streaming multipart uploads, structured telemetry, healthcheck probes, and graceful `SIGTERM` draining.
+- **Access-indexed GADT routes and shared contracts:** Pure `Stdlib`-only `camavel_shared` (`(modes :standard melange)`, `depopts: ["melange"]`) driving Yojson codecs, deterministic `camavel contract:generate` (`scalars.ts`, `patch.ts`, `types.ts`, `routes.ts`, `manifest.json`) with `--check` drift detection, zero-codegen `Camavel_inertia_melange.Contract_melange` `Js.Json.t` codecs, tri-state `Patch.t` (`Keep | Clear | Set`), and `camavel route:list --json`.
+- **Three complete frontend paths:** An Inertia v3 server adapter (`Camavel_inertia`) paired with either Vite 6 + Vue 3 (`<script setup lang="ts">`) or Melange + `@inertiajs/react` (`Camavel_inertia_melange`), alongside zero-PPX `Camavel_html` + HTMX companion views.
+- **Cancellation-safe transactions, queues, scheduling, migrations, and drift checks:** Owned Eio connection pooling (`Camavel_db.Pool`), opaque single-connection `Camavel_db.Tx.t` with bounded rollback and connection poisoning on mid-query cancellation, savepoints and unique-constraint mapping, composable scopes, offset and keyset pagination, explicit `Batch_loader` N+1 prevention, durable multi-worker background queues (`Camavel_db.Jobs`, `Camavel_db.Worker`), overlap-safe cron scheduling (`Camavel.Schedule`), `libpq` `PQprepare` query validation (`camavel db:check`), ordered SQL migrations with SHA-256 history and PostgreSQL advisory locking (`1819436652`), and live catalog parity verification (`camavel migrate:check-drift`).
+- **Unified CLI and developer inner loop:** `camavel new`, `doctor`, `config:check`, `healthcheck`, `dev` (port-holding `proxy-unix-fd` hot-reload supervisor over Dune RPC v1, direct `ocamlrun`, HTML/JSON `500` compile overlays, and Vite HMR), `tinker` (`dune utop` preloading `Dev.with_env` and `Dev.with_tx`), `migrate*`, `db:check`, `queue:*`, `schedule:*`, `route:list`, `contract:generate`, `skills:check`, and `make:*` formatted OCaml generators.
 
 ## Repository layout
 
 | Path | Description |
 | --- | --- |
 | `packages/camavel_shared` | Dual-mode `Stdlib`-only shared contracts, tri-state `Patch.t`, branded IDs, and access-indexed GADT routes |
-| `packages/camavel_db` | Owned Eio database pool, `Camavel_db.Tx.t`, bytecode PostgreSQL C-stub shim, scopes, pagination, `Batch_loader`, transactional jobs, and `db:check` |
+| `packages/camavel_db` | Owned Eio database pool, `Camavel_db.Tx.t`, bytecode PostgreSQL C-stub shim, scopes, pagination, `Batch_loader`, transactional jobs, background worker, and `db:check` |
 | `packages/camavel_migrations` | Ordered SQL migration runner, SHA-256 ledger, PostgreSQL advisory locking, non-transactional DDL recovery, and catalog drift checks |
-| `packages/camavel_http` | `cohttp-eio` HTTP/1.1 server, inherited-FD adoption, GADT router, AEAD sessions, CSRF protection, Yojson codecs, and TypeScript codegen |
+| `packages/camavel_http` | `cohttp-eio` HTTP/1.1 server, inherited-FD adoption, GADT router, AEAD sessions, CSRF/CSP middleware, rate limiting, streaming multipart uploads, Yojson codecs, and TypeScript codegen |
 | `packages/camavel_html` | Zero-PPX escaped HTML5 combinators, typed route/form helpers, layout shells, and `Hx.*` HTMX helpers |
 | `packages/camavel_inertia` | Inertia v3 server wire adapter and Vite manifest/dev-origin resolver |
-| `packages/camavel` | Core runtime (`Config`, `Secret`, `Validation`, `Env`, `Mail`, `Storage`, `Cache`, `Application`, `Shutdown`, `Dev`) |
-| `packages/camavel_test` | In-process `Test_client`, deterministic `Env_mock`, SQLite 3 and PostgreSQL 16 `Db_harness`, and `Query_counter` |
-| `packages/camavel_cli` | `camavel` CLI (`new`, `doctor`, `dev`, `tinker`, `migrate*`, `db:check`, `route:list`, `contract:generate`, `skills:check`, `make:*`) |
-| `drivers/s3` | Optional isolated S3 storage driver overlay (`dune-workspace.s3`, `camavel_driver_s3`) |
-| `starter/` | Reference full-stack application (`shared/`, `app/`, `bin/`, `database/migrations/`, `resources/js/`, `.agents/skills/`, `test/`) |
+| `packages/camavel_inertia_melange` | Melange Inertia v3 `@inertiajs/react` bindings and zero-codegen `Js.Json.t` contract codecs |
+| `packages/camavel` | Core runtime (`Config`, `Secret`, `Validation`, `Form_request`, `Auth`, `Gate`, `Env`, `Mail`, `Storage`, `Cache`, `Schedule`, `Telemetry`, `Application`, `Shutdown`, `Dev`, `Version`) |
+| `packages/camavel_test` | In-process `Test_client`, deterministic `Env_mock`, SQLite 3 and PostgreSQL 16 `Db_harness`, `Auth_harness`, `Mail_assertions`, and `Query_counter` |
+| `packages/camavel_cli` | `camavel` CLI (`new`, `doctor`, `dev`, `tinker`, `migrate*`, `db:check`, `queue:*`, `schedule:*`, `route:list`, `contract:generate`, `skills:check`, `config:check`, `healthcheck`, `make:*`) |
+| `drivers/s3` | Optional isolated S3 SigV4 storage driver overlay (`dune-workspace.s3`, `camavel_driver_s3`) |
+| `drivers/smtp` | Optional isolated RFC 5321/5322 SMTP and Postmark/Resend HTTPS mail driver overlay (`dune-workspace.drivers`, `camavel_driver_smtp`) |
+| `starter/` | Reference Inertia v3 + Vue 3 and HTMX full-stack application (`shared/`, `app/`, `bin/`, `database/migrations/`, `resources/js/`, `.agents/skills/`, `test/`) |
+| `starter-melange/` | Reference Inertia v3 + Melange React full-stack application (`frontend/`, `bin/`, `resources/js/`, `test/`) |
 
 ## Working on this repository
 
-Build all default packages, the Melange canary, strict interface checks, and formatting checks:
+Build all default packages, the Melange targets, strict interface checks, and formatting checks:
 
 ```bash
 dune build --profile ci @all @melange @check @fmt
@@ -67,15 +70,18 @@ Run the full automated test suite (unit, CLI, cram, compile-fail, SQLite 3 WAL, 
 dune runtest
 ```
 
-Verify generated TypeScript contracts, Vue 3 typechecking, Vite production build, bundled skills, and two-tier MIT license isolation:
+Verify generated TypeScript contracts, Vue 3 typechecking, Vite production build, bundled skills, opam packaging, and two-tier MIT license isolation:
 
 ```bash
 dune exec camavel -- contract:generate --check --json
-dune exec camavel -- skills:check --json
+dune exec camavel -- skills:check --include-docs --json
 npm --prefix starter ci && npm --prefix starter run typecheck && npm --prefix starter run build
+python3 scripts/check-opam-matrix.py --selftest && python3 scripts/check-opam-matrix.py --json
+python3 scripts/verify-opam-release.py --selftest --json
 python3 scripts/audit-licenses.py --selftest
 python3 scripts/audit-licenses.py --mode minimum --package camavel_cli --dune-dir . --json
-python3 scripts/audit-licenses.py --mode s3-overlay --package camavel_driver_s3 --dune-dir drivers/s3 --workspace dune-workspace.s3 --json
+python3 scripts/audit-licenses.py --mode s3-overlay --package camavel_driver_s3 --dune-dir drivers/s3 --json
+python3 scripts/audit-licenses.py --mode smtp-overlay --package camavel_driver_smtp --dune-dir drivers/smtp --json
 ```
 
 ## Sibling frameworks

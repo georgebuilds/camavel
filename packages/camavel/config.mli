@@ -113,6 +113,9 @@ type t = {
   readyz_timeout_s : float;
   shutdown_readiness_grace_s : float;
   metrics_bearer_token : Secret.t option;
+  inertia_encrypt_history : bool;
+  inertia_ssr_url : string option;
+  inertia_ssr_timeout_ms : int;
 }
 
 val decode : Source.t -> (t, Boot_error.t) result
@@ -162,6 +165,9 @@ val make_test :
   ?readyz_timeout_s:float ->
   ?shutdown_readiness_grace_s:float ->
   ?metrics_bearer_token:Secret.t ->
+  ?inertia_encrypt_history:bool ->
+  ?inertia_ssr_url:string ->
+  ?inertia_ssr_timeout_ms:int ->
   unit ->
   t
 

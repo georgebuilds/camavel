@@ -10,8 +10,34 @@ let status_text = function
   | Posts_contract.Draft -> "Draft"
   | Posts_contract.Published { published_at } -> "Published " ^ published_at
 
+let get_prop_opt : Js.Json.t -> string -> Js.Json.t Js.Nullable.t =
+  [%mel.raw
+    {| function(o, k) { return (o && typeof o === "object" && o[k] !== undefined && o[k] !== null) ? o[k] : null; } |}]
+
+let extract_analytics_views : Js.Json.t -> int option =
+  [%mel.raw
+    {| function(p) {
+         var a = p && p.analytics;
+         return (a && typeof a.views === "number") ? a.views : undefined;
+       } |}]
+
+let extract_feed_items : Js.Json.t -> (int * string) array =
+  [%mel.raw
+    {| function(p) {
+         var items = p && Array.isArray(p.feedItems) ? p.feedItems : [];
+         return items.map(function(it) { return [it.id, String(it.label)]; });
+       } |}]
+
 let render ~(props : Posts_contract.posts_index_props)
     ~(page : Posts_contract.posts_index_props Page.t) =
+  let raw_props = Page.props_raw page.raw in
+  let has_v3_panel =
+    List.mem_assoc "analytics" (Page.deferred_props_raw page.raw)
+    || Option.is_some (Js.Nullable.toOption (get_prop_opt raw_props "analytics"))
+    || Option.is_some (Js.Nullable.toOption (get_prop_opt raw_props "feedItems"))
+  in
+  let analytics_views = extract_analytics_views raw_props in
+  let feed_items = extract_feed_items raw_props in
   let total_str =
     Int32.to_string (Ids.Int32_count.to_int32 props.total_count)
   in
@@ -104,5 +130,67 @@ let render ~(props : Posts_contract.posts_index_props)
                          </li>)
                 |> Array.of_list |> React.array)
               </ul>)
+        (if has_v3_panel then
+           Dom_attrs.with_testid "v3-deferred-merge-panel"
+             <section className="cm-card">
+               <Deferred
+                 data=[ "analytics" ]
+                 fallback=(Dom_attrs.with_testid "deferred-fallback"
+                             <div>(React.string "Loading analytics...")</div>)>
+                 (Dom_attrs.with_testid "deferred-analytics"
+                    <div>
+                      (React.string
+                         ("Views: "
+                         ^ string_of_int
+                             (Option.value ~default:0 analytics_views)))
+                    </div>)
+               </Deferred>
+               (Dom_attrs.with_testid "merged-feed"
+                  <ul>
+                    (feed_items
+                    |> Array.map (fun (id, label) ->
+                           Dom_attrs.with_testid "merged-feed-item"
+                             <li key=(string_of_int id)>
+                               (React.string label)
+                             </li>)
+                    |> React.array)
+                  </ul>)
+               (Dom_attrs.with_testid "load-more-feed"
+                  <button
+                    type_="button"
+                    onClick=(fun _ ->
+                      Router.visit
+                        ~options:
+                          {
+                            (Router.default_options
+                               ~method_:Camavel_shared.Route.Method.GET ())
+                            with
+                            only = [ "feedItems" ];
+                            preserve_state = true;
+                            preserve_scroll = true;
+                          }
+                        "/__test/v3-props?page=2")>
+                    (React.string "Load more")
+                  </button>)
+               (Dom_attrs.with_testid "reset-feed"
+                  <button
+                    type_="button"
+                    onClick=(fun _ ->
+                      Router.visit
+                        ~options:
+                          {
+                            (Router.default_options
+                               ~method_:Camavel_shared.Route.Method.GET ())
+                            with
+                            only = [ "feedItems" ];
+                            reset = [ "feedItems" ];
+                            preserve_state = true;
+                            preserve_scroll = true;
+                          }
+                        "/__test/v3-props?page=1")>
+                    (React.string "Reset feed")
+                  </button>)
+             </section>
+         else React.null)
       </Components.Layout_shell>
     </div>

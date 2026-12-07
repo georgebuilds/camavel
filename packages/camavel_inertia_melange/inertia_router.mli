@@ -24,6 +24,7 @@ module Router : sig
     preserve_state : bool;
     only : string list;
     except : string list;
+    reset : string list;
     headers : (string * string) list;
     error_bag : string option;
     force_form_data : bool;
@@ -37,6 +38,17 @@ module Router : sig
     ?method_:Camavel_shared.Route.Method.t -> unit -> visit_options
 
   val visit : ?options:visit_options -> string -> unit
+
+  val reload :
+    ?only:string list ->
+    ?except:string list ->
+    ?reset:string list ->
+    ?preserve_scroll:bool ->
+    ?headers:(string * string) list ->
+    ?on_success:(Inertia_page.raw -> unit) ->
+    ?on_finish:(unit -> unit) ->
+    unit ->
+    unit
 
   val get :
     ?preserve_scroll:bool ->

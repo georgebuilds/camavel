@@ -711,14 +711,43 @@ let check_production_drivers_and_probes ~allow_chaos_probes src =
         Some "Configure SMTP or HTTP mail delivery before public launch.";
     }
   else
-    {
-      id;
-      key = "SESSION_DRIVER";
-      status = Pass;
-      code = "production_drivers_ok";
-      message = "Production session, mail, and chaos-probe guards verified.";
-      remediation = None;
-    }
+    match
+      Config.Source.optional_nonempty src ~key:"CAMAVEL_INERTIA_SSR_URL"
+    with
+    | Some raw -> (
+        match Camavel_inertia.Ssr.parse_transport ~allow_remote:false raw with
+        | Error msg ->
+            {
+              id;
+              key = "CAMAVEL_INERTIA_SSR_URL";
+              status = Fail;
+              code = "invalid_inertia_ssr_url";
+              message = msg;
+              remediation =
+                Some
+                  "Use a loopback http://127.0.0.1:<port>/render or \
+                   unix:///abs/path.sock sidecar URL.";
+            }
+        | Ok _ ->
+            {
+              id;
+              key = "SESSION_DRIVER";
+              status = Pass;
+              code = "production_drivers_ok";
+              message =
+                "Production session, mail, SSR transport, and chaos-probe \
+                 guards verified.";
+              remediation = None;
+            })
+    | None ->
+        {
+          id;
+          key = "SESSION_DRIVER";
+          status = Pass;
+          code = "production_drivers_ok";
+          message = "Production session, mail, and chaos-probe guards verified.";
+          remediation = None;
+        }
 
 let evaluate ?target_env ?public_dir_override ?allow_local_https
     ?allow_direct_http_edge ?(allow_chaos_probes = false) ~source ~file_exists

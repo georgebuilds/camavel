@@ -248,6 +248,9 @@ type t = {
   readyz_timeout_s : float;
   shutdown_readiness_grace_s : float;
   metrics_bearer_token : Secret.t option;
+  inertia_encrypt_history : bool;
+  inertia_ssr_url : string option;
+  inertia_ssr_timeout_ms : int;
 }
 
 let issue ~key ~code message = Error [ { Boot_error.key; code; message } ]
@@ -1025,6 +1028,23 @@ let decode src =
             issue ~key:"METRICS_BEARER_TOKEN" ~code:"empty"
               "METRICS_BEARER_TOKEN cannot be empty")
   in
+  let inertia_encrypt_history_res =
+    parse_bool ~key:"CAMAVEL_INERTIA_ENCRYPT_HISTORY" ~default:false src
+  in
+  let inertia_ssr_url_res =
+    match Source.optional_nonempty src ~key:"CAMAVEL_INERTIA_SSR_URL" with
+    | None -> Ok None
+    | Some raw -> (
+        match Camavel_inertia.Ssr.parse_transport ~allow_remote:false raw with
+        | Ok _ -> Ok (Some raw)
+        | Error msg ->
+            issue ~key:"CAMAVEL_INERTIA_SSR_URL" ~code:"invalid_inertia_ssr_url"
+              msg)
+  in
+  let inertia_ssr_timeout_ms_res =
+    parse_int_range ~key:"CAMAVEL_INERTIA_SSR_TIMEOUT_MS" ~min:10 ~max:30_000
+      ~default:Camavel_inertia.Ssr.default_timeout_ms src
+  in
   let+ app_env = app_env_res
   and+ app_name = app_name_res
   and+ app_url = app_url_res
@@ -1068,7 +1088,10 @@ let decode src =
   and+ log_format = log_format_res
   and+ readyz_timeout_s = readyz_timeout_res
   and+ shutdown_readiness_grace_s = shutdown_readiness_grace_res
-  and+ metrics_bearer_token = metrics_bearer_token_res in
+  and+ metrics_bearer_token = metrics_bearer_token_res
+  and+ inertia_encrypt_history = inertia_encrypt_history_res
+  and+ inertia_ssr_url = inertia_ssr_url_res
+  and+ inertia_ssr_timeout_ms = inertia_ssr_timeout_ms_res in
   {
     app_env;
     app_name;
@@ -1114,6 +1137,9 @@ let decode src =
     readyz_timeout_s;
     shutdown_readiness_grace_s;
     metrics_bearer_token;
+    inertia_encrypt_history;
+    inertia_ssr_url;
+    inertia_ssr_timeout_ms;
   }
 
 let load_dotenv_posix path =
@@ -1235,6 +1261,10 @@ let fingerprint cfg =
         ("readyzTimeoutMs", `Int (seconds_to_ms cfg.readyz_timeout_s));
         ( "shutdownReadinessGraceMs",
           `Int (seconds_to_ms cfg.shutdown_readiness_grace_s) );
+        ("inertiaEncryptHistory", `Bool cfg.inertia_encrypt_history);
+        ( "inertiaSsrUrl",
+          match cfg.inertia_ssr_url with Some u -> `String u | None -> `Null );
+        ("inertiaSsrTimeoutMs", `Int cfg.inertia_ssr_timeout_ms);
       ]
   in
   Digestif.SHA256.(digest_string (Yojson.Safe.to_string canonical) |> to_hex)
@@ -1261,7 +1291,9 @@ let make_test ?(app_env = App_env.Test) ?(app_url = "http://127.0.0.1:8000")
     ?(allow_memory_rate_limit_in_production = false)
     ?(schedule_timezone = Schedule_cron.Timezone.utc) ?log_level
     ?(log_format = Json) ?(readyz_timeout_s = 1.0)
-    ?(shutdown_readiness_grace_s = 0.0) ?metrics_bearer_token () =
+    ?(shutdown_readiness_grace_s = 0.0) ?metrics_bearer_token
+    ?(inertia_encrypt_history = false) ?inertia_ssr_url
+    ?(inertia_ssr_timeout_ms = Camavel_inertia.Ssr.default_timeout_ms) () =
   let log_level =
     match log_level with
     | Some l -> l
@@ -1336,6 +1368,9 @@ let make_test ?(app_env = App_env.Test) ?(app_url = "http://127.0.0.1:8000")
     readyz_timeout_s;
     shutdown_readiness_grace_s;
     metrics_bearer_token;
+    inertia_encrypt_history;
+    inertia_ssr_url;
+    inertia_ssr_timeout_ms;
   }
 
 let pp fmt cfg =

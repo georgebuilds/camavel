@@ -19,7 +19,7 @@ description: "Audited Inertia v3 protocol compatibility matrix across Camavel_in
 
 - **`Supported`:** Implemented, documented, and backed by one or more deterministic `PV3-*` golden wire fixtures verified on the OCaml server (`test_protocol_v3_fixtures.ml`), in Node 22 against `@inertiajs/core@3.11.0` (`scripts/verify-inertia-fixtures.mjs`), and in Melange (`test_protocol_v3_melange.ml`).
 - **`Experimental`:** Available in `0.1.x` for early adopters and covered by unit tests, with client ergonomic details still settling before `1.0`.
-- **`Planned`:** Explicitly outside `v0.1` scope and scheduled for the post-0.1 roadmap. Each planned row lists the supported `v0.1` pattern to use today.
+- **`Planned`:** Explicitly scheduled for a dedicated upcoming release, with the supported pattern to use today listed in the table.
 
 ## Protocol and client capability matrix
 
@@ -39,40 +39,48 @@ description: "Audited Inertia v3 protocol compatibility matrix across Camavel_in
 | `multipart-streaming-uploads` | Streaming `multipart/form-data` file uploads with Inertia redirect and scoped error bag feedback | `Supported` | `Camavel_http.Multipart`, `Camavel.Storage`, `redirect_with_errors` | Vue `useForm` `File`; `Router.post_multipart` and `Form_data.t` | `PV3-06B` |
 | `vite-react-refresh-preamble` | Opt-in `@vitejs/plugin-react` `/@react-refresh` HMR script preamble in dev mode | `Experimental` | `Camavel_inertia.Config.make ?react_refresh`, `Root_view.render` | `starter-melange` Vite 6 dev server | Experimental in `0.1.x` (covered by `test_camavel_inertia`) |
 | `async-prefetch-and-progress` | Client hover and mount link prefetching and custom progress bar configuration | `Experimental` | Standard `GET` `Camavel_inertia.render` responses | Vue `<Link prefetch>`; Melange `Link` prefetch bindings settling | Experimental in `0.1.x` |
-| `deferred-and-merged-props` | `deferredProps` post-mount fetch groups, `mergeProps` / `deepMergeProps`, and `scrollProps` | `Planned` | Post-0.1 roadmap; use `render ?lazy_props` today | Use explicit `router.reload({ only })` or HTMX fragments today | Post-0.1 roadmap |
-| `history-encryption` | Browser `history.state` WebCrypto payload encryption (`encryptHistory` and `clearHistory`) | `Planned` | Post-0.1 roadmap; rely on server `Session.t` and `Secret.t` | Omit sensitive secrets from client page props | Post-0.1 roadmap |
-| `precognition-live-validation` | Real-time field validation via `Precognition: true` and `Precognition-Validate-Only` headers | `Planned` | Post-0.1 roadmap; validate via `Camavel.Validation` on submit | Submit via `useForm` / `use_form` or a typed JSON endpoint | Post-0.1 roadmap |
-| `node-ssr-sidecar` | JavaScript DOM pre-rendering through an external Node.js SSR daemon (`createServer`) | `Planned` | Post-0.1 optional sidecar; `Camavel_html` renders pure-OCaml SSR today | Pair `Camavel_html` public pages with Inertia workspaces in one router | Post-0.1 roadmap |
+| `deferred-and-merged-props` | `deferredProps` post-mount fetch groups, `mergeProps` / `prependProps` / `deepMergeProps`, `matchPropsOn`, and `scrollProps` | `Supported` | `Camavel_inertia.Prop.{always,optional,defer,merge,deep_merge,scroll}`, `render ?props` | Vue `<Deferred>`, `router.reload({ reset })`; Melange `Deferred.make`, `Router.reload`, `Page.*_props_raw` | `PV3-10A`, `PV3-10B`, `PV3-10C`, `PV3-10D` |
+| `history-encryption` | Browser `history.state` WebCrypto payload encryption (`encryptHistory` and `clearHistory`) | `Supported` | `Config.make ?encrypt_history`, `render ?encrypt_history ?clear_history`, `mark_clear_history`, `clear_history_on_logout` | Automatic WebCrypto history encryption in `@inertiajs/core`; Melange `Page.encrypt_history_raw`, `clear_history_raw` | `PV3-11A`, `PV3-11B`, `PV3-11C`, `PV3-11D` |
+| `precognition-live-validation` | Real-time field validation via `Precognition: true`, `Precognition-Validate-Only`, and `Precognition-Success: true` | `Supported` | `Camavel_inertia.Precognition`, `Camavel.Form_request.precognition_or_run_{raw,contract}` | `laravel-precognition` in `@inertiajs/vue3`; Melange `use_precognition_form` | `PV3-09A`, `PV3-09B`, `PV3-09C`, `PV3-09D` |
+| `node-ssr-sidecar` | Opt-in JavaScript DOM pre-rendering through an external Node.js SSR daemon (`createServer`) with bounded timeout and client fallback | `Supported` | `Camavel_inertia.Ssr`, `Config.make ?ssr`, `Root_view.ssr_payload` | Optional `starter/resources/js/ssr.ts` (`npm run build:ssr`, `createSSRApp` hydration) | `PV3-12A`, `PV3-12B`, `PV3-12C`, `PV3-12D` |
 | `typescript-react-starter` | Dedicated `.tsx` TypeScript and `@inertiajs/react` scaffold alongside Vue 3 and `--melange` | `Supported` | `Camavel_inertia.render`, `Camavel_http.Contract_ts` (`?target:React`), `camavel new --react` | `starter-react/` (`@inertiajs/react@3.11.0`, `usePatchForm.ts`, `Posts/Edit.tsx`, `routes.ts`) | `PV3-01A`, `PV3-07A`, `PV3-07D` |
 
-## Typed partial reloads and named error bags
+## Typed partial reloads, deferred props, Precognition, and history encryption
 
-On the OCaml server, pass `~lazy_props` to `Camavel_inertia.render` so expensive datasets run only when a partial reload explicitly requests them via `X-Inertia-Partial-Data` or `X-Inertia-Reset` and does not exclude them via `X-Inertia-Partial-Except`. Validation failures store field messages in `Session.t` scoped by `X-Inertia-Error-Bag` and redirect safely back to a verified same-origin `Referer` (coercing `PUT`, `PATCH`, `DELETE`, and `QUERY` to `303 See Other`):
+On the OCaml server, pass typed `Camavel_inertia.Prop.t` wrappers via `~props` to `Camavel_inertia.render` for deferred groups, shallow/deep merges, and infinite scroll metadata, enable history encryption globally or per response, and route live form validation probes through `Camavel.Form_request.precognition_or_run_raw` so write callbacks do not run on `Precognition: true` requests:
 
 ```ocaml check
-let render_post_edit ~(config : Camavel_inertia.Config.t)
+let render_posts_dashboard ~(config : Camavel_inertia.Config.t)
     ~(session : Camavel_http.Session.t) ~(req : Camavel_http.Request.t)
-    ~(load_audit_log : unit -> Yojson.Safe.t)
-    (props : Starter_shared.Posts_contract.posts_edit_props) :
+    ~(load_metrics : unit -> Yojson.Safe.t) ~(load_feed : unit -> Yojson.Safe.t)
+    (props : Starter_shared.Posts_contract.posts_index_props) :
     Camavel_http.Response.t =
   let spec =
-    Camavel_inertia.Page.make ~component:"Posts/Edit"
-      ~props:Starter_shared.Posts_contract.posts_edit_props
+    Camavel_inertia.Page.make ~component:"Posts/Index"
+      ~props:Starter_shared.Posts_contract.posts_index_props
   in
-  Camavel_inertia.render ~config ~session ~req ~title:"Edit post"
-    ~lazy_props:[ ("auditLog", load_audit_log) ]
+  Camavel_inertia.render ~config ~session ~req ~title:"Posts"
+    ~encrypt_history:true
+    ~props:
+      [
+        ("metrics", Camavel_inertia.Prop.defer ~group:"analytics" load_metrics);
+        ("feed", Camavel_inertia.Prop.merge ~match_on:[ "id" ] load_feed);
+      ]
     spec props
 
-let fail_post_edit ~(session : Camavel_http.Session.t)
-    ~(req : Camavel_http.Request.t) ~(post_id : Starter_shared.Ids.Post_id.t)
-    (errors : (string * string list) list) : Camavel_http.Response.t =
-  let fallback =
-    Camavel_shared.Route.url Starter_shared.Web_paths.posts_edit post_id
-  in
-  Camavel_inertia.redirect_with_errors ~session ~req ~fallback errors
+let validate_or_create_post ~(session : Camavel_http.Session.t)
+    ~(req : Camavel_http.Request.t)
+    ~(persist : string -> Camavel_http.Response.t) : Camavel_http.Response.t =
+  Camavel.Form_request.precognition_or_run_raw ~session
+    ~fallback_url:"/posts/create" ~req
+    ~validate:(fun raw ->
+      Result.bind
+        (Camavel.Form_request.Raw_input.field_opt raw "title")
+        (Camavel.Validation.trimmed_non_empty ~field:"title"))
+    ~on_submit:persist ()
 ```
 
-On the Vue 3 client, trigger a partial reload with `router.reload` and scope mutation errors with `errorBag`:
+On the Vue 3 client, trigger partial reloads and reset merged props with `router.reload`, or scope mutation errors with `errorBag`:
 
 ```ts check
 import { router } from '@inertiajs/vue3'
@@ -82,6 +90,13 @@ import type { PostId } from '@/generated/scalars'
 export function reloadAuditLog(): void {
   router.reload({
     only: ['auditLog'],
+  })
+}
+
+export function resetMergedFeed(): void {
+  router.reload({
+    only: ['feed'],
+    reset: ['feed'],
   })
 }
 
@@ -121,14 +136,30 @@ export function ReloadAuditButton({ postId }: { postId: PostId }) {
 }
 ```
 
-## Post-0.1 boundaries and recommended patterns
+On the Melange + `reason-react` client, render deferred groups with `Camavel_inertia_melange.Deferred` and reset merged collections with `Camavel_inertia_melange.Router.reload`:
 
-Four Inertia v3 capabilities are intentionally outside the current protocol core so the server runtime remains small, deterministic, and free of a mandatory JavaScript runtime in production:
+```mlx check
+let render_deferred_analytics ~(views : int) () =
+  let open Camavel_inertia_melange in
+  <Deferred
+    data=[ "metrics" ]
+    fallback=(<span>(React.string "Loading analytics...")</span>)>
+    <section>
+      <span>(React.string ("Views: " ^ string_of_int views))</span>
+      <button
+        type_="button"
+        onClick=(fun _ -> Router.reload ~only:[ "feed" ] ~reset:[ "feed" ] ())>
+        (React.string "Reset feed")
+      </button>
+    </section>
+  </Deferred>
+```
 
-- **Deferred and merged props (`deferredProps`, `mergeProps`, `deepMergeProps`, `scrollProps`):** `Camavel_inertia.render` does not emit post-mount deferred fetch groups or client array merge markers yet. Use `Camavel_inertia.render ?lazy_props` paired with explicit `router.reload({ only: ['auditLog'] })` calls or render incremental fragments with `Camavel_html` and HTMX.
-- **Precognition live validation (`Precognition: true`, `Precognition-Validate-Only`):** `Camavel_inertia` does not negotiate mid-keystroke `204` Precognition probes yet. Validate on submission with `Camavel.Validation` and `Camavel_inertia.redirect_with_errors` (using named `X-Inertia-Error-Bag` headers when a page hosts multiple forms), or expose a typed `Contract.t` JSON validation endpoint.
-- **Client history encryption (`encryptHistory`, `clearHistory`):** Camavel does not encrypt browser `history.state` blobs with WebCrypto yet. Keep credentials, tokens, and private configuration inside `HttpOnly` server sessions (`Camavel_http.Session.t`) and `Camavel.Config.Secret.t` rather than serializing them into page props.
-- **Node.js SSR sidecar (`createServer`):** Camavel does not require a Node.js SSR daemon. Render public, SEO-sensitive routes directly in OCaml with zero-PPX `Camavel_html` alongside authenticated Inertia workspaces inside the same `Camavel_http.Router`.
+## Optional Node.js SSR sidecar and runtime boundary
+
+Node.js SSR is strictly opt-in (`?ssr:None` by default). Production OCaml deployments do not require Node.js when SSR is disabled, and zero sockets open. When an application configures `CAMAVEL_INERTIA_SSR_URL` (validated loopback `http://127.0.0.1:<port>/render`, `http://localhost:<port>/render`, `http://[::1]:<port>/render`, or `unix:///abs/path.sock`), `Camavel_inertia.Ssr` enforces a bounded `250 ms` Eio timeout, a `2 MiB` response limit, and an atomic circuit breaker (`Closed`, `Open`, `Half_open`). It strips any sidecar-emitted `data-page` script, validates the single root `<div id="app">`, and delegates `<script type="application/json" data-page="app">` emission exclusively to `Camavel_html.preescaped_json_script`. If the sidecar times out, crashes, or returns malformed markup, `Camavel_inertia.render` falls back cleanly to client-rendered `200 OK` HTML.
+
+All three starter frontends (`starter/` for Vue 3, `starter-react/` for TypeScript React, and `starter-melange/` for Melange + React) share the same client-agnostic `Camavel_inertia` protocol surface.
 
 ## Verifying wire conformance locally
 

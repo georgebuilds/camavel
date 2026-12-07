@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { Link, usePage } from "@inertiajs/vue3";
+import { Deferred, Link, router, usePage } from "@inertiajs/vue3";
 import type { PostsIndexProps } from "../../generated/types";
 import { routes } from "../../generated/routes";
 
@@ -16,6 +16,48 @@ const authEmail = computed(() => {
   const auth = page.props.auth as { user?: { email?: string } } | undefined;
   return auth?.user?.email ?? "";
 });
+
+interface FeedItem {
+  id: number;
+  label: string;
+}
+
+const hasV3Panel = computed(() => {
+  const raw = page as unknown as {
+    deferredProps?: Record<string, string[]>;
+  };
+  return (
+    Boolean(raw.deferredProps?.analytics) ||
+    page.props.analytics !== undefined ||
+    Array.isArray(page.props.feedItems)
+  );
+});
+
+const deferredAnalytics = computed(() => {
+  return page.props.analytics as { views?: number } | undefined;
+});
+
+const feedItems = computed(() => {
+  return Array.isArray(page.props.feedItems)
+    ? (page.props.feedItems as FeedItem[])
+    : [];
+});
+
+function loadMoreFeed(): void {
+  router.get(
+    "/__test/v3-props",
+    { page: 2 },
+    { only: ["feedItems"], preserveState: true, preserveScroll: true },
+  );
+}
+
+function resetFeed(): void {
+  router.reload({
+    only: ["feedItems"],
+    reset: ["feedItems"],
+    data: { page: 1 },
+  });
+}
 </script>
 
 <template>
@@ -80,6 +122,28 @@ const authEmail = computed(() => {
           </Link>
         </li>
       </ul>
+
+      <section v-if="hasV3Panel" class="cm-card" data-testid="v3-deferred-merge-panel">
+        <Deferred data="analytics">
+          <template #fallback>
+            <div data-testid="deferred-fallback">Loading analytics...</div>
+          </template>
+          <div data-testid="deferred-analytics">
+            Views: {{ deferredAnalytics?.views ?? 0 }}
+          </div>
+        </Deferred>
+        <ul data-testid="merged-feed">
+          <li v-for="item in feedItems" :key="item.id" data-testid="merged-feed-item">
+            {{ item.label }}
+          </li>
+        </ul>
+        <button type="button" data-testid="load-more-feed" @click="loadMoreFeed">
+          Load more
+        </button>
+        <button type="button" data-testid="reset-feed" @click="resetFeed">
+          Reset feed
+        </button>
+      </section>
     </main>
   </div>
 </template>

@@ -836,6 +836,84 @@ let test_w3c_span_hooks_hierarchy_and_isolation () =
                 (is_lower_hex_string ~expected_len:16 jsp.span_id))
             !job_spans))
 
+let test_ssr_fallback_ndjson_telemetry () =
+  Eio_main.run @@ fun stdenv ->
+  let clock = stdenv#clock in
+  let cfg = Camavel.Config.make_test () in
+  let redactor = T.Redactor.create cfg in
+  let lines = ref [] in
+  let reporter =
+    T.Log.make_json_reporter ~clock ~redactor
+      ~output:(fun line -> lines := line :: !lines)
+      ()
+  in
+  let prev = Logs.reporter () in
+  let prev_lvl = Logs.level () in
+  Fun.protect
+    ~finally:(fun () ->
+      Logs.set_reporter prev;
+      Logs.set_level prev_lvl)
+    (fun () ->
+      Logs.set_reporter reporter;
+      Logs.set_level (Some Logs.Warning);
+      let cid =
+        Result.get_ok (T.Correlation_id.of_header "req-ssr-fallback-01")
+      in
+      let ssr_cfg =
+        Camavel_inertia.Ssr.make_with_dispatcher ~clock ~timeout_ms:50
+          ~on_fallback:(fun ev ->
+            T.Log.warn ~component:"camavel_inertia.ssr" ~event:"ssr.fallback"
+              ~duration_ms:ev.duration_ms
+              ~fields:
+                [
+                  ( "reason",
+                    `String (Camavel_inertia.Ssr.reason_to_string ev.reason) );
+                  ("component", `String ev.component);
+                  ("url", `String ev.url);
+                ]
+              "Inertia SSR sidecar fallback to client-side rendering")
+          (fun _page -> Ok (500, "sidecar boom"))
+      in
+      T.Correlation_id.with_correlation_id cid (fun () ->
+          let outcome =
+            Camavel_inertia.Ssr.render ssr_cfg ~app_id:"app"
+              ~component:"Posts/Index" ~url:"/posts"
+              (`Assoc
+                 [
+                   ("component", `String "Posts/Index");
+                   ( "props",
+                     `Assoc
+                       [ ("secretProp", `String "TOP_SECRET_PROP_VALUE_999") ]
+                   );
+                 ])
+          in
+          Alcotest.(check bool)
+            "SSR returned Fallback" true
+            (match outcome with
+            | Camavel_inertia.Ssr.Fallback _ -> true
+            | _ -> false));
+      match !lines with
+      | [ raw_line ] ->
+          let j = Yojson.Safe.from_string (String.trim raw_line) in
+          Alcotest.(check string)
+            "NDJSON correlationId matches" "req-ssr-fallback-01"
+            Yojson.Safe.Util.(member "correlationId" j |> to_string);
+          Alcotest.(check string)
+            "NDJSON event is ssr.fallback" "ssr.fallback"
+            Yojson.Safe.Util.(member "event" j |> to_string);
+          Alcotest.(check bool)
+            "NDJSON does not leak page props" false
+            (let rec has i =
+               let sub = "TOP_SECRET_PROP_VALUE_999" in
+               if i + String.length sub > String.length raw_line then false
+               else if String.sub raw_line i (String.length sub) = sub then true
+               else has (i + 1)
+             in
+             has 0)
+      | other ->
+          Alcotest.failf "Expected 1 NDJSON warning line, got %d"
+            (List.length other))
+
 let () =
   Alcotest.run "test_telemetry"
     [
@@ -861,6 +939,10 @@ let () =
           Alcotest.test_case
             "Single-line NDJSON schema for Telemetry.Log and Logs.*" `Quick
             test_json_logs_reporter_schema;
+          Alcotest.test_case
+            "SSR fallback NDJSON warning carries correlationId and zero leaked \
+             props"
+            `Quick test_ssr_fallback_ndjson_telemetry;
         ] );
       ( "Recursive_redaction_qcheck",
         [

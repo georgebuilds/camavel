@@ -312,7 +312,104 @@ let test_suite_02_and_06_page_consumption () =
        (Page.field_error ~bag:"postEdit" page06c "version")
        (Some "Stale revision."))
 
+let get_last_reload : unit -> Js.Json.t =
+  [%mel.raw
+    {| function() {
+         var rs = globalThis.__camavelMock.reloads;
+         return rs[rs.length - 1];
+       } |}]
+
+let element_prop : React.element -> string -> Js.Json.t =
+  [%mel.raw
+    {| function(el, k) { return el && el.props ? el.props[k] : undefined; } |}]
+
+let test_suite_09_to_12_v3_extensions () =
+  (* PV3-10A: deferredProps accessors *)
+  let cases10 = load_cases "10_deferred_merged_scroll_props.json" in
+  let c10a = find_case cases10 "PV3-10A" in
+  set_mock_page (get_prop c10a "expectedPageJson");
+  let raw10a = Camavel_inertia_melange.use_page_raw () in
+  let deferred = Page.deferred_props_raw raw10a in
+  let str_list_eq = List.equal String.equal in
+  let opt_str_list_eq = Option.equal str_list_eq in
+  assert_true "PV3-10A deferred default group"
+    (opt_str_list_eq
+       (List.assoc_opt "default" deferred)
+       (Some [ "recentComments" ]));
+  assert_true "PV3-10A deferred analytics group"
+    (opt_str_list_eq
+       (List.assoc_opt "analytics" deferred)
+       (Some [ "metrics"; "revenue" ]));
+
+  (* PV3-10C: mergeProps and deepMergeProps *)
+  let c10c = find_case cases10 "PV3-10C" in
+  let subs10c = to_array_exn (get_prop c10c "subcases") in
+  set_mock_page (get_prop subs10c.(0) "expectedPageJson");
+  let raw10c = Camavel_inertia_melange.use_page_raw () in
+  assert_true "PV3-10C mergeProps"
+    (str_list_eq (Page.merge_props_raw raw10c) [ "feed" ]);
+  assert_true "PV3-10C deepMergeProps"
+    (str_list_eq (Page.deep_merge_props_raw raw10c) [ "filters" ]);
+
+  (* PV3-10D: scrollProps *)
+  let c10d = find_case cases10 "PV3-10D" in
+  let subs10d = to_array_exn (get_prop c10d "subcases") in
+  set_mock_page (get_prop subs10d.(0) "expectedPageJson");
+  let raw10d = Camavel_inertia_melange.use_page_raw () in
+  assert_true "PV3-10D scrollProps present"
+    (Option.is_some (Page.scroll_props_raw raw10d));
+
+  (* PV3-11A, PV3-11C, PV3-11D: encryptHistory and clearHistory *)
+  let cases11 = load_cases "11_history_encryption_flags.json" in
+  let c11a = find_case cases11 "PV3-11A" in
+  set_mock_page (get_prop c11a "expectedPageJson");
+  let raw11a = Camavel_inertia_melange.use_page_raw () in
+  assert_true "PV3-11A encryptHistory=true" (Page.encrypt_history_raw raw11a);
+  assert_true "PV3-11A clearHistory=false" (not (Page.clear_history_raw raw11a));
+
+  let c11c = find_case cases11 "PV3-11C" in
+  set_mock_page (get_prop c11c "expectedPageJson");
+  let raw11c = Camavel_inertia_melange.use_page_raw () in
+  assert_true "PV3-11C encryptHistory=true" (Page.encrypt_history_raw raw11c);
+  assert_true "PV3-11C clearHistory=true" (Page.clear_history_raw raw11c);
+
+  let c11d = find_case cases11 "PV3-11D" in
+  set_mock_page (get_prop c11d "expectedSecondPageJson");
+  let raw11d2 = Camavel_inertia_melange.use_page_raw () in
+  assert_true "PV3-11D second render clearHistory popped"
+    (not (Page.clear_history_raw raw11d2));
+
+  (* Router.reload encodes reset, only, preserveScroll *)
+  Camavel_inertia_melange.Router.reload ~only:[ "feed" ] ~reset:[ "feed" ]
+    ~preserve_scroll:true ();
+  let reload_opts = get_last_reload () in
+  assert_true "Router.reload reset encoded"
+    (String.equal
+       (stringify_sorted (get_prop reload_opts "reset"))
+       "[\"feed\"]");
+
+  (* Deferred component encodes single string vs multi-key array *)
+  let el_single =
+    Camavel_inertia_melange.Deferred.make
+      (Camavel_inertia_melange.Deferred.makeProps ~data:[ "metrics" ]
+         ~fallback:(React.string "Loading...")
+         ~children:(React.string "Ready") ())
+  in
+  assert_true "Deferred single data string"
+    (String.equal (to_string_exn (element_prop el_single "data")) "metrics");
+  let el_multi =
+    Camavel_inertia_melange.Deferred.make
+      (Camavel_inertia_melange.Deferred.makeProps ~data:[ "metrics"; "revenue" ]
+         ~fallback:(React.string "Loading...")
+         ~children:(React.string "Ready") ())
+  in
+  assert_true "Deferred multi data array"
+    (String.equal
+       (stringify_sorted (element_prop el_multi "data"))
+       "[\"metrics\",\"revenue\"]")
+
 let () =
   test_suite_07_bigint_and_patch ();
   test_suite_02_and_06_page_consumption ();
+  test_suite_09_to_12_v3_extensions ();
   Js.log "test_protocol_v3_melange: all golden protocol v3 assertions passed."

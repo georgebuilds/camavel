@@ -10,6 +10,7 @@ const mockState = {
     flash: {},
   },
   visits: [],
+  reloads: [],
   hookCursor: 0,
   hooks: [],
   mountedApp: null,
@@ -82,6 +83,9 @@ export const router = {
   visit(url, options) {
     globalThis.__camavelMock.visits.push({ url, options });
   },
+  reload(options) {
+    globalThis.__camavelMock.reloads.push(options);
+  },
 };
 export function Head(props) {
   return { $$typeof: "camavel.mock.element", type: "InertiaHead", props };
@@ -89,10 +93,13 @@ export function Head(props) {
 export function Link(props) {
   return { $$typeof: "camavel.mock.element", type: "InertiaLink", props };
 }
+export function Deferred(props) {
+  return { $$typeof: "camavel.mock.element", type: "InertiaDeferred", props };
+}
 export function createInertiaApp(cfg) {
   globalThis.__camavelMock.createInertiaAppConfig = cfg;
 }
-export default { usePage, router, Head, Link, createInertiaApp };
+export default { usePage, router, Head, Link, Deferred, createInertiaApp };
 `;
 
 const VIRTUAL_MODULES = new Map([

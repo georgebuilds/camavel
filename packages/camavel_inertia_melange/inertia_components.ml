@@ -69,3 +69,17 @@ module Link = struct
 
   let route_href = Camavel_shared.Route.url
 end
+
+module Deferred = struct
+  external inertia_deferred : raw_props React.component = "Deferred"
+  [@@mel.module "@inertiajs/react"]
+
+  let[@react.component] make ~data ~fallback ~children () =
+    let p = make_props () in
+    (match data with
+    | [ single ] -> set_str p "data" single
+    | many -> set_str_arr p "data" (Array.of_list many));
+    set_el p "fallback" fallback;
+    set_el p "children" children;
+    React.createElement inertia_deferred p
+end

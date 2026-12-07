@@ -1,0 +1,168 @@
+{
+  "schemaVersion": 1,
+  "fileId": "09_precognition_headers",
+  "cases": [
+    {
+      "id": "PV3-09A",
+      "capabilityId": "precognition-live-validation",
+      "description": "Valid Precognition probe returns 204 No Content with Precognition: true, Precognition-Success: true, Vary: Precognition, empty body, and zero side-effect calls.",
+      "operation": "precognition_validate",
+      "request": {
+        "method": "POST",
+        "target": "/posts",
+        "headers": {
+          "Content-Type": "application/json",
+          "Precognition": "true"
+        },
+        "body": {
+          "title": "Hello OCaml",
+          "slug": "hello-ocaml",
+          "body": "Direct style over Eio."
+        }
+      },
+      "expectedResponse": {
+        "status": 204,
+        "headers": {
+          "Precognition": "true",
+          "Precognition-Success": "true",
+          "Vary": "Precognition"
+        },
+        "body": ""
+      },
+      "expectedSideEffectCalls": 0
+    },
+    {
+      "id": "PV3-09B",
+      "capabilityId": "precognition-live-validation",
+      "description": "Precognition-Validate-Only filters 422 JSON field errors strictly to requested fields while echoing Precognition: true and Vary: Precognition with zero side effects.",
+      "operation": "precognition_validate",
+      "request": {
+        "method": "POST",
+        "target": "/posts",
+        "headers": {
+          "Content-Type": "application/json",
+          "Precognition": "true",
+          "Precognition-Validate-Only": "title, slug"
+        },
+        "body": {
+          "title": "",
+          "slug": "INVALID SLUG",
+          "body": ""
+        }
+      },
+      "expectedResponse": {
+        "status": 422,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "Precognition": "true",
+          "Vary": "Precognition"
+        },
+        "absentHeaders": [
+          "Precognition-Success"
+        ]
+      },
+      "expectedJsonBody": {
+        "message": "Slug must be lowercase ASCII.",
+        "errors": {
+          "slug": [
+            "Slug must be lowercase ASCII."
+          ],
+          "title": [
+            "Title is required."
+          ]
+        }
+      },
+      "expectedSideEffectCalls": 0
+    },
+    {
+      "id": "PV3-09C",
+      "capabilityId": "precognition-live-validation",
+      "description": "Precognition-Validate-Only passes with 204 Precognition-Success when requested fields are valid even though omitted fields fail validation.",
+      "operation": "precognition_validate",
+      "request": {
+        "method": "POST",
+        "target": "/posts",
+        "headers": {
+          "Content-Type": "application/json",
+          "Precognition": "true",
+          "Precognition-Validate-Only": "title"
+        },
+        "body": {
+          "title": "Valid Title",
+          "slug": "INVALID SLUG",
+          "body": ""
+        }
+      },
+      "expectedResponse": {
+        "status": 204,
+        "headers": {
+          "Precognition": "true",
+          "Precognition-Success": "true",
+          "Vary": "Precognition"
+        },
+        "body": ""
+      },
+      "expectedSideEffectCalls": 0
+    },
+    {
+      "id": "PV3-09D",
+      "capabilityId": "precognition-live-validation",
+      "description": "Standard non-precognitive submit invokes the write callback once while an unauthorized precognitive probe returns 403 marked with Precognition: true and zero side effects.",
+      "operation": "precognition_submit_and_authz",
+      "subcases": [
+        {
+          "label": "standard_submit_invokes_write",
+          "authorized": true,
+          "request": {
+            "method": "POST",
+            "target": "/posts",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "title": "Hello OCaml",
+              "slug": "hello-ocaml",
+              "body": "Direct style over Eio."
+            }
+          },
+          "expectedResponse": {
+            "status": 201,
+            "absentHeaders": [
+              "Precognition",
+              "Precognition-Success"
+            ]
+          },
+          "expectedSideEffectCalls": 1
+        },
+        {
+          "label": "unauthorized_precognition_403",
+          "authorized": false,
+          "request": {
+            "method": "POST",
+            "target": "/posts",
+            "headers": {
+              "Content-Type": "application/json",
+              "Precognition": "true"
+            },
+            "body": {
+              "title": "Hello OCaml",
+              "slug": "hello-ocaml",
+              "body": "Direct style over Eio."
+            }
+          },
+          "expectedResponse": {
+            "status": 403,
+            "headers": {
+              "Precognition": "true",
+              "Vary": "Precognition"
+            },
+            "absentHeaders": [
+              "Precognition-Success"
+            ]
+          },
+          "expectedSideEffectCalls": 0
+        }
+      ]
+    }
+  ]
+}

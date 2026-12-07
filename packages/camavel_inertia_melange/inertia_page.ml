@@ -39,6 +39,50 @@ let flash_raw_nullable : raw -> Js.Json.t Js.Nullable.t =
 let flash_raw (r : raw) : Js.Json.t option =
   Js.Nullable.toOption (flash_raw_nullable r)
 
+let get_raw_field : raw -> string -> Js.Json.t Js.Nullable.t =
+  [%mel.raw
+    {| function(p, k) { return (p && p[k] !== undefined && p[k] !== null) ? p[k] : null; } |}]
+
+let string_list_of_json_opt (json_opt : Js.Json.t option) : string list =
+  match json_opt with
+  | None -> []
+  | Some json -> (
+      match Js.Json.decodeArray json with
+      | None -> []
+      | Some arr ->
+          Array.to_list arr
+          |> List.filter_map (fun v ->
+              if String.equal (Js.typeof v) "string" then Js.Json.decodeString v
+              else None))
+
+let deferred_props_raw (r : raw) : (string * string list) list =
+  match Js.Nullable.toOption (get_raw_field r "deferredProps") with
+  | None -> []
+  | Some json -> (
+      match Js.Json.decodeObject json with
+      | None -> []
+      | Some dict ->
+          Js.Dict.keys dict |> Array.to_list
+          |> List.map (fun group ->
+              let ks = string_list_of_json_opt (Js.Dict.get dict group) in
+              (group, ks)))
+
+let merge_props_raw (r : raw) : string list =
+  string_list_of_json_opt (Js.Nullable.toOption (get_raw_field r "mergeProps"))
+
+let deep_merge_props_raw (r : raw) : string list =
+  string_list_of_json_opt
+    (Js.Nullable.toOption (get_raw_field r "deepMergeProps"))
+
+let scroll_props_raw (r : raw) : Js.Json.t option =
+  Js.Nullable.toOption (get_raw_field r "scrollProps")
+
+let encrypt_history_raw : raw -> bool =
+  [%mel.raw {| function(p) { return !!(p && p.encryptHistory === true); } |}]
+
+let clear_history_raw : raw -> bool =
+  [%mel.raw {| function(p) { return !!(p && p.clearHistory === true); } |}]
+
 let dict_has_own : Js.Json.t Js.Dict.t -> string -> bool =
   [%mel.raw
     {| function(o, k) { return Object.prototype.hasOwnProperty.call(o, k); } |}]

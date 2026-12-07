@@ -517,6 +517,206 @@ let test_form_request_decode_and_negotiation () =
         && List.assoc_opt "actualVersion" kvs = Some (`Int 2)
     | _ -> false)
 
+type precog_post_raw = {
+  title : string;
+  slug : string;
+  seq : int64;
+  subtitle : string Camavel_shared.Patch.t;
+}
+
+let precog_post_contract : precog_post_raw Camavel_shared.Contract.t =
+  let module C = Camavel_shared.Contract in
+  C.object_ ~name:"PrecogPostRaw"
+    (C.Obj.make (fun title slug seq subtitle -> { title; slug; seq; subtitle })
+    |> C.Obj.field "title" C.string (fun p -> p.title)
+    |> C.Obj.field "slug" C.string (fun p -> p.slug)
+    |> C.Obj.field "seq" C.int64_bigint (fun p -> p.seq)
+    |> C.Obj.patch_field "subtitle" C.string (fun p -> p.subtitle))
+
+let test_form_request_precognition_isolation () =
+  let validate_raw_post (raw : Fr.Raw_input.t) =
+    let open V.Syntax in
+    let+ title =
+      Result.bind
+        (Fr.Raw_input.field_opt raw "title")
+        (V.trimmed_non_empty ~field:"title")
+    and+ slug =
+      Result.bind (Fr.Raw_input.field_opt raw "slug") (fun opt ->
+          Result.bind
+            (V.trimmed_non_empty ~field:"slug" opt)
+            (V.slug ~field:"slug"))
+    and+ body =
+      Result.bind
+        (Fr.Raw_input.field_opt raw "body")
+        (V.trimmed_non_empty ~field:"body")
+    in
+    (title, slug, body)
+  in
+  let side_effects = ref 0 in
+  let readonly_checks = ref 0 in
+  let check_readonly (_title, slug, _body) =
+    incr readonly_checks;
+    if String.equal slug "taken-slug" then
+      V.error "slug" "Slug is already taken."
+    else Ok ()
+  in
+  let on_submit _domain =
+    incr side_effects;
+    Http.Response.json Http.Status.created (`Assoc [ ("created", `Bool true) ])
+  in
+  (* 1. Precognitive full pass -> 204, 0 side effects, 1 readonly check *)
+  let req_pass =
+    Http.Request.make ~meth:Camavel_shared.Route.Method.POST ~target:"/posts"
+      ~headers:
+        [ ("Content-Type", "application/json"); ("Precognition", "true") ]
+      ~body:{|{"title":"Hello","slug":"hello-world","body":"Content"}|} ()
+  in
+  let r1 =
+    Fr.precognition_or_run_raw ~req:req_pass ~validate:validate_raw_post
+      ~check_readonly ~on_submit ()
+  in
+  Alcotest.(check int) "precog pass status 204" 204 (Http.Response.status r1);
+  Alcotest.(check (option string))
+    "precog pass Precognition header" (Some "true")
+    (header_val r1 "Precognition");
+  Alcotest.(check (option string))
+    "precog pass Precognition-Success header" (Some "true")
+    (header_val r1 "Precognition-Success");
+  Alcotest.(check (option string))
+    "precog pass Vary header" (Some "Precognition") (header_val r1 "Vary");
+  Alcotest.(check int) "precog pass 0 side effects" 0 !side_effects;
+  Alcotest.(check int) "precog pass 1 readonly check" 1 !readonly_checks;
+
+  (* 2. Precognitive Validate-Only filters errors to requested fields, 0 side effects *)
+  let req_scoped_fail =
+    Http.Request.make ~meth:Camavel_shared.Route.Method.POST ~target:"/posts"
+      ~headers:
+        [
+          ("Content-Type", "application/json");
+          ("Precognition", "true");
+          ("Precognition-Validate-Only", "title, slug");
+        ]
+      ~body:{|{"title":"","slug":"BAD SLUG","body":""}|} ()
+  in
+  let r2 =
+    Fr.precognition_or_run_raw ~req:req_scoped_fail ~validate:validate_raw_post
+      ~check_readonly ~on_submit ()
+  in
+  Alcotest.(check int) "precog fail status 422" 422 (Http.Response.status r2);
+  Alcotest.(check (option string))
+    "precog fail Precognition header" (Some "true")
+    (header_val r2 "Precognition");
+  Alcotest.(check (option string))
+    "precog fail omits Precognition-Success" None
+    (header_val r2 "Precognition-Success");
+  let j2 = Yojson.Safe.from_string (body_string r2) in
+  let errs2 = Yojson.Safe.Util.(member "errors" j2 |> to_assoc) in
+  Alcotest.(check bool) "has title error" true (List.mem_assoc "title" errs2);
+  Alcotest.(check bool) "has slug error" true (List.mem_assoc "slug" errs2);
+  Alcotest.(check bool)
+    "excludes body error" false
+    (List.mem_assoc "body" errs2);
+  Alcotest.(check int) "precog fail 0 side effects" 0 !side_effects;
+
+  (* 3. Precognitive Validate-Only passes with 204 when invalid fields are outside Validate-Only *)
+  let req_scoped_pass =
+    Http.Request.make ~meth:Camavel_shared.Route.Method.POST ~target:"/posts"
+      ~headers:
+        [
+          ("Content-Type", "application/json");
+          ("Precognition", "true");
+          ("Precognition-Validate-Only", "title");
+        ]
+      ~body:{|{"title":"Valid Title","slug":"BAD SLUG","body":""}|} ()
+  in
+  let r3 =
+    Fr.precognition_or_run_raw ~req:req_scoped_pass ~validate:validate_raw_post
+      ~check_readonly ~on_submit ()
+  in
+  Alcotest.(check int) "precog scoped pass 204" 204 (Http.Response.status r3);
+  Alcotest.(check (option string))
+    "precog scoped pass Precognition-Success" (Some "true")
+    (header_val r3 "Precognition-Success");
+  Alcotest.(check int) "precog scoped pass 0 side effects" 0 !side_effects;
+
+  (* 4. Precognitive readonly uniqueness failure -> 422, 0 side effects *)
+  let req_taken =
+    Http.Request.make ~meth:Camavel_shared.Route.Method.POST ~target:"/posts"
+      ~headers:
+        [
+          ("Content-Type", "application/json");
+          ("Precognition", "true");
+          ("Precognition-Validate-Only", "slug");
+        ]
+      ~body:{|{"title":"Hello","slug":"taken-slug","body":"Content"}|} ()
+  in
+  let r4 =
+    Fr.precognition_or_run_raw ~req:req_taken ~validate:validate_raw_post
+      ~check_readonly ~on_submit ()
+  in
+  Alcotest.(check int) "precog readonly fail 422" 422 (Http.Response.status r4);
+  Alcotest.(check int) "precog readonly fail 0 side effects" 0 !side_effects;
+
+  (* 5. Standard submit invokes on_submit once *)
+  let req_submit =
+    Http.Request.make ~meth:Camavel_shared.Route.Method.POST ~target:"/posts"
+      ~headers:[ ("Content-Type", "application/json") ]
+      ~body:{|{"title":"Hello","slug":"hello-world","body":"Content"}|} ()
+  in
+  let r5 =
+    Fr.precognition_or_run_raw ~req:req_submit ~validate:validate_raw_post
+      ~check_readonly ~on_submit ()
+  in
+  Alcotest.(check int) "standard submit 201" 201 (Http.Response.status r5);
+  Alcotest.(check int) "standard submit 1 side effect" 1 !side_effects;
+
+  (* 6. Contract-typed precognition_or_run_contract preserves Patch.t and int64_bigint *)
+  let contract_side_effects = ref 0 in
+  let validate_contract_post (p : precog_post_raw) =
+    let open V.Syntax in
+    let+ title = V.trimmed_non_empty ~field:"title" (Some p.title)
+    and+ slug = V.slug ~field:"slug" p.slug in
+    (title, slug, p.seq, p.subtitle)
+  in
+  let contract_payload =
+    {|{"title":"Hi","slug":"valid-slug","seq":{"$bigint":"9007199254740993"},"subtitle":null}|}
+  in
+  let req_c_precog =
+    Http.Request.make ~meth:Camavel_shared.Route.Method.PATCH ~target:"/posts/1"
+      ~headers:
+        [ ("Content-Type", "application/json"); ("Precognition", "true") ]
+      ~body:contract_payload ()
+  in
+  let rc1 =
+    Fr.precognition_or_run_contract ~req:req_c_precog
+      ~contract:precog_post_contract ~validate:validate_contract_post
+      ~on_submit:(fun _ ->
+        incr contract_side_effects;
+        Http.Response.empty Http.Status.ok)
+      ()
+  in
+  Alcotest.(check int) "contract precog 204" 204 (Http.Response.status rc1);
+  Alcotest.(check int) "contract precog 0 writes" 0 !contract_side_effects;
+  let req_c_submit =
+    Http.Request.make ~meth:Camavel_shared.Route.Method.PATCH ~target:"/posts/1"
+      ~headers:[ ("Content-Type", "application/json") ]
+      ~body:contract_payload ()
+  in
+  let rc2 =
+    Fr.precognition_or_run_contract ~req:req_c_submit
+      ~contract:precog_post_contract ~validate:validate_contract_post
+      ~on_submit:(fun (_t, _s, seq, sub) ->
+        Alcotest.(check int64) "bigint preserved" 9_007_199_254_740_993L seq;
+        Alcotest.(check bool)
+          "patch Clear preserved" true
+          (sub = Camavel_shared.Patch.Clear);
+        incr contract_side_effects;
+        Http.Response.empty Http.Status.ok)
+      ()
+  in
+  Alcotest.(check int) "contract submit 200" 200 (Http.Response.status rc2);
+  Alcotest.(check int) "contract submit 1 write" 1 !contract_side_effects
+
 let () =
   Alcotest.run "test_validation"
     [
@@ -540,5 +740,8 @@ let () =
           Alcotest.test_case
             "JSON/form decoding and Inertia/HTMX/API 422 & 409 negotiation"
             `Quick test_form_request_decode_and_negotiation;
+          Alcotest.test_case
+            "Precognition raw and contract isolation (zero side effects)" `Quick
+            test_form_request_precognition_isolation;
         ] );
     ]

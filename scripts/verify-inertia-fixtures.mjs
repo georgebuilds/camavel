@@ -289,6 +289,139 @@ function verifyPagePayload(caseId, pageObj, expectedRevivedBigInts, runtime, err
       message: `${caseId}: preserveBigIntegers set without bigIntegers: true`,
     })
   }
+
+  if (pageObj.deferredProps !== undefined) {
+    if (
+      !pageObj.deferredProps ||
+      typeof pageObj.deferredProps !== 'object' ||
+      Array.isArray(pageObj.deferredProps)
+    ) {
+      errors.push({
+        code: 'invalid_deferred_props',
+        message: `${caseId}: deferredProps must be a map from group name to string[]`,
+      })
+    } else {
+      for (const [grp, keys] of Object.entries(pageObj.deferredProps)) {
+        if (!Array.isArray(keys) || !keys.every((k) => typeof k === 'string')) {
+          errors.push({
+            code: 'invalid_deferred_props',
+            message: `${caseId}: deferredProps.${grp} must be a string[]`,
+          })
+        }
+      }
+    }
+  }
+
+  for (const listKey of ['mergeProps', 'prependProps', 'deepMergeProps', 'matchPropsOn']) {
+    if (pageObj[listKey] !== undefined) {
+      if (!Array.isArray(pageObj[listKey]) || !pageObj[listKey].every((k) => typeof k === 'string')) {
+        errors.push({
+          code: 'invalid_merge_props_metadata',
+          message: `${caseId}: ${listKey} must be a string[]`,
+        })
+      }
+    }
+  }
+
+  if (pageObj.scrollProps !== undefined) {
+    if (
+      !pageObj.scrollProps ||
+      typeof pageObj.scrollProps !== 'object' ||
+      Array.isArray(pageObj.scrollProps)
+    ) {
+      errors.push({
+        code: 'invalid_scroll_props',
+        message: `${caseId}: scrollProps must be a map of scroll metadata objects`,
+      })
+    } else {
+      for (const [propKey, meta] of Object.entries(pageObj.scrollProps)) {
+        if (
+          !meta ||
+          typeof meta !== 'object' ||
+          typeof meta.pageName !== 'string' ||
+          typeof meta.reset !== 'boolean'
+        ) {
+          errors.push({
+            code: 'invalid_scroll_props',
+            message: `${caseId}: scrollProps.${propKey} must carry string pageName and boolean reset`,
+          })
+        }
+      }
+    }
+  }
+
+  for (const boolKey of ['encryptHistory', 'clearHistory']) {
+    if (pageObj[boolKey] !== undefined && typeof pageObj[boolKey] !== 'boolean') {
+      errors.push({
+        code: 'invalid_history_flag',
+        message: `${caseId}: ${boolKey} must be a boolean when present`,
+      })
+    }
+  }
+}
+
+function verifyPrecognitionCase(caseId, item, errors) {
+  const reqHeaders = item?.request?.headers || {}
+  const isPrecogReq = Object.entries(reqHeaders).some(
+    ([k, v]) => k.toLowerCase() === 'precognition' && String(v).trim().toLowerCase() === 'true',
+  )
+  if (!isPrecogReq) return
+  const resp = item?.expectedResponse
+  if (!resp || typeof resp !== 'object') return
+  const hdrs = resp.headers || {}
+  const getHdr = (name) => {
+    for (const [k, v] of Object.entries(hdrs)) {
+      if (k.toLowerCase() === name.toLowerCase()) return String(v).trim().toLowerCase()
+    }
+    return null
+  }
+  if (getHdr('precognition') !== 'true') {
+    errors.push({
+      code: 'missing_precognition_header',
+      message: `${caseId}: Precognition response must echo "Precognition": "true"`,
+    })
+  }
+  if (resp.status === 204 && getHdr('precognition-success') !== 'true') {
+    errors.push({
+      code: 'missing_precognition_success_header',
+      message: `${caseId}: Precognition 204 response must emit "Precognition-Success": "true"`,
+    })
+  }
+  if (resp.status === 422) {
+    const body = item.expectedJsonBody
+    if (!body || typeof body !== 'object' || !body.errors || typeof body.errors !== 'object') {
+      errors.push({
+        code: 'invalid_precognition_422_body',
+        message: `${caseId}: Precognition 422 response must include an "errors" object`,
+      })
+    }
+  }
+}
+
+function verifySsrCase(caseId, item, errors) {
+  const expectedHtml = item?.expectedHtml
+  if (!expectedHtml || typeof expectedHtml !== 'object') return
+  if (
+    expectedHtml.exactDataPageScriptCount !== undefined &&
+    expectedHtml.exactDataPageScriptCount !== 1
+  ) {
+    errors.push({
+      code: 'duplicate_ssr_data_page_script',
+      message: `${caseId}: SSR HTML must contain exactly 1 data-page script tag, found expected count ${expectedHtml.exactDataPageScriptCount}`,
+    })
+  }
+  const mustContain = Array.isArray(expectedHtml.mustContain)
+    ? expectedHtml.mustContain
+    : []
+  const dataPageScriptMatches = mustContain.filter(
+    (s) => typeof s === 'string' && /<script\b[^>]*\bdata-page=/i.test(s),
+  )
+  if (dataPageScriptMatches.length > 1) {
+    errors.push({
+      code: 'duplicate_ssr_data_page_script',
+      message: `${caseId}: SSR expectedHtml.mustContain specifies multiple data-page script tags`,
+    })
+  }
 }
 
 async function verifyRepository(repoDir) {
@@ -481,14 +614,26 @@ async function verifyRepository(repoDir) {
             errors,
           )
         }
+        verifyPrecognitionCase(c.id, c, errors)
+        verifySsrCase(c.id, c, errors)
+        if (Array.isArray(c.subcases)) {
+          for (const sub of c.subcases) {
+            const subId = `${c.id}/${sub.label ?? 'sub'}`
+            if (sub.expectedPageJson) {
+              verifyPagePayload(subId, sub.expectedPageJson, sub.expectedRevivedBigInts, runtime, errors)
+            }
+            verifyPrecognitionCase(subId, sub, errors)
+            verifySsrCase(subId, sub, errors)
+          }
+        }
       }
     }
   }
 
-  if (casesById.size < 24) {
+  if (casesById.size < 40) {
     errors.push({
       code: 'insufficient_fixture_cases',
-      message: `Expected at least 24 unique PV3-* cases, found ${casesById.size}`,
+      message: `Expected at least 40 unique PV3-* cases, found ${casesById.size}`,
     })
   }
 
@@ -577,11 +722,27 @@ async function verifyRepository(repoDir) {
       }
     }
 
-    if (supportedCapabilities < 13) {
+    if (supportedCapabilities !== 17) {
       errors.push({
         code: 'unexpected_supported_count',
-        message: `Expected at least 13 Supported rows in docs/reference/inertia-compatibility.md, found ${supportedCapabilities}`,
+        message: `Expected 17 Supported rows in docs/reference/inertia-compatibility.md, found ${supportedCapabilities}`,
       })
+    }
+
+    const requiredProtocolCapabilities = [
+      'deferred-and-merged-props',
+      'history-encryption',
+      'precognition-live-validation',
+      'node-ssr-sidecar',
+    ]
+    const statusByCap = new Map(rows.map((r) => [r.capabilityId, r.status]))
+    for (const capId of requiredProtocolCapabilities) {
+      if (statusByCap.get(capId) !== 'Supported') {
+        errors.push({
+          code: 'protocol_capability_not_supported',
+          message: `Required protocol capability "${capId}" must have status Supported in docs/reference/inertia-compatibility.md`,
+        })
+      }
     }
 
     for (const [cid, fixtureCase] of casesById.entries()) {
@@ -729,6 +890,54 @@ async function runSelftest(repoDir) {
           const label = ['Squ', 'are 4.4'].join('')
           const text = `${readFileSync(p, 'utf8')}\nInternal note: ${label}\n`
           writeFileSync(p, text, 'utf8')
+        },
+      },
+      {
+        name: 'T5_missing_precognition_header',
+        expectedCode: 'missing_precognition_header',
+        mutate(dir) {
+          const fixturesDir = join(
+            dir,
+            'packages',
+            'camavel_inertia',
+            'test',
+            'fixtures',
+            'protocol_v3',
+          )
+          const fPath = join(fixturesDir, '09_precognition_headers.json')
+          const suite = JSON.parse(readFileSync(fPath, 'utf8'))
+          delete suite.cases[0].expectedResponse.headers.Precognition
+          const updated = `${JSON.stringify(suite, null, 2)}\n`
+          writeFileSync(fPath, updated, 'utf8')
+          const mPath = join(fixturesDir, 'manifest.json')
+          const manifest = JSON.parse(readFileSync(mPath, 'utf8'))
+          const entry = manifest.files.find((f) => f.file === '09_precognition_headers.json')
+          entry.sha256 = sha256Bytes(Buffer.from(updated, 'utf8'))
+          writeFileSync(mPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
+        },
+      },
+      {
+        name: 'T6_duplicate_ssr_data_page_script',
+        expectedCode: 'duplicate_ssr_data_page_script',
+        mutate(dir) {
+          const fixturesDir = join(
+            dir,
+            'packages',
+            'camavel_inertia',
+            'test',
+            'fixtures',
+            'protocol_v3',
+          )
+          const fPath = join(fixturesDir, '12_ssr_injection_and_fallback.json')
+          const suite = JSON.parse(readFileSync(fPath, 'utf8'))
+          suite.cases[1].expectedHtml.exactDataPageScriptCount = 2
+          const updated = `${JSON.stringify(suite, null, 2)}\n`
+          writeFileSync(fPath, updated, 'utf8')
+          const mPath = join(fixturesDir, 'manifest.json')
+          const manifest = JSON.parse(readFileSync(mPath, 'utf8'))
+          const entry = manifest.files.find((f) => f.file === '12_ssr_injection_and_fallback.json')
+          entry.sha256 = sha256Bytes(Buffer.from(updated, 'utf8'))
+          writeFileSync(mPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
         },
       },
     ]

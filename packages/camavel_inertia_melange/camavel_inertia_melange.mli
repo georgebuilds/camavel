@@ -26,6 +26,12 @@ module Page : sig
   val version_raw : raw -> string option
   val props_raw : raw -> Js.Json.t
   val flash_raw : raw -> Js.Json.t option
+  val deferred_props_raw : raw -> (string * string list) list
+  val merge_props_raw : raw -> string list
+  val deep_merge_props_raw : raw -> string list
+  val scroll_props_raw : raw -> Js.Json.t option
+  val encrypt_history_raw : raw -> bool
+  val clear_history_raw : raw -> bool
   val flash_string : _ t -> string -> string option
   val errors : ?bag:string -> _ t -> Camavel_shared.Field_errors.t
   val field_error : ?bag:string -> _ t -> string -> string option
@@ -65,6 +71,7 @@ module Router : sig
     preserve_state : bool;
     only : string list;
     except : string list;
+    reset : string list;
     headers : (string * string) list;
     error_bag : string option;
     force_form_data : bool;
@@ -78,6 +85,17 @@ module Router : sig
     ?method_:Camavel_shared.Route.Method.t -> unit -> visit_options
 
   val visit : ?options:visit_options -> string -> unit
+
+  val reload :
+    ?only:string list ->
+    ?except:string list ->
+    ?reset:string list ->
+    ?preserve_scroll:bool ->
+    ?headers:(string * string) list ->
+    ?on_success:(Page.raw -> unit) ->
+    ?on_finish:(unit -> unit) ->
+    unit ->
+    unit
 
   val get :
     ?preserve_scroll:bool ->
@@ -209,6 +227,27 @@ val use_form :
   unit ->
   'input Form.t
 
+module Precognition_form : sig
+  type 'input t = 'input Inertia_form.Precognition_form.t = {
+    form : 'input Form.t;
+    validating : bool;
+    touched : string -> bool;
+    valid : string -> bool;
+    invalid : string -> bool;
+    touch : string -> unit;
+    validate : ?fields:string list -> unit -> unit;
+  }
+end
+
+val use_precognition_form :
+  ?error_bag:string ->
+  method_:Camavel_shared.Route.Method.t ->
+  url:string ->
+  contract:'input Camavel_shared.Contract.t ->
+  initial:'input ->
+  unit ->
+  'input Precognition_form.t
+
 module Head : sig
   val make : ?title:string -> ?children:React.element -> unit -> React.element
   [@@react.component]
@@ -232,6 +271,16 @@ module Link : sig
   [@@react.component]
 
   val route_href : ('params, _) Camavel_shared.Route.t -> 'params -> string
+end
+
+module Deferred : sig
+  val make :
+    data:string list ->
+    fallback:React.element ->
+    children:React.element ->
+    unit ->
+    React.element
+  [@@react.component]
 end
 
 module App : sig

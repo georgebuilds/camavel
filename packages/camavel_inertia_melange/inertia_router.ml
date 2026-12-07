@@ -38,6 +38,7 @@ module Router = struct
     preserve_state : bool;
     only : string list;
     except : string list;
+    reset : string list;
     headers : (string * string) list;
     error_bag : string option;
     force_form_data : bool;
@@ -50,6 +51,9 @@ module Router = struct
   type raw_options
 
   external raw_visit : string -> raw_options -> unit = "visit"
+  [@@mel.module "@inertiajs/react"] [@@mel.scope "router"]
+
+  external raw_reload : raw_options -> unit = "reload"
   [@@mel.module "@inertiajs/react"] [@@mel.scope "router"]
 
   let make_raw_options : unit -> raw_options =
@@ -90,6 +94,7 @@ module Router = struct
       preserve_state = false;
       only = [];
       except = [];
+      reset = [];
       headers = [];
       error_bag = None;
       force_form_data = false;
@@ -120,6 +125,9 @@ module Router = struct
     (match opts.except with
     | [] -> ()
     | _ :: _ -> set_opt_string_array o "except" (Array.of_list opts.except));
+    (match opts.reset with
+    | [] -> ()
+    | _ :: _ -> set_opt_string_array o "reset" (Array.of_list opts.reset));
     (match opts.headers with
     | [] -> ()
     | _ :: _ ->
@@ -144,6 +152,30 @@ module Router = struct
 
   let visit ?(options = default_options ()) (url : string) : unit =
     raw_visit url (build_raw_options options)
+
+  let reload ?(only = []) ?(except = []) ?(reset = [])
+      ?(preserve_scroll = false) ?(headers = []) ?on_success ?on_finish () :
+      unit =
+    let o = make_raw_options () in
+    if preserve_scroll then set_opt_bool o "preserveScroll" true;
+    (match only with
+    | [] -> ()
+    | _ :: _ -> set_opt_string_array o "only" (Array.of_list only));
+    (match except with
+    | [] -> ()
+    | _ :: _ -> set_opt_string_array o "except" (Array.of_list except));
+    (match reset with
+    | [] -> ()
+    | _ :: _ -> set_opt_string_array o "reset" (Array.of_list reset));
+    (match headers with
+    | [] -> ()
+    | _ :: _ ->
+        let hdict = Js.Dict.empty () in
+        List.iter (fun (k, v) -> Js.Dict.set hdict k (Js.Json.string v)) headers;
+        set_opt_json o "headers" (Js.Json.object_ hdict));
+    Option.iter (fun cb -> set_opt_page_cb o "onSuccess" cb) on_success;
+    Option.iter (fun cb -> set_opt_unit_cb o "onFinish" cb) on_finish;
+    raw_reload o
 
   let get ?(preserve_scroll = false) ?(preserve_state = false) ?(only = [])
       ?(headers = []) (url : string) : unit =

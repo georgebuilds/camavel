@@ -23,6 +23,7 @@ bisect*.coverage
 # Frontend and docs local dependencies and build artifacts.
 node_modules/
 **/public/build/
+**/bootstrap/ssr/
 **/storage/dev/
 docs/.vitepress/dist/
 docs/.vitepress/cache/

@@ -112,3 +112,40 @@ val conflict_response :
     [X-Inertia-Error-Bag] and setting single-hop session flash key ["conflict"]
     with [{resource, id, expectedVersion, actualVersion}] for Inertia / browser
     edit pages. *)
+
+val precognition_or_run_raw :
+  ?max_bytes:int ->
+  ?session:Camavel_http.Session.t ->
+  ?fallback_url:string ->
+  ?htmx_render:(Validation.Field_errors.t -> Camavel_html.node) ->
+  ?check_readonly:('a -> unit Validation.t) ->
+  req:Camavel_http.Request.t ->
+  validate:(Raw_input.t -> 'a Validation.t) ->
+  on_submit:('a -> Camavel_http.Response.t) ->
+  unit ->
+  Camavel_http.Response.t
+(** Unified validation and Precognition entrypoint for [Raw_input.t] handlers:
+    1. Decodes and validates [req] via [validate_raw ?max_bytes req validate].
+    2. When [Ok domain] and [check_readonly] is provided, runs [check_readonly]
+    (intended for pure or read-only checks such as uniqueness queries or
+    [Gate.authorize] checks). 3. If
+    [Camavel_inertia.Precognition.is_precognition_request req] is [true]:
+    returns [Precognition.respond] ([204] or scoped [422]), or marks [413] /
+    [415] with [Precognition.mark_response], and does not invoke [on_submit]. 4.
+    Otherwise: on [Ok domain] invokes [on_submit domain], and on error delegates
+    to [invalid_response] / [413] / [415]. *)
+
+val precognition_or_run_contract :
+  ?max_bytes:int ->
+  ?session:Camavel_http.Session.t ->
+  ?fallback_url:string ->
+  ?htmx_render:(Validation.Field_errors.t -> Camavel_html.node) ->
+  ?check_readonly:('domain -> unit Validation.t) ->
+  req:Camavel_http.Request.t ->
+  contract:'raw Camavel_shared.Contract.t ->
+  validate:('raw -> 'domain Validation.t) ->
+  on_submit:('domain -> Camavel_http.Response.t) ->
+  unit ->
+  Camavel_http.Response.t
+(** Contract-typed counterpart using [validate_contract]. Preserves full 3-state
+    [Patch.t] and [Int64_bigint] decoding during Precognition dry runs. *)

@@ -83,6 +83,7 @@ WORKSPACE_OVERLAY_PACKAGES: Set[str] = {
     "camavel_driver_smtp",
     "camavel_driver_redis",
     "camavel_driver_oauth",
+    "camavel_driver_tls",
 }
 
 OVERLAY_MODES: Set[str] = {
@@ -90,6 +91,7 @@ OVERLAY_MODES: Set[str] = {
     "smtp-overlay",
     "redis-overlay",
     "oauth-overlay",
+    "tls-overlay",
     "drivers-overlay",
 }
 
@@ -108,7 +110,6 @@ FORBIDDEN_RUNTIME_MINIMUM: Set[str] = {
     "omigrate",
     "ssl",
     "eio-ssl",
-    "tls-eio",
     "piaf",
     "mirage-crypto-rng-eio",
 }
@@ -155,6 +156,20 @@ FORBIDDEN_OAUTH_MINIMUM: Set[str] = {
     "jose",
     "jwto",
 }
+
+# Pure-OCaml TLS/X.509 packages and isolated TLS driver package forbidden inside the minimum starter plan.
+# OpenSSL bindings (ssl, eio-ssl) remain unconditionally forbidden in FORBIDDEN_RUNTIME_MINIMUM.
+# Note: x509 is pulled transitively in opam metadata by caqti 3.1.0, so x509 is enforced strictly
+# against Dune linked libraries (Tier-1-Dune), while tls, tls-eio, ca-certs, and camavel_driver_tls
+# are forbidden in both Tier-1 opam runtime closure and Tier-1-Dune linked libraries.
+FORBIDDEN_TLS_MINIMUM: Set[str] = {
+    "tls",
+    "tls-eio",
+    "ca-certs",
+    "camavel_driver_tls",
+}
+
+FORBIDDEN_TLS_LINKED_MINIMUM: Set[str] = FORBIDDEN_TLS_MINIMUM | {"x509"}
 
 # Build-watcher RPC libraries permitted strictly in camavel_cli (and CLI tests),
 # never in framework runtime libraries or production starter executables.
@@ -451,18 +466,22 @@ def audit_packages(
 ) -> List[AuditFinding]:
     findings: List[AuditFinding] = []
     forbidden_tier1 = set(FORBIDDEN_RUNTIME_MINIMUM)
+    forbidden_linked = set(FORBIDDEN_RUNTIME_MINIMUM)
     if mode == "minimum":
-        forbidden_tier1 |= (
+        overlay_minimum_forbidden = (
             FORBIDDEN_S3_MINIMUM
             | FORBIDDEN_SMTP_MINIMUM
             | FORBIDDEN_REDIS_MINIMUM
             | FORBIDDEN_OAUTH_MINIMUM
+            | FORBIDDEN_TLS_MINIMUM
         )
+        forbidden_tier1 |= overlay_minimum_forbidden
+        forbidden_linked |= overlay_minimum_forbidden | FORBIDDEN_TLS_LINKED_MINIMUM
 
     # 1. Cross-check that no Tier 2 dev-only tool or forbidden library leaked into native Dune linking.
     for lib in sorted(linked_libs):
         root_pkg = lib.split(".")[0]
-        if root_pkg in forbidden_tier1:
+        if root_pkg in forbidden_linked:
             rec = all_packages.get(root_pkg, PackageRecord(root_pkg, "unknown", ""))
             findings.append(
                 AuditFinding(
@@ -617,7 +636,7 @@ def audit_packages(
                 )
             )
             continue
-        if name in forbidden_tier1:
+        if name in FORBIDDEN_RUNTIME_MINIMUM:
             findings.append(
                 AuditFinding(
                     "FAIL",
@@ -714,7 +733,7 @@ def load_local_opam_packages(
         if dune_dir is not None and dune_dir.exists():
             search_dirs.append(dune_dir)
             for child in sorted(dune_dir.iterdir()):
-                if child.is_dir() and child.name in {"s3", "smtp", "redis", "oauth"}:
+                if child.is_dir() and child.name in {"s3", "smtp", "redis", "oauth", "tls"}:
                     search_dirs.append(child)
         for sdir in search_dirs:
             for opam_path in sorted(sdir.glob("*.opam")):
@@ -1553,7 +1572,71 @@ def run_selftest() -> int:
             f"F12 failed: expected GPL-3.0 rejection in {ov_mode}"
         )
 
-    print("audit-licenses.py selftest: PASS (all fixtures F1..F12 + Melange/PPX isolation verified)")
+    # F13 (Overlay): Clean tls-overlay pass with BSD-2-Clause/ISC pure-OCaml OCaml-TLS closure.
+    f13_tls_pkgs = dict(
+        f12_clean_pkgs,
+        **{
+            "camavel_driver_tls": PackageRecord("camavel_driver_tls", "0.1.1", '"MIT"'),
+            "tls": PackageRecord("tls", "2.1.5", '"BSD-2-Clause"'),
+            "tls-eio": PackageRecord("tls-eio", "2.1.5", '"BSD-2-Clause"'),
+            "x509": PackageRecord("x509", "1.2.0", '"BSD-2-Clause"'),
+            "ca-certs": PackageRecord("ca-certs", "1.0.3", '"ISC"'),
+            "domain-name": PackageRecord("domain-name", "0.5.0", '"ISC"'),
+        },
+    )
+    res_f13_tls_clean = [
+        f
+        for f in audit_packages(
+            f13_tls_pkgs,
+            f10_overlay_runtime | {"camavel_driver_tls", "tls", "tls-eio", "x509", "ca-certs", "domain-name"},
+            {"eio", "tls", "tls-eio", "x509", "ca-certs"},
+            "tls-overlay",
+        )
+        if f.severity == "FAIL"
+    ]
+    assert not res_f13_tls_clean, f"F13 failed: expected clean tls-overlay pass, got: {res_f13_tls_clean}"
+
+    # F14 (Negative): tls/tls-eio/x509/ca-certs/camavel_driver_tls rejected in minimum mode;
+    # OpenSSL bindings (ssl, eio-ssl) rejected even in tls-overlay and drivers-overlay modes.
+    for forbidden_min in ("tls", "tls-eio", "x509", "ca-certs", "camavel_driver_tls"):
+        res_f14_min = [
+            f
+            for f in audit_packages(
+                f13_tls_pkgs,
+                baseline_runtime | {forbidden_min},
+                baseline_linked | {forbidden_min},
+                "minimum",
+                stanzas=baseline_stanzas,
+            )
+            if f.severity == "FAIL"
+        ]
+        assert any(f.package == forbidden_min for f in res_f14_min), (
+            f"F14 failed: expected {forbidden_min} rejection in minimum mode"
+        )
+    f14_ossl_pkgs = dict(
+        f13_tls_pkgs,
+        **{
+            "ssl": PackageRecord("ssl", "0.7.0", '"LGPL-2.1-only WITH OCaml-LGPL-linking-exception"'),
+            "eio-ssl": PackageRecord("eio-ssl", "0.4.0", '"MIT"'),
+        },
+    )
+    for openssl_pkg in ("ssl", "eio-ssl"):
+        for ov_mode in ("tls-overlay", "drivers-overlay"):
+            res_f14_ossl = [
+                f
+                for f in audit_packages(
+                    f14_ossl_pkgs,
+                    f10_overlay_runtime | {"camavel_driver_tls", openssl_pkg},
+                    {"eio", openssl_pkg},
+                    ov_mode,
+                )
+                if f.severity == "FAIL"
+            ]
+            assert any(f.package == openssl_pkg for f in res_f14_ossl), (
+                f"F14 failed: expected OpenSSL package {openssl_pkg} rejection in {ov_mode}"
+            )
+
+    print("audit-licenses.py selftest: PASS (all fixtures F1..F14 + Melange/PPX isolation verified)")
     return 0
 
 
@@ -1566,17 +1649,27 @@ def default_package_for_mode(mode: str) -> str:
         return "camavel_driver_redis"
     if mode == "oauth-overlay":
         return "camavel_driver_oauth"
+    if mode == "tls-overlay":
+        return "camavel_driver_tls"
     if mode == "drivers-overlay":
-        return "camavel_driver_s3,camavel_driver_smtp,camavel_driver_redis,camavel_driver_oauth"
+        return "camavel_driver_s3,camavel_driver_smtp,camavel_driver_redis,camavel_driver_oauth,camavel_driver_tls"
     return "camavel_cli"
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Camavel automated license and dependency audit")
-    parser.add_argument("--selftest", action="store_true", help="Run built-in positive and negative fixtures (F1..F12)")
+    parser.add_argument("--selftest", action="store_true", help="Run built-in positive and negative fixtures (F1..F14)")
     parser.add_argument(
         "--mode",
-        choices=["minimum", "s3-overlay", "smtp-overlay", "redis-overlay", "oauth-overlay", "drivers-overlay"],
+        choices=[
+            "minimum",
+            "s3-overlay",
+            "smtp-overlay",
+            "redis-overlay",
+            "oauth-overlay",
+            "tls-overlay",
+            "drivers-overlay",
+        ],
         default="minimum",
     )
     parser.add_argument(

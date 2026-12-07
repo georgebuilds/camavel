@@ -92,6 +92,7 @@ jobs:
         run: |
           set -euo pipefail
           opam exec -- dune build @install @doc
+          opam exec -- opam install tls.2.1.5 tls-eio.2.1.5 ca-certs.1.0.3 --assume-depexts --yes
           OCAMLPATH="$PWD/_build/install/default/lib" opam exec -- dune build --workspace "$PWD/dune-workspace.drivers" --root drivers @doc
 
       - name: Install documentation dependencies

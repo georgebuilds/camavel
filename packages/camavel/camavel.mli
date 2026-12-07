@@ -21,6 +21,7 @@ module Error_boundary = Error_boundary
 module Health = Health
 module Dotenv = Dotenv
 module Config = Config
+module Tls_pem_check = Tls_pem_check
 module Config_check = Config_check
 module Mail = Mail
 module Storage = Storage
@@ -34,5 +35,6 @@ module Dev = Dev
 module Auth = Auth
 module Uuid_v7 = Uuid_v7
 module Worker_cli = Worker_cli
+module Workflow = Workflow
 
 val ensure_runtime_shims : unit -> unit

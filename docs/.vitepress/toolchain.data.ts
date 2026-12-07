@@ -14,6 +14,9 @@ const redisOpamLocked = fileURLToPath(
 const oauthOpamLocked = fileURLToPath(
   new URL('../../drivers/oauth/camavel_driver_oauth.opam.locked', import.meta.url),
 )
+const tlsOpamLocked = fileURLToPath(
+  new URL('../../drivers/tls/camavel_driver_tls.opam.locked', import.meta.url),
+)
 const duneProject = fileURLToPath(new URL('../../dune-project', import.meta.url))
 const ocamlformatFile = fileURLToPath(new URL('../../.ocamlformat', import.meta.url))
 const starterPkgJson = fileURLToPath(new URL('../../starter/package.json', import.meta.url))
@@ -44,6 +47,7 @@ export interface ToolchainPins {
   smtpLockedCount: number
   redisLockedCount: number
   oauthLockedCount: number
+  tlsLockedCount: number
 }
 
 export interface ToolchainSources {
@@ -52,6 +56,7 @@ export interface ToolchainSources {
   smtpOpamLockedPath?: string
   redisOpamLockedPath?: string
   oauthOpamLockedPath?: string
+  tlsOpamLockedPath?: string
   duneProjectPath?: string
   ocamlformatPath?: string
   starterPkgJsonPath?: string
@@ -104,6 +109,10 @@ export function loadToolchainPins(sources: ToolchainSources = {}): ToolchainPins
     /\r\n/g,
     '\n',
   )
+  const tlsLockedText = readFileSync(sources.tlsOpamLockedPath ?? tlsOpamLocked, 'utf8').replace(
+    /\r\n/g,
+    '\n',
+  )
   const duneText = readFileSync(sources.duneProjectPath ?? duneProject, 'utf8').replace(/\r\n/g, '\n')
   const fmtText = readFileSync(sources.ocamlformatPath ?? ocamlformatFile, 'utf8').replace(/\r\n/g, '\n')
   const starterPkg = JSON.parse(readFileSync(sources.starterPkgJsonPath ?? starterPkgJson, 'utf8'))
@@ -134,6 +143,7 @@ export function loadToolchainPins(sources: ToolchainSources = {}): ToolchainPins
   const smtpLockedCount = countLockedPackages(smtpLockedText)
   const redisLockedCount = countLockedPackages(redisLockedText)
   const oauthLockedCount = countLockedPackages(oauthLockedText)
+  const tlsLockedCount = countLockedPackages(tlsLockedText)
 
   const inertiaRaw: unknown = starterPkg?.dependencies?.['@inertiajs/vue3']
   if (typeof inertiaRaw !== 'string' || !inertiaRaw.trim()) {
@@ -171,6 +181,7 @@ export function loadToolchainPins(sources: ToolchainSources = {}): ToolchainPins
     smtpLockedCount,
     redisLockedCount,
     oauthLockedCount,
+    tlsLockedCount,
   }
 }
 
@@ -181,6 +192,7 @@ export default {
     smtpOpamLocked,
     redisOpamLocked,
     oauthOpamLocked,
+    tlsOpamLocked,
     duneProject,
     ocamlformatFile,
     starterPkgJson,

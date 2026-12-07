@@ -252,13 +252,14 @@ let resolve t req =
     | `Unix -> t.trust_unix
     | `Unknown -> false
   in
+  let direct_secure = Request.is_secure req in
   if not peer_trusted then
     {
       peer_ip;
       peer_trusted = false;
       client_ip = peer_display;
       client_ip_parsed = peer_ip;
-      scheme = Http;
+      scheme = (if direct_secure then Https else Http);
       forwarded_host = None;
     }
   else
@@ -278,10 +279,12 @@ let resolve t req =
       | None -> (peer_display, peer_ip)
     in
     let scheme =
-      match last_opt (header_csv_tokens req "X-Forwarded-Proto") with
-      | Some proto when String.equal (String.lowercase_ascii proto) "https" ->
-          Https
-      | _ -> Http
+      if direct_secure then Https
+      else
+        match last_opt (header_csv_tokens req "X-Forwarded-Proto") with
+        | Some proto when String.equal (String.lowercase_ascii proto) "https" ->
+            Https
+        | _ -> Http
     in
     let forwarded_host =
       match last_opt (header_csv_tokens req "X-Forwarded-Host") with
@@ -321,7 +324,8 @@ let client_ip req =
       | `Unix | `Unknown -> String.trim (Request.client_addr req))
 
 let effective_scheme req =
-  match Request.attr attr_key req with Some r -> r.scheme | None -> Http
+  if Request.is_secure req then Https
+  else match Request.attr attr_key req with Some r -> r.scheme | None -> Http
 
 let is_https req =
   match effective_scheme req with Https -> true | Http -> false

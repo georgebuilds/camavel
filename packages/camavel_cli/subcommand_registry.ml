@@ -49,6 +49,16 @@ let canonical_specs : (string * string) list =
     ( "schedule:work",
       "Run the continuous minute-aligned task scheduler with graceful SIGTERM \
        drain." );
+    ("workflow:list", "List durable workflow runs ordered newest first.");
+    ( "workflow:inspect",
+      "Inspect one durable workflow run, its memoized steps, and buffered \
+       events." );
+    ( "workflow:retry",
+      "Retry a failed durable workflow run while preserving completed memoized \
+       steps." );
+    ( "workflow:cancel",
+      "Cancel an active or parked workflow run and trigger reverse saga \
+       compensation when required." );
     ("make:migration", "Generate a new timestamped SQL migration file.");
     ("make:controller", "Generate a new HTTP controller module.");
     ("make:request", "Generate a new request validation module.");

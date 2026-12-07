@@ -8,9 +8,16 @@ const s3DuneProject = join(root, 'drivers/s3/dune-project')
 const smtpDuneProject = join(root, 'drivers/smtp/dune-project')
 const redisDuneProject = join(root, 'drivers/redis/dune-project')
 const oauthDuneProject = join(root, 'drivers/oauth/dune-project')
+const tlsDuneProject = join(root, 'drivers/tls/dune-project')
 const opamLocked = join(root, 'camavel.opam.locked')
 
-export type WorkspaceKind = 'default' | 's3-overlay' | 'drivers-overlay' | 'redis-overlay' | 'oauth-overlay'
+export type WorkspaceKind =
+  | 'default'
+  | 's3-overlay'
+  | 'drivers-overlay'
+  | 'redis-overlay'
+  | 'oauth-overlay'
+  | 'tls-overlay'
 
 export interface WorkspaceModuleLink {
   name: string
@@ -235,9 +242,20 @@ export function loadWorkspaceData(): WorkspaceData {
     packages.push(...oauthParsed.packages)
   }
 
-  if (packages.length < 14) {
+  if (existsSync(tlsDuneProject)) {
+    const tlsParsed = parseDuneProjectPackages(
+      read(tlsDuneProject),
+      false,
+      'tls-overlay',
+      'Pure-OCaml TLS overlay (dune-workspace.tls / dune-workspace.drivers)',
+      () => 'drivers/tls',
+    )
+    packages.push(...tlsParsed.packages)
+  }
+
+  if (packages.length < 15) {
     throw new Error(
-      `Expected 10 default packages + 4 optional driver overlay packages, found ${packages.length}`,
+      `Expected 10 default packages + 5 optional driver overlay packages, found ${packages.length}`,
     )
   }
 
@@ -257,6 +275,7 @@ export default {
     smtpDuneProject,
     redisDuneProject,
     oauthDuneProject,
+    tlsDuneProject,
     opamLocked,
   ],
   load(): WorkspaceData {

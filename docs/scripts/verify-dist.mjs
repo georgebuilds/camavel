@@ -26,6 +26,7 @@ const EXPECTED_API_PACKAGES = [
   'camavel_driver_smtp',
   'camavel_driver_redis',
   'camavel_driver_oauth',
+  'camavel_driver_tls',
 ]
 const STATUS_BANNER_RE = /Pre-1\.0 (?:Alpha|Beta)/
 
@@ -70,6 +71,7 @@ const REQUIRED_FILES = [
   'guide/redis-and-valkey.html',
   'guide/oauth-social-login.html',
   'guide/realtime-channels.html',
+  'guide/workflows.html',
   'guide/deployment-and-operations.html',
   'guide/upgrading.html',
   'concepts/index.html',
@@ -145,7 +147,9 @@ const REQUIRED_SEARCH_TERMS = [
   'camavel_driver_smtp',
   'camavel_driver_redis',
   'camavel_driver_oauth',
+  'camavel_driver_tls',
   'Realtime',
+  'Workflow',
 ]
 
 const TRADEMARK_DISCLAIMER =

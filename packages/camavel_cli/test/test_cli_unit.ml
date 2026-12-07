@@ -10,10 +10,10 @@ let contains_sub haystack needle =
     in
     loop 0
 
-let test_all_28_canonical_commands_implemented () =
+let test_all_32_canonical_commands_implemented () =
   let reg = Camavel_cli.Cli_runner.default_registry () in
   let grammar = Camavel_cli.Subcommand_registry.canonical_grammar in
-  Alcotest.(check int) "28 canonical commands" 28 (List.length grammar);
+  Alcotest.(check int) "32 canonical commands" 32 (List.length grammar);
   List.iter
     (fun name ->
       match Camavel_cli.Subcommand_registry.find reg name with
@@ -982,8 +982,8 @@ let () =
     [
       ( "registry",
         [
-          Alcotest.test_case "all 28 canonical commands implemented" `Quick
-            test_all_28_canonical_commands_implemented;
+          Alcotest.test_case "all 32 canonical commands implemented" `Quick
+            test_all_32_canonical_commands_implemented;
           Alcotest.test_case "queue:work CSV parsing and in-process runner"
             `Quick test_queue_csv_parser_and_in_process_runner;
         ] );

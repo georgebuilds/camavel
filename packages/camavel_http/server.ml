@@ -26,6 +26,18 @@ type bind =
   | `Unix_domain of string
   | `Inherited_fd of Unix.file_descr ]
 
+type transport_connection = {
+  flow : Eio.Flow.two_way_ty Eio.Resource.t;
+  is_secure : bool;
+  close : unit -> unit;
+}
+
+type connection_upgrader =
+  sw:Eio.Switch.t ->
+  peer_addr:Eio.Net.Sockaddr.stream ->
+  [ `Generic | `Unix ] Eio.Net.stream_socket_ty Eio.Resource.t ->
+  (transport_connection, string) result
+
 let stop_key : unit Eio.Promise.t Request.Attr.key =
   Request.Attr.create_key ~name:"camavel.http.server.stop" ()
 
@@ -343,7 +355,8 @@ let write_response ~output ?input ?stop ?(unbuffered_stream = false) ~keep_alive
   Eio.Buf_write.flush output
 
 let serve_socket ~sw:_ ~clock ~(config : Config.t) ~socket ~stop
-    ?(is_draining = fun () -> false) ?readiness_grace_s ?on_ready handler =
+    ?(is_draining = fun () -> false) ?readiness_grace_s ?on_ready
+    ?upgrade_connection ?on_upgrade_error handler =
   let draining () = Eio.Promise.is_resolved stop || is_draining () in
   let eff_grace =
     Option.value readiness_grace_s ~default:config.readiness_grace_s
@@ -367,178 +380,228 @@ let serve_socket ~sw:_ ~clock ~(config : Config.t) ~socket ~stop
   in
   let handle_connection client_sock peer_addr =
     let client_addr = Format.asprintf "%a" Eio.Net.Sockaddr.pp peer_addr in
-    let input =
-      Eio.Buf_read.of_flow ~initial_size:16384 ~max_size:(256 * 1024)
-        client_sock
+    Eio.Switch.run @@ fun conn_sw ->
+    let transport_res =
+      match upgrade_connection with
+      | None ->
+          Ok
+            {
+              flow = (client_sock :> Eio.Flow.two_way_ty Eio.Resource.t);
+              is_secure = false;
+              close = (fun () -> ());
+            }
+      | Some upgrader -> (
+          try upgrader ~sw:conn_sw ~peer_addr client_sock with
+          | Eio.Cancel.Cancelled _ as exn -> raise exn
+          | exn -> Error (Printexc.to_string exn))
     in
-    try
-      Eio.Buf_write.with_flow client_sock @@ fun output ->
-      let rec loop ~is_first =
-        let proceed =
-          if is_first then true
-          else if Eio.Promise.is_resolved accept_stop then false
-          else
-            match
-              Eio.Fiber.first
-                (fun () ->
-                  Eio.Promise.await accept_stop;
-                  `Stop)
-                (fun () ->
-                  match
-                    Eio.Time.with_timeout clock config.idle_keepalive_timeout_s
-                      (fun () ->
-                        Eio.Buf_read.ensure input 1;
-                        Ok ())
-                  with
-                  | Ok () -> `Ready
-                  | Error `Timeout -> `Timeout
-                  | exception End_of_file -> `Eof
-                  | exception Eio.Io (Eio.Net.E (Connection_reset _), _) -> `Eof)
-            with
-            | `Ready -> true
-            | `Stop | `Timeout | `Eof -> false
-        in
-        if not proceed then ()
-        else
-          match
-            Eio.Time.with_timeout clock config.header_read_timeout_s (fun () ->
-                Ok (Req_io.read input))
-          with
-          | Error `Timeout -> (
-              try
-                write_response ~output ~keep_alive:false
-                  (Response.text Status.request_timeout "408 Request Timeout")
-              with _ -> ())
-          | Ok `Eof -> ()
-          | Ok (`Invalid _) -> (
-              try
-                write_response ~output ~keep_alive:false
-                  (Response.empty Status.bad_request)
-              with _ -> ())
-          | Ok (`Ok cohttp_req) -> (
-              match
-                try
-                  Ok
-                    (Headers.of_list
-                       (Cohttp.Header.to_list
-                          (Cohttp.Request.headers cohttp_req)))
-                with Invalid_argument _ -> Error ()
-              with
-              | Error () ->
-                  write_response ~output ~keep_alive:false
-                    (Response.empty Status.bad_request)
-              | Ok headers -> (
-                  match method_of_cohttp (Cohttp.Request.meth cohttp_req) with
-                  | None ->
-                      write_response ~output ~keep_alive:false
-                        (Response.empty Status.method_not_allowed)
-                  | Some meth -> (
-                      let content_length = parse_content_length headers in
-                      let req_has_body = has_request_body cohttp_req headers in
-                      let body_eof = ref (not req_has_body) in
-                      let body_source () =
-                        if not req_has_body then
-                          (Eio.Flow.string_source ""
-                            :> Eio.Flow.source_ty Eio.Resource.t)
-                        else
-                          let reader =
-                            Req_io.make_body_reader cohttp_req input
-                          in
-                          make_body_source
-                            ~read_chunk:(fun () ->
-                              Req_io.read_body_chunk reader)
-                            ~on_eof:(fun () -> body_eof := true)
-                      in
-                      let resp_opt =
-                        Eio.Switch.run @@ fun req_sw ->
-                        let req =
-                          Request.make_stream ~meth
-                            ~raw_target:(Cohttp.Request.resource cohttp_req)
-                            ~headers ~content_length ~client_addr ~sw:req_sw
-                            ~body_source
-                          |> Request.with_attr stop_key stop
-                          |> Request.with_attr clock_key clock
-                        in
-                        let run_handler () =
-                          try
-                            let resp =
-                              Deadline.with_deadline ~clock
-                                ~timeout_s:config.request_deadline_s
-                                (fun r ->
-                                  try handler r
-                                  with
-                                  | Request.Payload_too_large { max_bytes; _ }
-                                  ->
-                                    Response.content_too_large_for_request
-                                      ~max_bytes r)
-                                req
-                            in
-                            Some resp
+    match transport_res with
+    | Error reason ->
+        Option.iter
+          (fun cb -> cb ~peer_addr:client_addr reason)
+          on_upgrade_error
+    | Ok { flow; is_secure; close } ->
+        Fun.protect
+          ~finally:(fun () -> try close () with _ -> ())
+          (fun () ->
+            let input =
+              Eio.Buf_read.of_flow ~initial_size:16384 ~max_size:(256 * 1024)
+                flow
+            in
+            try
+              Eio.Buf_write.with_flow flow @@ fun output ->
+              let rec loop ~is_first =
+                let proceed =
+                  if is_first then true
+                  else if Eio.Promise.is_resolved accept_stop then false
+                  else
+                    match
+                      Eio.Fiber.first
+                        (fun () ->
+                          Eio.Promise.await accept_stop;
+                          `Stop)
+                        (fun () ->
+                          match
+                            Eio.Time.with_timeout clock
+                              config.idle_keepalive_timeout_s (fun () ->
+                                Eio.Buf_read.ensure input 1;
+                                Ok ())
                           with
-                          | Eio.Io (Eio.Net.E (Connection_reset _), _) -> None
-                          | End_of_file -> None
-                          | Eio.Cancel.Cancelled _ as exn -> raise exn
-                          | _ ->
-                              Some (Response.empty Status.internal_server_error)
-                        in
-                        if req_has_body then run_handler ()
-                        else
-                          Eio.Fiber.first run_handler (fun () ->
-                              match Eio.Buf_read.ensure input 1 with
-                              | () -> Eio.Fiber.await_cancel ()
-                              | exception End_of_file -> None
-                              | exception
-                                  Eio.Io (Eio.Net.E (Connection_reset _), _) ->
-                                  None)
-                      in
-                      match resp_opt with
-                      | None -> ()
-                      | Some resp -> (
-                          match Response.Internal.take_upgrade resp with
-                          | Some upgrade_handler ->
-                              write_upgrade_headers ~output resp;
-                              Eio.Switch.run (fun conn_sw ->
-                                  upgrade_handler ~sw:conn_sw ~clock ~stop
-                                    ~input ~output)
+                          | Ok () -> `Ready
+                          | Error `Timeout -> `Timeout
+                          | exception End_of_file -> `Eof
+                          | exception Eio.Io (Eio.Net.E (Connection_reset _), _)
+                            ->
+                              `Eof)
+                    with
+                    | `Ready -> true
+                    | `Stop | `Timeout | `Eof -> false
+                in
+                if not proceed then ()
+                else
+                  match
+                    Eio.Time.with_timeout clock config.header_read_timeout_s
+                      (fun () -> Ok (Req_io.read input))
+                  with
+                  | Error `Timeout -> (
+                      try
+                        write_response ~output ~keep_alive:false
+                          (Response.text Status.request_timeout
+                             "408 Request Timeout")
+                      with _ -> ())
+                  | Ok `Eof -> ()
+                  | Ok (`Invalid _) -> (
+                      try
+                        write_response ~output ~keep_alive:false
+                          (Response.empty Status.bad_request)
+                      with _ -> ())
+                  | Ok (`Ok cohttp_req) -> (
+                      match
+                        try
+                          Ok
+                            (Headers.of_list
+                               (Cohttp.Header.to_list
+                                  (Cohttp.Request.headers cohttp_req)))
+                        with Invalid_argument _ -> Error ()
+                      with
+                      | Error () ->
+                          write_response ~output ~keep_alive:false
+                            (Response.empty Status.bad_request)
+                      | Ok headers -> (
+                          match
+                            method_of_cohttp (Cohttp.Request.meth cohttp_req)
+                          with
                           | None ->
-                              let unbuffered_stream =
-                                is_unbuffered_stream resp
+                              write_response ~output ~keep_alive:false
+                                (Response.empty Status.method_not_allowed)
+                          | Some meth -> (
+                              let content_length =
+                                parse_content_length headers
                               in
-                              let resp_wants_close =
-                                match Response.header resp "Connection" with
-                                | Some v ->
-                                    String.equal
-                                      (String.lowercase_ascii (String.trim v))
-                                      "close"
-                                | None -> false
+                              let req_has_body =
+                                has_request_body cohttp_req headers
                               in
-                              let force_close =
-                                unbuffered_stream || draining ()
-                                || resp.status = Status.content_too_large
-                                || resp.status = Status.request_timeout
-                                || (req_has_body && not !body_eof)
-                                || resp_wants_close
+                              let body_eof = ref (not req_has_body) in
+                              let body_source () =
+                                if not req_has_body then
+                                  (Eio.Flow.string_source ""
+                                    :> Eio.Flow.source_ty Eio.Resource.t)
+                                else
+                                  let reader =
+                                    Req_io.make_body_reader cohttp_req input
+                                  in
+                                  make_body_source
+                                    ~read_chunk:(fun () ->
+                                      Req_io.read_body_chunk reader)
+                                    ~on_eof:(fun () -> body_eof := true)
                               in
-                              let keep_alive =
-                                (not force_close)
-                                && Cohttp.Request.is_keep_alive cohttp_req
+                              let resp_opt =
+                                Eio.Switch.run @@ fun req_sw ->
+                                let req =
+                                  Request.make_stream ~meth
+                                    ~raw_target:
+                                      (Cohttp.Request.resource cohttp_req)
+                                    ~headers ~content_length ~client_addr
+                                    ~sw:req_sw ~body_source
+                                  |> Request.with_is_secure is_secure
+                                  |> Request.with_attr stop_key stop
+                                  |> Request.with_attr clock_key clock
+                                in
+                                let run_handler () =
+                                  try
+                                    let resp =
+                                      Deadline.with_deadline ~clock
+                                        ~timeout_s:config.request_deadline_s
+                                        (fun r ->
+                                          try handler r
+                                          with
+                                          | Request.Payload_too_large
+                                              { max_bytes; _ }
+                                          ->
+                                            Response
+                                            .content_too_large_for_request
+                                              ~max_bytes r)
+                                        req
+                                    in
+                                    Some resp
+                                  with
+                                  | Eio.Io (Eio.Net.E (Connection_reset _), _)
+                                    ->
+                                      None
+                                  | End_of_file -> None
+                                  | Eio.Cancel.Cancelled _ as exn -> raise exn
+                                  | _ ->
+                                      Some
+                                        (Response.empty
+                                           Status.internal_server_error)
+                                in
+                                if req_has_body || is_secure then run_handler ()
+                                else
+                                  Eio.Fiber.first run_handler (fun () ->
+                                      match Eio.Buf_read.ensure input 1 with
+                                      | () -> Eio.Fiber.await_cancel ()
+                                      | exception End_of_file -> None
+                                      | exception
+                                          Eio.Io
+                                            (Eio.Net.E (Connection_reset _), _)
+                                        ->
+                                          None)
                               in
-                              write_response ~output
-                                ?input:
-                                  (if unbuffered_stream then Some input
-                                   else None)
-                                ?stop:
-                                  (if unbuffered_stream then Some stop else None)
-                                ~unbuffered_stream ~keep_alive resp;
-                              if keep_alive then loop ~is_first:false))))
-      in
-      loop ~is_first:true
-    with
-    | Eio.Io (Eio.Net.E (Connection_reset _), _) -> ()
-    | End_of_file -> ()
-    | Eio.Buf_read.Buffer_limit_exceeded -> ()
-    | Eio.Cancel.Cancelled _ as exn -> raise exn
-    | _ -> ()
+                              match resp_opt with
+                              | None -> ()
+                              | Some resp -> (
+                                  match Response.Internal.take_upgrade resp with
+                                  | Some upgrade_handler ->
+                                      write_upgrade_headers ~output resp;
+                                      Eio.Switch.run (fun conn_sw ->
+                                          upgrade_handler ~sw:conn_sw ~clock
+                                            ~stop ~input ~output)
+                                  | None ->
+                                      let unbuffered_stream =
+                                        is_unbuffered_stream resp
+                                      in
+                                      let resp_wants_close =
+                                        match
+                                          Response.header resp "Connection"
+                                        with
+                                        | Some v ->
+                                            String.equal
+                                              (String.lowercase_ascii
+                                                 (String.trim v))
+                                              "close"
+                                        | None -> false
+                                      in
+                                      let force_close =
+                                        unbuffered_stream || draining ()
+                                        || resp.status
+                                           = Status.content_too_large
+                                        || resp.status = Status.request_timeout
+                                        || (req_has_body && not !body_eof)
+                                        || resp_wants_close
+                                      in
+                                      let keep_alive =
+                                        (not force_close)
+                                        && Cohttp.Request.is_keep_alive
+                                             cohttp_req
+                                      in
+                                      write_response ~output
+                                        ?input:
+                                          (if unbuffered_stream then Some input
+                                           else None)
+                                        ?stop:
+                                          (if unbuffered_stream then Some stop
+                                           else None)
+                                        ~unbuffered_stream ~keep_alive resp;
+                                      if keep_alive then loop ~is_first:false)))
+                      )
+              in
+              loop ~is_first:true
+            with
+            | Eio.Io (Eio.Net.E (Connection_reset _), _) -> ()
+            | End_of_file -> ()
+            | Eio.Buf_read.Buffer_limit_exceeded -> ()
+            | Eio.Cancel.Cancelled _ as exn -> raise exn
+            | _ -> ())
   in
   Eio.Fiber.first
     (fun () ->
@@ -573,7 +636,7 @@ let ip_of_host host =
              host)
 
 let serve ~sw ~env ~config ~bind ~stop ?is_draining ?readiness_grace_s ?on_ready
-    handler =
+    ?upgrade_connection ?on_upgrade_error handler =
   let net = (env#net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t) in
   let clock = (env#clock : float Eio.Time.clock_ty Eio.Resource.t) in
   let listen_sock :
@@ -590,4 +653,4 @@ let serve ~sw ~env ~config ~bind ~stop ?is_draining ?readiness_grace_s ?on_ready
         Eio.Net.listen net ~sw ~backlog:128 ~reuse_addr:true (`Tcp (ip, port))
   in
   serve_socket ~sw ~clock ~config ~socket:listen_sock ~stop ?is_draining
-    ?readiness_grace_s ?on_ready handler
+    ?readiness_grace_s ?on_ready ?upgrade_connection ?on_upgrade_error handler

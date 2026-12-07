@@ -198,11 +198,13 @@ function buildSnapshotData(version) {
   const smtpLockedText = readText(join(REPO_ROOT, 'drivers/smtp/camavel_driver_smtp.opam.locked'))
   const redisLockedText = readText(join(REPO_ROOT, 'drivers/redis/camavel_driver_redis.opam.locked'))
   const oauthLockedText = readText(join(REPO_ROOT, 'drivers/oauth/camavel_driver_oauth.opam.locked'))
+  const tlsLockedText = readText(join(REPO_ROOT, 'drivers/tls/camavel_driver_tls.opam.locked'))
   const rootDuneText = readText(join(REPO_ROOT, 'dune-project'))
   const s3DunePath = join(REPO_ROOT, 'drivers/s3/dune-project')
   const smtpDunePath = join(REPO_ROOT, 'drivers/smtp/dune-project')
   const redisDunePath = join(REPO_ROOT, 'drivers/redis/dune-project')
   const oauthDunePath = join(REPO_ROOT, 'drivers/oauth/dune-project')
+  const tlsDunePath = join(REPO_ROOT, 'drivers/tls/dune-project')
   const fmtText = readText(join(REPO_ROOT, '.ocamlformat'))
   const starterPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'starter/package.json'), 'utf8'))
   const ciText = readText(join(REPO_ROOT, '.github/workflows/ci.yml'))
@@ -231,6 +233,7 @@ function buildSnapshotData(version) {
   const smtpLockedCount = (smtpLockedText.match(/^\s*"[^"]+"\s*\{\s*=\s*"/gm) ?? []).length
   const redisLockedCount = (redisLockedText.match(/^\s*"[^"]+"\s*\{\s*=\s*"/gm) ?? []).length
   const oauthLockedCount = (oauthLockedText.match(/^\s*"[^"]+"\s*\{\s*=\s*"/gm) ?? []).length
+  const tlsLockedCount = (tlsLockedText.match(/^\s*"[^"]+"\s*\{\s*=\s*"/gm) ?? []).length
 
   const rootParsed = parseDuneProjectPackages(
     rootDuneText,
@@ -284,6 +287,17 @@ function buildSnapshotData(version) {
       ).packages,
     )
   }
+  if (existsSync(tlsDunePath)) {
+    packages.push(
+      ...parseDuneProjectPackages(
+        readText(tlsDunePath),
+        false,
+        'tls-overlay',
+        'Pure-OCaml TLS overlay (dune-workspace.tls / dune-workspace.drivers)',
+        () => 'drivers/tls',
+      ).packages,
+    )
+  }
 
   return {
     schemaVersion: 1,
@@ -313,6 +327,7 @@ function buildSnapshotData(version) {
       smtpLockedCount,
       redisLockedCount,
       oauthLockedCount,
+      tlsLockedCount,
     },
     workspace: {
       version: rootParsed.version,

@@ -21,18 +21,19 @@ Build the release image from the repository root (or from a scaffolded standalon
 docker build -t camavel-app:release .
 ```
 
-Optional S3 and SMTP driver overlays remain excluded by default via the root `dune-workspace` (`(dirs :standard \ drivers)`). Pass `--build-arg DUNE_WORKSPACE=dune-workspace.drivers` only when your application opts into those packages.
+Optional S3, SMTP, Redis, OAuth, and TLS driver overlays remain excluded by default via the root `dune-workspace` (`(dirs :standard \ drivers)`). Pass `--build-arg DUNE_WORKSPACE=dune-workspace.drivers` (or `dune-workspace.tls` for TLS alone) only when your application opts into those packages.
 
 ## Pre-cutover verification (`camavel config:check` and `Config_check`)
 
-Run `camavel config:check --env production --json` before container replacement and as the first step of the one-shot `migrate` init container. Backed by `Camavel.Config_check`, it evaluates `Camavel.Config.decode` alongside six production readiness checks and exits with code `3` on any failure without echoing raw secret bytes or database passwords:
+Run `camavel config:check --env production --json` before container replacement and as the first step of the one-shot `migrate` init container. Backed by `Camavel.Config_check`, it evaluates `Camavel.Config.decode` alongside seven production readiness checks and exits with code `3` on any failure without echoing raw secret bytes or database passwords:
 
 1. **`app_key_entropy` (`APP_KEY`):** Decodes at least 32 bytes via `Camavel.Secret.decode_app_key`, rejects known documentation and starter placeholders via SHA-256 + `Eqaf.equal`, and requires at least `16` distinct bytes and Shannon entropy `>= 3.5` bits/byte.
 2. **`app_url_https` (`APP_URL`, `APP_SECURE_COOKIES` / `SECURE_COOKIES`):** Requires an `https://` origin free of userinfo, query, or fragment, rejects loopback hosts (`localhost`, `127.0.0.1`, `0.0.0.0`, `::1`) unless `CAMAVEL_ALLOW_LOCAL_HTTPS=true`, and requires secure session cookies.
 3. **`database_url_postgres` (`DATABASE_URL`):** Requires PostgreSQL (`postgresql://...`) unless `CAMAVEL_ALLOW_SQLITE_IN_PRODUCTION=true` (which emits a warning).
 4. **`vite_manifest_present` (`PUBLIC_DIR`):** Rejects `CAMAVEL_VITE_ORIGIN` in production, resolves `build/.vite/manifest.json` (or `build/manifest.json`), and confirms every referenced JS and CSS file exists with size `> 0`.
-5. **`trusted_proxies_cidr` (`TRUSTED_PROXIES`):** Requires bounded reverse-proxy CIDRs on TCP listeners (unless `CAMAVEL_DIRECT_HTTP_EDGE=true`) and rejects `0.0.0.0/0`, `::/0`, IPv4 prefixes `< /8`, and IPv6 prefixes `< /16`.
+5. **`trusted_proxies_cidr` (`TRUSTED_PROXIES`):** Requires bounded reverse-proxy CIDRs on TCP listeners (unless `CAMAVEL_DIRECT_HTTP_EDGE=true` or direct in-app TLS is configured with `TLS_CERT_PATH` and `TLS_KEY_PATH`) and rejects `0.0.0.0/0`, `::/0`, IPv4 prefixes `< /8`, and IPv6 prefixes `< /16`.
 6. **`production_drivers_and_probes` (`SESSION_DRIVER`, `MAIL_DRIVER`, `CAMAVEL_ENABLE_CHAOS_PROBES`):** Rejects `SESSION_DRIVER=memory`, rejects `MAIL_DRIVER=capture` unless `CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION=true`, validates credentials for opted-in HTTP mail or S3 drivers, and fails if `CAMAVEL_ENABLE_CHAOS_PROBES=true` without `--allow-chaos-probes`.
+7. **`tls_certificate_preflight` (`TLS_CERT_PATH`, `TLS_KEY_PATH`, `TLS_SNI_MAP`, `--tls-min-days`):** Skips cleanly when neither `TLS_CERT_PATH` nor `TLS_KEY_PATH` is set (reverse-proxy deployments). When configured, uses zero-dependency pure-OCaml PEM/ASN.1 DER parsing (`Camavel.Tls_pem_check`) to verify readability, leaf certificate validity window against `--tls-min-days` (default `14`), and exact RSA, EC, or Ed25519 public-key parity between each certificate and private key without linking TLS or OpenSSL into core packages.
 
 ```ocaml check
 let verify_key_quality (raw_key : string) =
@@ -49,6 +50,47 @@ Slim runtime images do not install `curl` or `wget`, and they do not carry `dune
 
 - **Built-in HTTP probes (`camavel healthcheck`):** Container `HEALTHCHECK` definitions call `/usr/local/bin/camavel healthcheck --probe liveness` (`/healthz`) or `--probe readiness` (`/readyz`). Exit codes are `0` on HTTP `200`, `1` on non-`200` (such as `503` while draining), `2` on malformed flags or URLs, and `4` on connection refusal or timeout.
 - **Direct PID 1 signal delivery (`CAMAVEL_APP_BIN`):** When `camavel queue:work` or `camavel schedule:work` runs inside a container, `Camavel_cli.App_introspect` resolves `CAMAVEL_APP_BIN` (falling back to `./bin/main.exe` and `/usr/local/bin/camavel-web`) and replaces the CLI process image via `Unix.execve`. Container `SIGTERM` and `SIGKILL` signals therefore reach the Eio runtime directly without an intermediate wrapper process.
+
+## Optional in-app pure-OCaml TLS (`camavel_driver_tls`)
+
+Reverse-proxy TLS termination (Caddy, nginx, or a cloud load balancer) remains the default recommendation for most production deployments. When you need proxy-free HTTPS inside the Camavel binary, opt into the isolated MIT driver `camavel_driver_tls` (`drivers/tls/`, built via `dune-workspace.tls` or `dune-workspace.drivers`).
+
+`camavel_driver_tls` uses pure-OCaml OCaml-TLS (`tls-eio`, `tls`, `x509`, `ca-certs`, `mirage-crypto-pk`) with zero OpenSSL dependency and integrates directly with `Camavel_http.Server.serve_socket` through its TLS-agnostic `?upgrade_connection` seam:
+
+- **Hardened protocol floor:** Enforces TLS 1.3 and TLS 1.2 with strictly curated AEAD forward-secret ciphers (`Tls_config.allowed_ciphers`) and ALPN `http/1.1`, rejecting TLS 1.0, TLS 1.1, CBC suites, RC4, 3DES, and static RSA key exchange.
+- **Direct-TLS HTTPS awareness:** Upgraded connections set `Camavel_http.Request.is_secure = true`, so `Camavel_http.Trusted_proxy.resolve` and `effective_scheme` report `Https` without proxy headers, automatically emitting `Strict-Transport-Security` (HSTS) and `Secure` cookies while keeping `TRUSTED_PROXIES` empty.
+- **SNI multi-cert routing and atomic `SIGHUP` hot-reload:** `Cert_reloader` installs an async-signal-safe `SIGHUP` self-pipe listener that swaps the live `Tls.Config.server` atomically via `Atomic.t`. If a rotated PEM file is malformed, expired, or key-mismatched, the reloader logs an error and preserves the previously loaded valid bundle with zero dropped handshakes.
+- **Optional HTTP `308` redirect:** Pass `?redirect_http_port:80` and `?redirect_canonical_host:"app.example.com"` to `Camavel_driver_tls.Server.serve` to redirect cleartext requests with `308 Permanent Redirect` while validating the `Host` header against CR/LF and injection attempts (`400 Bad Request` on invalid hosts).
+
+```ocaml
+let serve_with_in_app_tls ~sw ~env ~http_config ~tls_config ~stop handler =
+  Camavel_driver_tls.Server.serve
+    ~sw
+    ~env
+    ~http_config
+    ~tls_config
+    ~bind:(Camavel_http.Server.Tcp { host = "0.0.0.0"; port = 443 })
+    ~redirect_http_port:80
+    ~redirect_canonical_host:"app.example.com"
+    ~reload_on_sighup:true
+    ~stop
+    handler
+```
+
+Core `Camavel_http` remains completely TLS-agnostic; you can verify direct-TLS HTTPS scheme recognition and zero-dependency PEM preflight directly in unit tests:
+
+```ocaml check
+let verify_direct_tls_https_scheme () =
+  let req =
+    Camavel_http.Request.make_test ~is_secure:true Camavel_http.Method.GET "/"
+  in
+  let resolved =
+    Camavel_http.Trusted_proxy.resolve Camavel_http.Trusted_proxy.none req
+  in
+  resolved.scheme = Camavel_http.Trusted_proxy.Https
+```
+
+Run `camavel config:check --env production --tls-min-days 14 --json` before deployment or certificate rotation to validate PEM integrity, key-to-certificate parity, and remaining validity days.
 
 ## Two-phase `SIGTERM` drain and Caddy routing
 

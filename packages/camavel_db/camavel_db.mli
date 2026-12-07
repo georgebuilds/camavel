@@ -17,6 +17,7 @@ module Jobs = Jobs
 module Failed_jobs = Failed_jobs
 module Pg_listener = Pg_listener
 module Worker = Worker
+module Workflow_store = Workflow_store
 module Db_check = Db_check
 
 val ensure_bytecode_shim : unit -> unit

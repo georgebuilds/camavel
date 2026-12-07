@@ -55,6 +55,18 @@ val clock_key : float Eio.Time.clock_ty Eio.Resource.t Request.Attr.key
     and WebSocket handlers observe graceful [SIGTERM] drain and the server's
     authoritative Eio clock without changing {!Middleware.handler}. *)
 
+type transport_connection = {
+  flow : Eio.Flow.two_way_ty Eio.Resource.t;
+  is_secure : bool;
+  close : unit -> unit;
+}
+
+type connection_upgrader =
+  sw:Eio.Switch.t ->
+  peer_addr:Eio.Net.Sockaddr.stream ->
+  [ `Generic | `Unix ] Eio.Net.stream_socket_ty Eio.Resource.t ->
+  (transport_connection, string) result
+
 val serve_socket :
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
@@ -64,6 +76,8 @@ val serve_socket :
   ?is_draining:(unit -> bool) ->
   ?readiness_grace_s:float ->
   ?on_ready:(unit -> unit) ->
+  ?upgrade_connection:connection_upgrader ->
+  ?on_upgrade_error:(peer_addr:string -> string -> unit) ->
   Middleware.handler ->
   unit
 (** When [stop] resolves (or [is_draining ()] becomes [true]), immediately sets
@@ -85,5 +99,7 @@ val serve :
   ?is_draining:(unit -> bool) ->
   ?readiness_grace_s:float ->
   ?on_ready:(unit -> unit) ->
+  ?upgrade_connection:connection_upgrader ->
+  ?on_upgrade_error:(peer_addr:string -> string -> unit) ->
   Middleware.handler ->
   unit

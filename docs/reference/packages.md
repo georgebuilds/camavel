@@ -1,6 +1,6 @@
 ---
 title: Package map
-description: "Live workspace inventory of Camavel's ten default MIT packages (including camavel_inertia_melange) and four isolated production driver overlays (S3, SMTP, Redis, and OAuth), generated directly from dune-project and .mli interfaces."
+description: "Live workspace inventory of Camavel's ten default MIT packages (including camavel_inertia_melange) and five isolated production driver overlays (S3, SMTP, Redis, OAuth, and TLS), generated directly from dune-project and .mli interfaces."
 ---
 
 <script setup lang="ts">
@@ -10,7 +10,7 @@ import { data as workspace } from '../.vitepress/workspace.data'
 
 # Package map
 
-This page is generated at build time from root `dune-project`, `drivers/s3/dune-project`, `drivers/smtp/dune-project`, `drivers/redis/dune-project`, `drivers/oauth/dune-project`, `camavel.opam.locked`, and public `.mli` interfaces under `packages/` and `drivers/`. Browse the full hyperlinked signatures in the <a :href="withBase('/api/index.html')" target="_self">Unified OCaml and Melange API Reference</a>.
+This page is generated at build time from root `dune-project`, `drivers/s3/dune-project`, `drivers/smtp/dune-project`, `drivers/redis/dune-project`, `drivers/oauth/dune-project`, `drivers/tls/dune-project`, `camavel.opam.locked`, and public `.mli` interfaces under `packages/` and `drivers/`. Browse the full hyperlinked signatures in the <a :href="withBase('/api/index.html')" target="_self">Unified OCaml and Melange API Reference</a>.
 
 ## Workspace packages
 
@@ -54,13 +54,13 @@ The default workspace targets Dune language `{{ workspace.duneLang }}` under the
 
 ## Opam release dry-run and public packaging verification
 
-Before tagging a release or opening an `ocaml/opam-repository` pull request, dry-run all fourteen MIT packages across the five standalone release archives (`camavel-<ver>.tar.gz`, `camavel_driver_s3-<ver>.tar.gz`, `camavel_driver_smtp-<ver>.tar.gz`, `camavel_driver_redis-<ver>.tar.gz`, and `camavel_driver_oauth-<ver>.tar.gz`):
+Before tagging a release or opening an `ocaml/opam-repository` pull request, dry-run all fifteen MIT packages across the six standalone release archives (`camavel-<ver>.tar.gz`, `camavel_driver_s3-<ver>.tar.gz`, `camavel_driver_smtp-<ver>.tar.gz`, `camavel_driver_redis-<ver>.tar.gz`, `camavel_driver_oauth-<ver>.tar.gz`, and `camavel_driver_tls-<ver>.tar.gz`):
 
 ```bash
 python3 scripts/verify-opam-release.py --selftest --json
 python3 scripts/verify-opam-release.py --version 0.1.1 --out-dir /tmp/camavel-opam-dryrun --lint-warnings=+all --json
 ```
 
-The verifier exports tracked sources into an isolated staging directory without modifying your Git working tree, runs annotated-tag `dune subst` watermark substitution, packs deterministic `.tar.gz` tarballs with SHA-256 and SHA-512 checksums, generates canonical `opam-repository/packages/<pkg>/<pkg>.<ver>/opam` manifests, executes strict `opam lint` with local `file://` archive checksum checks, and verifies all fourteen packages sequentially in topological order from unpacked archives outside Git across `@install`, `@runtest` (with `DATABASE_URL` unset and without Node.js), and `ODOC_WARN_ERROR=true @doc`. Pass `--check-upstream` to query `opam.ocaml.org` for package name collisions.
+The verifier exports tracked sources into an isolated staging directory without modifying your Git working tree, runs annotated-tag `dune subst` watermark substitution, packs deterministic `.tar.gz` tarballs with SHA-256 and SHA-512 checksums, generates canonical `opam-repository/packages/<pkg>/<pkg>.<ver>/opam` manifests, executes strict `opam lint` with local `file://` archive checksum checks, and verifies all fifteen packages sequentially in topological order from unpacked archives outside Git across `@install`, `@runtest` (with `DATABASE_URL` unset and without Node.js), and `ODOC_WARN_ERROR=true @doc`. Pass `--check-upstream` to query `opam.ocaml.org` for package name collisions.
 
 For Inertia v3 wire protocol fixtures across `camavel_inertia` and `camavel_inertia_melange`, see [Inertia v3 compatibility](/reference/inertia-compatibility).

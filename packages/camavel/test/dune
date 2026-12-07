@@ -193,6 +193,7 @@
   camavel_db
   camavel_http
   base64
+  ptime
   unix
   yojson
   alcotest
@@ -204,6 +205,78 @@
  (package camavel)
  (modes exe)
  (libraries camavel alcotest))
+
+(test
+ (name test_workflow)
+ (modules test_workflow)
+ (package camavel)
+ (modes exe)
+ (deps
+  (source_tree ../../../starter/database/migrations))
+ (libraries
+  camavel
+  camavel_db
+  camavel_migrations
+  camavel_shared
+  caqti
+  caqti.classic
+  caqti-eio
+  postgresql
+  eio
+  eio_main
+  ptime
+  uri
+  unix
+  yojson
+  alcotest))
+
+(test
+ (name test_workflow_crash)
+ (modules test_workflow_crash)
+ (package camavel)
+ (modes exe)
+ (deps
+  (source_tree ../../../starter/database/migrations))
+ (libraries
+  camavel
+  camavel_db
+  camavel_migrations
+  camavel_shared
+  caqti
+  caqti.classic
+  caqti-eio
+  postgresql
+  eio
+  eio_main
+  ptime
+  uri
+  unix
+  yojson
+  alcotest))
+
+(test
+ (name test_workflow_saga)
+ (modules test_workflow_saga)
+ (package camavel)
+ (modes exe)
+ (deps
+  (source_tree ../../../starter/database/migrations))
+ (libraries
+  camavel
+  camavel_db
+  camavel_migrations
+  camavel_shared
+  caqti
+  caqti.classic
+  caqti-eio
+  postgresql
+  eio
+  eio_main
+  ptime
+  uri
+  unix
+  yojson
+  alcotest))
 
 (cram
  (enabled_if

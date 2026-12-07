@@ -113,7 +113,7 @@ let test_valid_production_and_secret_redaction () =
       ~source ~file_exists:disk_file_exists ~file_size:disk_file_size ()
   in
   Alcotest.(check bool) "valid prod report ok=true" true report.ok;
-  Alcotest.(check int) "6 checks emitted" 6 (List.length report.checks);
+  Alcotest.(check int) "7 checks emitted" 7 (List.length report.checks);
   Alcotest.(check bool)
     "fingerprint present" true
     (Option.is_some report.fingerprint);
@@ -443,6 +443,231 @@ let test_inertia_ssr_and_history_config () =
   Alcotest.(check string)
     "remote SSR URL failure code" "invalid_inertia_ssr_url" item.code
 
+(* Minimal ASN.1 DER encoder strictly for deterministic offline X.509 test fixtures *)
+let der_len n =
+  if n < 0x80 then String.make 1 (Char.chr n)
+  else if n < 0x100 then Printf.sprintf "\x81%c" (Char.chr n)
+  else Printf.sprintf "\x82%c%c" (Char.chr (n lsr 8)) (Char.chr (n land 0xff))
+
+let der_tlv tag content =
+  String.make 1 (Char.chr tag) ^ der_len (String.length content) ^ content
+
+let der_seq items = der_tlv 0x30 (String.concat "" items)
+
+let der_int bytes =
+  let padded =
+    if String.length bytes > 0 && Char.code bytes.[0] >= 0x80 then
+      "\x00" ^ bytes
+    else bytes
+  in
+  der_tlv 0x02 padded
+
+let der_oid bytes = der_tlv 0x06 bytes
+let der_null = "\x05\x00"
+let der_bit_string bytes = der_tlv 0x03 ("\x00" ^ bytes)
+let der_utc_time s = der_tlv 0x17 s
+let der_gen_time s = der_tlv 0x18 s
+
+let pem_wrap label der =
+  Printf.sprintf "-----BEGIN %s-----\n%s\n-----END %s-----\n" label
+    (Base64.encode_string ~pad:true der)
+    label
+
+let make_rsa_fixture ~modulus ~exponent ~not_before_der ~not_after_der =
+  let rsa_oid = "\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01" in
+  let alg_id = der_seq [ der_oid rsa_oid; der_null ] in
+  let spki =
+    der_seq
+      [ alg_id; der_bit_string (der_seq [ der_int modulus; der_int exponent ]) ]
+  in
+  let validity = der_seq [ not_before_der; not_after_der ] in
+  let tbs =
+    der_seq
+      [
+        der_tlv 0xa0 (der_int "\x02");
+        der_int "\x01";
+        alg_id;
+        der_seq [];
+        validity;
+        der_seq [];
+        spki;
+      ]
+  in
+  let cert_der = der_seq [ tbs; alg_id; der_bit_string "\x00" ] in
+  let pkcs1_der =
+    der_seq
+      [
+        der_int "\x00";
+        der_int modulus;
+        der_int exponent;
+        der_int "\x01";
+        der_int "\x02";
+        der_int "\x03";
+        der_int "\x04";
+        der_int "\x05";
+        der_int "\x06";
+      ]
+  in
+  let pkcs8_der = der_seq [ der_int "\x00"; alg_id; der_tlv 0x04 pkcs1_der ] in
+  ( pem_wrap "CERTIFICATE" cert_der,
+    pem_wrap "PRIVATE KEY" pkcs8_der,
+    pem_wrap "RSA PRIVATE KEY" pkcs1_der )
+
+let test_tls_certificate_preflight_matrix () =
+  let now = Option.get (Ptime.of_date_time ((2026, 6, 1), ((12, 0, 0), 0))) in
+  let mod_a = String.make 32 '\xab' in
+  let mod_b = String.make 32 '\xcd' in
+  let exp = "\x01\x00\x01" in
+  let valid_cert, valid_key_p8, valid_key_p1 =
+    make_rsa_fixture ~modulus:mod_a ~exponent:exp
+      ~not_before_der:(der_utc_time "260101000000Z")
+      ~not_after_der:(der_utc_time "261231235959Z")
+  in
+  let _other_cert, mismatched_key, _ =
+    make_rsa_fixture ~modulus:mod_b ~exponent:exp
+      ~not_before_der:(der_utc_time "260101000000Z")
+      ~not_after_der:(der_utc_time "261231235959Z")
+  in
+  let expired_cert, expired_key, _ =
+    make_rsa_fixture ~modulus:mod_a ~exponent:exp
+      ~not_before_der:(der_utc_time "250101000000Z")
+      ~not_after_der:(der_utc_time "260501000000Z")
+  in
+  let soon_cert, soon_key, _ =
+    make_rsa_fixture ~modulus:mod_a ~exponent:exp
+      ~not_before_der:(der_utc_time "260101000000Z")
+      ~not_after_der:(der_gen_time "20260606120000Z")
+  in
+  let future_cert, future_key, _ =
+    make_rsa_fixture ~modulus:mod_a ~exponent:exp
+      ~not_before_der:(der_utc_time "260701000000Z")
+      ~not_after_der:(der_utc_time "261231235959Z")
+  in
+  with_temp_vite_public_dir @@ fun public_dir ->
+  let write name content =
+    let p = Filename.concat public_dir name in
+    Out_channel.with_open_bin p (fun oc -> Out_channel.output_string oc content);
+    p
+  in
+  let valid_cert_p = write "valid.crt" valid_cert in
+  let valid_key_p8_p = write "valid_p8.key" valid_key_p8 in
+  let valid_key_p1_p = write "valid_p1.key" valid_key_p1 in
+  let bad_pem_p = write "corrupt.crt" "NOT A PEM FILE" in
+  let mismatch_key_p = write "mismatch.key" mismatched_key in
+  let expired_cert_p = write "expired.crt" expired_cert in
+  let expired_key_p = write "expired.key" expired_key in
+  let soon_cert_p = write "soon.crt" soon_cert in
+  let soon_key_p = write "soon.key" soon_key in
+  let future_cert_p = write "future.crt" future_cert in
+  let future_key_p = write "future.key" future_key in
+
+  let base = base_valid_env ~public_dir in
+  let eval_tls ?(tls_min_days = 14) overrides =
+    let pairs = override_env base overrides in
+    let source = Camavel.Config.Source.of_assoc pairs in
+    Camavel.Config_check.evaluate ~target_env:Camavel.Config.App_env.Production
+      ~tls_min_days ~now ~source ~file_exists:disk_file_exists
+      ~file_size:disk_file_size ()
+  in
+
+  (* 1. Valid PKCS#8 + empty TRUSTED_PROXIES allowed under direct in-app TLS *)
+  let r_ok =
+    eval_tls
+      [
+        ("TRUSTED_PROXIES", "");
+        ("TLS_CERT_PATH", valid_cert_p);
+        ("TLS_KEY_PATH", valid_key_p8_p);
+      ]
+  in
+  Alcotest.(check bool) "valid TLS + empty TRUSTED_PROXIES passes" true r_ok.ok;
+  Alcotest.(check string)
+    "tls_cert_ok" "tls_cert_ok"
+    (find_check r_ok "tls_certificate_preflight").code;
+  Alcotest.(check string)
+    "trusted_proxies_ok" "trusted_proxies_ok"
+    (find_check r_ok "trusted_proxies_cidr").code;
+
+  (* 1b. Valid PKCS#1 RSA key *)
+  let r_p1 =
+    eval_tls
+      [ ("TLS_CERT_PATH", valid_cert_p); ("TLS_KEY_PATH", valid_key_p1_p) ]
+  in
+  Alcotest.(check bool) "valid PKCS#1 key passes" true r_p1.ok;
+
+  (* 2. Incomplete config *)
+  let r_inc = eval_tls [ ("TLS_CERT_PATH", valid_cert_p) ] in
+  Alcotest.(check bool) "incomplete fails" false r_inc.ok;
+  Alcotest.(check string)
+    "tls_config_incomplete" "tls_config_incomplete"
+    (find_check r_inc "tls_certificate_preflight").code;
+
+  (* 3. Missing PEM file *)
+  let r_miss =
+    eval_tls
+      [
+        ("TLS_CERT_PATH", Filename.concat public_dir "does_not_exist.crt");
+        ("TLS_KEY_PATH", valid_key_p8_p);
+      ]
+  in
+  Alcotest.(check bool) "missing cert fails" false r_miss.ok;
+  Alcotest.(check string)
+    "tls_cert_missing" "tls_cert_missing"
+    (find_check r_miss "tls_certificate_preflight").code;
+
+  (* 4. Malformed PEM / DER *)
+  let r_bad =
+    eval_tls [ ("TLS_CERT_PATH", bad_pem_p); ("TLS_KEY_PATH", valid_key_p8_p) ]
+  in
+  Alcotest.(check bool) "malformed PEM fails" false r_bad.ok;
+  Alcotest.(check string)
+    "tls_pem_invalid" "tls_pem_invalid"
+    (find_check r_bad "tls_certificate_preflight").code;
+
+  (* 5. Key-to-cert mismatch *)
+  let r_mm =
+    eval_tls
+      [ ("TLS_CERT_PATH", valid_cert_p); ("TLS_KEY_PATH", mismatch_key_p) ]
+  in
+  Alcotest.(check bool) "key mismatch fails" false r_mm.ok;
+  Alcotest.(check string)
+    "tls_key_cert_mismatch" "tls_key_cert_mismatch"
+    (find_check r_mm "tls_certificate_preflight").code;
+
+  (* 6. Expired certificate *)
+  let r_exp =
+    eval_tls
+      [ ("TLS_CERT_PATH", expired_cert_p); ("TLS_KEY_PATH", expired_key_p) ]
+  in
+  Alcotest.(check bool) "expired cert fails" false r_exp.ok;
+  Alcotest.(check string)
+    "tls_cert_expired" "tls_cert_expired"
+    (find_check r_exp "tls_certificate_preflight").code;
+
+  (* 7. Not yet valid certificate *)
+  let r_fut =
+    eval_tls
+      [ ("TLS_CERT_PATH", future_cert_p); ("TLS_KEY_PATH", future_key_p) ]
+  in
+  Alcotest.(check bool) "future cert fails" false r_fut.ok;
+  Alcotest.(check string)
+    "tls_cert_not_yet_valid" "tls_cert_not_yet_valid"
+    (find_check r_fut "tls_certificate_preflight").code;
+
+  (* 8. Expiring within 14 days (5 days remaining) fails at min_days=14, passes at min_days=3 *)
+  let r_soon =
+    eval_tls ~tls_min_days:14
+      [ ("TLS_CERT_PATH", soon_cert_p); ("TLS_KEY_PATH", soon_key_p) ]
+  in
+  Alcotest.(check bool) "expiring soon fails at 14d" false r_soon.ok;
+  Alcotest.(check string)
+    "tls_cert_expiring_soon" "tls_cert_expiring_soon"
+    (find_check r_soon "tls_certificate_preflight").code;
+  let r_soon_ok =
+    eval_tls ~tls_min_days:3
+      [ ("TLS_CERT_PATH", soon_cert_p); ("TLS_KEY_PATH", soon_key_p) ]
+  in
+  Alcotest.(check bool) "5d remaining passes at min_days=3" true r_soon_ok.ok
+
 let () =
   Alcotest.run "test_config_check"
     [
@@ -456,5 +681,7 @@ let () =
             test_qcheck_entropy_and_cidr_500;
           Alcotest.test_case "Inertia history encryption and SSR URL validation"
             `Quick test_inertia_ssr_and_history_config;
+          Alcotest.test_case "TLS PEM/DER preflight failure matrix" `Quick
+            test_tls_certificate_preflight_matrix;
         ] );
     ]

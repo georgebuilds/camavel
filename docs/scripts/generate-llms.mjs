@@ -243,6 +243,12 @@ const SECTIONS = [
           'Zero-extra-dependency Camavel_http.Realtime channels: chunk-flushed SSE with Last-Event-ID replay, RFC 6455 WebSockets with strict Origin CSWSH protection, Gate.authorize_channel, bounded backpressure, and graceful SIGTERM drain.',
       },
       {
+        rel: 'guide/workflows.md',
+        title: 'Durable step workflows',
+        description:
+          'Transactional Camavel.Workflow orchestration with typed Step.run memoization across crashes, slot-free Step.sleep and Step.wait_event parking, crash-safe reverse-order saga compensation, and camavel workflow:* operator CLI.',
+      },
+      {
         rel: 'guide/deployment-and-operations.md',
         title: 'Deployment and operations',
         description:
@@ -310,7 +316,7 @@ const SECTIONS = [
         rel: 'reference/packages.md',
         title: 'Package map',
         description:
-          'Live inventory of Camavel default MIT packages, isolated S3 and SMTP overlays, locked opam count, and public .mli interfaces.',
+          'Live inventory of Camavel default MIT packages, isolated S3, SMTP, Redis, OAuth, and TLS overlays, locked opam count, and public .mli interfaces.',
       },
       {
         rel: 'reference/inertia-compatibility.md',
@@ -334,7 +340,7 @@ const SECTIONS = [
         rel: 'reference/cli.md',
         title: 'camavel CLI',
         description:
-          'All 20 camavel subcommands, flags, deterministic schemaVersion 1 JSON envelopes, and exit codes 0 through 5.',
+          'All 32 camavel subcommands, flags, deterministic schemaVersion 1 JSON envelopes, and exit codes 0 through 5.',
       },
       {
         rel: 'reference/error-handling.md',
@@ -461,11 +467,16 @@ function readRepoContext() {
     join(REPO_ROOT, 'drivers/oauth/camavel_driver_oauth.opam.locked'),
     'utf8',
   ).replace(/\r\n/g, '\n')
+  const tlsLockedText = readFileSync(
+    join(REPO_ROOT, 'drivers/tls/camavel_driver_tls.opam.locked'),
+    'utf8',
+  ).replace(/\r\n/g, '\n')
   const rootDuneText = readFileSync(join(REPO_ROOT, 'dune-project'), 'utf8').replace(/\r\n/g, '\n')
   const s3DunePath = join(REPO_ROOT, 'drivers/s3/dune-project')
   const smtpDunePath = join(REPO_ROOT, 'drivers/smtp/dune-project')
   const redisDunePath = join(REPO_ROOT, 'drivers/redis/dune-project')
   const oauthDunePath = join(REPO_ROOT, 'drivers/oauth/dune-project')
+  const tlsDunePath = join(REPO_ROOT, 'drivers/tls/dune-project')
   const fmtText = readFileSync(join(REPO_ROOT, '.ocamlformat'), 'utf8').replace(/\r\n/g, '\n')
   const starterPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'starter/package.json'), 'utf8'))
   const ciText = readFileSync(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8').replace(/\r\n/g, '\n')
@@ -494,6 +505,7 @@ function readRepoContext() {
   const smtpLockedCount = (smtpLockedText.match(/^\s*"[^"]+"\s*\{=/gm) ?? []).length
   const redisLockedCount = (redisLockedText.match(/^\s*"[^"]+"\s*\{=/gm) ?? []).length
   const oauthLockedCount = (oauthLockedText.match(/^\s*"[^"]+"\s*\{=/gm) ?? []).length
+  const tlsLockedCount = (tlsLockedText.match(/^\s*"[^"]+"\s*\{=/gm) ?? []).length
   const rootParsed = parseDuneProjectPackages(
     rootDuneText,
     true,
@@ -537,6 +549,15 @@ function readRepoContext() {
     )
     packages.push(...oauthParsed.packages)
   }
+  if (existsSync(tlsDunePath)) {
+    const tlsParsed = parseDuneProjectPackages(
+      readFileSync(tlsDunePath, 'utf8').replace(/\r\n/g, '\n'),
+      false,
+      'Pure-OCaml TLS overlay (dune-workspace.tls / dune-workspace.drivers)',
+      () => 'drivers/tls',
+    )
+    packages.push(...tlsParsed.packages)
+  }
 
   return {
     pins: {
@@ -564,6 +585,7 @@ function readRepoContext() {
       smtpLockedCount,
       redisLockedCount,
       oauthLockedCount,
+      tlsLockedCount,
     },
     workspace: {
       version: rootParsed.version,
@@ -664,6 +686,7 @@ function cleanMarkdownForLlmsFull(rel, raw, ctx, siteUrl) {
     ['{{ pins.smtpLockedCount }}', String(ctx.pins.smtpLockedCount)],
     ['{{ pins.redisLockedCount }}', String(ctx.pins.redisLockedCount)],
     ['{{ pins.oauthLockedCount }}', String(ctx.pins.oauthLockedCount)],
+    ['{{ pins.tlsLockedCount }}', String(ctx.pins.tlsLockedCount)],
     ['{{ workspace.version }}', ctx.workspace.version],
     ['{{ workspace.license }}', ctx.workspace.license],
     ['{{ workspace.duneLang }}', ctx.workspace.duneLang],
@@ -743,7 +766,7 @@ export function generateLlmsFiles({ outDir, siteUrl }) {
     if (section.title === 'Reference') {
       const apiUrl = new URL('api/', siteUrl).href
       indexLines.push(
-        `- [Unified OCaml API Reference (odoc)](${apiUrl}): Complete hyperlinked .mli signatures and package overviews across all core MIT packages and isolated S3, SMTP, Redis, and OAuth production drivers.`,
+        `- [Unified OCaml API Reference (odoc)](${apiUrl}): Complete hyperlinked .mli signatures and package overviews across all core MIT packages and isolated S3, SMTP, Redis, OAuth, and TLS production drivers.`,
       )
     }
     indexLines.push('')

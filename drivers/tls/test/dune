@@ -1,0 +1,24 @@
+(test
+ (name tls_driver_test)
+ (modules ephemeral_pki tls_driver_test)
+ (package camavel_driver_tls)
+ (modes exe)
+ (libraries
+  camavel
+  camavel_http
+  camavel_driver_tls
+  eio
+  eio.unix
+  eio_main
+  cstruct
+  tls
+  tls-eio
+  x509
+  domain-name
+  mirage-crypto-rng
+  mirage-crypto-rng.unix
+  mirage-crypto-pk
+  ptime
+  ptime.clock.os
+  unix
+  alcotest))

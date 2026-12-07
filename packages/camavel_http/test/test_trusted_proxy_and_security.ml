@@ -981,6 +981,87 @@ let test_headers_crlf_and_request_body_cache () =
     (Some "application/json; charset=utf-8")
     (Http.Response.header r_408_api "Content-Type")
 
+let test_direct_tls_is_secure_hsts_and_cookies () =
+  let plain_req = Http.Request.make ~meth:GET ~target:"/app" () in
+  Alcotest.(check bool)
+    "plain request is_secure=false" false
+    (Http.Request.is_secure plain_req);
+  Alcotest.(check bool)
+    "plain request not https" false
+    (Http.Trusted_proxy.is_https plain_req);
+
+  let tls_req =
+    Http.Request.make ~is_secure:true ~client_addr:"198.51.100.42:54321"
+      ~meth:GET ~target:"/app" ()
+  in
+  Alcotest.(check bool)
+    "direct TLS request is_secure=true" true
+    (Http.Request.is_secure tls_req);
+  let resolved = Http.Trusted_proxy.resolve Http.Trusted_proxy.none tls_req in
+  Alcotest.(check bool)
+    "peer_trusted=false with Trusted_proxy.none" false resolved.peer_trusted;
+  Alcotest.(check string)
+    "direct TLS scheme is https" "https"
+    (Http.Trusted_proxy.scheme_to_string resolved.scheme);
+  Alcotest.(check bool)
+    "Trusted_proxy.is_https true without middleware" true
+    (Http.Trusted_proxy.is_https tls_req);
+
+  (* Security middleware emits HSTS with Trusted_proxy.none and force_https_assumed=false *)
+  let sec_cfg =
+    {
+      Sec.trusted_proxies = Http.Trusted_proxy.none;
+      headers = Sec.Headers_policy.default ~force_https_assumed:false ();
+      default_max_body_bytes = 1_048_576;
+      leak_guard = Sec.Response_leak_guard.disabled;
+    }
+  in
+  let handler =
+    Sec.middleware sec_cfg (fun _req -> Http.Response.text Http.Status.ok "ok")
+  in
+  let tls_resp = handler tls_req in
+  Alcotest.(check (option string))
+    "HSTS emitted on direct TLS without proxy headers"
+    (Some "max-age=31536000; includeSubDomains")
+    (Http.Response.header tls_resp "Strict-Transport-Security");
+  let plain_resp = handler plain_req in
+  Alcotest.(check (option string))
+    "HSTS omitted on plain HTTP" None
+    (Http.Response.header plain_resp "Strict-Transport-Security");
+
+  (* Session_store middleware emits Secure cookies automatically when is_secure=true *)
+  Eio_main.run @@ fun stdenv ->
+  let store = Http.Session.Store.in_memory () in
+  let sess_handler =
+    Http.Session_store.Middleware.wrap ~store ~clock:stdenv#clock
+      ~secure_cookies:false (fun req ->
+        let sess = Http.Session_store.Middleware.require_session req in
+        Http.Session.put sess ~key:"hello" "world";
+        Http.Response.text Http.Status.ok "ok")
+  in
+  let sess_resp = sess_handler tls_req in
+  let cookies =
+    Http.Headers.get_all (Http.Response.headers sess_resp) "Set-Cookie"
+  in
+  Alcotest.(check bool) "emits at least one Set-Cookie" true (cookies <> []);
+  let has_secure s =
+    let needle = "; Secure" in
+    let nlen = String.length needle in
+    let slen = String.length s in
+    let rec loop i =
+      if i + nlen > slen then false
+      else if String.sub s i nlen = needle then true
+      else loop (i + 1)
+    in
+    loop 0
+  in
+  List.iter
+    (fun c ->
+      Alcotest.(check bool)
+        ("Set-Cookie has Secure flag: " ^ c)
+        true (has_secure c))
+    cookies
+
 let () =
   Alcotest.run "test_trusted_proxy_and_security"
     [
@@ -996,6 +1077,9 @@ let () =
           Alcotest.test_case
             "untrusted peer spoofing defense & right-to-left XFF hop walk"
             `Quick test_forwarding_and_spoofing_defense;
+          Alcotest.test_case
+            "direct TLS Request.is_secure activates HSTS and Secure cookies"
+            `Quick test_direct_tls_is_secure_hsts_and_cookies;
         ] );
       ( "Csrf_defense_in_depth",
         [

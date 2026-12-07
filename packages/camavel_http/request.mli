@@ -18,6 +18,7 @@ val make :
   ?headers:(string * string) list ->
   ?body:string ->
   ?client_addr:string ->
+  ?is_secure:bool ->
   meth:Method.t ->
   target:string ->
   unit ->
@@ -36,6 +37,7 @@ val make_stream :
 val make_test :
   ?sw:Eio.Switch.t ->
   ?client_addr:string ->
+  ?is_secure:bool ->
   ?headers:(string * string) list ->
   ?body:string ->
   Method.t ->
@@ -63,6 +65,13 @@ val cookie : t -> string -> string option
 val content_length : t -> int64 option
 val client_addr : t -> string
 val with_client_addr : string -> t -> t
+
+val is_secure : t -> bool
+(** [true] when the HTTP connection was accepted over an in-app TLS transport
+    (such as [Camavel_driver_tls.Server]), [false] for plain TCP or Unix
+    sockets. *)
+
+val with_is_secure : bool -> t -> t
 val sw : t -> Eio.Switch.t
 val attr : 'a Attr.key -> t -> 'a option
 val with_attr : 'a Attr.key -> 'a -> t -> t

@@ -405,6 +405,10 @@ let test_subcommand_registry () =
       "schedule:list";
       "schedule:run";
       "schedule:work";
+      "workflow:list";
+      "workflow:inspect";
+      "workflow:retry";
+      "workflow:cancel";
       "make:migration";
       "make:controller";
       "make:request";

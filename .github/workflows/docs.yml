@@ -36,7 +36,7 @@ jobs:
 
       - name: Restore populated opam switch
         id: opam-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.opam
@@ -73,7 +73,7 @@ jobs:
           opam clean --download-cache --logs --untracked
 
       - name: Restore Dune build cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ~/.cache/dune
           key: v1-dune-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}

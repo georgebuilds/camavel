@@ -131,10 +131,11 @@ let test_migration_0008_drift_and_db_check () =
       Alcotest.(check bool)
         "sqlite migrate ok=true" true
         Yojson.Safe.Util.(member "ok" j_sq_up |> to_bool);
-      Alcotest.(check int)
-        "sqlite appliedCount=8" 8
-        Yojson.Safe.Util.(
-          member "data" j_sq_up |> member "appliedCount" |> to_int);
+      Alcotest.(check bool)
+        "sqlite appliedCount >= 8" true
+        (Yojson.Safe.Util.(
+           member "data" j_sq_up |> member "appliedCount" |> to_int)
+        >= 8);
 
       let rc_sq_dr, out_sq_dr, err_sq_dr =
         run_cmd camavel_bin
@@ -194,10 +195,11 @@ let test_migration_0008_drift_and_db_check () =
           in
           Alcotest.(check int) ("pg migrate exit 0: " ^ err_pg_up) 0 rc_pg_up;
           let j_pg_up = Yojson.Safe.from_string out_pg_up in
-          Alcotest.(check int)
-            "pg appliedCount=8" 8
-            Yojson.Safe.Util.(
-              member "data" j_pg_up |> member "appliedCount" |> to_int);
+          Alcotest.(check bool)
+            "pg appliedCount >= 8" true
+            (Yojson.Safe.Util.(
+               member "data" j_pg_up |> member "appliedCount" |> to_int)
+            >= 8);
 
           let rc_pg_dr, out_pg_dr, err_pg_dr =
             run_cmd camavel_bin

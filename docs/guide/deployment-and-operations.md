@@ -11,7 +11,7 @@ Local development with `camavel new` and `camavel dev` runs natively without Doc
 
 The production `Dockerfile` separates build-time toolchains from the runtime container across three isolated build phases:
 
-1. **OCaml native builder (`ocaml/opam:debian-12-ocaml-5.5`):** Installs C header packages (`libpq-dev`, `libargon2-dev`, `libsqlite3-dev`, `libffi-dev`, `libgmp-dev`), pins `ocamlopt 5.5.2`, runs `dune build --profile=release` (`-O3`), and strips the resulting native ELF binaries (`/usr/local/bin/camavel-web` and `/usr/local/bin/camavel`). Linking preserves `camavel.argon2_preload` (`-Wl,--no-as-needed -largon2`) so `libargon2.so.1` remains loaded under GNU `ld`.
+1. **OCaml native builder (`ocaml/opam:debian-12-ocaml-5.5`):** Installs C header packages (`libpq-dev`, `libargon2-dev`, `libsqlite3-dev`, `libffi-dev`, `libgmp-dev`), pins `ocamlopt 5.5.2`, runs `dune build --profile=release` (`-O3 -g` so release binaries retain stack-frame tables for `Printexc.get_backtrace` without runtime slowdown), and strips the resulting native ELF binaries (`/usr/local/bin/camavel-web` and `/usr/local/bin/camavel`). Linking preserves `camavel.argon2_preload` (`-Wl,--no-as-needed -largon2`) so `libargon2.so.1` remains loaded under GNU `ld`.
 2. **Vite asset builder (`node:22-bookworm-slim`):** Runs `npm ci`, `npm run typecheck` (`vue-tsc --noEmit`), and `npm run build` (`vite build`) to produce content-hashed bundles and `public/build/.vite/manifest.json`.
 3. **Minimal non-root runtime (`debian:bookworm-slim`, UID `10001:10001`):** Installs only `ca-certificates`, `libargon2-1`, `libffi8`, `libpq5`, and `libsqlite3-0`. It does not contain `opam`, `ocaml`, `ocamlc`, `ocamlopt`, `ocamlrun`, `dune`, `node`, `npm`, `gcc`, `curl`, `wget`, or any `.cmi`/`.cmx`/`.ml`/`.mli` compiler files.
 
@@ -78,5 +78,20 @@ The four scenarios verify:
 - **`worker-sigkill`:** Sends `SIGKILL` to an active `camavel queue:work` container mid-job (with opt-in `CAMAVEL_ENABLE_CHAOS_PROBES=true`), confirms lease protection prior to expiry, and proves a surviving worker claims the expired lease and completes the post transition once (`status = 'published'`, `version = 2`, `0` remaining or failed jobs).
 - **`migrate-race`:** Races two concurrent `camavel migrate --json` containers against a fresh PostgreSQL 16 database while holding advisory lock `1819436652`, confirms lock contention in `pg_locks`, verifies all eight migrations apply cleanly once, and passes `camavel migrate:check-drift --json`.
 - **`mid-query-cancel`:** Aborts 8 concurrent slow transactional `GET /_chaos/pg-sleep?ms=3000` HTTPS connections at `150 ms`, confirming `pg_stat_activity` returns to `0` `idle in transaction` sessions within `1.5 s` and subsequent `/readyz` and `GET /api/posts` calls return `200`.
+
+## Production incident diagnosis (`errorRef` and `correlationId`)
+
+In `APP_ENV=production`, `Camavel.Error_boundary.wrap` returns strictly opaque `500` responses across HTML, JSON, and `X-Inertia` clients carrying `X-Error-Ref: err_<32-hex>`, `X-Request-Id`, and `Cache-Control: no-store, private`. Client bodies never include secrets, SQL statements, exception names, or stack frames, while server NDJSON logs (`LOG_FORMAT=json`) scrub secret literals to `<REDACTED>` and retain the full OCaml module, file, line, and `correlationId` timeline.
+
+Follow this under-two-minute triage runbook when a user or monitor reports an `errorRef`:
+
+1. **Locate the exception event by `errorRef`:** Filter your NDJSON log stream for the client-visible `errorRef` token (`err_...`) and read `correlationId`, `fields.path`, `fields.detail`, and `fields.backtrace` on the `http.unhandled_exception` record.
+2. **Join preceding database and worker activity by `correlationId`:** Filter the same log stream on `correlationId` (with `LOG_LEVEL=debug` enabled during targeted incident capture when SQL query timings are needed) to inspect every `db.query.completed` transaction step leading up to the exception.
+3. **Separate process liveness from database readiness:** Confirm `GET /healthz` continues returning `200 OK` while `GET /readyz` reports `503 Service Unavailable` (`"status": "db_unhealthy"`) during database connectivity faults, and verify `/readyz` returns to `200 OK` (`"status": "ok"`) once connectivity recovers.
+4. **Verify end-to-end leak isolation and automated correlation:** Run the scripted production incident drill locally against a native release binary (verifying `camavel config:check --env production` rejects unflagged chaos probes with exit code `3`, accepts `--allow-chaos-probes` with exit code `0`, and correlates `errorRef` + `correlationId` in seconds):
+
+```bash
+python3 scripts/run-pilot-suite.py --mode prod-drill --diagnosis-max-seconds 120 --json
+```
 
 Every new project scaffolded with `camavel new` includes standalone `Dockerfile`, `.dockerignore`, `compose.prod.yaml`, `Caddyfile`, and `.env.production.example` templates. For a complete step-by-step stack walkthrough, see the [Production Caddy and Docker cookbook](/cookbook/production-caddy-docker).

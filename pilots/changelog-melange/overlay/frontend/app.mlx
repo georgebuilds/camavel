@@ -1,0 +1,38 @@
+(* MIT License. Inertia v3 + Melange + reason-react browser entrypoint for Changelog pilot. *)
+
+module App = Camavel_inertia_melange.App
+module Releases_contract = Changelog_shared.Releases_contract
+module Posts_contract = Changelog_shared.Posts_contract
+module Auth_contract = Changelog_shared.Auth_contract
+module Pages = Changelog_ui.Pages
+
+let () =
+  App.mount ~id:"app"
+    [
+      App.page ~name:"Releases/Index"
+        ~contract:Releases_contract.releases_index_props
+        Pages.Releases.Index.render;
+      App.page ~name:"Releases/Create"
+        ~contract:Releases_contract.releases_create_props
+        Pages.Releases.Create.render;
+      App.page ~name:"Releases/Edit"
+        ~contract:Releases_contract.releases_edit_props
+        Pages.Releases.Edit.render;
+      App.page ~name:"Posts/Index" ~contract:Posts_contract.posts_index_props
+        Pages.Posts.Index.render;
+      App.page ~name:"Posts/Create" ~contract:Posts_contract.posts_create_props
+        Pages.Posts.Create.render;
+      App.page ~name:"Posts/Edit" ~contract:Posts_contract.posts_edit_props
+        Pages.Posts.Edit.render;
+      App.page ~name:"Auth/Login" ~contract:Auth_contract.login_page_contract
+        Pages.Auth.Login.render;
+      App.page ~name:"Auth/Register"
+        ~contract:Auth_contract.register_page_contract
+        Pages.Auth.Register.render;
+      App.page ~name:"Auth/ForgotPassword"
+        ~contract:Auth_contract.forgot_password_page_contract
+        Pages.Auth.ForgotPassword.render;
+      App.page ~name:"Auth/ResetPassword"
+        ~contract:Auth_contract.reset_password_page_contract
+        Pages.Auth.ResetPassword.render;
+    ]

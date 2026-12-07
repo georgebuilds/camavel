@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "name": "helpdesk",
+  "frontend": "vue-ts",
+  "scaffoldArgs": ["--db", "sqlite"],
+  "overlayDir": "overlay",
+  "expectedBrowserScenarios": 6,
+  "maxIndexQueries": 4,
+  "serverPpxCount": 0
+}

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "name": "changelog",
+  "frontend": "melange-react",
+  "scaffoldArgs": ["--melange", "--db", "sqlite"],
+  "overlayDir": "overlay",
+  "expectedBrowserScenarios": 6,
+  "contractMode": "melange_direct",
+  "serverPpxCount": 0
+}

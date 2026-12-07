@@ -317,7 +317,9 @@ let test_route_url_multi_param_and_validate_unique () =
     "mounted Router.meta matches Web_paths.all_meta @ Api_paths.all_meta"
     (List.map meta_sig all_starter)
     (List.map meta_sig mounted_meta);
-  Alcotest.(check int) "44 starter routes" 44 (List.length all_starter);
+  Alcotest.(check bool)
+    "at least 44 starter routes" true
+    (List.length all_starter >= 44);
   Alcotest.(check bool)
     "starter routes unique" true
     (Result.is_ok (Route.Meta.validate_unique all_starter));

@@ -1,0 +1,89 @@
+(* MIT License. Changelog Releases index page in Melange + reason-react. *)
+
+open Camavel_inertia_melange
+module Ids = Camavel_shared.Ids
+module Route = Camavel_shared.Route
+module Web_paths = Changelog_shared.Web_paths
+module Releases_contract = Changelog_shared.Releases_contract
+
+let state_label = function
+  | Releases_contract.Draft -> "Draft"
+  | Releases_contract.Published -> "Published"
+
+let render ~(props : Releases_contract.releases_index_props)
+    ~(page : Releases_contract.releases_index_props Page.t) =
+  let nav_links =
+    <nav className="cm-nav" ariaLabel="Primary">
+      <Link
+        href=(Route.url Web_paths.releases_index ())
+        class_name="cm-nav-link is-active"
+        testid="nav-releases">
+        (React.string "Releases")
+      </Link>
+    </nav>
+  in
+  Dom_attrs.with_data [ ("data-page-component", "Releases/Index") ]
+    <div>
+      <Head title=(props.channel_name ^ " Releases") />
+      <Components.Layout_shell badge="Melange Direct" nav_links page>
+        <div className="cm-header-row">
+          (Dom_attrs.with_testid "channel-heading"
+             <h1>(React.string (props.channel_name ^ " Releases"))</h1>)
+          <div className="cm-actions">
+            <Link
+              href=props.create_url
+              class_name="cm-btn cm-btn-primary"
+              testid="create-release-link">
+              (React.string "New release")
+            </Link>
+          </div>
+        </div>
+        (match Page.flash_string page "success" with
+        | Some msg ->
+            Dom_attrs.with_testid "flash-success"
+              <div role="status" className="cm-flash cm-flash-success">
+                (React.string msg)
+              </div>
+        | None -> React.null)
+        (match props.releases with
+        | [] ->
+            Dom_attrs.with_testid "empty-releases"
+              <div className="cm-card">
+                <p>(React.string "No releases published in this channel yet.")</p>
+              </div>
+        | releases ->
+            Dom_attrs.with_testid "releases-list"
+              <ul className="cm-post-list">
+                (releases
+                |> List.map (fun (rel : Releases_contract.release_dto) ->
+                       let id_str = Releases_contract.Release_id.to_string rel.id in
+                       let ver_str =
+                         Int32.to_string (Ids.Int32_count.to_int32 rel.version)
+                       in
+                       let views_str = Int64.to_string rel.view_count in
+                       Dom_attrs.with_data [ ("data-release-id", id_str) ]
+                         <li key=id_str className="cm-post-item">
+                           <div>
+                             <div>
+                               (Dom_attrs.with_testid "release-tag"
+                                  <strong>(React.string rel.semver_tag)</strong>)
+                               <span>(React.string (" - " ^ rel.title))</span>
+                             </div>
+                             <div className="cm-post-meta">
+                               <span>(React.string (state_label rel.state))</span>
+                               <span>(React.string (" | v" ^ ver_str))</span>
+                               (Dom_attrs.with_testid "release-views"
+                                  <span>(React.string (" | views " ^ views_str))</span>)
+                             </div>
+                           </div>
+                           <Link
+                             href=(Route.url Web_paths.releases_edit rel.id)
+                             class_name="cm-btn cm-btn-secondary"
+                             testid="edit-release-link">
+                             (React.string "Edit")
+                           </Link>
+                         </li>)
+                |> Array.of_list |> React.array)
+              </ul>)
+      </Components.Layout_shell>
+    </div>

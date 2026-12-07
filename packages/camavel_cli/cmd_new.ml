@@ -184,7 +184,7 @@ let generate_app_key_hex () =
     bytes;
   Buffer.contents buf
 
-let strip_monorepo_package_deps_in_dune content =
+let strip_package_deps_matching ~predicate content =
   let lines = String.split_on_char '\n' content in
   let count_char s ch =
     let n = ref 0 in
@@ -195,7 +195,7 @@ let strip_monorepo_package_deps_in_dune content =
     List.filter_map
       (fun line ->
         let t = String.trim line in
-        if String.starts_with ~prefix:"(package camavel" t then
+        if predicate t then
           let opens = count_char t '(' in
           let closes = count_char t ')' in
           let extra_closes = closes - opens in
@@ -216,6 +216,16 @@ let strip_monorepo_package_deps_in_dune content =
     | x :: rest -> x :: drop_empty_deps rest
   in
   String.concat "\n" (drop_empty_deps stripped)
+
+let strip_monorepo_package_deps_in_dune content =
+  strip_package_deps_matching
+    ~predicate:(fun t -> String.starts_with ~prefix:"(package camavel" t)
+    content
+
+let strip_cli_package_dep_in_dune content =
+  strip_package_deps_matching
+    ~predicate:(fun t -> String.starts_with ~prefix:"(package camavel_cli" t)
+    content
 
 let rewrite_entry ~pkg_slug ~snake ~pascal ~vendored ~melange ~rel_path
     ~contents =
@@ -280,8 +290,9 @@ let rewrite_entry ~pkg_slug ~snake ~pascal ~vendored ~melange ~rel_path
       else c
     in
     let c =
-      if (not vendored) && String.equal (Filename.basename rel) "dune" then
-        strip_monorepo_package_deps_in_dune c
+      if String.equal (Filename.basename rel) "dune" then
+        if vendored then strip_cli_package_dep_in_dune c
+        else strip_monorepo_package_deps_in_dune c
       else c
     in
     c
@@ -444,9 +455,9 @@ let render_root_dune ~vendored =
     \    +a-4-40-41-42-44-45-48-70)))\n\
     \ (release\n\
     \  (flags\n\
-    \   (:standard -w +a-4-40-41-42-44-45-48-70))\n\
+    \   (:standard -w +a-4-40-41-42-44-45-48-70 -g))\n\
     \  (ocamlopt_flags\n\
-    \   (:standard -O3))))\n"
+    \   (:standard -O3 -g))))\n"
 
 let render_env ~pkg_slug ~db ~app_key =
   let db_conn, db_url =
@@ -496,6 +507,99 @@ let is_nonempty_dir path =
 
 let db_to_string = function Sqlite -> "sqlite" | Postgres -> "postgres"
 
+let is_regular_file path =
+  try Sys.file_exists path && not (Sys.is_directory path)
+  with Sys_error _ -> false
+
+let is_symlink path =
+  try (Unix.lstat path).Unix.st_kind = Unix.S_LNK
+  with Unix.Unix_error _ -> false
+
+let rec rm_rf path =
+  if is_symlink path then try Unix.unlink path with Unix.Unix_error _ -> ()
+  else if Sys.file_exists path then
+    if Sys.is_directory path then (
+      Array.iter
+        (fun name -> rm_rf (Filename.concat path name))
+        (Sys.readdir path);
+      try Unix.rmdir path with Unix.Unix_error _ -> ())
+    else try Unix.unlink path with Unix.Unix_error _ -> ()
+
+let validate_framework_path ~target_dir ~framework_path =
+  let raw = String.trim framework_path in
+  if String.length raw = 0 then Error "Framework path must not be empty."
+  else
+    match
+      try Ok (Unix.realpath raw) with
+      | Unix.Unix_error (err, _, _) ->
+          Error
+            (Printf.sprintf "Framework path %S could not be resolved: %s." raw
+               (Unix.error_message err))
+      | Sys_error msg ->
+          Error
+            (Printf.sprintf "Framework path %S could not be resolved: %s." raw
+               msg)
+    with
+    | Error _ as err -> err
+    | Ok resolved_fw ->
+        let dune_project = Filename.concat resolved_fw "dune-project" in
+        let camavel_dune =
+          Filename.concat resolved_fw "packages/camavel/dune"
+        in
+        if not (is_regular_file dune_project) then
+          Error
+            (Printf.sprintf
+               "Framework path %S is missing required dune-project file."
+               resolved_fw)
+        else if not (is_regular_file camavel_dune) then
+          Error
+            (Printf.sprintf
+               "Framework path %S is missing required packages/camavel/dune \
+                file."
+               resolved_fw)
+        else
+          let target_equals_fw =
+            try
+              String.equal (Unix.realpath (String.trim target_dir)) resolved_fw
+            with Unix.Unix_error _ | Sys_error _ -> false
+          in
+          if target_equals_fw then
+            Error
+              (Printf.sprintf
+                 "Target directory %S must not equal framework path %S."
+                 target_dir resolved_fw)
+          else Ok resolved_fw
+
+let setup_framework_vendor ~target_dir ~framework_path =
+  match validate_framework_path ~target_dir ~framework_path with
+  | Error _ as err -> err
+  | Ok resolved_fw -> (
+      try
+        let vendor_camavel =
+          Filename.concat (Filename.concat target_dir "vendor") "camavel"
+        in
+        if is_symlink vendor_camavel || Sys.file_exists vendor_camavel then
+          rm_rf vendor_camavel;
+        mkdir_p 0o755 vendor_camavel;
+        write_file
+          (Filename.concat vendor_camavel "dune")
+          "(dirs packages)\n\n\
+           (subdir\n\
+          \ packages\n\
+          \ (dirs :standard \\ camavel_cli))\n";
+        let dp_dst = Filename.concat vendor_camavel "dune-project" in
+        let pkgs_dst = Filename.concat vendor_camavel "packages" in
+        Unix.symlink (Filename.concat resolved_fw "dune-project") dp_dst;
+        Unix.symlink (Filename.concat resolved_fw "packages") pkgs_dst;
+        Ok ()
+      with
+      | Unix.Unix_error (err, fn, arg) ->
+          Error
+            (Printf.sprintf "Failed to set up vendor/camavel (%s %s: %s)." fn
+               arg (Unix.error_message err))
+      | Sys_error msg ->
+          Error (Printf.sprintf "Failed to set up vendor/camavel: %s." msg))
+
 let run_new (opts : options) =
   let command = "new" in
   if String.contains opts.target_dir '\x00' || String.trim opts.target_dir = ""
@@ -526,207 +630,246 @@ let run_new (opts : options) =
         ( Exit_code.Usage_error,
           Cli_json.error_envelope ~command ~errors:[ err_item ] (),
           [ msg ] )
-    | Ok pkg_slug ->
-        if is_nonempty_dir target_dir && not opts.force then
-          let msg =
-            Printf.sprintf
-              "Target directory '%s' already exists and is not empty. Pass \
-               --force to scaffold into it."
-              target_dir
-          in
-          let err_item =
-            {
-              Cli_json.code = "target_dir_not_empty";
-              message = msg;
-              details = Some (`Assoc [ ("targetDir", `String target_dir) ]);
-            }
-          in
-          ( Exit_code.Validation_failed,
-            Cli_json.error_envelope ~command ~errors:[ err_item ] (),
-            [ msg ] )
-        else
-          let snake =
-            String.map (fun c -> if c = '-' then '_' else c) pkg_slug
-          in
-          let pascal = String.capitalize_ascii snake in
-          let vendored = Option.is_some opts.framework_path in
-          mkdir_p 0o755 target_dir;
-          let created = ref [] in
-          let record_and_write rel contents =
-            let full = Filename.concat target_dir rel in
-            write_file full contents;
-            created := rel :: !created
-          in
-          let bundle_entries =
-            if opts.melange then
-              List.map
-                (fun (e : Starter_melange_bundle.file_entry) ->
-                  (e.rel_path, e.contents))
-                Starter_melange_bundle.files
-            else
-              List.map
-                (fun (e : Starter_bundle.file_entry) ->
-                  (e.rel_path, e.contents))
-                Starter_bundle.files
-          in
-          List.iter
-            (fun (rel_path, contents) ->
-              let rewritten =
-                rewrite_entry ~pkg_slug ~snake ~pascal ~vendored
-                  ~melange:opts.melange ~rel_path ~contents
+    | Ok pkg_slug -> (
+        let fw_check =
+          match opts.framework_path with
+          | None -> Ok ()
+          | Some framework_path ->
+              Result.map ignore
+                (validate_framework_path ~target_dir ~framework_path)
+        in
+        match fw_check with
+        | Error msg ->
+            let err_item =
+              {
+                Cli_json.code = "invalid_framework_path";
+                message = msg;
+                details = None;
+              }
+            in
+            ( Exit_code.Usage_error,
+              Cli_json.error_envelope ~command ~errors:[ err_item ] (),
+              [ msg ] )
+        | Ok () -> (
+            if is_nonempty_dir target_dir && not opts.force then
+              let msg =
+                Printf.sprintf
+                  "Target directory '%s' already exists and is not empty. Pass \
+                   --force to scaffold into it."
+                  target_dir
               in
-              record_and_write rel_path rewritten)
-            bundle_entries;
-          record_and_write "dune-project"
-            (render_dune_project ~pkg_slug ~melange:opts.melange);
-          record_and_write (pkg_slug ^ ".opam")
-            (render_opam_file ~pkg_slug ~melange:opts.melange);
-          record_and_write "dune" (render_root_dune ~vendored);
-          record_and_write ".gitignore" (render_root_gitignore ());
-          record_and_write "storage/.gitignore" (render_storage_gitignore ());
-          let app_key = generate_app_key_hex () in
-          record_and_write ".env.example"
-            (render_env ~pkg_slug ~db:opts.db
-               ~app_key:"replace-with-64-hex-bytes");
-          record_and_write ".env" (render_env ~pkg_slug ~db:opts.db ~app_key);
-          (match opts.framework_path with
-          | None -> ()
-          | Some fw_path ->
-              let resolved_fw = try Unix.realpath fw_path with _ -> fw_path in
-              let vendor_dir = Filename.concat target_dir "vendor" in
-              mkdir_p 0o755 vendor_dir;
-              let link_path = Filename.concat vendor_dir "camavel" in
-              (try Unix.unlink link_path with Unix.Unix_error _ -> ());
-              Unix.symlink resolved_fw link_path);
-          let created_files = List.sort String.compare !created in
-          (* Normalize formatting after renaming Starter_* -> <Pascal>_* so
-             `dune build @fmt` succeeds immediately with zero diff. *)
-          let env = Native_env.subprocess_env () in
-          let ml_files =
-            List.filter_map
-              (fun rel ->
-                if
-                  Filename.check_suffix rel ".ml"
-                  || Filename.check_suffix rel ".mli"
-                then Some (Filename.concat target_dir rel)
-                else None)
-              created_files
-          in
-          (if ml_files <> [] then
-             try
-               let argv =
-                 Array.of_list
-                   ([
-                      "ocamlformat";
-                      "--enable-outside-detected-project";
-                      "--inplace";
-                    ]
-                   @ ml_files)
-               in
-               let ic_out, oc_in, ic_err =
-                 Unix.open_process_args_full "ocamlformat" argv env
-               in
-               close_out oc_in;
-               (try
-                  while true do
-                    ignore (input_line ic_out)
-                  done
-                with End_of_file -> ());
-               (try
-                  while true do
-                    ignore (input_line ic_err)
-                  done
-                with End_of_file -> ());
-               ignore (Unix.close_process_full (ic_out, oc_in, ic_err))
-             with _ -> ());
-          let dune_files =
-            List.filter_map
-              (fun rel ->
-                if Filename.basename rel = "dune" then
-                  Some (Filename.concat target_dir rel)
-                else None)
-              created_files
-          in
-          List.iter
-            (fun df ->
-              try
-                let ic_out, oc_in, ic_err =
-                  Unix.open_process_args_full "dune"
-                    [| "dune"; "format-dune-file"; df |]
-                    env
-                in
-                close_out oc_in;
-                let buf = Buffer.create 256 in
-                (try
-                   while true do
-                     Buffer.add_string buf (input_line ic_out);
-                     Buffer.add_char buf '\n'
-                   done
-                 with End_of_file -> ());
-                (try
-                   while true do
-                     ignore (input_line ic_err)
-                   done
-                 with End_of_file -> ());
-                match Unix.close_process_full (ic_out, oc_in, ic_err) with
-                | Unix.WEXITED 0 ->
-                    let formatted = Buffer.contents buf in
-                    if String.length formatted > 0 then write_file df formatted
-                | _ -> ()
-              with _ -> ())
-            dune_files;
-          let next_steps =
-            if opts.melange then
-              [
-                Printf.sprintf "cd %s" target_dir;
-                "npm install";
-                "camavel migrate";
-                "camavel dev";
-              ]
+              let err_item =
+                {
+                  Cli_json.code = "target_dir_not_empty";
+                  message = msg;
+                  details = Some (`Assoc [ ("targetDir", `String target_dir) ]);
+                }
+              in
+              ( Exit_code.Validation_failed,
+                Cli_json.error_envelope ~command ~errors:[ err_item ] (),
+                [ msg ] )
             else
-              [
-                Printf.sprintf "cd %s" target_dir;
-                "camavel migrate";
-                "camavel dev";
-              ]
-          in
-          let frontend_str =
-            if opts.melange then "melange-react" else "vue-ts"
-          in
-          let ui_lib_fields =
-            if opts.melange then [ ("uiLibrary", `String (snake ^ "_ui")) ]
-            else []
-          in
-          let data =
-            `Assoc
-              ([
-                 ("targetDir", `String target_dir);
-                 ("packageName", `String pkg_slug);
-                 ("frontend", `String frontend_str);
-                 ("sharedLibrary", `String (snake ^ "_shared"));
-                 ("appLibrary", `String (snake ^ "_app"));
-               ]
-              @ ui_lib_fields
-              @ [
-                  ("database", `String (db_to_string opts.db));
-                  ("createdCount", `Int (List.length created_files));
-                  ( "createdFiles",
-                    `List (List.map (fun s -> `String s) created_files) );
-                  ("nextSteps", `List (List.map (fun s -> `String s) next_steps));
-                ])
-          in
-          let envelope = Cli_json.ok_envelope ~command ~data in
-          let human =
-            [
-              Printf.sprintf
-                "Created Camavel application '%s' (%s, %s) at %s (%d files)."
-                pkg_slug frontend_str (db_to_string opts.db) target_dir
-                (List.length created_files);
-              "Next steps:";
-            ]
-            @ List.map (fun s -> "  " ^ s) next_steps
-          in
-          (Exit_code.Ok, envelope, human)
+              let snake =
+                String.map (fun c -> if c = '-' then '_' else c) pkg_slug
+              in
+              let pascal = String.capitalize_ascii snake in
+              let vendored = Option.is_some opts.framework_path in
+              mkdir_p 0o755 target_dir;
+              let vendor_res =
+                match opts.framework_path with
+                | None -> Ok ()
+                | Some framework_path ->
+                    setup_framework_vendor ~target_dir ~framework_path
+              in
+              match vendor_res with
+              | Error msg ->
+                  let err_item =
+                    {
+                      Cli_json.code = "invalid_framework_path";
+                      message = msg;
+                      details = None;
+                    }
+                  in
+                  ( Exit_code.Usage_error,
+                    Cli_json.error_envelope ~command ~errors:[ err_item ] (),
+                    [ msg ] )
+              | Ok () ->
+                  let created = ref [] in
+                  let record_and_write rel contents =
+                    let full = Filename.concat target_dir rel in
+                    write_file full contents;
+                    created := rel :: !created
+                  in
+                  let bundle_entries =
+                    if opts.melange then
+                      List.map
+                        (fun (e : Starter_melange_bundle.file_entry) ->
+                          (e.rel_path, e.contents))
+                        Starter_melange_bundle.files
+                    else
+                      List.map
+                        (fun (e : Starter_bundle.file_entry) ->
+                          (e.rel_path, e.contents))
+                        Starter_bundle.files
+                  in
+                  List.iter
+                    (fun (rel_path, contents) ->
+                      let rewritten =
+                        rewrite_entry ~pkg_slug ~snake ~pascal ~vendored
+                          ~melange:opts.melange ~rel_path ~contents
+                      in
+                      record_and_write rel_path rewritten)
+                    bundle_entries;
+                  record_and_write "dune-project"
+                    (render_dune_project ~pkg_slug ~melange:opts.melange);
+                  record_and_write (pkg_slug ^ ".opam")
+                    (render_opam_file ~pkg_slug ~melange:opts.melange);
+                  record_and_write "dune" (render_root_dune ~vendored);
+                  record_and_write ".gitignore" (render_root_gitignore ());
+                  record_and_write "storage/.gitignore"
+                    (render_storage_gitignore ());
+                  let app_key = generate_app_key_hex () in
+                  record_and_write ".env.example"
+                    (render_env ~pkg_slug ~db:opts.db
+                       ~app_key:"replace-with-64-hex-bytes");
+                  record_and_write ".env"
+                    (render_env ~pkg_slug ~db:opts.db ~app_key);
+                  let created_files = List.sort String.compare !created in
+                  (* Normalize formatting after renaming Starter_* -> <Pascal>_* so
+                     `dune build @fmt` succeeds immediately with zero diff. *)
+                  let env = Native_env.subprocess_env () in
+                  let ml_files =
+                    List.filter_map
+                      (fun rel ->
+                        if
+                          Filename.check_suffix rel ".ml"
+                          || Filename.check_suffix rel ".mli"
+                        then Some (Filename.concat target_dir rel)
+                        else None)
+                      created_files
+                  in
+                  (if ml_files <> [] then
+                     try
+                       let argv =
+                         Array.of_list
+                           ([
+                              "ocamlformat";
+                              "--enable-outside-detected-project";
+                              "--inplace";
+                            ]
+                           @ ml_files)
+                       in
+                       let ic_out, oc_in, ic_err =
+                         Unix.open_process_args_full "ocamlformat" argv env
+                       in
+                       close_out oc_in;
+                       (try
+                          while true do
+                            ignore (input_line ic_out)
+                          done
+                        with End_of_file -> ());
+                       (try
+                          while true do
+                            ignore (input_line ic_err)
+                          done
+                        with End_of_file -> ());
+                       ignore (Unix.close_process_full (ic_out, oc_in, ic_err))
+                     with _ -> ());
+                  let dune_files =
+                    List.filter_map
+                      (fun rel ->
+                        if Filename.basename rel = "dune" then
+                          Some (Filename.concat target_dir rel)
+                        else None)
+                      created_files
+                  in
+                  List.iter
+                    (fun df ->
+                      try
+                        let ic_out, oc_in, ic_err =
+                          Unix.open_process_args_full "dune"
+                            [| "dune"; "format-dune-file"; df |]
+                            env
+                        in
+                        close_out oc_in;
+                        let buf = Buffer.create 256 in
+                        (try
+                           while true do
+                             Buffer.add_string buf (input_line ic_out);
+                             Buffer.add_char buf '\n'
+                           done
+                         with End_of_file -> ());
+                        (try
+                           while true do
+                             ignore (input_line ic_err)
+                           done
+                         with End_of_file -> ());
+                        match
+                          Unix.close_process_full (ic_out, oc_in, ic_err)
+                        with
+                        | Unix.WEXITED 0 ->
+                            let formatted = Buffer.contents buf in
+                            if String.length formatted > 0 then
+                              write_file df formatted
+                        | _ -> ()
+                      with _ -> ())
+                    dune_files;
+                  let next_steps =
+                    if opts.melange then
+                      [
+                        Printf.sprintf "cd %s" target_dir;
+                        "npm install";
+                        "camavel migrate";
+                        "camavel dev";
+                      ]
+                    else
+                      [
+                        Printf.sprintf "cd %s" target_dir;
+                        "camavel migrate";
+                        "camavel dev";
+                      ]
+                  in
+                  let frontend_str =
+                    if opts.melange then "melange-react" else "vue-ts"
+                  in
+                  let ui_lib_fields =
+                    if opts.melange then
+                      [ ("uiLibrary", `String (snake ^ "_ui")) ]
+                    else []
+                  in
+                  let data =
+                    `Assoc
+                      ([
+                         ("targetDir", `String target_dir);
+                         ("packageName", `String pkg_slug);
+                         ("frontend", `String frontend_str);
+                         ("sharedLibrary", `String (snake ^ "_shared"));
+                         ("appLibrary", `String (snake ^ "_app"));
+                       ]
+                      @ ui_lib_fields
+                      @ [
+                          ("database", `String (db_to_string opts.db));
+                          ("createdCount", `Int (List.length created_files));
+                          ( "createdFiles",
+                            `List (List.map (fun s -> `String s) created_files)
+                          );
+                          ( "nextSteps",
+                            `List (List.map (fun s -> `String s) next_steps) );
+                        ])
+                  in
+                  let envelope = Cli_json.ok_envelope ~command ~data in
+                  let human =
+                    [
+                      Printf.sprintf
+                        "Created Camavel application '%s' (%s, %s) at %s (%d \
+                         files)."
+                        pkg_slug frontend_str (db_to_string opts.db) target_dir
+                        (List.length created_files);
+                      "Next steps:";
+                    ]
+                    @ List.map (fun s -> "  " ^ s) next_steps
+                  in
+                  (Exit_code.Ok, envelope, human)))
 
 let subcommand : Subcommand_registry.entry =
   let name = "new" in

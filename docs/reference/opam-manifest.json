@@ -2546,12 +2546,13 @@
         {
           "module": "Camavel_cli.Cmd_new",
           "mliPath": "packages/camavel_cli/cmd_new.mli",
-          "normalizedSha256": "4f4baa4770f705214751d755953128208a0fae0db352f3b4b2ef06994f023fad",
+          "normalizedSha256": "fc34f734a67067958b7778648a2305f81fc73e9b31b5744d49a2cd7471b153d2",
           "declarations": [
             "type db_profile = Sqlite | Postgres",
             "type options = { target_dir : string; package_name : string option; db : db_profile; melange : bool; framework_path : string option; force : bool; json : bool; }",
             "val validate_package_slug : string -> (string, string) result",
             "val derive_package_slug : string -> (string, string) result",
+            "val setup_framework_vendor : target_dir:string -> framework_path:string -> (unit, string) result",
             "val run_new : options -> Exit_code.t * Cli_json.envelope * string list",
             "val subcommand : Subcommand_registry.entry"
           ]

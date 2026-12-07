@@ -466,6 +466,27 @@ let query_optional_ocamlfind_includes ~env pkgs =
 
 let resolve_include_dirs ~env (ctx : Project_context.t) =
   let build_root = Filename.concat ctx.dune_root "_build/default" in
+  (match ctx.layout with
+  | Project_context.Standalone_app ->
+      let vendor_test_src =
+        Filename.concat ctx.dune_root "vendor/camavel/packages/camavel_test"
+      in
+      let vendor_test_cmi =
+        Filename.concat build_root
+          "vendor/camavel/packages/camavel_test/.camavel_test.objs/byte/camavel_test.cmi"
+      in
+      if
+        Sys.file_exists vendor_test_src && not (Sys.file_exists vendor_test_cmi)
+      then
+        ignore
+          (run_process_capture ~env "dune"
+             [
+               "build";
+               "--root";
+               ctx.dune_root;
+               "vendor/camavel/packages/camavel_test/.camavel_test.objs/byte/camavel_test.cmi";
+             ])
+  | Project_context.Monorepo_starter -> ());
   let local_roots =
     match ctx.layout with
     | Project_context.Monorepo_starter ->
@@ -594,6 +615,30 @@ type melange_env = {
 
 let resolve_melange_env ~env (ctx : Project_context.t) : melange_env =
   let build_root = Filename.concat ctx.dune_root "_build/default" in
+  (match ctx.layout with
+  | Project_context.Standalone_app ->
+      let vendored_mel_src =
+        Filename.concat ctx.dune_root
+          "vendor/camavel/packages/camavel_inertia_melange"
+      in
+      let vendored_mel_objs =
+        Filename.concat build_root
+          "vendor/camavel/packages/camavel_inertia_melange/.camavel_inertia_melange.objs/melange"
+      in
+      if
+        Sys.file_exists vendored_mel_src
+        && not (Sys.file_exists vendored_mel_objs)
+      then
+        ignore
+          (run_process_capture ~env "dune"
+             [
+               "build";
+               "--root";
+               ctx.dune_root;
+               "vendor/camavel/packages/camavel_inertia_melange/.camavel_inertia_melange.objs/melange/camavel_inertia_melange.cmi";
+               "vendor/camavel/packages/camavel_inertia_melange/.camavel_inertia_melange.objs/melange/camavel_inertia_melange.cmj";
+             ])
+  | Project_context.Monorepo_starter -> ());
   let local_roots =
     match ctx.layout with
     | Project_context.Monorepo_starter ->
@@ -614,6 +659,9 @@ let resolve_melange_env ~env (ctx : Project_context.t) : melange_env =
       (fun acc r -> collect_objs_melange_dirs ~root:r acc)
       [] local_roots
   in
+  let has_local_inertia_melange =
+    List.exists (fun d -> contains_sub d "camavel_inertia_melange") local_dirs
+  in
   let melange_pkgs =
     [ "melange.js"; "melange.dom"; "reason-react" ]
     @
@@ -623,7 +671,9 @@ let resolve_melange_env ~env (ctx : Project_context.t) : melange_env =
         let vendor_pkgs =
           Filename.concat build_root "vendor/camavel/packages"
         in
-        if Sys.file_exists vendor_pkgs then []
+        if Sys.file_exists vendor_pkgs then
+          if has_local_inertia_melange then []
+          else [ "camavel_inertia_melange" ]
         else [ "camavel_shared"; "camavel_inertia_melange" ]
   in
   let pkg_melange_dirs =

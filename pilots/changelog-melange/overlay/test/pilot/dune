@@ -1,0 +1,27 @@
+(env
+ (_
+  (flags
+   (:standard -w -70))))
+
+(test
+ (name test_changelog_pilot)
+ (modules test_changelog_pilot)
+ (deps
+  (package camavel_db)
+  (source_tree ../../database/migrations))
+ (libraries
+  changelog_app
+  changelog_shared
+  changelog_test_support
+  camavel
+  camavel_shared
+  camavel_db
+  camavel_http
+  camavel_html
+  camavel_inertia
+  camavel_test
+  caqti
+  eio
+  eio_main
+  yojson
+  alcotest))

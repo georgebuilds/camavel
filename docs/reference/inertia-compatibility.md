@@ -25,7 +25,7 @@ description: "Audited Inertia v3 protocol compatibility matrix across Camavel_in
 
 | Capability ID | Protocol feature and headers | Status | Server OCaml API | Vue 3 and Melange API | Golden fixtures |
 | --- | --- | --- | --- | --- | --- |
-| `html-json-script-boot` | HTML5 root view with `<div id="app"></div>` and escaped `<script type="application/json" data-page="app">` | `Supported` | `Camavel_inertia.render`, `Root_view.render`, `escape_json_for_script` | `createInertiaApp`; `Camavel_inertia_melange.App.mount` | `PV3-01A`, `PV3-01B`, `PV3-01C` |
+| `html-json-script-boot` | HTML5 root view with `<div id="app"></div>`, escaped `<script type="application/json" data-page="app">`, server-side `<head>` nodes, dynamic `lang`, and `body_class` | `Supported` | `Camavel_inertia.render ?lang ?body_class ?head`, `Config.make ?default_head ?default_lang`, `Root_view.render`, `escape_json_for_script` | `createInertiaApp`; `Camavel_inertia_melange.App.mount` | `PV3-01A`, `PV3-01B`, `PV3-01C` |
 | `xhr-json-visit` | `X-Inertia: true` JSON page responses and `Vary: X-Inertia` cache separation | `Supported` | `Camavel_inertia.is_inertia_request`, `render` | `router.visit`, `<Link>`; `Router.visit`, `Link.make` | `PV3-02A`, `PV3-08A` |
 | `shared-props-manifest` | Per-request shared props and top-level `sharedProps: string[]` key manifest | `Supported` | `Config.make ~shared_props`, `render ?shared` | `usePage().props`; `Page.decode_shared` | `PV3-02A`, `PV3-02C` |
 | `top-level-flash` | Top-level `page.flash` one-time session notifications excluded from `page.props` | `Supported` | `Camavel_http.Session.put_flash_message`, `Camavel_inertia.render` | `usePage().flash`; `Page.flash_string` | `PV3-02B`, `PV3-02C` |

@@ -1877,6 +1877,117 @@
       ]
     },
     {
+      "name": "camavel_socialite",
+      "version": "0.1.1",
+      "license": "MIT",
+      "workspace": "default",
+      "opamPath": "camavel_socialite.opam",
+      "modules": [
+        {
+          "module": "Camavel_socialite",
+          "mliPath": "packages/camavel_socialite/camavel_socialite.mli",
+          "normalizedSha256": "1230ee3efd22120e6a47c4cbfc8ee1720bc30f58e5bec5c1558c0ca2ec25a415",
+          "declarations": [
+            "module Pkce = Pkce",
+            "module Token = Token",
+            "module User = User",
+            "module Provider = Provider",
+            "type error = | Provider_denied of { error : string; description : string option } | Missing_pending_state | Invalid_pending_state of string | Expired_pending_state | State_mismatch | Provider_mismatch of { expected : string; actual : string } | Missing_authorization_code | Token_exchange_failed of string | Userinfo_failed of string",
+            "val pp_error : Format.formatter -> error -> unit",
+            "val error_to_string : error -> string",
+            "type pending_state = { provider : string; state : string; code_verifier : Camavel_http.Secret.t option; nonce : string option; redirect_to : string option; created_at_s : float; }",
+            "type authorization = { url : Uri.t; state : string; pkce : Pkce.t option; nonce : string option; redirect_to : string option; }",
+            "type callback_result = { user : User.t; tokens : Token.t; redirect_to : string option; nonce : string option; }",
+            "type t",
+            "val default_state_ttl_s : int",
+            "val default_session_key : string",
+            "val default_user_agent : string",
+            "val sanitize_redirect_to : string -> string option",
+            "val create : client:Camavel_http.Client.t -> ?now:(unit -> float) -> ?clock:float Eio.Time.clock_ty Eio.Resource.t -> ?state_ttl_s:int -> ?session_key:string -> ?user_agent:string -> Provider.t -> t",
+            "val provider : t -> Provider.t",
+            "val authorization_url : t -> session:Camavel_http.Session.t -> ?scopes:string list -> ?extra_params:(string * string) list -> ?redirect_to:string -> unit -> authorization",
+            "val redirect : t -> session:Camavel_http.Session.t -> ?scopes:string list -> ?extra_params:(string * string) list -> ?redirect_to:string -> unit -> Camavel_http.Response.t",
+            "val clear_pending : t -> session:Camavel_http.Session.t -> unit",
+            "val verify_callback : t -> session:Camavel_http.Session.t -> Camavel_http.Request.t -> (string * pending_state, error) result",
+            "val exchange_code : t -> code:string -> ?code_verifier:Camavel_http.Secret.t -> unit -> (Token.t, error) result",
+            "val fetch_user : t -> Token.t -> (User.t, error) result",
+            "val handle_callback : t -> session:Camavel_http.Session.t -> Camavel_http.Request.t -> (callback_result, error) result"
+          ]
+        },
+        {
+          "module": "Camavel_socialite.Pkce",
+          "mliPath": "packages/camavel_socialite/pkce.mli",
+          "normalizedSha256": "fa2de355fb068197c1fe4f83b9e30b5e9601dae9fe5e8c61d6fac62c6eba8c0c",
+          "declarations": [
+            "type t = { code_verifier : Camavel_http.Secret.t; code_challenge : string; challenge_method : string; }",
+            "val s256_challenge : string -> string",
+            "val verify_s256 : verifier:string -> challenge:string -> bool",
+            "val random_token : ?bytes:int -> unit -> string",
+            "val generate : ?verifier_bytes:int -> unit -> t",
+            "val constant_time_equal : string -> string -> bool",
+            "val pp : Format.formatter -> t -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_socialite.Provider",
+          "mliPath": "packages/camavel_socialite/provider.mli",
+          "normalizedSha256": "e961457e75c6f45854ee5804711043d07ae150a8d7e6ff73aec1057f9d0e8aea",
+          "declarations": [
+            "type token_auth_method = | Form_body | Basic_auth",
+            "type userinfo_mode = | Standard_oidc | Github of { emails_endpoint : Uri.t option } | Custom_parser of (provider:string -> Yojson.Safe.t -> (User.t, string) result) | Custom_fetcher of (client:Camavel_http.Client.t -> tokens:Token.t -> (User.t, string) result)",
+            "type t",
+            "val default_google_authorization_endpoint : Uri.t",
+            "val default_google_token_endpoint : Uri.t",
+            "val default_google_userinfo_endpoint : Uri.t",
+            "val default_github_authorization_endpoint : Uri.t",
+            "val default_github_token_endpoint : Uri.t",
+            "val default_github_userinfo_endpoint : Uri.t",
+            "val default_github_emails_endpoint : Uri.t",
+            "val google : client_id:string -> client_secret:Camavel_http.Secret.t -> redirect_uri:Uri.t -> ?scopes:string list -> ?extra_auth_params:(string * string) list -> ?authorization_endpoint:Uri.t -> ?token_endpoint:Uri.t -> ?userinfo_endpoint:Uri.t -> ?allow_insecure_http_for_tests:bool -> unit -> (t, string) result",
+            "val github : client_id:string -> client_secret:Camavel_http.Secret.t -> redirect_uri:Uri.t -> ?scopes:string list -> ?extra_auth_params:(string * string) list -> ?authorization_endpoint:Uri.t -> ?token_endpoint:Uri.t -> ?userinfo_endpoint:Uri.t -> ?emails_endpoint:Uri.t -> ?fetch_emails:bool -> ?allow_insecure_http_for_tests:bool -> unit -> (t, string) result",
+            "val custom : id:string -> client_id:string -> client_secret:Camavel_http.Secret.t -> redirect_uri:Uri.t -> authorization_endpoint:Uri.t -> token_endpoint:Uri.t -> userinfo_endpoint:Uri.t -> ?scopes:string list -> ?scope_separator:string -> ?extra_auth_params:(string * string) list -> ?pkce:bool -> ?send_nonce:bool -> ?token_auth_method:token_auth_method -> ?userinfo_mode:userinfo_mode -> ?allow_insecure_http_for_tests:bool -> unit -> (t, string) result",
+            "val id : t -> string",
+            "val client_id : t -> string",
+            "val client_secret : t -> Camavel_http.Secret.t",
+            "val redirect_uri : t -> Uri.t",
+            "val scopes : t -> string list",
+            "val scope_separator : t -> string",
+            "val authorization_endpoint : t -> Uri.t",
+            "val token_endpoint : t -> Uri.t",
+            "val userinfo_endpoint : t -> Uri.t",
+            "val extra_auth_params : t -> (string * string) list",
+            "val pkce : t -> bool",
+            "val send_nonce : t -> bool",
+            "val token_auth_method : t -> token_auth_method",
+            "val userinfo_mode : t -> userinfo_mode",
+            "val parse_oidc_userinfo : provider:string -> Yojson.Safe.t -> (User.t, string) result",
+            "val parse_github_user : provider:string -> ?emails_json:Yojson.Safe.t -> Yojson.Safe.t -> (User.t, string) result",
+            "val pp : Format.formatter -> t -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_socialite.Token",
+          "mliPath": "packages/camavel_socialite/token.mli",
+          "normalizedSha256": "cad4a20a6f0e2e65de44242abcd0e2209e290add9a0679fb29b375e95845060a",
+          "declarations": [
+            "type t = { access_token : Camavel_http.Secret.t; token_type : string; expires_in_s : int option; refresh_token : Camavel_http.Secret.t option; id_token : Camavel_http.Secret.t option; scope : string option; }",
+            "val of_yojson : Yojson.Safe.t -> (t, string) result",
+            "val pp : Format.formatter -> t -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_socialite.User",
+          "mliPath": "packages/camavel_socialite/user.mli",
+          "normalizedSha256": "2b8a318bce26ab08ffcabf8f331df62d5b72772969dc1f26fa195e4ef8775703",
+          "declarations": [
+            "type t = { provider : string; provider_user_id : string; email : string option; email_verified : bool; name : string option; nickname : string option; avatar_url : string option; raw : Yojson.Safe.t; }",
+            "val equal : t -> t -> bool",
+            "val pp : Format.formatter -> t -> unit"
+          ]
+        }
+      ]
+    },
+    {
       "name": "camavel",
       "version": "0.1.1",
       "license": "MIT",

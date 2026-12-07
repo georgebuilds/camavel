@@ -23,6 +23,13 @@ Root `dune-project` publishes nine coordinated packages under `packages/`:
 
 Every public library module under `packages/camavel*/` declares an explicit `.mli` interface enforced by `-w +70 -warn-error +70`. See [Package map](/v0.1/reference/packages) for the live module inventory.
 
+## Official optional packages (`camavel_socialite`, `camavel_inertia_melange`)
+
+In addition to the default server packages above, the root workspace publishes opt-in MIT opam packages that are never bundled into core `camavel`:
+
+- `camavel_socialite` (`packages/camavel_socialite/`): Optional OAuth 2.0 Authorization Code + RFC 7636 S256 PKCE client built directly on `Camavel_http.Client` and `Camavel_http.Session` with Google OIDC, GitHub OAuth, and custom provider descriptors. Applications that do not use OAuth do not depend on `camavel_socialite`. See [OAuth 2.0 and OIDC social login](/v0.1/guide/oauth-social-login).
+- `camavel_inertia_melange` (`packages/camavel_inertia_melange/`): Optional Melange browser contract interpreter and `@inertiajs/react` v3 bindings for teams compiling OCaml/MLX frontend components.
+
 ## Optional driver overlay (`camavel_driver_s3` in `dune-workspace.s3`)
 
 Cloud drivers live outside the default workspace. `drivers/s3/` defines `camavel_driver_s3`, a pure-OCaml AWS SigV4 implementation over `cohttp-eio`, `mirage-crypto`, `digestif`, `ptime`, and `uri` that does not require OpenSSL or `Lwt`.

@@ -234,7 +234,7 @@ const SECTIONS = [
         rel: 'guide/oauth-social-login.md',
         title: 'OAuth 2.0 and OIDC social login',
         description:
-          'Isolated camavel_driver_oauth MIT overlay: PKCE S256, constant-time state and nonce checks, pure-OCaml JWKS RS256/ES256/EdDSA ID token verification, GitHub/Google/OIDC discovery, and opt-in oauth_identities account linking.',
+          'Optional camavel_socialite opam package (OAuth 2.0 + S256 PKCE, session-bound CSRF state, Google OIDC, GitHub, and custom providers over Camavel_http.Client with Client.Fake testability) plus isolated camavel_driver_oauth MIT overlay for pure-OCaml JWKS RS256/ES256/EdDSA verification and oauth_identities linking.',
       },
       {
         rel: 'guide/realtime-channels.md',

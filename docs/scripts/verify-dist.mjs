@@ -19,6 +19,7 @@ const EXPECTED_API_PACKAGES = [
   'camavel_html',
   'camavel_inertia',
   'camavel_inertia_melange',
+  'camavel_socialite',
   'camavel',
   'camavel_test',
   'camavel_cli',
@@ -26,6 +27,7 @@ const EXPECTED_API_PACKAGES = [
   'camavel_driver_smtp',
   'camavel_driver_redis',
   'camavel_driver_oauth',
+  'camavel_socialite',
   'camavel_driver_tls',
 ]
 const STATUS_BANNER_RE = /Pre-1\.0 (?:Alpha|Beta)/
@@ -147,6 +149,7 @@ const REQUIRED_SEARCH_TERMS = [
   'camavel_driver_smtp',
   'camavel_driver_redis',
   'camavel_driver_oauth',
+  'camavel_socialite',
   'camavel_driver_tls',
   'Realtime',
   'Workflow',

@@ -567,6 +567,47 @@
         "executables": []
       },
       {
+        "name": "camavel_socialite",
+        "path": "packages/camavel_socialite",
+        "version": "0.1.1",
+        "license": "MIT",
+        "synopsis": "Optional OAuth 2.0, S256 PKCE, and social login providers for Camavel",
+        "defaultPlan": false,
+        "workspaceKind": "default",
+        "workspaceLabel": "Optional MIT (root workspace)",
+        "apiHref": "/api/camavel_socialite/index.html",
+        "modules": [
+          "Camavel_socialite",
+          "Pkce",
+          "Provider",
+          "Token",
+          "User"
+        ],
+        "moduleLinks": [
+          {
+            "name": "Camavel_socialite",
+            "apiHref": "/api/camavel_socialite/Camavel_socialite/index.html"
+          },
+          {
+            "name": "Pkce",
+            "apiHref": "/api/camavel_socialite/Camavel_socialite/Pkce/index.html"
+          },
+          {
+            "name": "Provider",
+            "apiHref": "/api/camavel_socialite/Camavel_socialite/Provider/index.html"
+          },
+          {
+            "name": "Token",
+            "apiHref": "/api/camavel_socialite/Camavel_socialite/Token/index.html"
+          },
+          {
+            "name": "User",
+            "apiHref": "/api/camavel_socialite/Camavel_socialite/User/index.html"
+          }
+        ],
+        "executables": []
+      },
+      {
         "name": "camavel",
         "path": "packages/camavel",
         "version": "0.1.1",

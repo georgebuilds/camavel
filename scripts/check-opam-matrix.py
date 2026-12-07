@@ -82,6 +82,7 @@ FORBIDDEN_MELANGE_DEPS: Set[str] = {
     "camavel_http",
     "camavel_html",
     "camavel_inertia",
+    "camavel_socialite",
     "camavel_test",
     "camavel_cli",
     "camavel_driver_s3",
@@ -1150,6 +1151,18 @@ def check_dag(repo: Path, pkgs: List[PackageInfo]) -> Dict[str, Any]:
                         pkg.name,
                         rel_opam,
                         "camavel must not depend on camavel_inertia_melange",
+                    )
+                )
+
+            # Boundary 2b: core packages must not pull optional camavel_socialite into default apps
+            if pkg.name in {"camavel", "camavel_test", "camavel_cli"} and dep.name == "camavel_socialite":
+                findings.append(
+                    Finding(
+                        "dag",
+                        "core_depends_on_optional_socialite",
+                        pkg.name,
+                        rel_opam,
+                        f"{pkg.name} must not depend on optional package camavel_socialite",
                     )
                 )
 

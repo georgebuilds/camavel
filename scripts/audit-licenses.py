@@ -148,9 +148,10 @@ FORBIDDEN_REDIS_MINIMUM: Set[str] = {
     "redis-eio",
 }
 
-# OAuth2/OIDC/JWT libraries and isolated OAuth driver package forbidden inside the minimum starter plan.
+# OAuth2/OIDC/JWT libraries and optional OAuth packages forbidden inside the minimum starter plan.
 FORBIDDEN_OAUTH_MINIMUM: Set[str] = {
     "camavel_driver_oauth",
+    "camavel_socialite",
     "oidc",
     "oidc-client",
     "jose",
@@ -185,6 +186,7 @@ SERVER_RUNTIME_SOURCE_PREFIXES: Tuple[str, ...] = (
     "packages/camavel_http",
     "packages/camavel_html",
     "packages/camavel_inertia",
+    "packages/camavel_socialite",
     "packages/camavel",
     "starter/",
     "starter-melange/bin",
@@ -213,6 +215,7 @@ SERVER_ZERO_PPX_DIRS: Tuple[str, ...] = (
     "packages/camavel_http",
     "packages/camavel_html",
     "packages/camavel_inertia",
+    "packages/camavel_socialite",
     "packages/camavel",
     "packages/camavel_test",
     "packages/camavel_cli",

@@ -1,0 +1,21 @@
+(library
+ (name camavel_socialite)
+ (public_name camavel_socialite)
+ (modes byte native)
+ (instrumentation
+  (backend bisect_ppx_ng))
+ (libraries
+  camavel_http
+  unix
+  eio
+  uri
+  yojson
+  digestif.c
+  base64
+  eqaf
+  mirage-crypto-rng
+  mirage-crypto-rng.unix))
+
+(documentation
+ (package camavel_socialite)
+ (mld_files index))

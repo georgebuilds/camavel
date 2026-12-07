@@ -28,6 +28,33 @@
   --vp-c-brand-soft: #fbe5dc;
   --vp-code-color: var(--fw-lang);
   --vp-layout-top-height: 2.5rem;
+
+  /* Warm obsidian terminal palette harmonized with Camavel parchment & amber accents. */
+  --fw-term-bg: #1d1719;
+  --fw-term-bar: #271f22;
+  --fw-term-foot: #231b1e;
+  --fw-term-border: #3d2e32;
+  --fw-term-divider: #33262a;
+  --fw-term-shadow: 0 18px 42px -24px rgba(37, 29, 32, 0.42), 0 4px 12px -4px rgba(37, 29, 32, 0.18);
+  --fw-term-text: #f5ece9;
+  --fw-term-muted: #ab989d;
+  --fw-term-prompt-sh: #b8a6ab;
+  --fw-term-prompt-repl: #ff8668;
+  --fw-term-cmd: #f7efed;
+  --fw-term-arg: #ffb37b;
+  --fw-term-kw: #ff795d;
+  --fw-term-mod: #ffb37b;
+  --fw-term-fn: #f7efed;
+  --fw-term-type: #ffbe8f;
+  --fw-term-ctor: #ff8a6b;
+  --fw-term-field: #ebd8d3;
+  --fw-term-str: #a7d7a9;
+  --fw-term-punct: #b9a6ab;
+  --fw-term-abstr: #e6b3d8;
+  --fw-term-cursor: #ff795d;
+  --fw-term-btn-bg: rgba(255, 248, 244, 0.06);
+  --fw-term-btn-border: rgba(235, 206, 194, 0.2);
+  --fw-term-btn-hover: rgba(255, 179, 123, 0.14);
 }
 
 .dark {
@@ -56,6 +83,13 @@
   --vp-c-brand-3: var(--fw-action);
   --vp-c-brand-soft: #432923;
   --vp-local-search-highlight-text: var(--fw-action-text);
+
+  --fw-term-bg: #161214;
+  --fw-term-bar: #231b1e;
+  --fw-term-foot: #1d1719;
+  --fw-term-border: #5a3931;
+  --fw-term-divider: #3b2a2d;
+  --fw-term-shadow: 0 20px 48px -24px rgba(0, 0, 0, 0.65);
 }
 
 :where(a, button, input, [tabindex]):focus-visible {
@@ -193,9 +227,9 @@
 .fw-hero {
   display: grid;
   align-items: center;
-  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
-  gap: clamp(2.5rem, 7vw, 6.5rem);
-  padding: clamp(4.5rem, 8vw, 7rem) 0 clamp(3.5rem, 7vw, 6rem);
+  grid-template-columns: minmax(0, 0.96fr) minmax(0, 1.14fr);
+  gap: clamp(2rem, 4.5vw, 3.75rem);
+  padding: clamp(3.75rem, 6.5vw, 5.75rem) 0 clamp(3rem, 6vw, 4.75rem);
 }
 
 .fw-stage {
@@ -236,7 +270,7 @@
 
 .fw-hero h1 {
   margin: 0;
-  font-size: clamp(2.9rem, 5.8vw, 5.4rem);
+  font-size: clamp(2.75rem, 5.2vw, 4.85rem);
   font-weight: 750;
   letter-spacing: -0.04em;
   line-height: 0.98;
@@ -348,6 +382,395 @@
   margin-top: 0.2rem;
   color: var(--vp-c-text-2);
   font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+/* Interactive animated Tinker terminal showcase in the hero. */
+.fw-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: pre;
+  border: 0;
+}
+
+.fw-tinker {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--fw-term-border);
+  border-radius: 0.9rem;
+  background: var(--fw-term-bg);
+  color: var(--fw-term-text);
+  box-shadow: var(--fw-term-shadow);
+}
+
+.fw-tinker-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.65rem 0.95rem;
+  border-bottom: 1px solid var(--fw-term-divider);
+  background: var(--fw-term-bar);
+}
+
+.fw-tinker-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.fw-tinker-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.36rem;
+  flex-shrink: 0;
+}
+
+.fw-tinker-dot {
+  width: 0.56rem;
+  height: 0.56rem;
+  border-radius: 50%;
+  background: rgba(235, 206, 194, 0.26);
+}
+
+.fw-tinker-dot:first-child {
+  background: rgba(255, 121, 93, 0.72);
+}
+
+.fw-tinker-dot:nth-child(2) {
+  background: rgba(255, 179, 123, 0.62);
+}
+
+.fw-tinker-title {
+  color: var(--fw-term-text);
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fw-tinker-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.fw-tinker-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 1.75rem;
+  padding: 0.15rem 0.6rem;
+  border: 1px solid var(--fw-term-btn-border);
+  border-radius: 0.4rem;
+  background: var(--fw-term-btn-bg);
+  color: var(--fw-term-text);
+  font-family: var(--vp-font-family-base);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease;
+}
+
+.fw-tinker-btn:hover {
+  border-color: var(--fw-term-arg);
+  background: var(--fw-term-btn-hover);
+  color: var(--fw-term-arg);
+}
+
+.fw-tinker-btn-primary {
+  border-color: rgba(255, 121, 93, 0.55);
+  background: rgba(255, 121, 93, 0.16);
+  color: var(--fw-term-prompt-repl);
+}
+
+.fw-tinker-btn-primary:hover {
+  border-color: var(--fw-term-kw);
+  background: rgba(255, 121, 93, 0.24);
+  color: #ffd3c7;
+}
+
+.fw-tinker-viewport {
+  padding: 1rem 1.15rem 1.05rem;
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.8rem;
+  line-height: 1.58;
+  font-variant-ligatures: none;
+}
+
+.fw-tinker-stage {
+  display: grid;
+}
+
+.fw-tinker-layer {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.fw-tinker-ghost {
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.fw-tinker-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-height: 1.58em;
+}
+
+.fw-tinker-spacer {
+  min-height: 0.65em;
+  line-height: 0.65;
+}
+
+.fw-tinker .t-plain {
+  color: var(--fw-term-text);
+}
+
+.fw-tinker .t-muted {
+  color: var(--fw-term-muted);
+}
+
+.fw-tinker .t-prompt-sh {
+  color: var(--fw-term-prompt-sh);
+  user-select: none;
+}
+
+.fw-tinker .t-prompt-repl {
+  color: var(--fw-term-prompt-repl);
+  font-weight: 600;
+  user-select: none;
+}
+
+.fw-tinker .t-cmd {
+  color: var(--fw-term-cmd);
+  font-weight: 600;
+}
+
+.fw-tinker .t-arg {
+  color: var(--fw-term-arg);
+  font-weight: 600;
+}
+
+.fw-tinker .t-kw {
+  color: var(--fw-term-kw);
+  font-weight: 600;
+}
+
+.fw-tinker .t-mod {
+  color: var(--fw-term-mod);
+}
+
+.fw-tinker .t-fn {
+  color: var(--fw-term-fn);
+}
+
+.fw-tinker .t-type {
+  color: var(--fw-term-type);
+}
+
+.fw-tinker .t-ctor {
+  color: var(--fw-term-ctor);
+  font-weight: 600;
+}
+
+.fw-tinker .t-field {
+  color: var(--fw-term-field);
+}
+
+.fw-tinker .t-str {
+  color: var(--fw-term-str);
+}
+
+.fw-tinker .t-punct {
+  color: var(--fw-term-punct);
+}
+
+.fw-tinker .t-abstr {
+  color: var(--fw-term-abstr);
+  font-style: italic;
+}
+
+.fw-tinker-cursor {
+  display: inline-block;
+  width: 0.52em;
+  height: 1.08em;
+  margin-left: 0.08em;
+  border-radius: 1px;
+  background: var(--fw-term-cursor);
+  vertical-align: -0.16em;
+  animation: fw-tinker-blink 1.06s steps(2, start) infinite;
+}
+
+.fw-tinker-cursor.is-solid,
+.fw-tinker-cursor-static {
+  animation: none;
+  opacity: 0.92;
+}
+
+@keyframes fw-tinker-blink {
+  0%,
+  49% {
+    opacity: 0.95;
+  }
+  50%,
+  100% {
+    opacity: 0.14;
+  }
+}
+
+.fw-tinker-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  padding: 0.55rem 0.95rem;
+  border-top: 1px solid var(--fw-term-divider);
+  background: var(--fw-term-foot);
+  font-size: 0.75rem;
+}
+
+.fw-tinker-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.85rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fw-tinker-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--fw-term-muted);
+  transition: color 0.2s ease;
+}
+
+.fw-tinker-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.1rem;
+  height: 1.1rem;
+  border-radius: 999px;
+  border: 1px solid rgba(235, 206, 194, 0.22);
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.68rem;
+  font-weight: 650;
+  line-height: 1;
+}
+
+.fw-tinker-step.is-active {
+  color: var(--fw-term-text);
+  font-weight: 600;
+}
+
+.fw-tinker-step.is-active .fw-tinker-step-num {
+  border-color: var(--fw-term-kw);
+  background: rgba(255, 121, 93, 0.2);
+  color: var(--fw-term-prompt-repl);
+}
+
+.fw-tinker-step.is-complete {
+  color: var(--fw-term-field);
+}
+
+.fw-tinker-step.is-complete .fw-tinker-step-num {
+  border-color: rgba(255, 179, 123, 0.45);
+  background: rgba(255, 179, 123, 0.12);
+  color: var(--fw-term-arg);
+}
+
+.fw-tinker-meta {
+  color: var(--fw-term-muted);
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fw-tinker-ghost {
+    visibility: visible;
+    pointer-events: auto;
+    user-select: text;
+  }
+
+  .fw-tinker-live {
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .fw-tinker-cursor {
+    animation: none;
+    opacity: 0.9;
+  }
+
+  .fw-tinker-btn,
+  .fw-tinker-step {
+    transition: none;
+  }
+}
+
+/* Horizontal 4-step request trace strip introducing the vertical-slice workbench. */
+.fw-trace-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.85rem;
+  margin: 0 0 1.25rem;
+  padding: 0;
+  list-style: none;
+}
+
+.fw-trace-strip li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.95rem 1.05rem;
+  border: 1px solid var(--fw-example-border);
+  border-radius: 0.75rem;
+  background: var(--fw-example-bg);
+}
+
+.fw-trace-strip span {
+  color: var(--vp-c-text-2);
+  font-size: 0.78rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.fw-trace-strip code {
+  overflow-wrap: anywhere;
+  color: var(--fw-lang);
+  font-size: 0.84rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.fw-trace-strip small {
+  color: var(--vp-c-text-2);
+  font-size: 0.8rem;
   line-height: 1.45;
 }
 
@@ -640,9 +1063,16 @@
 }
 
 @media (max-width: 960px) {
+  .fw-hero {
+    grid-template-columns: 1fr;
+    gap: 2.25rem;
+    padding-top: 3.5rem;
+  }
+
   .fw-features,
   .fw-explore-links,
-  .fw-metrics {
+  .fw-metrics,
+  .fw-trace-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -655,12 +1085,23 @@
   .fw-hero,
   .fw-features,
   .fw-metrics,
-  .fw-explore-links {
+  .fw-explore-links,
+  .fw-trace-strip {
     grid-template-columns: 1fr;
   }
 
   .fw-hero {
-    padding-top: 3.5rem;
+    padding-top: 3.25rem;
+  }
+
+  .fw-tinker-viewport {
+    padding: 0.85rem 0.9rem 0.95rem;
+    font-size: 0.75rem;
+    line-height: 1.55;
+  }
+
+  .fw-tinker-meta {
+    display: none;
   }
 
   .vp-doc .fw-module-list {

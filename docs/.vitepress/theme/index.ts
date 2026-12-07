@@ -2,6 +2,7 @@ import { h } from 'vue'
 import DefaultTheme from 'vitepress/theme'
 import type { Theme } from 'vitepress'
 import AlphaBanner from './AlphaBanner.vue'
+import TinkerTerminal from './TinkerTerminal.vue'
 import WorkbenchTabs from './WorkbenchTabs.vue'
 import './style.css'
 
@@ -12,6 +13,7 @@ const theme: Theme = {
       'layout-top': () => h(AlphaBanner),
     }),
   enhanceApp({ app, router }) {
+    app.component('TinkerTerminal', TinkerTerminal)
     app.component('WorkbenchTabs', WorkbenchTabs)
 
     if (typeof window === 'undefined') return

@@ -32,9 +32,9 @@ and raw strings cannot be substituted for Camavel.Mail.Address.t:
 
 1. Secret.t cannot be used as a field codec inside a typed Mailable payload contract:
 
-  $ dune build ./bad_secret_mailable.exe > secret.out 2>&1; echo "secret_rc=$?"; grep -E "Error:|Camavel\.Secret\.t" secret.out
+  $ dune build ./bad_secret_mailable.exe > secret.out 2>&1; echo "secret_rc=$?"; grep -E "Error:|Camavel(_http)?\.Secret\.t" secret.out
   secret_rc=1
-  Error: The field access p.secret has type Camavel.Secret.t
+  Error: The field access p.secret has type Camavel_http.Secret.t
 
 2. Raw strings cannot be passed where Camavel.Mail.Address.t is required:
 

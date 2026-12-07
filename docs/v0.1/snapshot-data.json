@@ -26,7 +26,7 @@
     "smtpLockedCount": 67,
     "redisLockedCount": 54,
     "oauthLockedCount": 73,
-    "tlsLockedCount": 73
+    "tlsLockedCount": 76
   },
   "workspace": {
     "version": "0.1.1",
@@ -291,6 +291,7 @@
         "modules": [
           "Body",
           "Camavel_http",
+          "Client",
           "Content_disposition",
           "Contract_ts",
           "Contract_yojson",
@@ -314,6 +315,7 @@
           "Response",
           "Rng_init",
           "Router",
+          "Secret",
           "Security",
           "Server",
           "Session",
@@ -329,6 +331,10 @@
           {
             "name": "Camavel_http",
             "apiHref": "/api/camavel_http/Camavel_http/index.html"
+          },
+          {
+            "name": "Client",
+            "apiHref": "/api/camavel_http/Camavel_http/Client/index.html"
           },
           {
             "name": "Content_disposition",
@@ -421,6 +427,10 @@
           {
             "name": "Router",
             "apiHref": "/api/camavel_http/Camavel_http/Router/index.html"
+          },
+          {
+            "name": "Secret",
+            "apiHref": "/api/camavel_http/Camavel_http/Secret/index.html"
           },
           {
             "name": "Security",
@@ -778,6 +788,7 @@
           "Db_harness",
           "Env_mock",
           "Harness",
+          "Http_client_assertions",
           "Mail_assertions",
           "Query_counter",
           "Test_client"
@@ -802,6 +813,10 @@
           {
             "name": "Harness",
             "apiHref": "/api/camavel_test/Camavel_test/Harness/index.html"
+          },
+          {
+            "name": "Http_client_assertions",
+            "apiHref": "/api/camavel_test/Camavel_test/Http_client_assertions/index.html"
           },
           {
             "name": "Mail_assertions",
@@ -1160,7 +1175,7 @@
         "path": "drivers/tls",
         "version": "0.1.1",
         "license": "MIT",
-        "synopsis": "Optional isolated pure-OCaml OCaml-TLS HTTPS listener overlay for Camavel",
+        "synopsis": "Optional isolated pure-OCaml OCaml-TLS HTTPS server and client overlay for Camavel",
         "defaultPlan": false,
         "workspaceKind": "tls-overlay",
         "workspaceLabel": "Pure-OCaml TLS overlay (dune-workspace.tls / dune-workspace.drivers)",
@@ -1168,6 +1183,7 @@
         "modules": [
           "Camavel_driver_tls",
           "Cert_reloader",
+          "Client_tls",
           "Http_redirect",
           "Preflight",
           "Server",
@@ -1181,6 +1197,10 @@
           {
             "name": "Cert_reloader",
             "apiHref": "/api/camavel_driver_tls/Camavel_driver_tls/Cert_reloader/index.html"
+          },
+          {
+            "name": "Client_tls",
+            "apiHref": "/api/camavel_driver_tls/Camavel_driver_tls/Client_tls/index.html"
           },
           {
             "name": "Http_redirect",

@@ -101,3 +101,4 @@ When binding RFC 3339 timestamps as text parameters in PostgreSQL queries, cast 
 
 - `Camavel_test.Db_harness.dual_dialect_cases` runs the same test body against SQLite 3 WAL by default and against live PostgreSQL 16 when `DATABASE_URL` or `TEST_DATABASE_URL` is configured.
 - `Camavel_test.Query_counter.with_max_queries ~label ~max` fails tests immediately if a code change introduces an N+1 query regression.
+- `Camavel_test.Http_client_assertions` pairs with `Camavel_http.Client.Fake` to stub outbound HTTP/1.1 requests deterministically (`stub`, `stub_json`, `stub_sequence`, `stub_error`) and assert sent URLs, headers, redacted `Secret.t` bearer tokens, JSON payloads, and URL-encoded form fields without binding TCP sockets.

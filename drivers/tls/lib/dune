@@ -19,6 +19,8 @@
   x509
   ca-certs
   domain-name
+  ipaddr
+  uri
   eqaf
   mirage-crypto-rng
   mirage-crypto-rng.unix

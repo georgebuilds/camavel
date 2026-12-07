@@ -15,11 +15,11 @@ Verify that Camavel.Secret.t cannot be serialized through Camavel_shared.Contrac
   > let (_ : Camavel.Secret.t Camavel_shared.Contract.t) =
   >   Camavel_shared.Contract.string
   > EOF
-  $ dune build ./bad_secret_contract.exe > build.out 2>&1; rc=$?; echo "exit_code=$rc"; grep -E "Error:|Camavel\.Secret\.t" build.out
+  $ dune build ./bad_secret_contract.exe > build.out 2>&1; rc=$?; echo "exit_code=$rc"; grep -E "Error:|Camavel(_http)?\.Secret\.t" build.out
   exit_code=1
   Error: The value Camavel_shared.Contract.string has type
-           Camavel.Secret.t Camavel_shared.Contract.t
-         Type string is not compatible with type Camavel.Secret.t
+           Camavel_http.Secret.t Camavel_shared.Contract.t
+         Type string is not compatible with type Camavel_http.Secret.t
 
 Verify that Camavel.Auth.Reset_token.raw_token and Camavel.Auth.Password.encoded_hash cannot be serialized through Camavel_shared.Contract.t:
 

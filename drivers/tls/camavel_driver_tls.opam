@@ -2,9 +2,9 @@
 opam-version: "2.0"
 version: "0.1.1"
 synopsis:
-  "Optional isolated pure-OCaml OCaml-TLS HTTPS listener overlay for Camavel"
+  "Optional isolated pure-OCaml OCaml-TLS HTTPS server and client overlay for Camavel"
 description:
-  "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (pure-OCaml TLS 1.3 and TLS 1.2 Eio HTTPS listener with SNI, atomic SIGHUP certificate hot-reload, HTTP 308 redirect, and X.509 preflight checks)."
+  "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (pure-OCaml TLS 1.3 and TLS 1.2 Eio HTTPS listener with SNI, atomic SIGHUP certificate hot-reload, HTTP 308 redirect, X.509 preflight checks, and outbound ca-certs/tls-eio HTTPS client wrapper)."
 maintainer: ["opensource@georgebuilds.com"]
 authors: ["George Fernandez and contributors"]
 license: "MIT"
@@ -24,6 +24,8 @@ depends: [
   "x509" {>= "1.0.0"}
   "ca-certs" {>= "1.0.0"}
   "domain-name" {>= "0.4.0"}
+  "ipaddr" {>= "5.6.0"}
+  "uri" {>= "4.4.0"}
   "eqaf" {>= "0.9"}
   "mirage-crypto-rng" {>= "2.0.0"}
   "ptime" {>= "1.2.0"}

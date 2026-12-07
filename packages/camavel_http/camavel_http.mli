@@ -7,6 +7,7 @@ module Method = Method
 module Status = Status
 module Headers = Headers
 module Body = Body
+module Secret = Secret
 
 exception Payload_too_large of { max_bytes : int; observed_bytes : int }
 
@@ -18,6 +19,7 @@ type handler = Middleware.handler
 module Middleware = Middleware
 module Fd_import = Fd_import
 module Server = Server
+module Client = Client
 module Field_errors = Field_errors
 module Session = Session
 module Session_store = Session_store

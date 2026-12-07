@@ -14,6 +14,7 @@ module Reloader = Camavel_driver_tls.Cert_reloader
 module Redirect = Camavel_driver_tls.Http_redirect
 module Preflight = Camavel_driver_tls.Preflight
 module Tls_srv = Camavel_driver_tls.Server
+module Client_tls = Camavel_driver_tls.Client_tls
 module Http = Camavel_http
 
 let mk_temp_dir prefix =
@@ -686,6 +687,198 @@ let test_http_redirect_hsts_cookies_and_preflight () =
             Eio.Promise.resolve wake_stop ());
         ])
 
+let test_outbound_client_tls () =
+  (* 1. System default https_wrapper initializes cleanly via ca-certs and matches
+     the exact Camavel_http.Client.https_wrapper signature used by S3/SMTP/OAuth. *)
+  let (_sys_https : Http.Client.https_wrapper) =
+    match Camavel_driver_tls.https_wrapper () with
+    | Ok w -> w
+    | Error err ->
+        Alcotest.fail
+          ("Camavel_driver_tls.https_wrapper failed: "
+          ^ Client_tls.error_to_string err)
+  in
+  (* Error paths for invalid/empty/missing CA inputs *)
+  (match Client_tls.of_ca_pem "not valid pem" with
+  | Error (Client_tls.Invalid_ca_pem _) | Error Client_tls.Empty_ca_bundle -> ()
+  | Error err ->
+      Alcotest.fail
+        ("Unexpected invalid PEM error: " ^ Client_tls.error_to_string err)
+  | Ok _ -> Alcotest.fail "Expected error for invalid CA PEM");
+  (match Client_tls.of_ca_file "/nonexistent/camavel/ca-bundle.pem" with
+  | Error (Client_tls.File_unreadable _) -> ()
+  | Error err ->
+      Alcotest.fail
+        ("Unexpected missing file error: " ^ Client_tls.error_to_string err)
+  | Ok _ -> Alcotest.fail "Expected File_unreadable for missing CA file");
+
+  Eio_main.run @@ fun env ->
+  let net = Eio.Stdenv.net env in
+  let clock = Eio.Stdenv.clock env in
+  let dir = mk_temp_dir "camavel_client_tls" in
+  Fun.protect ~finally:(fun () -> rm_rf dir) @@ fun () ->
+  let ca = Ephemeral_pki.create_ca ~common_name:"Client TLS Test CA" () in
+  let other_ca = Ephemeral_pki.create_ca ~common_name:"Untrusted Other CA" () in
+  let ca_pem = X509.Certificate.encode_pem ca.cert in
+  let other_ca_pem = X509.Certificate.encode_pem other_ca.cert in
+  let ca_file = Filename.concat dir "ca.pem" in
+  Out_channel.with_open_bin ca_file (fun oc ->
+      Out_channel.output_string oc ca_pem);
+
+  let server_issued =
+    Ephemeral_pki.issue_server_cert ~ca ~hosts:[ "localhost" ] ()
+  in
+  let cert_path, key_path =
+    Ephemeral_pki.write_issued_atomic ~dir ~cert_name:"server.pem"
+      ~key_name:"server.key" server_issued
+  in
+  let tls_config =
+    {
+      Tls_cfg.default_cert =
+        { cert_chain_path = cert_path; private_key_path = key_path };
+      sni_certs = [];
+      alpn_protocols = [ "http/1.1" ];
+      handshake_timeout_s = 5.0;
+      min_validity_days = 14;
+    }
+  in
+  let handler (req : Http.Request.t) =
+    match (Http.Request.meth req, Http.Request.path req) with
+    | Http.Method.GET, "/ping" ->
+        let auth =
+          Option.value (Http.Request.header req "Authorization") ~default:""
+        in
+        Http.Response.text Http.Status.ok
+          (Printf.sprintf "secure=%b auth=%s" (Http.Request.is_secure req) auth)
+    | Http.Method.POST, "/form" ->
+        let body =
+          Result.get_ok (Http.Request.read_body req ~max_bytes:65_536)
+        in
+        Http.Response.text Http.Status.ok ("echo:" ^ body)
+    | _ -> Http.Response.text Http.Status.not_found "not found"
+  in
+  let localhost_ip =
+    match Eio.Net.getaddrinfo_stream net "localhost" with
+    | `Tcp (ip, _) :: _ -> ip
+    | _ -> Eio.Net.Ipaddr.V4.loopback
+  in
+  let start_tls_server ~sw ~tls_cfg fn =
+    let sock =
+      Eio.Net.listen net ~sw ~reuse_addr:true ~backlog:16
+        (`Tcp (localhost_ip, 0))
+    in
+    let port = port_of_listening_socket sock in
+    let stop, wake_stop = Eio.Promise.create () in
+    let done_p, wake_done = Eio.Promise.create () in
+    let reloader = Result.get_ok (Reloader.create tls_cfg) in
+    Eio.Fiber.fork ~sw (fun () ->
+        Fun.protect
+          ~finally:(fun () -> Eio.Promise.resolve wake_done ())
+          (fun () ->
+            Tls_srv.serve_socket ~sw ~clock
+              ~http_config:Http.Server.Config.default ~reloader
+              ~handshake_timeout_s:5.0 ~socket:sock ~stop handler));
+    Fun.protect
+      ~finally:(fun () ->
+        Eio.Promise.resolve wake_stop ();
+        Eio.Promise.await done_p)
+      (fun () -> fn port)
+  in
+  Eio.Switch.run @@ fun sw ->
+  start_tls_server ~sw ~tls_cfg:tls_config (fun port ->
+      (* 2. Trusted CA via of_ca_pem + Camavel_http.Client GET + POST form *)
+      let client_tls = Result.get_ok (Client_tls.of_ca_pem ca_pem) in
+      let https = Client_tls.https_wrapper client_tls in
+      let token =
+        Result.get_ok
+          (Camavel.Secret.of_nonempty_token "sk_live_tls_client_secret_42")
+      in
+      let client =
+        Http.Client.make ~net ~clock ~https
+          ~base_url:(Printf.sprintf "https://localhost:%d" port)
+          ~bearer_token:token ()
+      in
+      let resp =
+        match Http.Client.get client "/ping" with
+        | Ok r -> r
+        | Error err ->
+            Alcotest.fail
+              ("HTTPS GET failed: " ^ Http.Client.error_to_string err)
+      in
+      Alcotest.(check int) "HTTPS GET 200" 200 resp.status;
+      Alcotest.(check string)
+        "HTTPS GET body" "secure=true auth=Bearer sk_live_tls_client_secret_42"
+        resp.body;
+
+      (* 3. Trusted CA via of_ca_file + POST form *)
+      let file_tls = Result.get_ok (Client_tls.of_ca_file ca_file) in
+      let file_client =
+        Http.Client.make ~net ~clock
+          ~https:(Client_tls.https_wrapper file_tls)
+          ~base_url:(Printf.sprintf "https://localhost:%d" port)
+          ()
+      in
+      let form_resp =
+        Result.get_ok
+          (Http.Client.post_form file_client "/form" [ ("k", "v1") ])
+      in
+      Alcotest.(check int) "HTTPS POST form 200" 200 form_resp.status;
+      Alcotest.(check string) "HTTPS POST form echo" "echo:k=v1" form_resp.body;
+
+      (* 4. Untrusted CA fails closed and scrubs secrets *)
+      let untrusted_tls = Result.get_ok (Client_tls.of_ca_pem other_ca_pem) in
+      let untrusted_client =
+        Http.Client.make ~net ~clock
+          ~https:(Client_tls.https_wrapper untrusted_tls)
+          ~bearer_token:token ()
+      in
+      match
+        Http.Client.get untrusted_client
+          (Printf.sprintf
+             "https://localhost:%d/ping?token=sk_live_tls_client_secret_42" port)
+      with
+      | Ok _ -> Alcotest.fail "Expected untrusted CA TLS failure"
+      | Error (Http.Client.Transport_error _ as err) ->
+          let msg = Http.Client.error_to_string err in
+          Alcotest.(check bool)
+            "secret not leaked on TLS failure" false
+            (contains_sub ~sub:"sk_live_tls_client_secret_42" msg)
+      | Error other ->
+          Alcotest.fail
+            ("Expected Transport_error for untrusted CA, got: "
+            ^ Http.Client.error_to_string other));
+
+  (* 5. Hostname mismatch fails closed even when CA is trusted *)
+  let wrong_host_issued =
+    Ephemeral_pki.issue_server_cert ~ca ~hosts:[ "wrong.example.test" ] ()
+  in
+  let wcert, wkey =
+    Ephemeral_pki.write_issued_atomic ~dir ~cert_name:"wrong.pem"
+      ~key_name:"wrong.key" wrong_host_issued
+  in
+  let wrong_tls_cfg =
+    {
+      tls_config with
+      default_cert = { cert_chain_path = wcert; private_key_path = wkey };
+    }
+  in
+  start_tls_server ~sw ~tls_cfg:wrong_tls_cfg (fun port ->
+      let client_tls = Result.get_ok (Client_tls.of_ca_pem ca_pem) in
+      let client =
+        Http.Client.make ~net ~clock
+          ~https:(Client_tls.https_wrapper client_tls)
+          ()
+      in
+      match
+        Http.Client.get client (Printf.sprintf "https://localhost:%d/ping" port)
+      with
+      | Ok _ -> Alcotest.fail "Expected hostname mismatch TLS failure"
+      | Error (Http.Client.Transport_error _) -> ()
+      | Error other ->
+          Alcotest.fail
+            ("Expected Transport_error for hostname mismatch, got: "
+            ^ Http.Client.error_to_string other))
+
 let () =
   Random.self_init ();
   Alcotest.run "camavel_driver_tls"
@@ -709,5 +902,12 @@ let () =
             "HTTP 308 redirect, Host rejection, HSTS, Secure cookies, and \
              Preflight.verify"
             `Quick test_http_redirect_hsts_cookies_and_preflight;
+        ] );
+      ( "outbound_client_tls",
+        [
+          Alcotest.test_case
+            "outbound https_wrapper with Camavel_http.Client, ca-certs, \
+             ephemeral CA, untrusted CA, and hostname mismatch"
+            `Quick test_outbound_client_tls;
         ] );
     ]

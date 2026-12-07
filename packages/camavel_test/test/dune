@@ -43,3 +43,9 @@
   eio_main
   yojson
   alcotest))
+
+(test
+ (name test_http_client_assertions)
+ (modules test_http_client_assertions)
+ (package camavel_test)
+ (libraries camavel camavel_http camavel_test yojson alcotest))

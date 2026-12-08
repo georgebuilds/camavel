@@ -43,6 +43,7 @@ const MODULE_API_OVERRIDES = {
   camavel: {
     'Argon2_preload.Argon2_preload': '/api/camavel/Camavel_argon2_preload/Argon2_preload/index.html',
     'Argon2_preload.Gen_argon2_flags': '/api/camavel/Camavel_argon2_preload/index.html',
+    Auth_email_verification: '/api/camavel/Camavel/Auth/Email_verification/index.html',
     Auth_password: '/api/camavel/Camavel/Auth/Password/index.html',
     Auth_reset_token: '/api/camavel/Camavel/Auth/Reset_token/index.html',
     Auth_throttle: '/api/camavel/Camavel/Auth/Throttle/index.html',

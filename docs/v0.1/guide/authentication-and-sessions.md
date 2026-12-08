@@ -1,6 +1,6 @@
 ---
 title: Authentication and sessions
-description: "Camavel Argon2id Executor_pool password hashing, legacy hash upgrades, pure-OCaml TOTP 2FA, database-backed Session_store with fixation rotation, SHA-256 password reset tokens, persistent auth throttling, and Auth_harness."
+description: "Camavel Argon2id Executor_pool password hashing, legacy hash upgrades, pure-OCaml TOTP 2FA, signed email verification links, database-backed Session_store with fixation rotation, SHA-256 password reset tokens, persistent auth throttling, and Auth_harness."
 ---
 
 # Authentication and sessions
@@ -74,6 +74,34 @@ On every privilege transition, `Camavel.Auth` calls `Session.regenerate ~rotate_
 - `Reset_token.verify_and_consume_tx` runs an explicit `Eqaf.equal` digest check and executes an atomic conditional `UPDATE password_reset_tokens SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND expires_at > ?`.
 - `Camavel.Auth.reset_password` hashes the replacement password on `env.executor_pool` before opening the database transaction, then atomically consumes the token, updates `users.password_hash`, calls `Session_store.revoke_user_sessions_tx` to sign out all other devices, and rotates the caller's session and CSRF secret.
 
+## Signed email verification (`Camavel.Auth.Email_verification`)
+
+`Camavel.Auth.Email_verification` closes the gap between an authenticated principal and Camavel's compile-time `Router.verified` guard. It issues absolute verification links through `Camavel_http.Signed_url`, binding the HTTP `GET` method, configured verification path (default `/email/verify`), account user ID, current email address, sorted query parameters, and a default 60-minute expiry. The URL signature uses HMAC-SHA256 with a dedicated HKDF-SHA256 subkey derived from `APP_KEY` (`context = "camavel.signed_url.v1"`), and verification compares raw 32-byte MACs with `Eqaf.equal`.
+
+- `Email_verification.issue` creates the initial post-registration link without charging a resend bucket and returns `None` for an already verified principal.
+- `Email_verification.resend` requires an authenticated session and charges persistent `per_ip` and `per_account` buckets through `Auth.Throttle.check_many`. Defaults are 10 resends per IP and 3 per account per 900 seconds. Use `Auth.Throttle.with_retry_after_headers` or `Auth.Throttle.json_429_response` for the `429` response.
+- `Email_verification.verify` requires an authenticated session, validates the signature and expiry, binds the signed account and email to that session, and rejects cross-account or altered links. Register its consumption handler as an authenticated `GET` route and the resend handler as an authenticated, CSRF-protected `POST` route.
+- `Email_verification.mark_email_verified_tx` atomically applies `email_verified_at = COALESCE(email_verified_at, now)` on both SQLite and PostgreSQL. Valid replay is therefore idempotent and preserves the original timestamp. `verify` refreshes the in-request session principal immediately, so `Session.Verified_principal.of_principal` and subsequent `Router.verified` checks observe the persisted timestamp without requiring a new login.
+
+Treat verification links as bearer credentials: do not log their `signature` query values, use HTTPS in production, and send responses with `Cache-Control: no-store, private`. The signed query includes the account email so that a link cannot be replayed after the session moves to another account or email address.
+
+```ocaml check
+let make_verification_flow (env : Camavel.Env.t) =
+  Camavel.Auth.Email_verification.create ~env ()
+
+let resend_verification
+    (flow : Camavel.Auth.Email_verification.t)
+    ~(session : Camavel_http.Session.t)
+    ~(client_ip : string) =
+  Camavel.Auth.Email_verification.resend flow ~session ~client_ip
+
+let consume_verification
+    (flow : Camavel.Auth.Email_verification.t)
+    ~(session : Camavel_http.Session.t)
+    (req : Camavel_http.Request.t) =
+  Camavel.Auth.Email_verification.verify flow ~session req
+```
+
 ## Persistent auth throttling (`429`)
 
 `Camavel.Auth.Throttle` persists fixed-window counters in `auth_rate_buckets` so rate limits hold across restarts and worker processes. Raw client IP addresses and probed email addresses are never stored in plaintext: `Throttle.derive_bucket_key` hashes each normalized subject with HMAC-SHA256 using a dedicated subkey derived from `APP_KEY` (`context = "camavel.auth.throttle.v1"`).
@@ -88,6 +116,8 @@ Default `Throttle.default_policy` limits:
 | `reset_req:ip` | `reset_request_per_ip` | `10` attempts | `900` s |
 | `reset_req:acct` | `reset_request_per_account` | `3` attempts | `900` s |
 | `reset_consume:ip` | `reset_consume_per_ip` | `10` attempts | `900` s |
+| `email_verify:ip` | `Email_verification.default_throttle_policy.per_ip` | `10` resends | `900` s |
+| `email_verify:acct` | `Email_verification.default_throttle_policy.per_account` | `3` resends | `900` s |
 
 When a bucket is exceeded, `Throttle.hit` returns ``Error (`Rate_limited { scope; retry_after_s })``. `Throttle.json_429_response` and `Throttle.with_retry_after_headers` emit HTTP `429 Too Many Requests` with `Retry-After: <seconds>`. In `Camavel.Auth.login`, `login_per_account` is keyed on `(client_ip, email)` (with a separate high global per-account credential-stuffing ceiling) and failed attempts only are charged so an unauthenticated attacker from another IP cannot lock out a legitimate user's account; successful sign-in calls `Throttle.clear_bucket` on the `(client_ip, email)` bucket.
 

@@ -1,6 +1,6 @@
 (** Authentication facade combining Argon2id password hashing, TOTP two-factor
-    authentication, SHA-256 reset tokens, persistent auth throttling, and
-    normalized emails. *)
+    authentication, signed email verification, SHA-256 reset tokens, persistent
+    auth throttling, and normalized emails. *)
 
 (** {1 Modules and types} *)
 
@@ -8,6 +8,73 @@ module Password = Auth_password
 module Reset_token = Auth_reset_token
 module Throttle = Auth_throttle
 module Totp = Auth_totp
+
+(** Signed email verification links, persistent resend throttling, idempotent
+    account updates, and immediate session principal refresh. *)
+module Email_verification : sig
+  type throttle_policy = { per_ip : Throttle.rule; per_account : Throttle.rule }
+
+  val default_throttle_policy : throttle_policy
+  (** Ten resends per IP and three per account per 900-second window. *)
+
+  val default_ttl_s : int
+  (** Equal to [3_600] seconds. *)
+
+  val default_verification_path : string
+  (** Equal to ["/email/verify"]. *)
+
+  type t
+
+  val create :
+    env:Env.t ->
+    ?base_url:string ->
+    ?path:string ->
+    ?ttl_s:int ->
+    ?throttle_policy:throttle_policy ->
+    unit ->
+    t
+
+  type issued = { url : string; expires_at : Ptime.t }
+
+  val issue : t -> principal:Camavel_http.Session.Principal.t -> issued option
+  (** Issues the initial unthrottled link, or returns [None] when verified. *)
+
+  val resend :
+    t ->
+    session:Camavel_http.Session.t ->
+    client_ip:string ->
+    ( issued option,
+      [ `Unauthenticated | `Rate_limited of Throttle.rate_limited ] )
+    result
+  (** Charges the configured {!Throttle} buckets before issuing a resend. *)
+
+  type verify_error =
+    [ `Unauthenticated
+    | `Invalid_or_expired_link
+    | `Principal_mismatch
+    | `Account_not_found ]
+
+  val pp_verify_error : Format.formatter -> verify_error -> unit
+  val verify_error_to_string : verify_error -> string
+
+  val mark_email_verified_tx :
+    Camavel_db.Tx.t ->
+    now:Ptime.t ->
+    user_id:Camavel_shared.Id.User_id.t ->
+    (string, [ `Account_not_found ]) result
+  (** Sets [email_verified_at] with [COALESCE] and returns the original or newly
+      persisted RFC 3339 UTC timestamp. *)
+
+  val verify :
+    t ->
+    session:Camavel_http.Session.t ->
+    Camavel_http.Request.t ->
+    (Camavel_http.Session.Principal.t, verify_error) result
+  (** Verifies the signed request and account binding, persists verification,
+      and refreshes the session principal immediately. *)
+
+  val ensure_registered : unit -> unit
+end
 
 module Email_norm : sig
   type error = [ `Empty | `Too_long | `Invalid_format ]

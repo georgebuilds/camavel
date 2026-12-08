@@ -82,6 +82,30 @@
   alcotest))
 
 (test
+ (name test_auth_email_verification)
+ (modules test_auth_email_verification)
+ (enabled_if
+  (<> %{profile} release))
+ (modes byte exe)
+ (deps
+  (package camavel_db)
+  (source_tree ../../../starter/database/migrations))
+ (libraries
+  camavel
+  camavel_db
+  camavel_http
+  camavel_shared
+  camavel_test
+  caqti
+  caqti.classic
+  eio
+  eio_main
+  eio.mock
+  ptime
+  uri
+  alcotest))
+
+(test
  (name test_gate_and_redaction)
  (modules test_gate_and_redaction)
  (package camavel)

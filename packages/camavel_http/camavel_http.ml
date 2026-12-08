@@ -3,6 +3,7 @@ module Status = Status
 module Headers = Headers
 module Body = Body
 module Secret = Secret
+module Signed_url = Signed_url
 
 exception Payload_too_large = Request.Payload_too_large
 

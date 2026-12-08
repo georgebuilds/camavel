@@ -198,7 +198,7 @@ const SECTIONS = [
         rel: 'guide/authentication-and-sessions.md',
         title: 'Authentication and sessions',
         description:
-          'Argon2id Executor_pool password hashing, database-backed Session_store with fixation rotation, SHA-256 Reset_token links, persistent auth throttling, and Auth_harness.',
+          'Argon2id Executor_pool password hashing, HKDF-HMAC signed email verification with throttled resend and idempotent session principal refresh, database-backed Session_store with fixation rotation, SHA-256 Reset_token links, persistent auth throttling, and Auth_harness.',
       },
       {
         rel: 'guide/validation-and-patches.md',
@@ -216,7 +216,7 @@ const SECTIONS = [
         rel: 'guide/uploads-and-storage.md',
         title: 'Uploads and local storage',
         description:
-          'Streaming multipart_form-eio uploads, 512-byte magic-byte Mime_sniff, traversal-proof Storage.Key and atomic Storage.Local, compensating cleanup, RFC 5987 downloads, and Storage.Fake.',
+          'Streaming multipart_form-eio uploads, 512-byte magic-byte Mime_sniff, traversal-proof Storage.Key and atomic Storage.Local, HKDF-HMAC temporary local-disk URLs, compensating cleanup, RFC 5987 downloads, and Storage.Fake.',
       },
       {
         rel: 'guide/mail-and-capture.md',

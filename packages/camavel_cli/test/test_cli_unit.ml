@@ -1827,6 +1827,39 @@ let test_migration_cli_success_paths () =
              "--json";
            ]))
 
+let test_queue_retry_flag_validation () =
+  let run args =
+    Camavel_cli.Cli_runner.run
+      ~registry:(Camavel_cli.Cli_runner.default_registry ())
+      ~argv:(Array.of_list ("camavel" :: args))
+      ()
+  in
+  let db = "sqlite3:///tmp/camavel_queue_retry_flags.sqlite3" in
+  List.iter
+    (fun (label, args) ->
+      Alcotest.(check int)
+        ("queue retry " ^ label ^ " exit 2")
+        2
+        (run (args @ [ "--database-url"; db; "--json" ])))
+    [
+      ("missing selector", [ "queue:retry" ]);
+      ("id and all", [ "queue:retry"; "1"; "--all" ]);
+      ("invalid id", [ "queue:retry"; "abc" ]);
+      ("zero id", [ "queue:retry"; "0" ]);
+      ("bad queue", [ "queue:retry"; "--all"; "--queue"; "Bad Queue" ]);
+      ("bad max attempts", [ "queue:retry"; "--all"; "--max-attempts"; "0" ]);
+    ];
+  List.iter
+    (fun (label, args) ->
+      Alcotest.(check int)
+        ("queue failed " ^ label ^ " exit 2")
+        2
+        (run (args @ [ "--database-url"; db; "--json" ])))
+    [
+      ("bad queue", [ "queue:failed"; "--queue"; "Bad Queue" ]);
+      ("zero limit", [ "queue:failed"; "--limit"; "0" ]);
+    ]
+
 let test_queue_failed_sqlite_inspection () =
   with_cli_temp_dir "camavel_queue_failed" (fun dir ->
       let path = Filename.concat dir "queue.sqlite3" in
@@ -2688,6 +2721,8 @@ let () =
             test_queue_work_flag_validation;
           Alcotest.test_case "queue:failed and retry over SQLite" `Quick
             test_queue_failed_sqlite_inspection;
+          Alcotest.test_case "queue retry and failed flag validation" `Quick
+            test_queue_retry_flag_validation;
           Alcotest.test_case "migration CLI missing dir and invalid URL errors"
             `Quick test_migration_cli_error_paths;
           Alcotest.test_case "migration CLI success paths" `Quick

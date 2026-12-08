@@ -1373,6 +1373,92 @@ let test_inspect_custom_postgres_catalog () =
           Alcotest.(check (list string))
             "PG composite PK" [ "a"; "b" ] pk_columns)
 
+let test_sqlite_check_parser_and_fk_actions () =
+  with_temp_dir @@ fun dir ->
+  let migrations = Filename.concat dir "migrations" in
+  Unix.mkdir migrations 0o755;
+  let sql =
+    "CREATE TABLE guards (\n\
+     id INTEGER PRIMARY KEY,\n\
+     note TEXT NOT NULL CHECK (note <> 'CHECK (fake)' AND length(note) > 0),\n\
+     amount INTEGER CHECK ((amount >= 0) AND (amount < 100)),\n\
+     comment TEXT DEFAULT '/* CHECK (fake) */'\n\
+     );\n\
+     CREATE TABLE commented (\n\
+     id INTEGER PRIMARY KEY,\n\
+     -- CHECK (id > 0)\n\
+     val INTEGER CHECK (val IN (1,2,3)) /* CHECK (val > 100) */\n\
+     );\n\
+     CREATE TABLE fk_actions (\n\
+     id INTEGER PRIMARY KEY,\n\
+     a INTEGER REFERENCES guards(id) ON DELETE SET DEFAULT ON UPDATE RESTRICT\n\
+     );\n"
+  in
+  let oc = open_out_bin (Filename.concat migrations "0001_checks.sql") in
+  output_string oc sql;
+  close_out oc;
+  let uri =
+    Uri.of_string ("sqlite3://" ^ Filename.concat dir "checks.sqlite3")
+  in
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let stdenv = (env :> Caqti_eio.stdenv) in
+  let config =
+    {
+      Camavel_migrations.Runner.default_config with
+      migrations_dir = migrations;
+    }
+  in
+  (match
+     Camavel_migrations.Runner.up ~sw ~env:stdenv ~database_url:uri ~config
+   with
+  | Ok _ -> ()
+  | Error e ->
+      Alcotest.fail
+        ("check parser migration failed: "
+        ^ Camavel_migrations.Runner.error_to_string e));
+  match
+    Camavel_migrations.Drift.inspect_catalog ~sw ~env:stdenv ~database_url:uri
+      ()
+  with
+  | Error e ->
+      Alcotest.fail
+        ("check parser inspection failed: "
+        ^ Camavel_migrations.Runner.error_to_string e)
+  | Ok snap -> (
+      let table name =
+        match
+          List.find_opt
+            (fun (t : Camavel_migrations.Drift.table_snapshot) -> t.name = name)
+            snap.tables
+        with
+        | Some t -> t
+        | None -> Alcotest.fail ("missing inspected table " ^ name)
+      in
+      let guards = table "guards" in
+      Alcotest.(check int) "guards checks" 2 (List.length guards.checks);
+      Alcotest.(check bool)
+        "string literal CHECK ignored" true
+        (List.exists
+           (fun (c : Camavel_migrations.Drift.check_snapshot) ->
+             String.length c.expression > 0
+             && not (String.equal c.expression "'CHECK (fake)'"))
+           guards.checks);
+      let commented = table "commented" in
+      Alcotest.(check int)
+        "comments do not add checks" 1
+        (List.length commented.checks);
+      let fk_actions = table "fk_actions" in
+      match fk_actions.foreign_keys with
+      | [ fk ] ->
+          Alcotest.(check bool)
+            "set default on delete" true
+            (fk.on_delete = Camavel_migrations.Drift.Set_default);
+          Alcotest.(check bool)
+            "restrict on update" true
+            (fk.on_update = Camavel_migrations.Drift.Restrict)
+      | _ -> Alcotest.fail "expected one fk_actions foreign key")
+
 let () =
   Alcotest.run "camavel_migrations_drift"
     [
@@ -1393,6 +1479,8 @@ let () =
             test_pure_catalog_diff_and_parity;
           Alcotest.test_case "custom SQLite catalog introspection" `Quick
             test_inspect_custom_sqlite_catalog;
+          Alcotest.test_case "SQLite CHECK parser and FK actions" `Quick
+            test_sqlite_check_parser_and_fk_actions;
           Alcotest.test_case "custom PostgreSQL catalog introspection" `Quick
             test_inspect_custom_postgres_catalog;
         ] );

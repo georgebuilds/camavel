@@ -204,7 +204,7 @@ let run_suite ~label ~sw ~clock pool =
           Wf.Step.run ctx ~name:"before_sleep" ~codec:Wf.Codec.string (fun () ->
               Ok "awake")
         in
-        Wf.Step.sleep ctx ~name:"nap" ~duration_s:0.35;
+        Wf.Step.sleep ctx ~name:"nap" ~duration_s:1.2;
         let b =
           Wf.Step.run ctx ~name:"after_sleep" ~codec:Wf.Codec.string (fun () ->
               Ok (a ^ "_done"))

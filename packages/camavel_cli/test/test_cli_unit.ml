@@ -1020,6 +1020,30 @@ let test_healthcheck_run_probe () =
     (Camavel_cli.Exit_code.to_int code);
   Alcotest.(check bool) "healthcheck nan timeout ok=false" false env.ok;
 
+  serve_once ~response:"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"
+  @@ fun port ->
+  let url = Printf.sprintf "http://127.0.0.1:%d" port in
+  let code, env, _ =
+    Camavel_cli.Cmd_healthcheck.run_probe ~net ~clock ~url ~timeout_s:2.0
+  in
+  Alcotest.(check int)
+    ("healthcheck default path exit 0: " ^ url)
+    0
+    (Camavel_cli.Exit_code.to_int code);
+  Alcotest.(check bool) ("healthcheck default path ok: " ^ url) true env.ok;
+
+  serve_once ~response:"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"
+  @@ fun port ->
+  let url = Printf.sprintf "http://127.0.0.1:%d/healthz?probe=1" port in
+  let code, env, _ =
+    Camavel_cli.Cmd_healthcheck.run_probe ~net ~clock ~url ~timeout_s:2.0
+  in
+  Alcotest.(check int)
+    ("healthcheck query path exit 0: " ^ url)
+    0
+    (Camavel_cli.Exit_code.to_int code);
+  Alcotest.(check bool) ("healthcheck query path ok: " ^ url) true env.ok;
+
   List.iter
     (fun (url, expected) ->
       let code, env, lines =
@@ -2400,7 +2424,28 @@ let test_queue_failed_sqlite_inspection () =
       let env_missing = Yojson.Safe.from_string (String.trim out_missing) in
       Alcotest.(check bool)
         "queue:retry missing fails" false
-        Yojson.Safe.Util.(env_missing |> member "ok" |> to_bool))
+        Yojson.Safe.Util.(env_missing |> member "ok" |> to_bool);
+      let code_all, out_all =
+        capture_stdout (fun () ->
+            run [ "queue:retry"; "--all"; "--database-url"; db_url; "--json" ])
+      in
+      Alcotest.(check int) "queue:retry empty all exit 0" 0 code_all;
+      let env_all = Yojson.Safe.from_string (String.trim out_all) in
+      Alcotest.(check int)
+        "queue:retry empty all count" 0
+        Yojson.Safe.Util.(
+          env_all |> member "data" |> member "retriedCount" |> to_int);
+      let code_empty, out_empty =
+        capture_stdout (fun () ->
+            run [ "queue:failed"; "--database-url"; db_url; "--json" ])
+      in
+      Alcotest.(check int) "queue:failed empty exit 0" 0 code_empty;
+      let env_empty = Yojson.Safe.from_string (String.trim out_empty) in
+      Alcotest.(check int)
+        "queue:failed empty rows" 0
+        Yojson.Safe.Util.(
+          env_empty |> member "data" |> member "failedJobs" |> to_list
+          |> List.length))
 
 let test_migration_exit_code_mapping () =
   let module R = Camavel_migrations.Runner in
@@ -2822,6 +2867,34 @@ let test_make_pluralizer_pascal_and_cli_defaults () =
       Alcotest.(check bool)
         "model queries FROM api_keys" true
         (contains_sub model_ml "FROM api_keys");
+      List.iter
+        (fun (label, kind, rel) ->
+          let code, env, _ =
+            Camavel_cli.Cmd_make.run_make ~root_override:tmp ~kind
+              ~raw_name:"StoreComment" ~force:true ~json:true ()
+          in
+          Alcotest.(check int)
+            (label ^ " exits 0") 0
+            (Camavel_cli.Exit_code.to_int code);
+          Alcotest.(check bool) (label ^ " ok") true env.ok;
+          Alcotest.(check bool)
+            (label ^ " writes " ^ rel)
+            true
+            (Sys.file_exists (Filename.concat tmp rel)))
+        [
+          ( "make:request",
+            Camavel_cli.Cmd_make.Request,
+            "app/http/requests/store_comment.ml" );
+          ( "make:job",
+            Camavel_cli.Cmd_make.Job { queue = "default" },
+            "app/jobs/store_comment.ml" );
+          ( "make:policy",
+            Camavel_cli.Cmd_make.Policy,
+            "app/policies/store_comment_policy.ml" );
+          ( "make:mail",
+            Camavel_cli.Cmd_make.Mail,
+            "app/mail/store_comment_mail.ml" );
+        ];
       let mig_files =
         Sys.readdir (Filename.concat tmp "database/migrations") |> Array.to_list
       in

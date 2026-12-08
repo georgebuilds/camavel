@@ -698,6 +698,52 @@ let run_suite ~label ~sw ~clock pool =
   Alcotest.(check (option string))
     "sleep without wakeAt output" (Some {|"slept"|}) r_sleep.output_json;
 
+  (* 7d. Compensation failures retry, then fail the run with a detailed error. *)
+  let comp_fail_wf =
+    Wf.define ~name:("compfail." ^ label) ~version:1 ~input:Wf.Codec.unit
+      ~output:Wf.Codec.string
+      ~compensation_retry:
+        (Wf.Retry.make ~max_attempts:2 ~backoff:(Jobs.Fixed 0.01) ())
+      ~run:(fun ctx () ->
+        ignore
+          (Wf.Step.run ctx ~name:"first" ~codec:Wf.Codec.string
+             ~compensate:(fun _ -> Error "compensation always fails")
+             (fun () -> Ok "first"));
+        Wf.Step.run ctx ~name:"second" ~codec:Wf.Codec.string
+          ~retry:Wf.Retry.once (fun () -> Error "terminal"))
+      ()
+  in
+  Wf.Registry.register wf_reg comp_fail_wf;
+  let comp_fail_id =
+    Result.get_ok
+      (Tx.transaction pool (fun tx ->
+           match
+             Result.get_ok
+               (Wf.start tx comp_fail_wf ~idempotency_key:"compfail-1" ())
+           with
+           | Wf.Started r | Wf.Already_started r -> Ok r.id))
+  in
+  run_worker_until ~sw ~clock ~pool ~jobs_registry:jobs_reg ~timeout_s:5.0
+    ~predicate:(fun () ->
+      match Ws.find_run pool ~id:comp_fail_id with
+      | Some r -> r.status = Ws.Failed
+      | None -> false);
+  let r_compfail = Option.get (Ws.find_run pool ~id:comp_fail_id) in
+  (match r_compfail.last_error with
+  | Some msg ->
+      Alcotest.(check bool)
+        "compensation failure message" true
+        (let n = String.length "Compensation failed" in
+         String.length msg >= n && String.sub msg 0 n = "Compensation failed")
+  | None -> Alcotest.fail "compensation failure not recorded");
+  let steps = Ws.list_steps pool ~run_id:comp_fail_id in
+  Alcotest.(check bool)
+    "failed step marked compensation_failed" true
+    (List.exists
+       (fun (st : Ws.step_record) ->
+         st.step_key = "first" && st.status = Ws.Step_compensation_failed)
+       steps);
+
   (* 8. Guard rails for start/signal/cancel and step-name validation. *)
   let _guards =
     Tx.transaction pool (fun tx ->

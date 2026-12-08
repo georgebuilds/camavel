@@ -1244,6 +1244,32 @@ let test_runner_missing_dir_and_url_errors () =
   | Error (R.Invalid_database_url _) -> ()
   | _ -> Alcotest.fail "up invalid URL expected Invalid_database_url"
 
+let test_runner_bad_sql_error () =
+  let module R = Camavel_migrations.Runner in
+  with_temp_dir @@ fun dir ->
+  let migrations = Filename.concat dir "migrations" in
+  Unix.mkdir migrations 0o755;
+  let oc = open_out_bin (Filename.concat migrations "0001_bad.sql") in
+  output_string oc "CREATE TABLE ok (id INTEGER);\nTHIS IS NOT SQL;\n";
+  close_out oc;
+  let db = Filename.concat dir "bad.sqlite3" in
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let stdenv = (env :> Caqti_eio.stdenv) in
+  let config = { R.default_config with migrations_dir = migrations } in
+  match
+    R.up ~sw ~env:stdenv
+      ~database_url:(Uri.of_string ("sqlite3://" ^ db))
+      ~config
+  with
+  | Ok _ -> Alcotest.fail "bad SQL migration unexpectedly succeeded"
+  | Error (R.Sql_execution_failed { version; statement_index; message; _ }) ->
+      Alcotest.(check string) "bad SQL version" "0001" version;
+      Alcotest.(check int) "bad SQL statement index" 2 statement_index;
+      Alcotest.(check bool) "bad SQL message" true (String.length message > 0)
+  | Error err ->
+      Alcotest.fail ("bad SQL returned wrong error: " ^ R.error_to_string err)
+
 let () =
   Alcotest.run "camavel_migrations"
     [
@@ -1273,5 +1299,7 @@ let () =
             test_runner_serializers_and_errors;
           Alcotest.test_case "runner missing dir and invalid URL errors" `Quick
             test_runner_missing_dir_and_url_errors;
+          Alcotest.test_case "runner bad SQL statement error" `Quick
+            test_runner_bad_sql_error;
         ] );
     ]

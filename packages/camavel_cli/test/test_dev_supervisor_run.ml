@@ -532,6 +532,119 @@ let test_supervisor_direct_fd_overlay () =
       ignore port;
       ignore server)
 
+let real_dune_enabled =
+  match Sys.getenv_opt "CAMAVEL_REAL_DUNE_TESTS" with
+  | Some "1" -> true
+  | _ -> false
+
+let real_dune_worker_source =
+  "let write_ready () =\n\
+  \  let fd : Unix.file_descr = Obj.magic 4 in\n\
+  \  ignore (Unix.write_substring fd \"READY\\n\" 0 6)\n\n\
+   let () =\n\
+  \  write_ready ();\n\
+  \  let listen_fd : Unix.file_descr = Obj.magic 3 in\n\
+  \  (try Unix.clear_nonblock listen_fd with _ -> ());\n\
+  \  let rec loop () =\n\
+  \    match Unix.accept listen_fd with\n\
+  \    | conn, _ ->\n\
+  \        let buf = Bytes.create 65536 in\n\
+  \        (try ignore (Unix.read conn buf 0 65536) with _ -> ());\n\
+  \        let resp =\n\
+  \          \"HTTP/1.1 200 OK\\r\\nContent-Type: \
+   text/plain\\r\\nContent-Length: 7\\r\\n\\r\\nproxied\"\n\
+  \        in\n\
+  \        (try ignore (Unix.write_substring conn resp 0 (String.length resp))\n\
+  \         with _ -> ());\n\
+  \        (try Unix.close conn with _ -> ());\n\
+  \        loop ()\n\
+  \    | exception _ -> ()\n\
+  \  in\n\
+  \  loop ()\n"
+
+let run_real_dune_supervisor ~broken fn =
+  with_temp_dir "camavel_real_dune" (fun app_root ->
+      with_env "CAMAVEL_RPC_BACKEND" None @@ fun () ->
+      with_env "DUNE_RPC" None @@ fun () ->
+      with_env "OPAM_SWITCH_PREFIX" (Sys.getenv_opt "OPAM_SWITCH_PREFIX")
+      @@ fun () ->
+      let dune_root = app_root in
+      write_file
+        (Filename.concat dune_root "dune-project")
+        "(lang dune 3.25)\n(name ctest)\n";
+      write_file
+        (Filename.concat dune_root "bin/dune")
+        "(executable (name main) (libraries unix))\n";
+      write_file
+        (Filename.concat dune_root "bin/main.ml")
+        (if broken then "let broken : int = \"not an int\"\n"
+         else real_dune_worker_source);
+      let port = free_port () in
+      let config : Dev.config =
+        {
+          dune_root;
+          app_root;
+          frontend = Camavel_cli.Project_context.Vue_ts;
+          host = "127.0.0.1";
+          port;
+          mode = Dev.Proxy_unix_fd;
+          worker_target = "bin/main.exe";
+          extra_watch_targets = [];
+          socket_dir = "storage/dev";
+          drain_timeout_s = 3.0;
+          ready_timeout_s = 10.0;
+          swap_park_timeout_s = 3.0;
+          vite_enabled = false;
+          vite_port = free_port ();
+          json_events = false;
+        }
+      in
+      Eio_main.run @@ fun env ->
+      let net = Eio.Stdenv.net env in
+      let clock = Eio.Stdenv.clock env in
+      Eio.Switch.run @@ fun sw ->
+      let done_p, done_u = Eio.Promise.create () in
+      Eio.Fiber.fork_daemon ~sw (fun () ->
+          Dev.run ~sw ~env ~config;
+          if not (Eio.Promise.is_resolved done_p) then
+            Eio.Promise.resolve done_u ();
+          `Stop_daemon);
+      let stop_supervisor () =
+        if not (Eio.Promise.is_resolved done_p) then (
+          (try Unix.kill (Unix.getpid ()) Sys.sigterm with _ -> ());
+          try
+            Eio.Time.with_timeout_exn clock 10.0 (fun () ->
+                Eio.Promise.await done_p)
+          with _ -> ())
+      in
+      Fun.protect ~finally:stop_supervisor @@ fun () ->
+      let client = Http.Client.make ~net ~clock () in
+      let url = Printf.sprintf "http://127.0.0.1:%d/" port in
+      fn ~clock ~client ~url)
+
+let test_real_dune_worker () =
+  run_real_dune_supervisor ~broken:false @@ fun ~clock ~client ~url ->
+  let resp =
+    wait_until ~clock ~timeout_s:20.0 ~label:"real dune worker" (fun () ->
+        match http_get ~client url with
+        | Ok r when r.status = 200 && r.body = "proxied" -> Some r
+        | _ -> None)
+  in
+  Alcotest.(check string) "real dune worker body" "proxied" resp.body
+
+let test_real_dune_build_failure () =
+  run_real_dune_supervisor ~broken:true @@ fun ~clock ~client ~url ->
+  let overlay =
+    wait_until ~clock ~timeout_s:20.0 ~label:"real dune failure" (fun () ->
+        match http_get ~client url with
+        | Ok r when r.status = 500 && contains_sub r.body "Compilation error" ->
+            Some r
+        | _ -> None)
+  in
+  Alcotest.(check bool)
+    "real dune diagnostic rendered" true
+    (contains_sub overlay.body "not an int")
+
 let () =
   Random.self_init ();
   Alcotest.run "test_dev_supervisor_run"
@@ -552,4 +665,13 @@ let () =
           Alcotest.test_case "invalid direct bind host is rejected" `Quick
             test_supervisor_invalid_direct_host;
         ] );
+      ( "real_dune",
+        if real_dune_enabled then
+          [
+            Alcotest.test_case "real Dune RPC worker build and proxy" `Quick
+              test_real_dune_worker;
+            Alcotest.test_case "real Dune build failure overlay" `Quick
+              test_real_dune_build_failure;
+          ]
+        else [] );
     ]

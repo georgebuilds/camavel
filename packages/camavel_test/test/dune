@@ -49,3 +49,15 @@
  (modules test_http_client_assertions)
  (package camavel_test)
  (libraries camavel camavel_http camavel_test yojson alcotest))
+
+(test
+ (name test_mail_assertions)
+ (modules test_mail_assertions)
+ (package camavel_test)
+ (libraries
+  camavel
+  camavel_shared
+  camavel_html
+  camavel_test
+  eio_main
+  alcotest))

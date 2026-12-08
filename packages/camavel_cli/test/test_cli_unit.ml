@@ -1827,6 +1827,98 @@ let test_migration_cli_success_paths () =
              "--json";
            ]))
 
+let test_migration_resolve_failed_nontx_sqlite () =
+  with_cli_temp_dir "camavel_mig_nontx" (fun tmp ->
+      let migs = Filename.concat tmp "migrations" in
+      write_cli_file
+        (Filename.concat migs "0001_fail_nontx.sql")
+        "-- camavel: transaction=false\n\
+         CREATE TABLE partial_ok (id INTEGER);\n\
+         THIS IS NOT SQL;\n";
+      let run args =
+        Camavel_cli.Cli_runner.run
+          ~registry:(Camavel_cli.Cli_runner.default_registry ())
+          ~argv:(Array.of_list ("camavel" :: args))
+          ()
+      in
+      let run_json args =
+        let rc, out = capture_stdout (fun () -> run (args @ [ "--json" ])) in
+        (rc, Yojson.Safe.from_string out)
+      in
+      let migrate db =
+        run_json [ "migrate"; "--migrations-dir"; migs; "--database-url"; db ]
+      in
+      let status db =
+        run_json
+          [ "migrate:status"; "--migrations-dir"; migs; "--database-url"; db ]
+      in
+      let db_mark = "sqlite3://" ^ Filename.concat tmp "mark.sqlite3" in
+      let rc_fail, _ = migrate db_mark in
+      Alcotest.(check int) "nontx failure exit 4" 4 rc_fail;
+      let rc_blocked, _ = status db_mark in
+      Alcotest.(check int) "nontx status blocked exit 4" 4 rc_blocked;
+      let rc_mark, mark =
+        run_json
+          [
+            "migrate";
+            "--migrations-dir";
+            migs;
+            "--database-url";
+            db_mark;
+            "--resolve-failed-nontx";
+            "0001";
+            "--mark-applied";
+          ]
+      in
+      Alcotest.(check int) "mark applied exit 0" 0 rc_mark;
+      Alcotest.(check string)
+        "mark applied action" "mark_applied"
+        (json_string (json_member mark "data") "action");
+      let rc_after_mark, after_mark = status db_mark in
+      Alcotest.(check int) "status after mark exit 0" 0 rc_after_mark;
+      Alcotest.(check int)
+        "status after mark applied" 1
+        (json_int (json_member after_mark "data") "appliedCount");
+      let db_delete = "sqlite3://" ^ Filename.concat tmp "delete.sqlite3" in
+      let rc_fail2, _ = migrate db_delete in
+      Alcotest.(check int) "nontx second failure exit 4" 4 rc_fail2;
+      let rc_delete, deleted =
+        run_json
+          [
+            "migrate";
+            "--migrations-dir";
+            migs;
+            "--database-url";
+            db_delete;
+            "--resolve-failed-nontx";
+            "0001";
+            "--delete-record";
+          ]
+      in
+      Alcotest.(check int) "delete record exit 0" 0 rc_delete;
+      Alcotest.(check string)
+        "delete record action" "delete_record"
+        (json_string (json_member deleted "data") "action");
+      let rc_after_delete, after_delete = status db_delete in
+      Alcotest.(check int) "status after delete exit 0" 0 rc_after_delete;
+      Alcotest.(check int)
+        "status after delete pending" 1
+        (json_int (json_member after_delete "data") "pendingCount");
+      let rc_missing, _ =
+        run_json
+          [
+            "migrate";
+            "--migrations-dir";
+            migs;
+            "--database-url";
+            db_delete;
+            "--resolve-failed-nontx";
+            "0099";
+            "--mark-applied";
+          ]
+      in
+      Alcotest.(check int) "resolve missing version exit 4" 4 rc_missing)
+
 let test_queue_retry_flag_validation () =
   let run args =
     Camavel_cli.Cli_runner.run
@@ -2727,5 +2819,7 @@ let () =
             `Quick test_migration_cli_error_paths;
           Alcotest.test_case "migration CLI success paths" `Quick
             test_migration_cli_success_paths;
+          Alcotest.test_case "migration resolve failed nontx over SQLite" `Quick
+            test_migration_resolve_failed_nontx_sqlite;
         ] );
     ]

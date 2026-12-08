@@ -128,6 +128,62 @@ let test_cookie_jar_csrf_redirects_inertia_and_htmx () =
   Client.assert_html_contains "Swapped" r_hx;
   Client.assert_html_not_contains "<!DOCTYPE html>" r_hx
 
+let test_parse_inertia_page_errors_and_embedded_payload () =
+  let response ?(content_type = "application/json") body : Client.test_response
+      =
+    { status = 200; headers = [ ("Content-Type", content_type) ]; body }
+  in
+  (match Client.parse_inertia_page (response "not-json") with
+  | Error msg ->
+      Alcotest.(check bool)
+        "invalid JSON message" true
+        (String.length msg > 0
+        && String.starts_with ~prefix:"Invalid Inertia page JSON" msg)
+  | Ok _ -> Alcotest.fail "invalid JSON parsed as Inertia page");
+  (match Client.parse_inertia_page (response "[]") with
+  | Error msg ->
+      Alcotest.(check bool)
+        "non-object message" true
+        (String.starts_with ~prefix:"Inertia page payload must be a JSON object"
+           msg)
+  | Ok _ -> Alcotest.fail "non-object parsed as Inertia page");
+  (match Client.parse_inertia_page (response {|{"component":"Demo/Show"}|}) with
+  | Error msg ->
+      Alcotest.(check bool)
+        "missing field message" true
+        (String.length msg > 0
+        && String.starts_with ~prefix:"Missing string field in Inertia page" msg
+        )
+  | Ok _ -> Alcotest.fail "missing field parsed as Inertia page");
+  (match
+     Client.parse_inertia_page
+       (response ~content_type:"text/html" "<html><body>plain</body></html>")
+   with
+  | Error msg ->
+      Alcotest.(check bool)
+        "missing embedded payload message" true
+        (String.length msg > 0)
+  | Ok _ -> Alcotest.fail "HTML without payload parsed as Inertia page");
+  let embedded =
+    "<html><body><script type=\"application/json\" \
+     data-page=\"app\">{\"component\":\"Demo/Embedded\",\"url\":\"/demo\",\"version\":\"v9\",\"props\":{\"count\":2},\"sharedProps\":[\"auth\",\"errors\"],\"flash\":{\"success\":\"Saved\"},\"bigIntegers\":true}</script></body></html>"
+  in
+  match
+    Client.parse_inertia_page (response ~content_type:"text/html" embedded)
+  with
+  | Error msg -> Alcotest.fail ("embedded payload rejected: " ^ msg)
+  | Ok page ->
+      Alcotest.(check string)
+        "embedded component" "Demo/Embedded" page.component;
+      Alcotest.(check string) "embedded url" "/demo" page.url;
+      Alcotest.(check string) "embedded version" "v9" page.version;
+      Alcotest.(check (list string))
+        "embedded shared props" [ "auth"; "errors" ] page.shared_props;
+      Alcotest.(check bool) "embedded big integers" true page.big_integers;
+      Alcotest.(check bool)
+        "embedded flash present" true
+        (match page.flash with Some (`Assoc _) -> true | _ -> false)
+
 let () =
   Alcotest.run "test_test_client"
     [
@@ -136,5 +192,8 @@ let () =
           Alcotest.test_case
             "cookie jar, CSRF, redirects, Inertia HTML/JSON, and HTMX helpers"
             `Quick test_cookie_jar_csrf_redirects_inertia_and_htmx;
+          Alcotest.test_case
+            "parse Inertia page errors and embedded script payload" `Quick
+            test_parse_inertia_page_errors_and_embedded_payload;
         ] );
     ]

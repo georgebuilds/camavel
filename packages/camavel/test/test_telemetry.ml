@@ -534,6 +534,77 @@ let test_json_logs_reporter_schema () =
         "errorRef emitted on error log" "err_0123456789abcdef0123456789abcdef"
         Yojson.Safe.Util.(member "errorRef" second |> to_string))
 
+let test_pretty_logs_reporter () =
+  Eio_main.run @@ fun _stdenv ->
+  let mock_clock = Eio_mock.Clock.make () in
+  Eio_mock.Clock.set_time mock_clock 1_765_027_204.112;
+  let clock = (mock_clock :> float Eio.Time.clock_ty Eio.Resource.t) in
+  let cfg = Cfg.make_test () in
+  let redactor = T.Redactor.create cfg in
+  let lines : string list ref = ref [] in
+  let prev_reporter = Logs.reporter () in
+  let prev_level = Logs.level () in
+  Fun.protect
+    ~finally:(fun () ->
+      Logs.set_reporter prev_reporter;
+      Logs.set_level prev_level)
+    (fun () ->
+      T.Log.install ~clock ~redactor ~format:T.Log.Pretty ~level:Logs.Info
+        ~output:(fun l -> lines := l :: !lines)
+        ();
+      let cid = T.Correlation_id.generate () in
+      T.Correlation_id.with_correlation_id cid (fun () ->
+          T.Log.info ~component:"http.server" ~event:"http.request"
+            "handled password=supersecretvalue";
+          T.Log.error ~component:"http.error_boundary"
+            ~event:"http.unhandled_exception" ~error_ref:"err_pretty_001"
+            "unhandled");
+      let emitted = List.rev !lines in
+      Alcotest.(check int) "two pretty lines" 2 (List.length emitted);
+      let first = List.nth emitted 0 in
+      Alcotest.(check bool)
+        "pretty line has INFO" true
+        (let rec has sub s i =
+           if i + String.length sub > String.length s then false
+           else if String.sub s i (String.length sub) = sub then true
+           else has sub s (i + 1)
+         in
+         has "INFO" first 0);
+      Alcotest.(check bool)
+        "pretty line has correlation id" true
+        (let rec has sub s i =
+           if i + String.length sub > String.length s then false
+           else if String.sub s i (String.length sub) = sub then true
+           else has sub s (i + 1)
+         in
+         has ("corr=" ^ T.Correlation_id.to_string cid) first 0);
+      Alcotest.(check bool)
+        "pretty line has component and event" true
+        (let rec has sub s i =
+           if i + String.length sub > String.length s then false
+           else if String.sub s i (String.length sub) = sub then true
+           else has sub s (i + 1)
+         in
+         has "http.server/http.request" first 0);
+      Alcotest.(check bool)
+        "pretty line scrubs secret" false
+        (let rec has sub s i =
+           if i + String.length sub > String.length s then false
+           else if String.sub s i (String.length sub) = sub then true
+           else has sub s (i + 1)
+         in
+         has "supersecretvalue" first 0);
+      let second = List.nth emitted 1 in
+      Alcotest.(check bool)
+        "pretty line includes errorRef" true
+        (let rec has sub s i =
+           if i + String.length sub > String.length s then false
+           else if String.sub s i (String.length sub) = sub then true
+           else has sub s (i + 1)
+         in
+         has "errorRef=err_pretty_001" second 0))
+
+(* ---- 4. Recursive_redaction_qcheck ---- *)
 (* ---- 4. Recursive_redaction_qcheck ---- *)
 
 let test_recursive_redaction_qcheck () =
@@ -1019,6 +1090,8 @@ let () =
           Alcotest.test_case
             "Single-line NDJSON schema for Telemetry.Log and Logs.*" `Quick
             test_json_logs_reporter_schema;
+          Alcotest.test_case "Pretty reporter scrubbing and correlation" `Quick
+            test_pretty_logs_reporter;
           Alcotest.test_case
             "SSR fallback NDJSON warning carries correlationId and zero leaked \
              props"

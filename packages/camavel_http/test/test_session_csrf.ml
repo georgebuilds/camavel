@@ -781,6 +781,70 @@ let test_deadline_timeout_and_parent_cancellation () =
     "parent cancellation re-raised Cancelled instead of 408" true
     !parent_cancelled
 
+let test_session_state_helpers () =
+  Eio_main.run @@ fun stdenv ->
+  let clock = stdenv#clock in
+  let store =
+    Camavel_http.Session.Store.in_memory ~cookie_name:"camavel_session"
+      ~ttl_s:7200 ()
+  in
+  let s = store.load_or_create ~clock ~cookie_value:None in
+  Alcotest.(check bool)
+    "fresh session does not need persist" false
+    (Camavel_http.Session.needs_persist s);
+  Camavel_http.Session.put s ~key:"theme" "dark";
+  Alcotest.(check bool)
+    "put needs persist" true
+    (Camavel_http.Session.needs_persist s);
+  Alcotest.(check (option string))
+    "session get" (Some "dark")
+    (Camavel_http.Session.get s ~key:"theme");
+  Camavel_http.Session.remove s ~key:"theme";
+  Alcotest.(check (option string))
+    "session remove" None
+    (Camavel_http.Session.get s ~key:"theme");
+  Camavel_http.Session.put s ~key:"name" "Ada";
+  Camavel_http.Session.clear s;
+  Alcotest.(check (option string))
+    "session clear data" None
+    (Camavel_http.Session.get s ~key:"name");
+  Alcotest.(check bool)
+    "session clear principal" true
+    (Camavel_http.Session.principal s = None);
+  Camavel_http.Session.put_flash s ~key:"success" (`String "ok");
+  Alcotest.(check bool)
+    "peek flash keeps entry" true
+    (Camavel_http.Session.peek_flash s <> []);
+  Camavel_http.Session.clear s;
+  Alcotest.(check int)
+    "pop flash empty" 0
+    (List.length (Camavel_http.Session.pop_flash s));
+  Camavel_http.Session.set_remember_me s true;
+  Alcotest.(check bool)
+    "remember me set" true
+    (Camavel_http.Session.remember_me s);
+  Camavel_http.Session.touch s;
+  Alcotest.(check bool)
+    "touch needs persist" true
+    (Camavel_http.Session.needs_persist s);
+  let clear_header =
+    Camavel_http.Session.clear_cookie_header ~cookie_name:"camavel_session"
+      ~secure:true
+  in
+  List.iter
+    (fun needle ->
+      Alcotest.(check bool)
+        ("clear cookie header contains " ^ needle)
+        true
+        (contains_substring ~sub:needle clear_header))
+    [ "Max-Age=0"; "Secure"; "HttpOnly"; "SameSite=Lax" ];
+  Alcotest.(check string)
+    "flash level error key" "error"
+    (Camavel_http.Session.Flash.key_of_level `Error);
+  Alcotest.(check string)
+    "flash level info key" "info"
+    (Camavel_http.Session.Flash.key_of_level `Info)
+
 let () =
   Alcotest.run "camavel_http_session_csrf"
     [
@@ -805,6 +869,8 @@ let () =
         [
           Alcotest.test_case "single-hop flash, error bags, and regenerate"
             `Quick test_session_single_hop_flash_errors_and_regenerate;
+          Alcotest.test_case "state helpers, clear cookie, and flash levels"
+            `Quick test_session_state_helpers;
         ] );
       ( "Csrf",
         [

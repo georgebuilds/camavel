@@ -13,6 +13,7 @@ Camavel follows pre-1.0 Semantic Versioning across all twelve published opam pac
 
 ### Fixed
 
+- `Camavel_http.Server` now omits response bodies for `HEAD` requests while preserving the matching `Content-Length` header.
 - `camavel schedule:run` and `camavel schedule:work` now return a clean `config_error` for an unsupported `--database-url` scheme instead of raising an uncaught `Invalid_argument`.
 
 ### Added

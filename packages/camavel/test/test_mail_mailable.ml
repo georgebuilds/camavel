@@ -1172,6 +1172,21 @@ let test_capture_formatting_and_entry_validation () =
   | Ok None -> ()
   | _ -> Alcotest.fail "missing eml expected Ok None");
   let driver = Mail.Capture_driver.make ~fs:dir ~clock ~dir:"mail" () in
+  Alcotest.(check (result int string))
+    "clear missing dir returns zero" (Ok 0)
+    (Mail.Capture_driver.clear ~fs:dir ~dir:"missing");
+  Alcotest.(check (result (list string) string))
+    "list missing dir is empty" (Ok [])
+    (Result.map
+       (List.map (fun (e : Mail.Capture_driver.captured_entry) -> e.id))
+       (Mail.Capture_driver.list ~fs:dir ~dir:"missing"));
+  Alcotest.(check (result (option string) string))
+    "read invalid id is none" (Ok None)
+    (Mail.Capture_driver.read_eml ~fs:dir ~dir:"mail" ~id:"bad");
+  Alcotest.(check (result bool string))
+    "exists invalid id is false" (Ok false)
+    (Mail.Capture_driver.get ~fs:dir ~dir:"mail" ~id:"bad"
+    |> Result.map Option.is_some);
   ignore (Result.get_ok (driver.send base_valid_msg));
   match Mail.Capture_driver.list ~fs:dir ~dir:"mail" with
   | Ok entries ->

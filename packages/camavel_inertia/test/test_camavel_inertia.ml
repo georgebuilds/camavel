@@ -1411,6 +1411,7 @@ let test_ssr_parse_sanitize_health_and_dispatcher () =
       "http://127.0.0.1:13714/render\r\nX: y";
       "unix://";
       "unix://relative.sock";
+      "unix:///";
       "https://127.0.0.1:13714/render";
     ];
   (match Inertia.Ssr.parse_transport "http://127.0.0.1:13714" with

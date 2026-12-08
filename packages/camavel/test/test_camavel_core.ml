@@ -1401,6 +1401,41 @@ let test_storage_local_and_fake () =
   | Ok 0 -> ()
   | _ -> Alcotest.fail "missing staging root sweep should be zero");
 
+  (* Fallback metadata is recomputed for streamed reads as well. *)
+  (match
+     local.put ~key:"docs/stream-meta.txt" ~content_type:"text/plain" "sm"
+   with
+  | Error _ -> Alcotest.fail "local put stream-meta failed"
+  | Ok meta ->
+      let hash = Digestif.SHA256.(digest_string meta.key |> to_hex) in
+      let meta_path =
+        Filename.concat tmp_root
+          (Filename.concat "store/.camavel_meta" (hash ^ ".json"))
+      in
+      if Sys.file_exists meta_path then Unix.unlink meta_path);
+  (match
+     local.with_stream ~key:"docs/stream-meta.txt" (fun _ m -> m.content_type)
+   with
+  | Ok "application/octet-stream" -> ()
+  | Ok other -> Alcotest.fail ("stream fallback content type was " ^ other)
+  | Error _ -> Alcotest.fail "stream fallback read failed");
+
+  (* Root fallback staging uses the process-wide private temp directory. *)
+  (match
+     Camavel.Storage.staging_dir fake_svc ~fallback_fs:Eio.Path.(fs / "/")
+   with
+  | Ok path ->
+      Alcotest.(check bool)
+        "root fallback staging exists" true
+        (Sys.file_exists (Option.get (Eio.Path.native path)));
+      Alcotest.(check int)
+        "root fallback staging private" 0o700
+        ((Unix.stat (Option.get (Eio.Path.native path))).Unix.st_perm land 0o777)
+  | Error err ->
+      Alcotest.fail
+        ("root fallback staging failed: "
+        ^ Format.asprintf "%a" Camavel.Storage.pp_error err));
+
   (* Remaining Fake fault injection points and staging permission checks. *)
   Camavel.Storage.Fake.fail_next_on fake `Put_stream
     (`Io_error "injected stream");

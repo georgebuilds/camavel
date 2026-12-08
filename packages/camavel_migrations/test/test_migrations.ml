@@ -1203,6 +1203,47 @@ let test_runner_serializers_and_errors () =
     | `List [ _ ] -> true
     | _ -> false)
 
+let test_runner_missing_dir_and_url_errors () =
+  let module R = Camavel_migrations.Runner in
+  let missing =
+    Filename.concat
+      (Filename.get_temp_dir_name ())
+      "camavel_missing_migrations_dir"
+  in
+  let rec rm_rf p =
+    if Sys.file_exists p then
+      if Sys.is_directory p then (
+        Array.iter (fun n -> rm_rf (Filename.concat p n)) (Sys.readdir p);
+        Unix.rmdir p)
+      else Unix.unlink p
+  in
+  rm_rf missing;
+  (match
+     R.discover ~dialect:Camavel_db.Dialect.Sqlite ~migrations_dir:missing
+   with
+  | Error (R.Invalid_migration_dir _) -> ()
+  | _ -> Alcotest.fail "discover missing dir expected Invalid_migration_dir");
+  (match
+     R.pretend ~dialect:Camavel_db.Dialect.Sqlite ~migrations_dir:missing
+   with
+  | Error (R.Invalid_migration_dir _) -> ()
+  | _ -> Alcotest.fail "pretend missing dir expected Invalid_migration_dir");
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let stdenv = (env :> Caqti_eio.stdenv) in
+  let config = { R.default_config with migrations_dir = missing } in
+  (match
+     R.up ~sw ~env:stdenv
+       ~database_url:(Uri.of_string "sqlite3::memory:")
+       ~config
+   with
+  | Error (R.Invalid_migration_dir _) -> ()
+  | _ -> Alcotest.fail "up missing dir expected Invalid_migration_dir");
+  let url = Uri.of_string "mysql://user:pass@example.test/db" in
+  match R.up ~sw ~env:stdenv ~database_url:url ~config:R.default_config with
+  | Error (R.Invalid_database_url _) -> ()
+  | _ -> Alcotest.fail "up invalid URL expected Invalid_database_url"
+
 let () =
   Alcotest.run "camavel_migrations"
     [
@@ -1230,5 +1271,7 @@ let () =
             test_credential_redaction;
           Alcotest.test_case "runner errors, dialect parsing, and JSON" `Quick
             test_runner_serializers_and_errors;
+          Alcotest.test_case "runner missing dir and invalid URL errors" `Quick
+            test_runner_missing_dir_and_url_errors;
         ] );
     ]

@@ -386,6 +386,61 @@ let test_schedule_list_in_process_errors () =
     "empty schedule:list taskCount" 0
     (env_empty.data |> member "taskCount" |> to_int)
 
+let test_schedule_tick_guards () =
+  Eio_main.run @@ fun stdenv ->
+  Eio.Switch.run @@ fun sw ->
+  let clock = stdenv#clock in
+  let cfg = Camavel.Config.make_test () in
+  let db = Camavel_db.Pool.make_mock ~dialect:Camavel_db.Dialect.Sqlite () in
+  let mail = Camavel.Mail.Fake.service (Camavel.Mail.Fake.make ~clock ()) in
+  let storage =
+    Camavel.Storage.Fake.service (Camavel.Storage.Fake.make ~clock ())
+  in
+  let env =
+    Camavel.Env.make ~config:cfg ~clock ~fs:stdenv#fs
+      ~net:(stdenv#net :> [ `Generic ] Eio.Net.ty Eio.Resource.t)
+      ~executor_pool:
+        (Eio.Executor_pool.create ~sw ~domain_count:1
+           (Eio.Stdenv.domain_mgr stdenv))
+      ~db
+      ~sessions:(Camavel_http.Session.Store.in_memory ())
+      ~mail ~storage
+      ~local_cache:(Camavel.Cache.in_memory ~clock ())
+      ~cache:(Camavel.Cache.in_memory ~clock ())
+      ~rate_limiter:(Camavel_http.Rate_limit.Store.in_memory ~clock ())
+      ~telemetry:(Camavel.Telemetry.create ~clock ~config:cfg ())
+      ()
+  in
+  let registry = Camavel.Schedule.Registry.create () in
+  let code_bad_now, env_bad_now, _ =
+    Camavel_cli.Cmd_schedule.run_tick_in_process ~env ~registry
+      ~now_raw:"not-a-time" ()
+  in
+  Alcotest.(check int)
+    "schedule:run bad now exit 2" 2
+    (Camavel_cli.Exit_code.to_int code_bad_now);
+  Alcotest.(check bool) "schedule:run bad now ok=false" false env_bad_now.ok;
+  let code_bad_conc, env_bad_conc, _ =
+    Camavel_cli.Cmd_schedule.run_tick_in_process ~env ~registry
+      ~max_concurrency:0 ()
+  in
+  Alcotest.(check int)
+    "schedule:run zero concurrency exit 2" 2
+    (Camavel_cli.Exit_code.to_int code_bad_conc);
+  Alcotest.(check bool)
+    "schedule:run zero concurrency ok=false" false env_bad_conc.ok;
+  let code_empty, env_empty, human =
+    Camavel_cli.Cmd_schedule.run_tick_in_process ~env ~registry
+      ~now_raw:"2026-06-01T12:00:00Z" ()
+  in
+  Alcotest.(check int)
+    "schedule:run empty registry exit 0" 0
+    (Camavel_cli.Exit_code.to_int code_empty);
+  Alcotest.(check bool) "schedule:run empty registry ok" true env_empty.ok;
+  Alcotest.(check bool)
+    "schedule:run human lines" true
+    (match human with _ :: _ -> true | [] -> false)
+
 let () =
   Alcotest.run "test_cli_schedule"
     [
@@ -401,5 +456,7 @@ let () =
           Alcotest.test_case
             "schedule:list in-process errors and empty registry" `Quick
             test_schedule_list_in_process_errors;
+          Alcotest.test_case "schedule:run argument guards and empty registry"
+            `Quick test_schedule_tick_guards;
         ] );
     ]

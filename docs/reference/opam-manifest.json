@@ -3016,7 +3016,7 @@
         {
           "module": "Camavel_cli",
           "mliPath": "packages/camavel_cli/camavel_cli.mli",
-          "normalizedSha256": "b65e54c016fe096ec5c0122438a7e9c236778e096d89878779c8a2d70a89a8eb",
+          "normalizedSha256": "edb80336cc8e9bd7a3b304a00efdefec78d24bc658b67c8696310827fe99c959",
           "declarations": [
             "module Exit_code = Exit_code",
             "module Cli_json = Cli_json",
@@ -3026,6 +3026,7 @@
             "module Dev_supervisor = Dev_supervisor",
             "module Subcommand_registry = Subcommand_registry",
             "module App_introspect = App_introspect",
+            "module Cmd_config_check = Cmd_config_check",
             "module Cmd_db_check = Cmd_db_check",
             "module Cmd_migrations = Cmd_migrations",
             "module Cmd_route_list = Cmd_route_list",

@@ -1,0 +1,6 @@
+{
+  "home.title": "A clean Camavel application",
+  "home.body": "Start building with authentication, jobs, mail, cache, and typed routes already wired.",
+  "auth.sign_in": "Sign in",
+  "auth.register": "Create account"
+}

@@ -6,6 +6,7 @@ type options = {
   db : db_profile;
   melange : bool;
   react : bool;
+  minimal : bool;
   framework_path : string option;
   force : bool;
   json : bool;
@@ -156,6 +157,282 @@ let replace_all ~pattern ~replacement text =
     in
     loop 0;
     Buffer.contents buf
+
+let minimal_migration_path rel =
+  let directory = "database/migrations/" in
+  if not (String.starts_with ~prefix:directory rel) then Some rel
+  else
+    let basename =
+      String.sub rel (String.length directory)
+        (String.length rel - String.length directory)
+    in
+    let remap from_ to_ =
+      if String.starts_with ~prefix:from_ basename then
+        let plen = String.length from_ in
+        Some (to_ ^ String.sub basename plen (String.length basename - plen))
+      else None
+    in
+    let mapped =
+      if String.starts_with ~prefix:"0001_" basename then Some basename
+      else
+        match remap "0003_create_jobs" "0002_create_jobs" with
+        | Some _ as mapped -> mapped
+        | None -> (
+            match
+              remap "0005_create_password_resets_and_auth_throttles"
+                "0003_create_password_resets_and_auth_throttles"
+            with
+            | Some _ as mapped -> mapped
+            | None -> (
+                match
+                  remap "0007_create_mail_outbox_audit"
+                    "0004_create_mail_outbox_audit"
+                with
+                | Some _ as mapped -> mapped
+                | None ->
+                    remap "0008_create_cache_and_scheduler_locks"
+                      "0005_create_cache_and_scheduler_locks"))
+    in
+    Option.map (Filename.concat directory) mapped
+
+let minimal_excluded_path rel =
+  let stems =
+    [
+      "app/chaos_probes.";
+      "app/domain/posts.";
+      "app/domain/team_slug.";
+      "app/http/controllers/posts.";
+      "app/http/controllers/post_attachments.";
+      "app/http/requests/store_post.";
+      "app/http/requests/update_post.";
+      "app/http/requests/upload_attachment.";
+      "app/jobs/notify_post_published.";
+      "app/mail/post_published_mail.";
+      "app/models/publishing.";
+      "app/models/attachments.";
+      "app/views/posts_html.";
+      "bin/conformance_server.";
+      "shared/posts_contract.";
+      "resources/js/components/AttachmentPanel.";
+      "resources/js/lib/usePatchForm.test.";
+      "resources/js/generated/types.";
+      "resources/js/generated/routes.";
+      "resources/js/generated/scalars.";
+      "resources/js/generated/manifest.";
+      "frontend/components/Attachment_panel.";
+    ]
+  in
+  let prefixes =
+    [
+      ".agents/";
+      "test/";
+      "app/policies/";
+      "app/seeders/";
+      "app/services/";
+      "resources/js/pages/Posts/";
+      "frontend/pages/Posts/";
+    ]
+  in
+  List.exists (fun prefix -> String.starts_with ~prefix rel) stems
+  || List.exists (fun prefix -> String.starts_with ~prefix rel) prefixes
+
+let minimal_overlay_entries ~melange ~react =
+  let profile =
+    if melange then "melange/" else if react then "react/" else "vue/"
+  in
+  List.filter_map
+    (fun (entry : Starter_minimal_bundle.file_entry) ->
+      let rel = entry.rel_path in
+      if String.starts_with ~prefix:"common/" rel then
+        Some (String.sub rel 7 (String.length rel - 7), entry.contents)
+      else if String.starts_with ~prefix:profile rel then
+        let plen = String.length profile in
+        Some (String.sub rel plen (String.length rel - plen), entry.contents)
+      else None)
+    Starter_minimal_bundle.files
+
+let rewrite_minimal_application contents =
+  let shared_props_before =
+    {|let shared_props_resolver _req session =
+  let user_json =
+    match Http_lib.Session.principal session with
+    | None -> `Null
+    | Some p ->
+        `Assoc
+          [
+            ("id", `String (Camavel_shared.Ids.User_id.to_string p.user_id));
+            ("email", `String p.email);
+            ( "email_verified_at",
+              match p.email_verified_at with
+              | Some ts -> `String ts
+              | None -> `Null );
+          ]
+  in
+  [ ("auth", `Assoc [ ("user", user_json) ]) ]
+|}
+  in
+  let shared_props_after =
+    {|let negotiated_locale req =
+  Http_lib.Accept_language.negotiate
+    (Http_lib.Request.header req "Accept-Language")
+
+let locale_language_tag locale =
+  String.map (fun c -> if c = '_' then '-' else c) locale
+
+let default_lang_resolver req _session =
+  locale_language_tag (negotiated_locale req)
+
+let catalog_cache : (string, Yojson.Safe.t) Hashtbl.t = Hashtbl.create 3
+
+let load_catalog ~(env : Camavel.Env.t) locale =
+  let lang_dir =
+    Filename.concat (Filename.dirname env.config.public_dir) "lang"
+  in
+  let path = Filename.concat lang_dir (locale ^ ".json") in
+  try
+    match
+      Yojson.Safe.from_string (In_channel.with_open_bin path In_channel.input_all)
+    with
+    | `Assoc _ as catalog -> catalog
+    | _ -> `Assoc []
+  with _ -> `Assoc []
+
+let read_catalog ~env locale =
+  match Hashtbl.find_opt catalog_cache locale with
+  | Some catalog -> catalog
+  | None ->
+      let catalog = load_catalog ~env locale in
+      Hashtbl.replace catalog_cache locale catalog;
+      catalog
+
+let shared_props_resolver ~(env : Camavel.Env.t) req session =
+  let user_json =
+    match Http_lib.Session.principal session with
+    | None -> `Null
+    | Some p ->
+        `Assoc
+          [
+            ("id", `String (Camavel_shared.Ids.User_id.to_string p.user_id));
+            ("email", `String p.email);
+            ( "email_verified_at",
+              match p.email_verified_at with
+              | Some ts -> `String ts
+              | None -> `Null );
+          ]
+  in
+  let locale = negotiated_locale req in
+  [
+    ("auth", `Assoc [ ("user", user_json) ]);
+    ("locale", `String locale);
+    ("translations", read_catalog ~env locale);
+  ]
+|}
+  in
+  let team_block =
+    {|  let team_slug =
+    match Starter_shared.Ids.Team_slug.of_string default_team_slug with
+    | Ok s -> s
+    | Error msg -> failwith ("Invalid default_team_slug: " ^ msg)
+  in
+|}
+  in
+  let chaos_block =
+    {|  let chaos_enabled = Chaos_probes.is_enabled Sys.getenv_opt in
+  let static_or_sessioned req =
+    match Chaos_probes.maybe_handle_http ~enabled:chaos_enabled ~env req with
+    | Some chaos_resp -> chaos_resp
+    | None -> (
+        match try_serve_static req with
+        | Some static_resp -> static_resp
+        | None -> sessioned_handler req)
+|}
+  in
+  contents
+  |> replace_all ~pattern:shared_props_before ~replacement:shared_props_after
+  |> replace_all
+       ~pattern:
+         "    ?(default_team_slug = \"acme\") ?(posts_per_page = 20) \
+          ?password_cost"
+       ~replacement:"    ?password_cost"
+  |> replace_all ~pattern:team_block ~replacement:""
+  |> replace_all
+       ~pattern:
+         "      default_team_slug = team_slug;\n\
+         \      posts_per_page = max 1 posts_per_page;\n"
+       ~replacement:""
+  |> replace_all ~pattern:"      ~shared_props:shared_props_resolver assets"
+       ~replacement:
+         "      ~shared_props:(shared_props_resolver ~env)\n\
+         \      ~default_lang:default_lang_resolver assets"
+  |> replace_all ~pattern:chaos_block
+       ~replacement:
+         {|  let static_or_sessioned req =
+    match try_serve_static req with
+    | Some static_resp -> static_resp
+    | None -> sessioned_handler req
+|}
+  |> replace_all ~pattern:"Http.Controllers.Posts.dev_revision"
+       ~replacement:"\"minimal\""
+  |> replace_all
+       ~pattern:
+         "    Http_lib.Security.Headers_policy.apply headers_policy req resp"
+       ~replacement:
+         "    Http_lib.Security.Headers_policy.apply headers_policy req resp\n\
+         \    |> Http_lib.Response.add_vary \"Accept-Language\""
+
+let rewrite_minimal_entry ~rel_path contents =
+  let c =
+    contents
+    |> replace_all ~pattern:"Web_paths.html_posts_index"
+         ~replacement:"Web_paths.home"
+    |> replace_all ~pattern:"Web_paths.posts_index"
+         ~replacement:"Web_paths.home"
+    |> replace_all ~pattern:"routes.postsIndex()" ~replacement:"routes.home()"
+    |> replace_all ~pattern:"cm-post-meta" ~replacement:"cm-meta"
+    |> replace_all ~pattern:"cm-post-list" ~replacement:"cm-list"
+    |> replace_all ~pattern:"cm-post-item" ~replacement:"cm-list-item"
+    |> replace_all ~pattern:"Camavel Publishing" ~replacement:"Camavel"
+    |> replace_all
+         ~pattern:
+           "Starter_shared.Posts_contract.all @ \
+            Starter_shared.Auth_contract.all"
+         ~replacement:
+           "Starter_shared.Home_contract.all @ Starter_shared.Auth_contract.all"
+    |> replace_all ~pattern:"~default_team_slug:starter_cfg.default_team_slug"
+         ~replacement:""
+    |> replace_all ~pattern:"~posts_per_page:starter_cfg.posts_per_page env"
+         ~replacement:"env"
+    |> replace_all ~pattern:"?default_team_slug:string ->" ~replacement:""
+    |> replace_all ~pattern:"?posts_per_page:int ->" ~replacement:""
+    |> replace_all ~pattern:"and publishing posts right away."
+         ~replacement:"and building your application right away."
+  in
+  let c =
+    if String.equal rel_path "app/application.ml" then
+      rewrite_minimal_application c
+    else c
+  in
+  let c =
+    if String.equal rel_path "Dockerfile" then
+      replace_all c
+        ~pattern:
+          "COPY --chown=root:root database/migrations \
+           /srv/camavel/database/migrations"
+        ~replacement:
+          "COPY --chown=root:root lang /srv/camavel/lang\n\
+           COPY --chown=root:root database/migrations \
+           /srv/camavel/database/migrations"
+    else c
+  in
+  if String.equal rel_path "package.json" then
+    c
+    |> replace_all
+         ~pattern:
+           ",\n\
+           \    \"test:unit\": \"node --experimental-strip-types --test \
+            resources/js/lib/usePatchForm.test.ts\""
+         ~replacement:""
+  else c
 
 let rec mkdir_p mode path =
   if String.equal path "" || String.equal path "." || String.equal path "/" then
@@ -508,7 +785,7 @@ let render_root_dune ~vendored =
     \  (ocamlopt_flags\n\
     \   (:standard -O3 -g))))\n"
 
-let render_env ~pkg_slug ~db ~app_key =
+let render_env ~pkg_slug ~db ~app_key ~minimal =
   let db_conn, db_url =
     match db with
     | Sqlite -> ("sqlite", "sqlite3://storage/app.sqlite")
@@ -520,6 +797,9 @@ let render_env ~pkg_slug ~db ~app_key =
           Printf.sprintf "postgresql://postgres:postgres@127.0.0.1:5432/%s"
             db_name )
   in
+  let demo_settings =
+    if minimal then "" else "DEFAULT_TEAM_SLUG=acme\nPOSTS_PER_PAGE=20\n"
+  in
   Printf.sprintf
     "APP_NAME=%s\n\
      APP_ENV=development\n\
@@ -529,9 +809,8 @@ let render_env ~pkg_slug ~db ~app_key =
      PORT=8000\n\
      DB_CONNECTION=%s\n\
      DATABASE_URL=%s\n\
-     DEFAULT_TEAM_SLUG=acme\n\
-     POSTS_PER_PAGE=20\n"
-    pkg_slug app_key db_conn db_url
+     %s"
+    pkg_slug app_key db_conn db_url demo_settings
 
 let render_root_gitignore () =
   "_build/\n\
@@ -782,15 +1061,52 @@ let run_new (opts : options) =
                           (e.rel_path, e.contents))
                         Starter_bundle.files
                   in
-                  List.iter
-                    (fun (rel_path, contents) ->
-                      let rewritten =
-                        rewrite_entry ~pkg_slug ~snake ~pascal ~vendored
-                          ~melange:opts.melange ~react:opts.react ~rel_path
-                          ~contents
-                      in
-                      record_and_write rel_path rewritten)
-                    bundle_entries;
+                  (if not opts.minimal then
+                     List.iter
+                       (fun (rel_path, contents) ->
+                         let rewritten =
+                           rewrite_entry ~pkg_slug ~snake ~pascal ~vendored
+                             ~melange:opts.melange ~react:opts.react ~rel_path
+                             ~contents
+                         in
+                         record_and_write rel_path rewritten)
+                       bundle_entries
+                   else
+                     let overlay =
+                       minimal_overlay_entries ~melange:opts.melange
+                         ~react:opts.react
+                     in
+                     let emitted = Hashtbl.create 128 in
+                     let write_minimal rel_path contents =
+                       if not (Hashtbl.mem emitted rel_path) then (
+                         Hashtbl.add emitted rel_path ();
+                         let rewritten =
+                           let contents =
+                             rewrite_minimal_entry ~rel_path contents
+                           in
+                           rewrite_entry ~pkg_slug ~snake ~pascal ~vendored
+                             ~melange:opts.melange ~react:opts.react ~rel_path
+                             ~contents
+                         in
+                         record_and_write rel_path rewritten)
+                     in
+                     List.iter
+                       (fun (original_rel, base_contents) ->
+                         match minimal_migration_path original_rel with
+                         | None -> ()
+                         | Some rel_path when minimal_excluded_path rel_path ->
+                             ()
+                         | Some rel_path ->
+                             let contents =
+                               Option.value ~default:base_contents
+                                 (List.assoc_opt original_rel overlay)
+                             in
+                             write_minimal rel_path contents)
+                       bundle_entries;
+                     List.iter
+                       (fun (rel_path, contents) ->
+                         write_minimal rel_path contents)
+                       overlay);
                   record_and_write "dune-project"
                     (render_dune_project ~pkg_slug ~melange:opts.melange
                        ~react:opts.react);
@@ -803,10 +1119,11 @@ let run_new (opts : options) =
                     (render_storage_gitignore ());
                   let app_key = generate_app_key_hex () in
                   record_and_write ".env.example"
-                    (render_env ~pkg_slug ~db:opts.db
+                    (render_env ~pkg_slug ~db:opts.db ~minimal:opts.minimal
                        ~app_key:"replace-with-64-hex-bytes");
                   record_and_write ".env"
-                    (render_env ~pkg_slug ~db:opts.db ~app_key);
+                    (render_env ~pkg_slug ~db:opts.db ~minimal:opts.minimal
+                       ~app_key);
                   let created_files = List.sort String.compare !created in
                   (* Normalize formatting after renaming Starter_* -> <Pascal>_* so
                      `dune build @fmt` succeeds immediately with zero diff. *)
@@ -918,6 +1235,7 @@ let run_new (opts : options) =
                          ("targetDir", `String target_dir);
                          ("packageName", `String pkg_slug);
                          ("frontend", `String frontend_str);
+                         ("minimal", `Bool opts.minimal);
                          ("sharedLibrary", `String (snake ^ "_shared"));
                          ("appLibrary", `String (snake ^ "_app"));
                        ]
@@ -993,6 +1311,15 @@ let subcommand : Subcommand_registry.entry =
             "Scaffold a TypeScript React (.tsx) Inertia v3 frontend instead of \
              the default Vue 3 + TypeScript frontend.")
   in
+  let minimal_flag =
+    Cmdliner.Arg.(
+      value & flag
+      & info [ "minimal" ]
+          ~doc:
+            "Scaffold only framework migrations, authentication pages, and a \
+             clean localized home page, without the demo blog or team \
+             settings.")
+  in
   let framework_path_arg =
     Cmdliner.Arg.(
       value
@@ -1008,8 +1335,8 @@ let subcommand : Subcommand_registry.entry =
       & info [ "force" ]
           ~doc:"Allow scaffolding into an existing non-empty directory.")
   in
-  let action json target_dir package_name db melange react framework_path force
-      =
+  let action json target_dir package_name db melange react minimal
+      framework_path force =
     run_new
       {
         target_dir;
@@ -1017,6 +1344,7 @@ let subcommand : Subcommand_registry.entry =
         db;
         melange;
         react;
+        minimal;
         framework_path;
         force;
         json;
@@ -1027,6 +1355,7 @@ let subcommand : Subcommand_registry.entry =
     Cmdliner.Cmd.v info
       Cmdliner.Term.(
         const action $ json_flag $ target_dir_arg $ name_arg $ db_arg
-        $ melange_flag $ react_flag $ framework_path_arg $ force_flag)
+        $ melange_flag $ react_flag $ minimal_flag $ framework_path_arg
+        $ force_flag)
   in
   { Subcommand_registry.name; synopsis; implemented = true; cmd }

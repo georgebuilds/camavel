@@ -1,0 +1,6 @@
+{
+  "home.title": "Une application Camavel épurée",
+  "home.body": "Commencez à développer avec l'authentification, les tâches, le courrier, le cache et les routes typées déjà configurés.",
+  "auth.sign_in": "Se connecter",
+  "auth.register": "Créer un compte"
+}

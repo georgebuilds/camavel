@@ -13,7 +13,7 @@ Camavel handles file uploads with bounded memory, content-verified MIME detectio
 
 1. Normalizes the `Content-Type` header by appending `"\r\n"` before parsing via `Multipart_form.Content_type.of_string` and verifying `multipart/form-data` with a boundary parameter.
 2. Runs `Multipart_form_eio.stream ~sw:parse_sw ~bounds:16 ~buffer_size:16_384` paired inside `Eio.Fiber.both` with a promise-abort watcher so stream parse errors or byte-limit cutoffs cancel waiting `Eio.Stream.take` operations immediately without hanging fibers.
-3. Enforces all five limits in `Multipart.limits` (`max_files`, `max_fields`, `max_field_bytes`, `max_file_bytes`, and `max_total_bytes`), streaming file chunks directly into `0o600` temporary files (`<temp_dir>/<uuid>.part`) while computing an incremental `Digestif.SHA256` hex digest so heap RSS stays flat even on multi-MiB uploads.
+3. Enforces all five size limits in `Multipart.limits` (`max_files`, `max_fields`, `max_field_bytes`, `max_file_bytes`, and `max_total_bytes`), streaming file chunks directly into `0o600` temporary files (`<temp_dir>/<uuid>.part`) while computing an incremental `Digestif.SHA256` hex digest so heap RSS stays flat even on multi-MiB uploads. PNG, JPEG, and WebP parts also enforce `max_image_width` and `max_image_height` (8192 pixels each by default).
 4. `Multipart.is_payload_too_large` classifies all five overflow variants (`Too_many_files`, `Too_many_fields`, `Field_too_large`, `File_too_large`, `Total_bytes_exceeded`) deterministically for HTTP `413 Content Too Large` responses with `Connection: close`.
 5. Registers an `Eio.Switch.on_release (Request.sw req)` hook for every staged file and immediately unlinks all `.part` files on errors or fiber cancellation.
 
@@ -30,6 +30,23 @@ Camavel never trusts client-supplied `Content-Type` headers or filename extensio
 | `Text_plain` | `text/plain` | Non-empty valid UTF-8 with zero NUL bytes and zero non-whitespace control bytes |
 
 `Mime_sniff.sniff` explicitly blocks disguised HTML, XHTML, XML, SVG, and PDF/HTML polyglots (`Blocked_active_content`) as well as ELF, PE/MZ, Mach-O, WebAssembly, and `#!` shebang executables (`Blocked_executable`), returning HTTP `422 Unprocessable Entity` before disk writes continue.
+
+### Pure-OCaml image dimensions and decode-safety caps
+
+`Camavel_http.Mime_sniff.image_dimensions` reads declared width and height directly from PNG `IHDR`, JPEG `SOF0` through `SOF2`, and WebP `VP8 ` (lossy), `VP8L` (lossless), or `VP8X` (extended canvas) headers. It uses no image decoder, no pixel allocation, and no C binding, validates segment and RIFF chunk lengths, rejects zero dimensions, and returns `Image_dimensions_exceeded` before application code can decode oversized pixels:
+
+```ocaml check
+let inspect_image_header ?max_width ?max_height (prefix : string) =
+  match
+    Camavel_http.Mime_sniff.image_dimensions ?max_width ?max_height prefix
+  with
+  | Ok dimensions ->
+      Ok (dimensions.width, dimensions.height)
+  | Error rejection ->
+      Error (Camavel_http.Mime_sniff.rejection_to_user_message rejection)
+```
+
+`Multipart.parse_request` retains at most `Mime_sniff.max_image_header_bytes` (64 KiB) of each image while its header is still incomplete, checks every new chunk for an oversized declaration, skips JPEG APP/COM segments and non-image WebP chunks with bounds checks, and requires a complete image header before staging succeeds. Malformed, truncated, or unsupported image headers surface as `Multipart.Mime_rejected` and leave no `.part` files behind.
 
 ```ocaml check
 let sniff_and_build_download_headers (prefix : string) =

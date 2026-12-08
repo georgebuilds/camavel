@@ -204,6 +204,7 @@ def export_clean_snapshot(repo: pathlib.Path, dst: pathlib.Path) -> None:
                     if not (
                         rel.startswith("packages/")
                         or rel.startswith("drivers/")
+                        or rel.startswith("starter-minimal/")
                         or rel.endswith(".opam")
                         or rel.endswith(".opam.template")
                         or rel == "LICENSE"

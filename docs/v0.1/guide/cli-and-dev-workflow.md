@@ -18,6 +18,18 @@ camavel doctor --require-postgres --json
 
 `doctor` verifies OCaml `5.5.x`, Dune `3.25.x`, `ocamlformat`, Node.js, Homebrew or system `libpq`/`sqlite3`/`libargon2`/`libffi` paths, and PostgreSQL availability.
 
+## Clean application scaffolding (`camavel new --minimal`)
+
+Use `--minimal` for a production starting point without the reference blog:
+
+```bash
+camavel new ./my-app --minimal
+camavel new ./my-react-app --minimal --react
+camavel new ./my-melange-app --minimal --melange
+```
+
+The minimal profile emits auth pages, a localized home page, and only framework migrations `0001` through `0005`. It removes the default scaffold's `posts` and `post_attachments` schema, publishing code, demo seeders, `/posts` routes, `DEFAULT_TEAM_SLUG=acme`, and `POSTS_PER_PAGE`. The default scaffold remains unchanged when `--minimal` is omitted.
+
 ## Port-holding live reload (`camavel dev` and `Dev_supervisor`)
 
 Start your backend and Vite 6 frontend together:

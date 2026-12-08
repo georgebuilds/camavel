@@ -1,0 +1,15 @@
+(executable
+ (name main)
+ (modules main)
+ (modes byte exe)
+ (libraries
+  starter_app
+  starter_shared
+  camavel
+  camavel_db
+  camavel_http
+  camavel_inertia
+  unix
+  yojson
+  eio
+  eio_main))

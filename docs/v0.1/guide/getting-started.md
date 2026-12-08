@@ -90,6 +90,16 @@ camavel new ./my-melange-app --melange --db sqlite
 cd my-melange-app
 ```
 
+To start from a production-oriented clean application without the reference blog, add `--minimal`. It works with every frontend profile, emits framework migrations `0001` through `0005`, keeps the authentication pages, and replaces the demo home with a localized clean landing page:
+
+```bash
+camavel new ./my-app --minimal --db sqlite
+camavel new ./my-react-app --minimal --react --db sqlite
+camavel new ./my-melange-app --minimal --melange --db sqlite
+```
+
+The minimal scaffold contains no `posts`, `post_attachments`, publishing models, demo team setting, blog routes, demo seeders, or blog-specific bundled agent guides. Its framework migrations create `users`, `sessions`, `jobs`, `failed_jobs`, `password_reset_tokens`, `auth_rate_buckets`, `mail_outbox_audit`, `cache_entries`, `rate_limit_windows`, and `scheduler_leases`. The generated `lang/en_US.json`, `lang/es.json`, and `lang/fr.json` catalogs feed Inertia shared props and `<html lang>` through `Camavel_http.Accept_language.negotiate`.
+
 Vue 3, TypeScript React (`--react`), and Melange (`--melange`) apps all share the exact same `Starter_shared` routes and contracts:
 
 ```ocaml melange-check

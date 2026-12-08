@@ -131,6 +131,20 @@
  (libraries camavel_http uri base64 alcotest))
 
 (test
+ (name test_accept_language)
+ (modules test_accept_language)
+ (package camavel_http)
+ (modes exe)
+ (libraries camavel_http alcotest qcheck-core))
+
+(test
+ (name test_image_dimensions)
+ (modules test_image_dimensions)
+ (package camavel_http)
+ (modes exe)
+ (libraries camavel_http eio eio_main unix alcotest qcheck-core))
+
+(test
  (name test_static)
  (modules test_static)
  (package camavel_http)

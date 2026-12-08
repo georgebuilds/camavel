@@ -61,10 +61,12 @@ description: "Complete reference of Camavel core and starter environment variabl
 
 ## Starter application variables (`starter/app/config.ml`)
 
+These variables exist only in the default reference publishing scaffold. `camavel new --minimal` omits them and uses `Camavel.Config.t` directly.
+
 | Variable | Default | Description |
 | --- | --- | --- |
-| `DEFAULT_TEAM_SLUG` | `acme` | Default team scope used by starter publishing routes and seeders. |
-| `POSTS_PER_PAGE` | `20` | Default pagination size (`1..100`) for `/posts`. |
+| `DEFAULT_TEAM_SLUG` | `acme` | Default team scope used by the default scaffold's publishing routes and seeders. |
+| `POSTS_PER_PAGE` | `20` | Default pagination size (`1..100`) for the default scaffold's `/posts`. |
 
 ## Container, preflight, and supervisor variables
 

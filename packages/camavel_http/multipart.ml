@@ -7,6 +7,8 @@ type limits = {
   max_file_bytes : int64;
   max_total_bytes : int;
   allowed_mimes : Mime_sniff.verified_mime list;
+  max_image_width : int;
+  max_image_height : int;
 }
 
 let default_limits =
@@ -17,6 +19,8 @@ let default_limits =
     max_file_bytes = 10_485_760L;
     max_total_bytes = 11_534_336;
     allowed_mimes = Mime_sniff.default_allowlist;
+    max_image_width = Mime_sniff.default_max_image_width;
+    max_image_height = Mime_sniff.default_max_image_height;
   }
 
 type staged_file = {
@@ -296,7 +300,60 @@ let parse_request ?(limits = default_limits) ~temp_dir req =
             let sha_ctx = ref (Digestif.SHA256.init ()) in
             let byte_size = ref 0L in
             let detected_mime_ref = ref None in
+            let image_header_buf =
+              Buffer.create Mime_sniff.max_image_header_bytes
+            in
+            let image_dimensions_verified = ref false in
             let temp_path_ref = ref None in
+            let reject_image rejection =
+              fail_with
+                (Mime_rejected { field_name; original_filename; rejection })
+            in
+            let verify_image_dimensions ~is_complete =
+              match (!detected_mime_ref, !image_dimensions_verified) with
+              | Some (Mime_sniff.Png | Mime_sniff.Jpeg | Mime_sniff.Webp), false
+                -> (
+                  let header = Buffer.contents image_header_buf in
+                  match
+                    Mime_sniff.image_dimensions
+                      ~max_width:limits.max_image_width
+                      ~max_height:limits.max_image_height header
+                  with
+                  | Ok _ -> image_dimensions_verified := true
+                  | Error (Mime_sniff.Image_dimensions_exceeded _ as rejection)
+                    ->
+                      reject_image rejection
+                  | Error rejection
+                    when is_complete
+                         || Buffer.length image_header_buf
+                            >= Mime_sniff.max_image_header_bytes ->
+                      reject_image rejection
+                  | Error _ -> ())
+              | _ -> ()
+            in
+            let is_image = function
+              | Mime_sniff.Png | Mime_sniff.Jpeg | Mime_sniff.Webp -> true
+              | Mime_sniff.Pdf | Mime_sniff.Text_plain -> false
+            in
+            let append_image_header chunk =
+              match !detected_mime_ref with
+              | Some detected when is_image detected ->
+                  let remaining =
+                    Mime_sniff.max_image_header_bytes
+                    - Buffer.length image_header_buf
+                  in
+                  if remaining > 0 then
+                    Buffer.add_substring image_header_buf chunk 0
+                      (min remaining (String.length chunk));
+                  verify_image_dimensions ~is_complete:false
+              | _ -> ()
+            in
+            let detect_mime detected prefix =
+              detected_mime_ref := Some detected;
+              if is_image detected then (
+                Buffer.add_string image_header_buf prefix;
+                verify_image_dimensions ~is_complete:false)
+            in
             Eio.Switch.run (fun part_sw ->
                 let sink_ref = ref None in
                 let open_staging_file () =
@@ -347,7 +404,7 @@ let parse_request ?(limits = default_limits) ~temp_dir req =
                                 (Mime_rejected
                                    { field_name; original_filename; rejection })
                           | Ok detected ->
-                              detected_mime_ref := Some detected;
+                              detect_mime detected prefix;
                               let sink = open_staging_file () in
                               write_chunk sink prefix))
                   | Some chunk ->
@@ -364,7 +421,9 @@ let parse_request ?(limits = default_limits) ~temp_dir req =
                              });
                       byte_size := next_size;
                       (match !sink_ref with
-                      | Some sink -> write_chunk sink chunk
+                      | Some sink ->
+                          append_image_header chunk;
+                          write_chunk sink chunk
                       | None ->
                           let needed =
                             Mime_sniff.max_sniff_bytes - Buffer.length sniff_buf
@@ -387,15 +446,19 @@ let parse_request ?(limits = default_limits) ~temp_dir req =
                                        rejection;
                                      })
                             | Ok detected ->
-                                detected_mime_ref := Some detected;
+                                detect_mime detected prefix;
                                 let sink = open_staging_file () in
                                 write_chunk sink prefix;
-                                if clen > needed then
-                                  write_chunk sink
-                                    (String.sub chunk needed (clen - needed))));
+                                if clen > needed then (
+                                  let remaining =
+                                    String.sub chunk needed (clen - needed)
+                                  in
+                                  append_image_header remaining;
+                                  write_chunk sink remaining)));
                       drain ()
                 in
                 drain ());
+            verify_image_dimensions ~is_complete:true;
             match (!detected_mime_ref, !temp_path_ref) with
             | Some detected_mime, Some temp_path ->
                 active_temp := None;

@@ -13,6 +13,8 @@ let upload_limits : Camavel_http.Multipart.limits =
     max_file_bytes = 10_485_760L;
     max_total_bytes = 10_616_832;
     allowed_mimes = Camavel_http.Mime_sniff.default_allowlist;
+    max_image_width = Camavel_http.Mime_sniff.default_max_image_width;
+    max_image_height = Camavel_http.Mime_sniff.default_max_image_height;
   }
 
 let validate_file (parsed : Camavel_http.Multipart.parsed) =

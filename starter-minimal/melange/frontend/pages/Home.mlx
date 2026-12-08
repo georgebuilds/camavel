@@ -1,0 +1,52 @@
+(* MIT License. Clean minimal home page in Melange + reason-react. *)
+
+open Camavel_inertia_melange
+module Route = Camavel_shared.Route
+module Web_paths = Starter_shared.Web_paths
+module Home_contract = Starter_shared.Home_contract
+
+let render ~(props : Home_contract.home_page_props)
+    ~(page : Home_contract.home_page_props Page.t) =
+  let nav_links =
+    <nav className="cm-nav" ariaLabel="Account">
+      <Link
+        href=(Route.url Web_paths.login_show ())
+        class_name="cm-nav-link">
+        (React.string "Sign in")
+      </Link>
+      <Link
+        href=(Route.url Web_paths.register_show ())
+        class_name="cm-nav-link">
+        (React.string "Create account")
+      </Link>
+    </nav>
+  in
+  Dom_attrs.with_data [ ("data-page-component", "Home") ]
+    <div>
+      <Head title="Welcome" />
+      <Components.Layout_shell
+        badge="Camavel"
+        brand_text=props.app_name
+        brand_href=(Route.url Web_paths.home ())
+        nav_links page>
+        <section className="cm-card">
+          <h1>(React.string "A clean Camavel application")</h1>
+          <p>
+            (React.string
+               "Start building with authentication, jobs, mail, cache, and typed routes already wired.")
+          </p>
+          <div className="cm-actions">
+            <Link
+              href=props.register_url
+              class_name="cm-btn cm-btn-primary">
+              (React.string "Create account")
+            </Link>
+            <Link
+              href=props.login_url
+              class_name="cm-btn cm-btn-secondary">
+              (React.string "Sign in")
+            </Link>
+          </div>
+        </section>
+      </Components.Layout_shell>
+    </div>

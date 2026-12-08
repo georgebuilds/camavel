@@ -962,6 +962,15 @@
       "opamPath": "camavel_http.opam",
       "modules": [
         {
+          "module": "Camavel_http.Accept_language",
+          "mliPath": "packages/camavel_http/accept_language.mli",
+          "normalizedSha256": "5531a9f2b45633bbb409b79a1a2ec370813f935071fbe5f427a484fcc8bd6ae0",
+          "declarations": [
+            "val supported_locales : string list",
+            "val negotiate : ?supported:string list -> ?fallback:string -> string option -> string"
+          ]
+        },
+        {
           "module": "Camavel_http.Body",
           "mliPath": "packages/camavel_http/body.mli",
           "normalizedSha256": "f737a277072c905b071a958df537acc07363633b0bbe53c036da4f1d0cc9fbb2",
@@ -973,7 +982,7 @@
         {
           "module": "Camavel_http",
           "mliPath": "packages/camavel_http/camavel_http.mli",
-          "normalizedSha256": "2dc993b04cdb4c965b16caaf7ce66e359712a86b49d8b15b9c3f3914632403c5",
+          "normalizedSha256": "64f35a116ed44f86701f59c3d8f2d97a9fe516b158db6033d7c237942a58cc77",
           "declarations": [
             "module Method = Method",
             "module Status = Status",
@@ -1000,6 +1009,7 @@
             "module Router = Router",
             "module Contract_yojson = Contract_yojson",
             "module Contract_ts = Contract_ts",
+            "module Accept_language = Accept_language",
             "module Mime_sniff = Mime_sniff",
             "module Content_disposition = Content_disposition",
             "module Multipart = Multipart",
@@ -1193,11 +1203,15 @@
         {
           "module": "Camavel_http.Mime_sniff",
           "mliPath": "packages/camavel_http/mime_sniff.mli",
-          "normalizedSha256": "9555e3dd00cc00a79030981d63cee9b785a5dd45beb975a23f725b831ee7b744",
+          "normalizedSha256": "013bf0f7029169dcf6cd767c8ec01682df33fde3c45574396b0282de2171e276",
           "declarations": [
             "type verified_mime = | Pdf | Png | Jpeg | Webp | Text_plain",
-            "type rejection = | Empty_payload | Blocked_active_content of { detected : string } | Blocked_executable of { detected : string } | Binary_or_invalid_utf8 | Disallowed_mime of { detected : string; allowed : string list }",
+            "type dimensions = { width : int; height : int }",
+            "type rejection = | Empty_payload | Blocked_active_content of { detected : string } | Blocked_executable of { detected : string } | Binary_or_invalid_utf8 | Disallowed_mime of { detected : string; allowed : string list } | Invalid_image_header of { detected : string; reason : string } | Image_dimensions_exceeded of { detected : string; width : int64; height : int64; max_width : int; max_height : int; }",
             "val max_sniff_bytes : int",
+            "val max_image_header_bytes : int",
+            "val default_max_image_width : int",
+            "val default_max_image_height : int",
             "val default_allowlist : verified_mime list",
             "val to_mime_string : verified_mime -> string",
             "val of_mime_string : string -> verified_mime option",
@@ -1205,15 +1219,16 @@
             "val pp : Format.formatter -> verified_mime -> unit",
             "val pp_rejection : Format.formatter -> rejection -> unit",
             "val rejection_to_user_message : rejection -> string",
+            "val image_dimensions : ?max_width:int -> ?max_height:int -> string -> (dimensions, rejection) result",
             "val sniff : ?allowlist:verified_mime list -> is_complete:bool -> string -> (verified_mime, rejection) result"
           ]
         },
         {
           "module": "Camavel_http.Multipart",
           "mliPath": "packages/camavel_http/multipart.mli",
-          "normalizedSha256": "e6082c671326f503facf0c267afb77b42566f2b76dab0719779d391fab66fc76",
+          "normalizedSha256": "2f09405ef0317bc989a34abc5c00ee540bb1a2e88873f9653c1b0738f96831a7",
           "declarations": [
-            "type limits = { max_files : int; max_fields : int; max_field_bytes : int; max_file_bytes : int64; max_total_bytes : int; allowed_mimes : Mime_sniff.verified_mime list; }",
+            "type limits = { max_files : int; max_fields : int; max_field_bytes : int; max_file_bytes : int64; max_total_bytes : int; allowed_mimes : Mime_sniff.verified_mime list; max_image_width : int; max_image_height : int; }",
             "val default_limits : limits",
             "type staged_file = { field_name : string; original_filename : string; client_content_type : string option; detected_mime : Mime_sniff.verified_mime; mime_type : string; byte_size : int64; sha256_hex : string; temp_path : Eio.Fs.dir_ty Eio.Path.t; mark_promoted : unit -> unit; cleanup : unit -> unit; }",
             "type parsed = { fields : (string * string) list; files : staged_file list }",
@@ -3142,10 +3157,10 @@
         {
           "module": "Camavel_cli.Cmd_new",
           "mliPath": "packages/camavel_cli/cmd_new.mli",
-          "normalizedSha256": "5a41a0e3be3bbde00944b907f0fe921a35dd589e1e14a259149acc8c3097f9b7",
+          "normalizedSha256": "4188e79768222d9d8135e960e3d94692446a1892fa34129c4bcbfb852894eca7",
           "declarations": [
             "type db_profile = Sqlite | Postgres",
-            "type options = { target_dir : string; package_name : string option; db : db_profile; melange : bool; react : bool; framework_path : string option; force : bool; json : bool; }",
+            "type options = { target_dir : string; package_name : string option; db : db_profile; melange : bool; react : bool; minimal : bool; framework_path : string option; force : bool; json : bool; }",
             "val validate_package_slug : string -> (string, string) result",
             "val derive_package_slug : string -> (string, string) result",
             "val setup_framework_vendor : target_dir:string -> framework_path:string -> (unit, string) result",
@@ -3295,6 +3310,15 @@
           "normalizedSha256": "f9fda6c6b45dbfe3e1996208b987856a6ee759695e591c888cfbcd4228b00a2f",
           "declarations": [
             "type file_entry = { rel_path : string; contents : string }",
+            "val files : file_entry list"
+          ]
+        },
+        {
+          "module": "Camavel_cli.Starter_minimal_bundle",
+          "mliPath": "packages/camavel_cli/starter_minimal_bundle.mli",
+          "normalizedSha256": "9c7d6d26b351ad51ba6ffddf0fc328c49469fe6fdd412fcbc706bf0eaa07f3c6",
+          "declarations": [
+            "type file_entry = { rel_path : string; contents : string; }",
             "val files : file_entry list"
           ]
         },

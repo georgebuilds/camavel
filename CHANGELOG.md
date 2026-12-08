@@ -10,6 +10,9 @@ Camavel follows pre-1.0 Semantic Versioning across all twelve published opam pac
 
 - `Camavel_http.Signed_url` for HKDF-HMAC-SHA256 temporary URLs over method, path, sorted query parameters, and expiry, with constant-time `Eqaf.equal` verification for local-disk storage and email links.
 - `Camavel.Auth.Email_verification` for signed verification links, persistent resend throttling, idempotent `mark_email_verified_tx` updates on SQLite and PostgreSQL, and immediate session principal refresh.
+- `camavel new --minimal` scaffolds framework-only migrations `0001..0005`, authentication pages, a clean localized home page, and no demo blog, post attachments, or team configuration while preserving the default Vue 3, TypeScript React, and Melange starter behavior.
+- `Camavel_http.Accept_language.negotiate` parses `Accept-Language` q-values, exact locale matches, same-language regional fallbacks, wildcards, and specific exclusions with deterministic fallback to `en_US`.
+- `Camavel_http.Mime_sniff.image_dimensions` reads PNG, JPEG, and WebP dimensions from headers without decoding pixels, and multipart image uploads enforce configurable `max_image_width` and `max_image_height` caps with bounded 64 KiB header buffering.
 
 ## [0.1.1] - 2026-12-07
 

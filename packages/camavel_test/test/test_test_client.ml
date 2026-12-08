@@ -3,6 +3,7 @@ module Inertia = Camavel_inertia
 module Html = Camavel_html
 module Client = Camavel_test.Test_client
 module Contract = Camavel_shared.Contract
+module Route = Camavel_shared.Route
 
 type demo_props = { greeting : string; seq : int64 }
 
@@ -235,6 +236,102 @@ let test_multipart_encoding () =
      in
      has "text/plain\r\nX-Evil" body 0)
 
+let test_route_helpers () =
+  Eio_main.run @@ fun _stdenv ->
+  Eio.Switch.run @@ fun sw ->
+  let handler (req : Http.Request.t) =
+    let body = Http.Request.body req in
+    Http.Response.json Http.Status.ok
+      (`Assoc
+         [
+           ("method", `String (Http.Method.to_string (Http.Request.meth req)));
+           ("path", `String (Http.Request.path req));
+           ("body", `String body);
+           ( "inertia",
+             `Bool (Option.is_some (Http.Request.header req "X-Inertia")) );
+         ])
+  in
+  let client = Client.make ~sw handler in
+  let get_route =
+    Route.make ~name:"test.get" ~group:Route.Group.Web ~meth:Route.Method.GET
+      ~access:Route.Auth.Public
+      Route.Path.(s "items" /: Route.Param.string ~name:"id")
+  in
+  let post_route =
+    Route.make ~name:"test.post" ~group:Route.Group.Api ~meth:Route.Method.POST
+      ~access:Route.Auth.Public
+      Route.Path.(s "items")
+  in
+  let patch_route =
+    Route.make ~name:"test.patch" ~group:Route.Group.Api
+      ~meth:Route.Method.PATCH ~access:Route.Auth.Public
+      Route.Path.(s "items" /: Route.Param.string ~name:"id")
+  in
+  let delete_route =
+    Route.make ~name:"test.delete" ~group:Route.Group.Api
+      ~meth:Route.Method.DELETE ~access:Route.Auth.Public
+      Route.Path.(s "items" /: Route.Param.string ~name:"id")
+  in
+  let check label response expected_method expected_path =
+    Client.assert_status 200 response;
+    let json = Yojson.Safe.from_string response.body in
+    Alcotest.(check string)
+      (label ^ " method") expected_method
+      Yojson.Safe.Util.(json |> member "method" |> to_string);
+    Alcotest.(check string)
+      (label ^ " path") expected_path
+      Yojson.Safe.Util.(json |> member "path" |> to_string);
+    json
+  in
+  ignore
+    (check "get_route"
+       (Client.get_route client get_route "42")
+       "GET" "/items/42");
+  ignore
+    (check "post_route_json"
+       (Client.post_route_json client post_route ()
+          (`Assoc [ ("name", `String "x") ]))
+       "POST" "/items");
+  ignore
+    (check "patch_route_json"
+       (Client.patch_route_json client patch_route "42"
+          (`Assoc [ ("name", `String "y") ]))
+       "PATCH" "/items/42");
+  ignore
+    (check "post_route_form"
+       (Client.post_route_form client post_route () [ ("name", "x") ])
+       "POST" "/items");
+  ignore
+    (check "patch_route_form"
+       (Client.patch_route_form client patch_route "42" [ ("name", "y") ])
+       "PATCH" "/items/42");
+  ignore
+    (check "delete_route"
+       (Client.delete_route client delete_route "42")
+       "DELETE" "/items/42");
+  let inertia_json =
+    check "get_route_inertia"
+      (Client.get_route_inertia client get_route "42")
+      "GET" "/items/42"
+  in
+  Alcotest.(check bool)
+    "inertia header forwarded" true
+    Yojson.Safe.Util.(inertia_json |> member "inertia" |> to_bool);
+  ignore
+    (check "post_route_inertia"
+       (Client.post_route_inertia client post_route ()
+          (`Assoc [ ("name", `String "x") ]))
+       "POST" "/items");
+  ignore
+    (check "patch_route_inertia"
+       (Client.patch_route_inertia client patch_route "42"
+          (`Assoc [ ("name", `String "y") ]))
+       "PATCH" "/items/42");
+  ignore
+    (check "delete_route_inertia"
+       (Client.delete_route_inertia client delete_route "42")
+       "DELETE" "/items/42")
+
 let () =
   Alcotest.run "test_test_client"
     [
@@ -248,5 +345,6 @@ let () =
             test_parse_inertia_page_errors_and_embedded_payload;
           Alcotest.test_case "multipart field and file encoding" `Quick
             test_multipart_encoding;
+          Alcotest.test_case "typed route helpers" `Quick test_route_helpers;
         ] );
     ]

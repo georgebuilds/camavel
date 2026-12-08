@@ -424,6 +424,43 @@ let test_key_extractors_and_spoof_resistance () =
           Alcotest.(check int)
             "stack #6 hits sustained 429" 429 (Http.Response.status r6)))
 
+let test_rule_validation () =
+  let key_by = Rate_limit.Key_by.ip () in
+  let raises label f =
+    match f () with
+    | _ -> Alcotest.fail (label ^ " was accepted")
+    | exception Invalid_argument _ -> ()
+  in
+  raises "empty rule name" (fun () ->
+      ignore
+        (Rate_limit.Rule.fixed_window ~name:"" ~limit:1 ~window_s:60 ~key_by ()));
+  raises "uppercase rule name" (fun () ->
+      ignore
+        (Rate_limit.Rule.fixed_window ~name:"Bad" ~limit:1 ~window_s:60 ~key_by
+           ()));
+  raises "zero limit" (fun () ->
+      ignore
+        (Rate_limit.Rule.fixed_window ~name:"ok" ~limit:0 ~window_s:60 ~key_by
+           ()));
+  raises "zero window" (fun () ->
+      ignore
+        (Rate_limit.Rule.fixed_window ~name:"ok" ~limit:1 ~window_s:0 ~key_by ()));
+  raises "zero cost" (fun () ->
+      ignore
+        (Rate_limit.Rule.fixed_window ~name:"ok" ~limit:1 ~window_s:60 ~cost:0
+           ~key_by ()));
+  let per_minute =
+    Rate_limit.Rule.per_minute ~name:"per.minute" ~limit:5 ~key_by
+  in
+  Alcotest.(check int) "per_minute window" 60 per_minute.window_s;
+  let per_hour = Rate_limit.Rule.per_hour ~name:"per.hour" ~limit:5 ~key_by in
+  Alcotest.(check int) "per_hour window" 3600 per_hour.window_s;
+  let custom = Rate_limit.Key_by.custom (fun _ -> `Key "custom:value") in
+  let req = Camavel_http.Request.make_test Camavel_http.Method.GET "/" in
+  match custom req with
+  | `Key "custom:value" -> ()
+  | _ -> Alcotest.fail "custom key extractor mismatch"
+
 let () =
   Alcotest.run "test_rate_limit"
     [
@@ -433,6 +470,8 @@ let () =
             "40 concurrent requests across 2 handlers (15/60s), HMAC bucket \
              keys, overflow clamp, window reset, and prune"
             `Quick test_distributed_sql_and_memory_parity;
+          Alcotest.test_case "rule validation and convenience windows" `Quick
+            test_rule_validation;
         ] );
       ( "Key_extractors_and_spoof_resistance",
         [

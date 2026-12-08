@@ -65,6 +65,27 @@ let test_argon2id_phc () =
      with
     | Error (`Unsupported_version 16) -> true
     | _ -> false);
+  List.iter
+    (fun bad ->
+      match Pw.of_phc_string bad with
+      | Error _ -> ()
+      | Ok _ -> Alcotest.fail ("malformed PHC accepted: " ^ bad))
+    [
+      "";
+      "not-a-phc";
+      "$argon2id$v=19";
+      "$argon2id$v=19$m=19456,t=2,p=1";
+      "$argon2id$v=19$m=abc,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+      "$argon2id$v=19$m=19456,t=2,p=1$***$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+      "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$short";
+      "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA$extra";
+      "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA$";
+    ];
+  (match
+     Pw.verify ~pool ~encoded:"not-a-phc" "correct horse battery staple"
+   with
+  | Error `Malformed_phc -> ()
+  | _ -> Alcotest.fail "verify accepted malformed PHC");
   (* Verify needs_rehash detection *)
   Alcotest.(check bool)
     "OWASP hash does not need rehash for OWASP target" false

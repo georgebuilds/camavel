@@ -131,6 +131,13 @@
  (libraries camavel_http uri base64 alcotest))
 
 (test
+ (name test_webhook_sig)
+ (modules test_webhook_sig)
+ (package camavel_http)
+ (modes exe)
+ (libraries camavel_http unix alcotest))
+
+(test
  (name test_accept_language)
  (modules test_accept_language)
  (package camavel_http)

@@ -12,7 +12,7 @@ Yojson and TypeScript contract emitters.
 {1 Key subsystems}
 
 - {!Camavel_http.Router}, {!Camavel_http.Request}, {!Camavel_http.Response}, {!Camavel_http.Server}, {!Camavel_http.Static}, and {!Camavel_http.Client}: Direct-style request handling, routing, confined streaming static file serving with [ETag] and RFC 9110 byte ranges, and outbound HTTP/1.1 client with deadlines, body caps, secret redaction, and [Client.Fake] stubbing.
-- {!Camavel_http.Secret} and {!Camavel_http.Signed_url}: Redacted cryptographic secret wrapper with HKDF-SHA256 subkey derivation and HMAC-SHA256 temporary signed URLs.
+- {!Camavel_http.Secret}, {!Camavel_http.Signed_url}, and {!Camavel_http.Webhook_sig}: Redacted cryptographic secret wrapper with HKDF-SHA256 subkey derivation, HMAC-SHA256 temporary signed URLs, and Stripe-style timestamped webhook signature verification.
 - {!Camavel_http.Realtime}: Server-Sent Events (SSE), RFC 6455 WebSockets with strict Origin checking, and channel pub/sub hubs.
 - {!Camavel_http.Session}, {!Camavel_http.Session_store}, {!Camavel_http.Csrf}, {!Camavel_http.Security}, and {!Camavel_http.Trusted_proxy}: Browser security and session lifecycle.
 - {!Camavel_http.Multipart}, {!Camavel_http.Mime_sniff}, and {!Camavel_http.Content_disposition}: Streaming uploads and safe downloads.

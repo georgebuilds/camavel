@@ -4,6 +4,7 @@ module Headers = Headers
 module Body = Body
 module Secret = Secret
 module Signed_url = Signed_url
+module Webhook_sig = Webhook_sig
 
 exception Payload_too_large = Request.Payload_too_large
 

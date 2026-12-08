@@ -1,6 +1,6 @@
 (** Public umbrella module for Camavel's direct-style Cohttp-eio HTTP engine,
-    GADT router, sessions, CSRF, signed temporary URLs, multipart uploads, and
-    codegen. *)
+    GADT router, sessions, CSRF, signed temporary URLs, webhook signatures,
+    multipart uploads, and codegen. *)
 
 (** {1 Modules and types} *)
 
@@ -10,6 +10,7 @@ module Headers = Headers
 module Body = Body
 module Secret = Secret
 module Signed_url = Signed_url
+module Webhook_sig = Webhook_sig
 
 exception Payload_too_large of { max_bytes : int; observed_bytes : int }
 

@@ -14,7 +14,7 @@ Root `dune-project` publishes nine coordinated packages under `packages/`:
 1. `camavel_shared`: Pure `Stdlib`-only shared contracts, branded IDs, 3-state `Patch.t`, and access-indexed GADT routes compiled under `(modes :standard melange)`.
 2. `camavel_db`: Framework-owned Eio database pool, opaque `Tx.t`, `pg_bytecode_shim`, scopes, pagination, `Batch_loader`, transactional `Jobs`, and `db:check`.
 3. `camavel_migrations`: Reviewed SQL runner, SHA-256 ledger, advisory locking, non-transactional DDL recovery, and `migrate:check-drift`.
-4. `camavel_http`: `cohttp-eio` HTTP/1.1 server, confined streaming `Static` file server (`ETag`/`304`, RFC 9110 `206` byte ranges), outbound `Client` (with deadlines, body caps, `Secret.t` redaction, and `Client.Fake`), FD inheritance, GADT router, sessions, CSRF protection, Yojson codecs, and `Contract_ts` codegen.
+4. `camavel_http`: `cohttp-eio` HTTP/1.1 server, confined streaming `Static` file server (`ETag`/`304`, RFC 9110 `206` byte ranges), outbound `Client` (with deadlines, body caps, `Secret.t` redaction, and `Client.Fake`), FD inheritance, GADT router, sessions, CSRF protection, Stripe-style timestamped webhook signature verification, Yojson codecs, and `Contract_ts` codegen.
 5. `camavel_html`: Zero-PPX escaped HTML5 combinators, typed route/form helpers, layout shells, and `Hx.*` HTMX helpers.
 6. `camavel_inertia`: Inertia v3 server adapter and Vite 6 manifest/dev resolver.
 7. `camavel`: Umbrella runtime (`Config`, `Secret`, `Crypto`, `Auth`, `Validation`, `Env`, `Mail`, `Storage`, `Cache`, `Application`, `Shutdown`, `Dev`, and `argon2_preload`).

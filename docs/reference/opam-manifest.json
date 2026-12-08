@@ -973,13 +973,14 @@
         {
           "module": "Camavel_http",
           "mliPath": "packages/camavel_http/camavel_http.mli",
-          "normalizedSha256": "6211134da5619745d8d1c3b0ea301b6c82aa8ffc93fe78f5117c63a9dd102fec",
+          "normalizedSha256": "2dc993b04cdb4c965b16caaf7ce66e359712a86b49d8b15b9c3f3914632403c5",
           "declarations": [
             "module Method = Method",
             "module Status = Status",
             "module Headers = Headers",
             "module Body = Body",
             "module Secret = Secret",
+            "module Signed_url = Signed_url",
             "exception Payload_too_large of { max_bytes : int; observed_bytes : int }",
             "module Request = Request",
             "module Response = Response",
@@ -1550,6 +1551,20 @@
           ]
         },
         {
+          "module": "Camavel_http.Signed_url",
+          "mliPath": "packages/camavel_http/signed_url.mli",
+          "normalizedSha256": "2d3f63720442103cbccfb0edda656e02bf55c56f2bb758f87b19e8bccf792a9c",
+          "declarations": [
+            "type error = [ `Malformed | `Invalid_signature | `Expired ]",
+            "val pp_error : Format.formatter -> error -> unit",
+            "val error_to_string : error -> string",
+            "val sign : app_key:Secret.t -> ?base_url:string -> ?query:(string * string) list -> meth:Method.t -> path:string -> expires:int64 -> unit -> string",
+            "val temporary : app_key:Secret.t -> ?base_url:string -> ?query:(string * string) list -> meth:Method.t -> path:string -> now:int64 -> ttl_s:int -> unit -> string",
+            "val verify : app_key:Secret.t -> meth:Method.t -> now:int64 -> string -> (unit, error) result",
+            "val verify_request : app_key:Secret.t -> now:int64 -> Request.t -> (unit, error) result"
+          ]
+        },
+        {
           "module": "Camavel_http.Static",
           "mliPath": "packages/camavel_http/static.mli",
           "normalizedSha256": "dd8928ee33ce2446d29fcfe65092088f419b2bd34bcd533b7c683761c0c4b7d4",
@@ -2035,12 +2050,13 @@
         {
           "module": "Camavel.Auth",
           "mliPath": "packages/camavel/auth.mli",
-          "normalizedSha256": "dd681fdeaca62c69d20d8bf7cf281563e0bad78ca8678b715ba3366944136714",
+          "normalizedSha256": "a0736c714270cb771f1bb41e5c3409fea8786890bc30b838cb183d562c3cc8ef",
           "declarations": [
             "module Password = Auth_password",
             "module Reset_token = Auth_reset_token",
             "module Throttle = Auth_throttle",
             "module Totp = Auth_totp",
+            "module Email_verification : sig ... end",
             "module Email_norm : sig ... end",
             "type account_record = { user_id : Camavel_shared.Id.User_id.t; email : string; password_hash : string; email_verified_at : string option; }",
             "type repository = { find_by_email : Camavel_db.Pool.t -> string -> account_record option; find_by_id : Camavel_db.Pool.t -> Camavel_shared.Id.User_id.t -> account_record option; insert_user : Camavel_db.Tx.t -> user_id:Camavel_shared.Id.User_id.t -> email:string -> password_hash:Password.encoded_hash -> (account_record, [ `Email_taken ]) result; update_password_hash : Camavel_db.Tx.t -> user_id:Camavel_shared.Id.User_id.t -> password_hash:Password.encoded_hash -> unit; }",
@@ -2053,6 +2069,28 @@
             "val logout : t -> session:Camavel_http.Session.t -> unit",
             "val request_password_reset : t -> client_ip:string -> email:string -> ( Reset_token.issued option, [ `Validation of Validation.Field_errors.t | `Rate_limited of Throttle.rate_limited ] ) result",
             "val reset_password : t -> session:Camavel_http.Session.t -> client_ip:string -> raw_token:string -> password:string -> password_confirmation:string -> ( unit, [ `Invalid_or_expired_token | `Validation of Validation.Field_errors.t | `Rate_limited of Throttle.rate_limited ] ) result",
+            "val ensure_registered : unit -> unit"
+          ]
+        },
+        {
+          "module": "Camavel.Auth_email_verification",
+          "mliPath": "packages/camavel/auth_email_verification.mli",
+          "normalizedSha256": "c8b6440d268c88e007b56491d8ab37ac2ace0eaffe96722c381ea52546d228a7",
+          "declarations": [
+            "type throttle_policy = { per_ip : Auth_throttle.rule; per_account : Auth_throttle.rule; }",
+            "val default_throttle_policy : throttle_policy",
+            "val default_ttl_s : int",
+            "val default_verification_path : string",
+            "type t",
+            "val create : env:Env.t -> ?base_url:string -> ?path:string -> ?ttl_s:int -> ?throttle_policy:throttle_policy -> unit -> t",
+            "type issued = { url : string; expires_at : Ptime.t }",
+            "val issue : t -> principal:Camavel_http.Session.Principal.t -> issued option",
+            "val resend : t -> session:Camavel_http.Session.t -> client_ip:string -> ( issued option, [ `Unauthenticated | `Rate_limited of Auth_throttle.rate_limited ] ) result",
+            "type verify_error = [ `Unauthenticated | `Invalid_or_expired_link | `Principal_mismatch | `Account_not_found ]",
+            "val pp_verify_error : Format.formatter -> verify_error -> unit",
+            "val verify_error_to_string : verify_error -> string",
+            "val mark_email_verified_tx : Camavel_db.Tx.t -> now:Ptime.t -> user_id:Camavel_shared.Id.User_id.t -> (string, [ `Account_not_found ]) result",
+            "val verify : t -> session:Camavel_http.Session.t -> Camavel_http.Request.t -> (Camavel_http.Session.Principal.t, verify_error) result",
             "val ensure_registered : unit -> unit"
           ]
         },

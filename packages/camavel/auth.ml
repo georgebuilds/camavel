@@ -2,6 +2,7 @@ module Password = Auth_password
 module Reset_token = Auth_reset_token
 module Throttle = Auth_throttle
 module Totp = Auth_totp
+module Email_verification = Auth_email_verification
 module Fe = Validation.Field_errors
 
 module Email_norm = struct
@@ -403,4 +404,5 @@ let reset_password t ~session ~client_ip ~raw_token ~password
 let ensure_registered () =
   Camavel_http.Session_store.ensure_registered ();
   Reset_token.ensure_registered ();
-  Throttle.ensure_registered ()
+  Throttle.ensure_registered ();
+  Email_verification.ensure_registered ()

@@ -320,6 +320,7 @@
           "Server",
           "Session",
           "Session_store",
+          "Signed_url",
           "Static",
           "Status",
           "Trusted_proxy"
@@ -448,6 +449,10 @@
           {
             "name": "Session_store",
             "apiHref": "/api/camavel_http/Camavel_http/Session_store/index.html"
+          },
+          {
+            "name": "Signed_url",
+            "apiHref": "/api/camavel_http/Camavel_http/Signed_url/index.html"
           },
           {
             "name": "Static",
@@ -622,6 +627,7 @@
           "Argon2_preload.Argon2_preload",
           "Argon2_preload.Gen_argon2_flags",
           "Auth",
+          "Auth_email_verification",
           "Auth_password",
           "Auth_reset_token",
           "Auth_throttle",
@@ -677,6 +683,10 @@
           {
             "name": "Auth",
             "apiHref": "/api/camavel/Camavel/Auth/index.html"
+          },
+          {
+            "name": "Auth_email_verification",
+            "apiHref": "/api/camavel/Camavel/Auth/Email_verification/index.html"
           },
           {
             "name": "Auth_password",

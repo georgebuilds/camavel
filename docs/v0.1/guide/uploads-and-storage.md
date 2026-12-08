@@ -1,6 +1,6 @@
 ---
 title: Uploads and local storage
-description: "Streaming multipart_form-eio uploads, early 413 caps, 512-byte magic-byte Mime_sniff, traversal-proof Storage.Key and atomic Local storage, compensating cleanup outside Tx.t, RFC 5987 downloads, and Storage.Fake."
+description: "Streaming multipart_form-eio uploads, early 413 caps, 512-byte magic-byte Mime_sniff, traversal-proof Storage.Key and atomic Local storage, HKDF-HMAC temporary local-disk URLs, compensating cleanup outside Tx.t, RFC 5987 downloads, and Storage.Fake."
 ---
 
 # Uploads and local storage
@@ -73,6 +73,31 @@ let (_ : Camavel.Storage.Key.t Camavel_shared.Contract.t) =
 - Creates `<root>` (`0o750`) and `<root>/.tmp` (`0o700`), opening operations inside `Eio.Path.with_subtree` and passing `~follow:false` so kernel path resolution cannot follow symlinks out of `<root>`.
 - `Storage.store_staged` promotes a verified `Multipart.staged_file` from `<root>/.tmp/<uuid>.part` into its permanent path via atomic same-filesystem `Eio.Path.rename` and invokes `staged.mark_promoted ()`.
 - `Storage.Local.sweep_stale_tmp` reclaims abandoned `*.part` files older than `max_age_s` (default `3600.0` seconds) safely at application boot.
+
+## Temporary local-disk URLs with `Camavel_http.Signed_url`
+
+`Camavel_http.Signed_url` provides the local-disk counterpart to an S3 presigned URL. `Signed_url.temporary` signs the request method, encoded absolute path, sorted query pairs (including duplicates), and an expiry epoch using HMAC-SHA256 with the dedicated `camavel.signed_url.v1` HKDF-SHA256 subkey from `APP_KEY`. `Signed_url.verify_request` recanonicalizes the incoming request, compares raw MACs with `Eqaf.equal`, and accepts the URL strictly while `now < expires`.
+
+Use a server-owned `Storage.Key` in the signed query, not a raw filesystem path. The route must still confine reads through `Storage.Local`, return `Cache-Control: private, no-store`, and apply the application's download policy. A signature proves that Camavel issued the capability URL; it does not make an arbitrary path safe to read. The URL host is intentionally outside the signed representation, so deploy behind the expected HTTPS origin and verify only the request path and query at the application boundary.
+
+```ocaml check
+let temporary_local_download ~(app_key : Camavel.Secret.t) ~(now : int64) =
+  Camavel_http.Signed_url.temporary ~app_key ~meth:Camavel_http.Method.GET
+    ~base_url:"https://app.example.com" ~path:"/media/download"
+    ~query:[ ("key", "attachments/hero.png") ] ~now ~ttl_s:300 ()
+
+let verify_local_download
+    ~(app_key : Camavel.Secret.t)
+    ~(now : int64)
+    (req : Camavel_http.Request.t) =
+  match Camavel_http.Signed_url.verify_request ~app_key ~now req with
+  | Ok () -> Camavel_http.Response.text Camavel_http.Status.ok "verified"
+  | Error _ ->
+      Camavel_http.Response.text Camavel_http.Status.forbidden
+        "invalid or expired URL"
+```
+
+`Signed_url.sign` also accepts an explicit `expires` epoch, while `Signed_url.verify` verifies absolute or origin-relative URL strings outside a request handler. The reserved `expires` and `signature` parameters cannot appear in caller-supplied query pairs, and malformed duplicates, non-canonical epochs, invalid Base64URL signatures, and URL fragments are rejected.
 
 ## Compensating cleanup outside `Tx.t`
 

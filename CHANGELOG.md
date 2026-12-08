@@ -6,6 +6,11 @@ Camavel follows pre-1.0 Semantic Versioning across all twelve published opam pac
 
 ## [Unreleased]
 
+### Added
+
+- `Camavel_http.Signed_url` for HKDF-HMAC-SHA256 temporary URLs over method, path, sorted query parameters, and expiry, with constant-time `Eqaf.equal` verification for local-disk storage and email links.
+- `Camavel.Auth.Email_verification` for signed verification links, persistent resend throttling, idempotent `mark_email_verified_tx` updates on SQLite and PostgreSQL, and immediate session principal refresh.
+
 ## [0.1.1] - 2026-12-07
 
 ### Fixed

@@ -1,8 +1,8 @@
 {0 camavel: Full-stack OCaml 5 and Eio application facade}
 
 [camavel] re-exports the lower-level [camavel_*] libraries alongside startup
-configuration, explicit {!Camavel.Env} capability records, Argon2id and TOTP
-authentication ({!Camavel.Auth}), purpose-scoped field encryption
+configuration, explicit {!Camavel.Env} capability records, Argon2id, TOTP, and
+signed email verification ({!Camavel.Auth}), purpose-scoped field encryption
 ({!Camavel.Crypto}), applicative {!Camavel.Validation}, pure {!Camavel.Gate}
 authorization policies, local and driver-backed {!Camavel.Storage}, typed
 {!Camavel.Mail}, scheduled tasks, structured {!Camavel.Telemetry}, and graceful

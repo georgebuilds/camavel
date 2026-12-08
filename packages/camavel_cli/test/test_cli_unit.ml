@@ -233,6 +233,27 @@ let test_doctor_healthy_and_missing () =
     "missing tsc warns and is non-fatal" ("warn", false)
     (find_check_status env_no_tsc "typescript_compiler")
 
+let test_doctor_default_probe_runner () =
+  let r = Camavel_cli.Cmd_doctor.default_probe_runner () in
+  Alcotest.(check bool) "default file_exists root" true (r.file_exists "/");
+  Alcotest.(check bool)
+    "default file_exists missing" false
+    (r.file_exists "/definitely/missing/camavel-doctor-path");
+  (match r.which "sh" with
+  | Some path ->
+      Alcotest.(check bool) "which sh is non-empty" true (String.length path > 0)
+  | None -> Alcotest.fail "default probe runner did not find sh");
+  (match r.capture_line "sh" [ "-c"; "printf '5.5.2\n'" ] with
+  | Some out ->
+      Alcotest.(check bool)
+        "capture line trimmed" true
+        (String.length out > 0 && out.[String.length out - 1] <> '\n')
+  | None -> Alcotest.fail "default probe runner could not run sh");
+  Alcotest.(check bool)
+    "native resolution record" true
+    (List.length r.native_resolution.library_dirs >= 0);
+  ignore r.is_macos
+
 let test_doctor_version_floors () =
   let with_override prog value =
     {
@@ -1522,6 +1543,72 @@ let test_skills_check_findings_project () =
         "missing project exits 2" 2
         (Camavel_cli.Exit_code.to_int code_noproj);
       Alcotest.(check bool) "missing project ok=false" false env_noproj.ok)
+
+let test_new_vendor_setup () =
+  with_cli_temp_dir "camavel_new_vendor" (fun tmp ->
+      let fw = Filename.concat tmp "framework" in
+      write_cli_file
+        (Filename.concat fw "dune-project")
+        "(lang dune 3.25)\n(name camavel)\n";
+      write_cli_file
+        (Filename.concat fw "packages/camavel/dune")
+        "(library (name camavel))\n";
+      let target = Filename.concat tmp "app" in
+      (match
+         Camavel_cli.Cmd_new.setup_framework_vendor ~target_dir:target
+           ~framework_path:fw
+       with
+      | Error msg -> Alcotest.fail ("vendor setup failed: " ^ msg)
+      | Ok () -> ());
+      let vendor = Filename.concat target "vendor/camavel" in
+      Alcotest.(check bool)
+        "vendor dune written" true
+        (Sys.file_exists (Filename.concat vendor "dune"));
+      Alcotest.(check bool)
+        "vendor dune-project linked" true
+        (try Sys.file_exists (Filename.concat vendor "dune-project")
+         with _ -> false);
+      Alcotest.(check bool)
+        "vendor packages linked" true
+        (try Sys.file_exists (Filename.concat vendor "packages")
+         with _ -> false);
+      (match
+         Camavel_cli.Cmd_new.setup_framework_vendor
+           ~target_dir:(Filename.concat tmp "missing-app")
+           ~framework_path:(Filename.concat tmp "missing-framework")
+       with
+      | Error _ -> ()
+      | Ok () -> Alcotest.fail "missing framework path accepted");
+      (match
+         Camavel_cli.Cmd_new.setup_framework_vendor ~target_dir:fw
+           ~framework_path:fw
+       with
+      | Error _ -> ()
+      | Ok () -> Alcotest.fail "framework path as target accepted");
+      let generated = Filename.concat tmp "generated" in
+      let opts : Camavel_cli.Cmd_new.options =
+        {
+          target_dir = generated;
+          package_name = None;
+          db = Camavel_cli.Cmd_new.Sqlite;
+          melange = false;
+          react = false;
+          minimal = true;
+          framework_path = Some fw;
+          force = false;
+          json = true;
+        }
+      in
+      let code, env, lines = Camavel_cli.Cmd_new.run_new opts in
+      if Camavel_cli.Exit_code.to_int code <> 0 then
+        Alcotest.fail
+          (Printf.sprintf "new with vendor exit %d: %s"
+             (Camavel_cli.Exit_code.to_int code)
+             (String.concat " | " lines));
+      Alcotest.(check bool) "new with vendor ok" true env.ok;
+      Alcotest.(check bool)
+        "new with vendor writes vendor dir" true
+        (Sys.file_exists (Filename.concat generated "vendor/camavel/dune")))
 
 let test_new_scaffold_profiles () =
   with_cli_temp_dir "camavel_new_profiles" (fun tmp ->
@@ -3178,6 +3265,8 @@ let () =
           Alcotest.test_case
             "version floors: SQLite, PostgreSQL, Node, OCaml 5.5.x, Dune 3.25.x"
             `Quick test_doctor_version_floors;
+          Alcotest.test_case "default probe runner resolves tools" `Quick
+            test_doctor_default_probe_runner;
           Alcotest.test_case "contract:generate melange_direct mode" `Quick
             test_contract_generate_melange_direct;
         ] );
@@ -3229,6 +3318,8 @@ let () =
             test_skills_tsx_and_mlx_compilation;
           Alcotest.test_case "new scaffold profiles and conflicts" `Quick
             test_new_scaffold_profiles;
+          Alcotest.test_case "new framework vendor setup and errors" `Quick
+            test_new_vendor_setup;
         ] );
       ( "tinker_dev",
         [

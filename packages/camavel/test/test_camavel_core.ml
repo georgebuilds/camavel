@@ -1823,6 +1823,103 @@ let test_config_decode_invalid_matrix () =
     Alcotest.fail "make_test accepted bad database url"
   with Invalid_argument _ -> ()
 
+let test_config_optional_success_paths () =
+  let app_key =
+    "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+  in
+  let pairs =
+    [
+      ("APP_ENV", "production");
+      ("APP_NAME", "Acme");
+      ("APP_URL", "https://app.example.test:443/");
+      ("APP_KEY", app_key);
+      ("DATABASE_URL", "postgresql://u:p@db.example.test:5432/app");
+      ("HOST", "127.0.0.1");
+      ("PORT", "8080");
+      ("DB_POOL_MAX_SIZE", "8");
+      ("EXECUTOR_POOL_DOMAINS", "2");
+      ("SESSION_DRIVER", "database");
+      ("SESSION_COOKIE_NAME", "acme_session");
+      ("SESSION_IDLE_TTL_SECONDS", "900");
+      ("SESSION_ABSOLUTE_TTL_SECONDS", "3600");
+      ("SESSION_REMEMBER_TTL_SECONDS", "86400");
+      ("MAIL_DRIVER", "smtp");
+      ("MAIL_FROM_ADDRESS", "no-reply@example.test");
+      ("MAIL_FROM_NAME", "Acme Mail");
+      ("ALLOWED_ORIGINS", "https://one.test:443,https://two.test");
+      ("TRUSTED_PROXIES", "10.0.0.0/8,2001:db8::/32");
+      ("HSTS_MAX_AGE_SECONDS", "123");
+      ("CONTENT_SECURITY_POLICY", "default-src 'self'");
+      ("CACHE_DRIVER", "sql_shared");
+      ("CACHE_KEY_PREFIX", "acme");
+      ("CACHE_L1_MAX_ENTRIES", "64");
+      ("RATE_LIMIT_DRIVER", "database");
+      ("LOG_LEVEL", "debug");
+      ("LOG_FORMAT", "pretty");
+      ("READYZ_TIMEOUT_SECONDS", "2.5");
+      ("CAMAVEL_READINESS_DRAIN_SECONDS", "1.5");
+      ("METRICS_BEARER_TOKEN", "metrics-token-123");
+      ("CAMAVEL_INERTIA_SSR_URL", "unix:///tmp/ssr.sock");
+      ("CAMAVEL_INERTIA_SSR_TIMEOUT_MS", "2000");
+      ("CAMAVEL_INERTIA_ENCRYPT_HISTORY", "true");
+      ("PUBLIC_DIR", "public");
+      ("STORAGE_LOCAL_ROOT", "storage");
+    ]
+  in
+  match Camavel.Config.decode (Camavel.Config.Source.of_assoc pairs) with
+  | Error issues ->
+      Alcotest.fail (Camavel.Config.Boot_error.to_human_string issues)
+  | Ok cfg ->
+      Alcotest.(check string) "optional app name" "Acme" cfg.app_name;
+      Alcotest.(check string)
+        "optional app url normalized" "https://app.example.test" cfg.app_url;
+      Alcotest.(check int) "optional port" 8080 cfg.port;
+      Alcotest.(check int) "optional pool size" 8 cfg.db_pool_max_size;
+      Alcotest.(check int)
+        "optional executor domains" 2 cfg.executor_pool_domains;
+      Alcotest.(check string)
+        "optional session cookie" "acme_session" cfg.session_cookie_name;
+      Alcotest.(check int) "optional idle ttl" 900 cfg.session_idle_ttl_s;
+      Alcotest.(check string)
+        "optional mail from" "no-reply@example.test" cfg.mail_from_address;
+      Alcotest.(check string)
+        "optional mail name" "Acme Mail" cfg.mail_from_name;
+      Alcotest.(check (list string))
+        "optional allowed origins normalized"
+        [ "https://one.test"; "https://two.test" ]
+        cfg.allowed_origins;
+      Alcotest.(check int) "optional hsts" 123 cfg.hsts_max_age_s;
+      Alcotest.(check (option string))
+        "optional csp" (Some "default-src 'self'") cfg.csp_override;
+      Alcotest.(check bool)
+        "optional sql cache" true
+        (cfg.cache_driver = Camavel.Config.Sql_shared);
+      Alcotest.(check string)
+        "optional cache prefix" "acme" cfg.cache_key_prefix;
+      Alcotest.(check int) "optional l1 entries" 64 cfg.cache_l1_max_entries;
+      Alcotest.(check bool)
+        "optional sql rate limit" true
+        (cfg.rate_limit_driver = Camavel.Config.Rate_limit_sql);
+      Alcotest.(check string)
+        "optional log level" "debug"
+        (Camavel.Config.log_level_to_string cfg.log_level);
+      Alcotest.(check bool)
+        "optional pretty logs" true
+        (cfg.log_format = Camavel.Config.Pretty);
+      Alcotest.(check (float 0.001))
+        "optional readyz timeout" 2.5 cfg.readyz_timeout_s;
+      Alcotest.(check (float 0.001))
+        "optional readiness grace" 1.5 cfg.shutdown_readiness_grace_s;
+      Alcotest.(check bool)
+        "optional metrics token present" true
+        (Option.is_some cfg.metrics_bearer_token);
+      Alcotest.(check (option string))
+        "optional SSR url" (Some "unix:///tmp/ssr.sock") cfg.inertia_ssr_url;
+      Alcotest.(check int)
+        "optional SSR timeout" 2000 cfg.inertia_ssr_timeout_ms;
+      Alcotest.(check bool)
+        "optional inertia history" true cfg.inertia_encrypt_history
+
 let () =
   Alcotest.run "camavel_core"
     [
@@ -1856,6 +1953,8 @@ let () =
             test_config_applicative_accumulation;
           Alcotest.test_case "invalid environment matrix and conversion helpers"
             `Quick test_config_decode_invalid_matrix;
+          Alcotest.test_case "optional success paths" `Quick
+            test_config_optional_success_paths;
           Alcotest.test_case "Eio fs load and pp redaction" `Quick
             test_config_load_from_eio_fs_and_pp_redaction;
         ] );

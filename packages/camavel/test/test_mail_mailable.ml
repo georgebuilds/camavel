@@ -960,6 +960,53 @@ let test_mail_dev_inspector_handler () =
       Alcotest.(check int)
         "cleared count" 0
         Yojson.Safe.Util.(json |> member "cleared" |> to_int));
+  (match dev_handler (request Camavel_http.Method.GET "/_dev/mail") with
+  | resp ->
+      Alcotest.(check bool)
+        "empty inbox HTML rendered" true
+        (contains_sub ~needle:"Captured mail inbox (0)"
+           (Camavel_http.Response.body_string resp)));
+  let text_receipt =
+    Result.get_ok
+      (driver.send
+         {
+           base_valid_msg with
+           html_body = None;
+           text_body = "Plain body only";
+           subject = "Plain only";
+         })
+  in
+  ignore text_receipt;
+  let text_entry =
+    Result.get_ok (Mail.Capture_driver.list ~fs:dir ~dir:"mail") |> List.hd
+  in
+  (match
+     dev_handler
+       (request Camavel_http.Method.GET
+          ("/_dev/mail/" ^ text_entry.id ^ "?tab=text"))
+   with
+  | resp ->
+      Alcotest.(check bool)
+        "plain text body rendered" true
+        (contains_sub ~needle:"Plain body only"
+           (Camavel_http.Response.body_string resp)));
+  List.iter
+    (fun addr ->
+      match
+        dev_handler
+          (request ~addr Camavel_http.Method.GET "/_dev/mail?format=json")
+      with
+      | resp ->
+          Alcotest.(check int)
+            ("local inspector address allowed " ^ addr)
+            200
+            (Camavel_http.Response.status resp))
+    [
+      "unix:/tmp/socket";
+      "[::1]:1234";
+      "localhost:1234";
+      "[::ffff:127.0.0.1]:1234";
+    ];
   Alcotest.(check bool)
     "dev router entries present" true
     (List.length

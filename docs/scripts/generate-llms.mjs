@@ -210,7 +210,7 @@ const SECTIONS = [
         rel: 'guide/policies-and-security.md',
         title: 'Policies and security',
         description:
-          'Access-indexed GADT route guards, pure Camavel.Gate policies (Post_policy and Attachment_policy), Trusted_proxy CIDRs, CSRF/CSP/HSTS defaults, body caps, and Error_boundary scrubbing.',
+          'Access-indexed GADT route guards, pure Camavel.Gate policies (Post_policy and Attachment_policy), Trusted_proxy CIDRs, CSRF/CSP/HSTS defaults, Stripe-style timestamped webhook signature verification, body caps, and Error_boundary scrubbing.',
       },
       {
         rel: 'guide/uploads-and-storage.md',

@@ -18,6 +18,7 @@ Camavel follows pre-1.0 Semantic Versioning across all twelve published opam pac
 
 ### Added
 
+- `Camavel_http.Webhook_sig` for Stripe-style `t=<timestamp>,v1=<hex-hmac-sha256>` headers, HMAC-SHA256 verification over the timestamp and raw body with one or more signatures, constant-time `Eqaf.equal` comparison, configurable timestamp tolerance, typed `400`/`401` error variants, and a `sign` helper for fixtures.
 - `Camavel_http.Signed_url` for HKDF-HMAC-SHA256 temporary URLs over method, path, sorted query parameters, and expiry, with constant-time `Eqaf.equal` verification for local-disk storage and email links.
 - `Camavel.Auth.Email_verification` for signed verification links, persistent resend throttling, idempotent `mark_email_verified_tx` updates on SQLite and PostgreSQL, and immediate session principal refresh.
 - `camavel new --minimal` scaffolds framework-only migrations `0001..0005`, authentication pages, a clean localized home page, and no demo blog, post attachments, or team configuration while preserving the default Vue 3, TypeScript React, and Melange starter behavior.

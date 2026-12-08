@@ -982,7 +982,7 @@
         {
           "module": "Camavel_http",
           "mliPath": "packages/camavel_http/camavel_http.mli",
-          "normalizedSha256": "64f35a116ed44f86701f59c3d8f2d97a9fe516b158db6033d7c237942a58cc77",
+          "normalizedSha256": "ea62503593c0b655f927b97f23a96607727452449d3ad3a8e6e49fd497a6816c",
           "declarations": [
             "module Method = Method",
             "module Status = Status",
@@ -990,6 +990,7 @@
             "module Body = Body",
             "module Secret = Secret",
             "module Signed_url = Signed_url",
+            "module Webhook_sig = Webhook_sig",
             "exception Payload_too_large of { max_bytes : int; observed_bytes : int }",
             "module Request = Request",
             "module Response = Response",
@@ -1658,6 +1659,23 @@
             "val effective_scheme : Request.t -> scheme",
             "val is_https : Request.t -> bool",
             "val pp_parse_error : Format.formatter -> parse_error -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_http.Webhook_sig",
+          "mliPath": "packages/camavel_http/webhook_sig.mli",
+          "normalizedSha256": "0e014faf72eb77062e99eb4bf562e488dc1e7d63a5524c1064807df668d3ecf8",
+          "declarations": [
+            "type timestamp_error = { timestamp : int64; now : int64; tolerance_s : int }",
+            "type error = [ `Missing_header | `Malformed_header | `Stale_timestamp of timestamp_error | `Future_timestamp of timestamp_error | `Invalid_signature ]",
+            "val pp_error : Format.formatter -> error -> unit",
+            "val error_to_string : error -> string",
+            "val default_tolerance_s : int",
+            "val default_header_name : string",
+            "val signature_hex : secret:Secret.t -> timestamp:int64 -> body:string -> string",
+            "val sign : secret:Secret.t -> timestamp:int64 -> body:string -> string",
+            "val verify : secret:Secret.t -> ?now:int64 -> ?tolerance_s:int -> header:string option -> string -> (unit, error) result",
+            "val verify_request : secret:Secret.t -> ?now:int64 -> ?tolerance_s:int -> ?header_name:string -> Request.t -> (unit, error) result"
           ]
         }
       ]

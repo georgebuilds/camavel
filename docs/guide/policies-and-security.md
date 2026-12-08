@@ -1,6 +1,6 @@
 ---
 title: Policies and security
-description: "Access-indexed GADT route guards, pure Camavel.Gate resource policies, service-layer rechecks, Trusted_proxy CIDR resolution, CSRF/CSP/HSTS defaults, body caps, and Error_boundary scrubbing."
+description: "Access-indexed GADT route guards, pure Camavel.Gate resource policies, service-layer rechecks, Trusted_proxy CIDR resolution, CSRF/CSP/HSTS defaults, Stripe-style webhook signature verification, body caps, and Error_boundary scrubbing."
 ---
 
 # Policies and security
@@ -94,6 +94,36 @@ Camavel pairs cookie hardening with browser-native CSRF and header policies:
   - `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`.
   - Authenticated `Set-Cookie` responses enforce private non-cacheable headers, while fingerprinted `/build/*` assets preserve `public, max-age=31536000, immutable`.
   - `Strict-Transport-Security` (`HSTS_MAX_AGE_SECONDS`, default `31536000` in production, `0` in dev/test) emits strictly when `Trusted_proxy.is_https req` holds.
+
+## Inbound webhook signatures (`Camavel_http.Webhook_sig`)
+
+`Camavel_http.Webhook_sig` verifies Stripe-style timestamped HMAC signatures before a handler decodes a provider payload. A header such as `Stripe-Signature: t=1700000000,v1=9fcf72ec...` authenticates the exact bytes `"<timestamp>.<raw-body>"` with HMAC-SHA256 using the provider's configured webhook secret directly. Unlike `Signed_url`, the secret does not pass through HKDF subkey derivation because the HMAC input and key must match the provider's protocol.
+
+- **Timestamp tolerance:** The default window is `300` seconds on either side of `~now`, inclusive. Pass `~tolerance_s` to widen or narrow it, or `~now` in tests. Timestamps before the window return `` `Stale_timestamp `` and timestamps after it return `` `Future_timestamp ``, both carrying `{ timestamp; now; tolerance_s }` details.
+- **Multiple signatures:** One or more `v1` values are accepted when any matches. Unknown scheme keys such as `v0` are ignored. Digest comparison uses raw 32-byte values with `Eqaf.equal` and every supplied digest is compared.
+- **Typed failures:** `` `Missing_header `` and `` `Malformed_header `` identify absent headers, duplicate or non-canonical timestamps, missing `v1` values, and non-hex digests; map them and both timestamp variants to `400 Bad Request`, and `` `Invalid_signature `` to `401 Unauthorized`.
+- **Raw body first:** Verify before parsing JSON or form data. `verify_request` reads the buffered request body through `Camavel_http.Request.body`, so the signed bytes stay byte-for-byte identical.
+
+```ocaml check
+let handle_stripe_webhook ~(secret : Camavel_http.Secret.t)
+    (req : Camavel_http.Request.t) =
+  match Camavel_http.Webhook_sig.verify_request ~secret req with
+  | Ok () -> Camavel_http.Response.text Camavel_http.Status.ok "ok"
+  | Error (`Missing_header | `Malformed_header) ->
+      Camavel_http.Response.text Camavel_http.Status.bad_request
+        "invalid signature"
+  | Error (`Stale_timestamp _ | `Future_timestamp _) ->
+      Camavel_http.Response.text Camavel_http.Status.bad_request
+        "timestamp outside tolerance"
+  | Error `Invalid_signature ->
+      Camavel_http.Response.text Camavel_http.Status.unauthorized
+        "invalid signature"
+
+let fake_stripe_header ~(secret : Camavel_http.Secret.t) ~timestamp body =
+  Camavel_http.Webhook_sig.sign ~secret ~timestamp ~body
+```
+
+`Webhook_sig.sign` and `Webhook_sig.signature_hex` produce fixtures for tests and local development. For a custom provider header, pass `~header_name:"X-Webhook-Signature"` to `verify_request`.
 
 ## Purpose-scoped field encryption (`Camavel.Crypto.Field_aead`)
 

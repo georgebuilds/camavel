@@ -847,6 +847,130 @@ let test_form_request_precognition_isolation () =
   Alcotest.(check int) "contract submit 200" 200 (Http.Response.status rc2);
   Alcotest.(check int) "contract submit 1 write" 1 !contract_side_effects
 
+let test_remaining_validators () =
+  let module V = Camavel.Validation in
+  let ok_string label v expected =
+    Alcotest.(check (result string string))
+      label (Ok expected)
+      (Result.map_error (fun _ -> "error") v)
+  in
+  ok_string "required_string trims"
+    (V.required_string ~field:"name" (Some "  Ada "))
+    "Ada";
+  (match V.required_string ~field:"name" (Some "  ") with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "required_string accepted whitespace");
+  (match V.required_string ~field:"name" ~trim:false (Some " x ") with
+  | Ok " x " -> ()
+  | _ -> Alcotest.fail "required_string trim=false");
+  (match V.optional_string (Some "  ") with
+  | Ok None -> ()
+  | _ -> Alcotest.fail "optional_string blank");
+  (match V.optional_string ~trim:false (Some " x ") with
+  | Ok (Some " x ") -> ()
+  | _ -> Alcotest.fail "optional_string trim=false");
+  List.iter
+    (fun (input, expected) ->
+      match V.email ~field:"email" input with
+      | Ok v -> Alcotest.(check string) ("email " ^ input) expected v
+      | Error _ -> Alcotest.fail ("email rejected: " ^ input))
+    [
+      ("ADA@Example.TEST", "ada@example.test");
+      ("a.b+c@sub.example.test", "a.b+c@sub.example.test");
+    ];
+  List.iter
+    (fun bad ->
+      match V.email ~field:"email" bad with
+      | Error _ -> ()
+      | Ok _ -> Alcotest.fail ("email accepted: " ^ bad))
+    [ ""; "a@"; "@b"; "a..b@example.test"; "a@-bad.test"; "a b@example.test" ];
+  List.iter
+    (fun (input, expected) ->
+      match V.slug ~field:"slug" input with
+      | Ok v -> Alcotest.(check string) ("slug " ^ input) expected v
+      | Error _ -> Alcotest.fail ("slug rejected: " ^ input))
+    [ (" hello-world ", "hello-world"); ("a1-b2", "a1-b2") ];
+  List.iter
+    (fun bad ->
+      match V.slug ~field:"slug" bad with
+      | Error _ -> ()
+      | Ok _ -> Alcotest.fail ("slug accepted: " ^ bad))
+    [ ""; "-bad"; "bad-"; "a--b"; "UPPER" ];
+  (match V.one_of ~field:"kind" [ ("a", 1); ("b", 2) ] "b" with
+  | Ok 2 -> ()
+  | _ -> Alcotest.fail "one_of mismatch");
+  (match V.one_of ~field:"kind" [ ("a", 1) ] "z" with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "one_of accepted unknown");
+  (match V.int_range ~field:"n" ~min:2 ~max:4 "3" with
+  | Ok 3 -> ()
+  | _ -> Alcotest.fail "int_range valid");
+  (match V.int_range ~field:"n" ~min:2 ~max:4 "5" with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "int_range out of bounds");
+  (match V.int32_positive ~field:"count" "42" with
+  | Ok _ -> ()
+  | Error _ -> Alcotest.fail "int32_positive rejected 42");
+  (match V.int32_positive ~field:"count" "0" with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "int32_positive accepted zero");
+  (match V.float_positive ~field:"price" " 1.25 " with
+  | Ok 1.25 -> ()
+  | _ -> Alcotest.fail "float_positive valid");
+  (match V.float_positive ~field:"price" "NaN" with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "float_positive accepted NaN");
+  List.iter
+    (fun (raw, expected) ->
+      match V.bool_string ~field:"flag" raw with
+      | Ok v -> Alcotest.(check bool) ("bool " ^ raw) expected v
+      | Error _ -> Alcotest.fail ("bool rejected: " ^ raw))
+    [
+      ("true", true);
+      ("1", true);
+      ("yes", true);
+      ("on", true);
+      ("false", false);
+      ("0", false);
+      ("no", false);
+      ("off", false);
+    ];
+  (match V.bool_string ~field:"flag" "maybe" with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "bool accepted maybe");
+  (match
+     V.confirmed ~field:"password" ~confirmation_field:"password_confirmation"
+       "secret" (Some "other")
+   with
+  | Error errs ->
+      Alcotest.(check bool)
+        "confirmation error key" true
+        (Camavel_http.Field_errors.get "password_confirmation" errs <> [])
+  | Ok _ -> Alcotest.fail "confirmed accepted mismatch");
+  (match
+     V.optional_trimmed ~field:"name"
+       (fun ~field s -> V.required_string ~field (Some s))
+       (Some "   ")
+   with
+  | Ok None -> ()
+  | _ -> Alcotest.fail "optional_trimmed blank");
+  (match V.nested ~prefix:"user" (V.required ~field:"name" None) with
+  | Error errs ->
+      Alcotest.(check bool)
+        "nested prefix" true
+        (Camavel_http.Field_errors.get "user.name" errs <> [])
+  | Ok _ -> Alcotest.fail "nested accepted None");
+  match
+    V.all_indexed ~prefix:"items"
+      (V.required_string ~field:"name")
+      [ Some "a"; None ]
+  with
+  | Error errs ->
+      Alcotest.(check bool)
+        "all_indexed prefix" true
+        (Camavel_http.Field_errors.get "items.1.name" errs <> [])
+  | Ok _ -> Alcotest.fail "all_indexed accepted None"
+
 let () =
   Alcotest.run "test_validation"
     [
@@ -864,6 +988,8 @@ let () =
           Alcotest.test_case
             "UTF-8 scalar counting and all composable field validators" `Quick
             test_utf8_and_composable_validators;
+          Alcotest.test_case "remaining scalar validators" `Quick
+            test_remaining_validators;
         ] );
       ( "Form_request",
         [

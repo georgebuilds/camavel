@@ -893,6 +893,486 @@ let test_cross_dialect_parity_negative_cases () =
        CREATE INDEX idx_post_attachments_post_id ON post_attachments (post_id);\n"
     ~expect_kind:"foreign_key" ~expect_table:"post_attachments" ()
 
+let test_pure_catalog_diff_and_parity () =
+  let col ?pk ?default ?(nullable = false) name physical_type :
+      Drift.column_snapshot =
+    { name; physical_type; nullable; pk_ordinal = pk; default_expr = default }
+  in
+  let idx ?(unique = false) ?(primary = false) ?(partial = false) name columns
+      definition : Drift.index_snapshot =
+    {
+      name;
+      columns;
+      is_unique = unique;
+      is_primary = primary;
+      is_partial = partial;
+      definition;
+    }
+  in
+  let fk ?(on_delete = Drift.No_action) ?(on_update = Drift.No_action) name
+      from_columns ref_table to_columns : Drift.fk_snapshot =
+    { name; from_columns; ref_table; to_columns; on_delete; on_update }
+  in
+  let table name columns indexes foreign_keys checks : Drift.table_snapshot =
+    { name; columns; indexes; foreign_keys; checks }
+  in
+  let snapshot dialect tables : Drift.catalog_snapshot = { dialect; tables } in
+  let pg_users =
+    table "users"
+      [
+        col "id" "uuid" ~pk:1;
+        col "email" "text";
+        col "active" "bool" ~default:"true";
+      ]
+      [
+        idx "users_pkey" [ ("id", Drift.Asc) ] ~primary:true "PRIMARY KEY (id)";
+        idx "users_email_key"
+          [ ("email", Drift.Asc) ]
+          ~unique:true "UNIQUE (email)";
+        idx "users_email_idx" [ ("email", Drift.Asc) ] "CREATE INDEX ...";
+      ]
+      [
+        fk "users_team_fk" [ "team_id" ] "teams" [ "id" ]
+          ~on_delete:Drift.Cascade;
+      ]
+      [ { Drift.name = "users_email_check"; expression = "email <> ''" } ]
+  in
+  let sqlite_users =
+    table "users"
+      [
+        col "id" "TEXT" ~pk:1;
+        col "email" "TEXT";
+        col "active" "INTEGER" ~default:"1";
+      ]
+      [
+        idx "users_pkey" [ ("id", Drift.Asc) ] ~primary:true "PRIMARY KEY (id)";
+        idx "users_email_key"
+          [ ("email", Drift.Asc) ]
+          ~unique:true "UNIQUE (email)";
+        idx "users_email_idx" [ ("email", Drift.Asc) ] "CREATE INDEX ...";
+      ]
+      [
+        fk "users_team_fk" [ "team_id" ] "teams" [ "id" ]
+          ~on_delete:Drift.Cascade;
+      ]
+      []
+  in
+  let pg = snapshot Camavel_db.Dialect.Postgres [ pg_users ] in
+  let sqlite = snapshot Camavel_db.Dialect.Sqlite [ sqlite_users ] in
+
+  Alcotest.(check (list string))
+    "identical catalogs have no diffs" []
+    (Drift.diff_catalogs ~live:pg ~expected:pg
+    |> List.map (fun d -> d.Drift.detail));
+  Alcotest.(check string)
+    "fingerprint is stable"
+    (Drift.catalog_fingerprint pg)
+    (Drift.catalog_fingerprint pg);
+  Alcotest.(check bool)
+    "fingerprint changes with schema" true
+    (Drift.catalog_fingerprint pg
+    <> Drift.catalog_fingerprint (snapshot Camavel_db.Dialect.Postgres []));
+
+  let extra_table =
+    snapshot Camavel_db.Dialect.Postgres [ pg_users; table "extra" [] [] [] [] ]
+  in
+  let missing_table = snapshot Camavel_db.Dialect.Postgres [] in
+  Alcotest.(check int)
+    "unexpected table diff" 1
+    (List.length (Drift.diff_catalogs ~live:extra_table ~expected:pg));
+  Alcotest.(check int)
+    "missing table diff" 1
+    (List.length (Drift.diff_catalogs ~live:missing_table ~expected:pg));
+
+  let changed_column =
+    snapshot Camavel_db.Dialect.Postgres
+      [
+        table "users"
+          [ col "id" "uuid" ~pk:1; col "email" "text" ~nullable:true ]
+          [] [] [];
+      ]
+  in
+  let changed_diffs = Drift.diff_catalogs ~live:changed_column ~expected:pg in
+  Alcotest.(check bool)
+    "column diff reported" true
+    (List.exists (fun d -> d.Drift.object_kind = Drift.Column) changed_diffs);
+
+  let changed_index =
+    snapshot Camavel_db.Dialect.Postgres
+      [
+        table "users"
+          [ col "id" "uuid" ~pk:1; col "email" "text"; col "active" "bool" ]
+          [ idx "users_pkey" [ ("id", Drift.Asc) ] ~primary:true "different" ]
+          [] [];
+      ]
+  in
+  let index_diffs = Drift.diff_catalogs ~live:changed_index ~expected:pg in
+  Alcotest.(check bool)
+    "index diff reported" true
+    (List.exists (fun d -> d.Drift.object_kind = Drift.Index) index_diffs);
+
+  let changed_fk =
+    snapshot Camavel_db.Dialect.Postgres
+      [
+        table "users"
+          [ col "id" "uuid" ~pk:1; col "email" "text"; col "active" "bool" ]
+          []
+          [
+            fk "users_team_fk" [ "team_id" ] "teams" [ "id" ]
+              ~on_delete:Drift.Restrict;
+          ]
+          [ { Drift.name = "users_email_check"; expression = "email <> ''" } ];
+      ]
+  in
+  let fk_diffs = Drift.diff_catalogs ~live:changed_fk ~expected:pg in
+  Alcotest.(check bool)
+    "foreign key diff reported" true
+    (List.exists (fun d -> d.Drift.object_kind = Drift.Foreign_key) fk_diffs);
+
+  let changed_check =
+    snapshot Camavel_db.Dialect.Postgres
+      [
+        table "users"
+          [ col "id" "uuid" ~pk:1; col "email" "text"; col "active" "bool" ]
+          []
+          [
+            fk "users_team_fk" [ "team_id" ] "teams" [ "id" ]
+              ~on_delete:Drift.Cascade;
+          ]
+          [ { Drift.name = "users_email_check"; expression = "email <> 'x'" } ];
+      ]
+  in
+  let check_diffs = Drift.diff_catalogs ~live:changed_check ~expected:pg in
+  Alcotest.(check bool)
+    "check constraint diff reported" true
+    (List.exists
+       (fun d -> d.Drift.object_kind = Drift.Check_constraint)
+       check_diffs);
+
+  (* Cross-dialect logical parity: PG and SQLite shapes match despite physical
+     type spellings; then mutate each logical family to prove diffs surface. *)
+  let parity = Drift.compare_dialect_parity ~postgres:pg ~sqlite in
+  Alcotest.(check bool) "PG/SQLite logical parity" true parity.matches;
+  Alcotest.(check int) "PG/SQLite parity diffs" 0 (List.length parity.diffs);
+  Alcotest.(check bool) "parity checked" true parity.checked;
+
+  let sqlite_missing = snapshot Camavel_db.Dialect.Sqlite [] in
+  let parity_missing =
+    Drift.compare_dialect_parity ~postgres:pg ~sqlite:sqlite_missing
+  in
+  Alcotest.(check bool)
+    "missing SQLite table parity diff" false parity_missing.matches;
+  Alcotest.(check bool)
+    "missing table parity detail" true
+    (List.exists
+       (fun d -> d.Drift.object_kind = Drift.Table)
+       parity_missing.diffs);
+
+  let sqlite_type_mismatch =
+    snapshot Camavel_db.Dialect.Sqlite
+      [
+        table "users"
+          [ col "id" "BLOB" ~pk:1; col "email" "TEXT"; col "active" "INTEGER" ]
+          [] [] [];
+      ]
+  in
+  let parity_type =
+    Drift.compare_dialect_parity ~postgres:pg ~sqlite:sqlite_type_mismatch
+  in
+  Alcotest.(check bool) "type mismatch parity" false parity_type.matches;
+  Alcotest.(check bool)
+    "type mismatch column detail" true
+    (List.exists
+       (fun d -> d.Drift.object_kind = Drift.Column)
+       parity_type.diffs);
+
+  let sqlite_pk_mismatch =
+    snapshot Camavel_db.Dialect.Sqlite
+      [
+        table "users"
+          [ col "id" "TEXT"; col "email" "TEXT"; col "active" "INTEGER" ]
+          [] [] [];
+      ]
+  in
+  let parity_pk =
+    Drift.compare_dialect_parity ~postgres:pg ~sqlite:sqlite_pk_mismatch
+  in
+  Alcotest.(check bool) "primary key mismatch parity" false parity_pk.matches;
+  Alcotest.(check bool)
+    "primary key parity detail" true
+    (List.exists
+       (fun d -> d.Drift.object_kind = Drift.Primary_key)
+       parity_pk.diffs);
+
+  let report : Drift.report =
+    {
+      dialect = Camavel_db.Dialect.Postgres;
+      matches = false;
+      live_matches = false;
+      live_fingerprint = Drift.catalog_fingerprint pg;
+      expected_fingerprint = "deadbeef";
+      diffs = List.map (fun d -> d) check_diffs;
+      dialect_parity = parity_missing;
+    }
+  in
+  let json = Drift.report_data_to_yojson report in
+  let open Yojson.Safe.Util in
+  Alcotest.(check string)
+    "report dialect" "postgres"
+    (json |> member "dialect" |> to_string);
+  Alcotest.(check bool)
+    "report matches" false
+    (json |> member "matches" |> to_bool);
+  Alcotest.(check int)
+    "report diffs" (List.length check_diffs)
+    (json |> member "diffs" |> to_list |> List.length);
+  Alcotest.(check bool)
+    "report parity object" true
+    (match json |> member "dialectParity" with `Assoc _ -> true | _ -> false)
+
+let test_inspect_custom_sqlite_catalog () =
+  with_temp_dir @@ fun dir ->
+  let migrations = Filename.concat dir "migrations" in
+  Unix.mkdir migrations 0o755;
+  let sql =
+    "CREATE TABLE parents (\n\
+     id INTEGER PRIMARY KEY,\n\
+     code TEXT NOT NULL UNIQUE,\n\
+     score INTEGER DEFAULT 5 CHECK (score >= 0)\n\
+     );\n\
+     CREATE TABLE children (\n\
+     id INTEGER PRIMARY KEY,\n\
+     parent_id INTEGER NOT NULL REFERENCES parents(id) ON DELETE CASCADE ON \
+     UPDATE SET NULL,\n\
+     label TEXT,\n\
+     UNIQUE (parent_id, label)\n\
+     );\n\
+     CREATE INDEX idx_children_label_desc ON children(label DESC);\n\
+     CREATE INDEX idx_children_partial ON children(label) WHERE label IS NOT \
+     NULL;\n\
+     CREATE TABLE composite (\n\
+     a INTEGER NOT NULL,\n\
+     b TEXT NOT NULL,\n\
+     PRIMARY KEY (a, b)\n\
+     );\n"
+  in
+  let oc = open_out_bin (Filename.concat migrations "0001_custom.sql") in
+  output_string oc sql;
+  close_out oc;
+  let db_path = Filename.concat dir "custom.sqlite3" in
+  let uri = Uri.of_string ("sqlite3://" ^ db_path) in
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let stdenv = (env :> Caqti_eio.stdenv) in
+  let config =
+    {
+      Camavel_migrations.Runner.default_config with
+      migrations_dir = migrations;
+    }
+  in
+  (match
+     Camavel_migrations.Runner.up ~sw ~env:stdenv ~database_url:uri ~config
+   with
+  | Error e ->
+      Alcotest.fail
+        ("custom sqlite migration failed: "
+        ^ Camavel_migrations.Runner.error_to_string e)
+  | Ok _ -> ());
+  match
+    Camavel_migrations.Drift.inspect_catalog ~sw ~env:stdenv ~database_url:uri
+      ()
+  with
+  | Error e ->
+      Alcotest.fail
+        ("custom sqlite inspection failed: "
+        ^ Camavel_migrations.Runner.error_to_string e)
+  | Ok snap ->
+      Alcotest.(check string)
+        "inspect dialect" "sqlite"
+        (Camavel_db.Dialect.to_string snap.Drift.dialect);
+      let table name =
+        match
+          List.find_opt
+            (fun (t : Camavel_migrations.Drift.table_snapshot) -> t.name = name)
+            snap.tables
+        with
+        | Some t -> t
+        | None -> Alcotest.fail ("missing inspected table " ^ name)
+      in
+      let parents = table "parents" in
+      Alcotest.(check int) "parents columns" 3 (List.length parents.columns);
+      Alcotest.(check bool)
+        "parents unique index" true
+        (List.exists
+           (fun (i : Camavel_migrations.Drift.index_snapshot) ->
+             i.is_unique && not i.is_primary)
+           parents.indexes);
+      Alcotest.(check int) "parents checks" 1 (List.length parents.checks);
+      let children = table "children" in
+      Alcotest.(check int)
+        "children foreign keys" 1
+        (List.length children.foreign_keys);
+      (match children.foreign_keys with
+      | [ fk ] ->
+          Alcotest.(check string) "children fk table" "parents" fk.ref_table;
+          Alcotest.(check bool)
+            "children fk cascade" true
+            (fk.on_delete = Camavel_migrations.Drift.Cascade);
+          Alcotest.(check bool)
+            "children fk set null" true
+            (fk.on_update = Camavel_migrations.Drift.Set_null)
+      | _ -> Alcotest.fail "expected one children foreign key");
+      Alcotest.(check bool)
+        "children descending index" true
+        (List.exists
+           (fun (i : Camavel_migrations.Drift.index_snapshot) ->
+             i.name = "idx_children_label_desc"
+             && List.mem ("label", Camavel_migrations.Drift.Desc) i.columns)
+           children.indexes);
+      Alcotest.(check bool)
+        "children partial index" true
+        (List.exists
+           (fun (i : Camavel_migrations.Drift.index_snapshot) ->
+             i.name = "idx_children_partial" && i.is_partial)
+           children.indexes);
+      let composite = table "composite" in
+      let pk_columns =
+        composite.columns
+        |> List.filter_map
+             (fun (c : Camavel_migrations.Drift.column_snapshot) ->
+               Option.map (fun ord -> (ord, c.name)) c.pk_ordinal)
+        |> List.sort (fun (a, _) (b, _) -> Int.compare a b)
+        |> List.map snd
+      in
+      Alcotest.(check (list string))
+        "composite primary key" [ "a"; "b" ] pk_columns
+
+let test_inspect_custom_postgres_catalog () =
+  skip_unless_pg ();
+  let conninfo =
+    Camavel_db.Pool.Admin.pg_conninfo_of_uri (Uri.of_string (pg_admin_url ()))
+  in
+  let schema = "cov_drift_custom" in
+  let exec sql =
+    match Camavel_db.Pool.Admin.pg_exec ~conninfo sql with
+    | Ok () -> ()
+    | Error msg -> Alcotest.fail ("custom PG setup failed: " ^ msg)
+  in
+  exec (Printf.sprintf "DROP SCHEMA IF EXISTS %s CASCADE" schema);
+  exec (Printf.sprintf "CREATE SCHEMA %s" schema);
+  Fun.protect
+    ~finally:(fun () ->
+      ignore
+        (Camavel_db.Pool.Admin.pg_exec ~conninfo
+           (Printf.sprintf "DROP SCHEMA IF EXISTS %s CASCADE" schema)))
+    (fun () ->
+      exec
+        (Printf.sprintf
+           "CREATE TABLE %s.parents (id BIGSERIAL PRIMARY KEY, code TEXT NOT \
+            NULL UNIQUE, score INT DEFAULT 5 CHECK (score >= 0))"
+           schema);
+      exec
+        (Printf.sprintf
+           "CREATE TABLE %s.children (id BIGSERIAL PRIMARY KEY, parent_id \
+            BIGINT NOT NULL REFERENCES %s.parents(id) ON DELETE CASCADE ON \
+            UPDATE SET NULL, label TEXT, UNIQUE (parent_id, label))"
+           schema schema);
+      exec
+        (Printf.sprintf "CREATE INDEX child_desc ON %s.children (label DESC)"
+           schema);
+      exec
+        (Printf.sprintf
+           "CREATE INDEX child_partial ON %s.children (label) WHERE label IS \
+            NOT NULL"
+           schema);
+      exec
+        (Printf.sprintf "CREATE TYPE %s.mood AS ENUM ('happy', 'sad')" schema);
+      exec
+        (Printf.sprintf
+           "CREATE TABLE %s.with_enum (id BIGSERIAL PRIMARY KEY, feeling \
+            %s.mood NOT NULL DEFAULT 'happy')"
+           schema schema);
+      exec
+        (Printf.sprintf
+           "CREATE TABLE %s.composite (a INT NOT NULL, b TEXT NOT NULL, \
+            PRIMARY KEY (a, b))"
+           schema);
+      Eio_main.run @@ fun env ->
+      Eio.Switch.run @@ fun sw ->
+      let stdenv = (env :> Caqti_eio.stdenv) in
+      match
+        Camavel_migrations.Drift.inspect_catalog ~sw ~env:stdenv
+          ~database_url:(Uri.of_string (pg_admin_url ()))
+          ~target_schema:schema ()
+      with
+      | Error e ->
+          Alcotest.fail
+            ("custom PG inspection failed: "
+            ^ Camavel_migrations.Runner.error_to_string e)
+      | Ok snap ->
+          let table name =
+            match
+              List.find_opt
+                (fun (t : Camavel_migrations.Drift.table_snapshot) ->
+                  t.name = name)
+                snap.tables
+            with
+            | Some t -> t
+            | None -> Alcotest.fail ("missing PG table " ^ name)
+          in
+          let parents = table "parents" in
+          Alcotest.(check int)
+            "PG parents checks" 1
+            (List.length parents.checks);
+          Alcotest.(check bool)
+            "PG parents unique index" true
+            (List.exists
+               (fun (i : Camavel_migrations.Drift.index_snapshot) ->
+                 i.is_unique && not i.is_primary)
+               parents.indexes);
+          let children = table "children" in
+          (match children.foreign_keys with
+          | [ fk ] ->
+              Alcotest.(check string) "PG fk ref table" "parents" fk.ref_table;
+              Alcotest.(check bool)
+                "PG fk cascade" true
+                (fk.on_delete = Camavel_migrations.Drift.Cascade);
+              Alcotest.(check bool)
+                "PG fk set null" true
+                (fk.on_update = Camavel_migrations.Drift.Set_null)
+          | _ -> Alcotest.fail "expected one PG foreign key");
+          Alcotest.(check bool)
+            "PG descending index" true
+            (List.exists
+               (fun (i : Camavel_migrations.Drift.index_snapshot) ->
+                 i.name = "child_desc"
+                 && List.mem ("label", Camavel_migrations.Drift.Desc) i.columns)
+               children.indexes);
+          Alcotest.(check bool)
+            "PG partial index" true
+            (List.exists
+               (fun (i : Camavel_migrations.Drift.index_snapshot) ->
+                 i.name = "child_partial" && i.is_partial)
+               children.indexes);
+          let enum_table = table "with_enum" in
+          Alcotest.(check bool)
+            "PG enum column present" true
+            (List.exists
+               (fun (c : Camavel_migrations.Drift.column_snapshot) ->
+                 c.name = "feeling" && String.equal c.physical_type "mood")
+               enum_table.columns);
+          let composite = table "composite" in
+          let pk_columns =
+            composite.columns
+            |> List.filter_map
+                 (fun (c : Camavel_migrations.Drift.column_snapshot) ->
+                   Option.map (fun ord -> (ord, c.name)) c.pk_ordinal)
+            |> List.sort (fun (a, _) (b, _) -> Int.compare a b)
+            |> List.map snd
+          in
+          Alcotest.(check (list string))
+            "PG composite PK" [ "a"; "b" ] pk_columns)
+
 let () =
   Alcotest.run "camavel_migrations_drift"
     [
@@ -909,5 +1389,11 @@ let () =
             `Quick test_negative_ddl_mutations_sqlite;
           Alcotest.test_case "4-case cross-dialect SQLite override divergence"
             `Quick test_cross_dialect_parity_negative_cases;
+          Alcotest.test_case "pure catalog diff, fingerprint, and parity" `Quick
+            test_pure_catalog_diff_and_parity;
+          Alcotest.test_case "custom SQLite catalog introspection" `Quick
+            test_inspect_custom_sqlite_catalog;
+          Alcotest.test_case "custom PostgreSQL catalog introspection" `Quick
+            test_inspect_custom_postgres_catalog;
         ] );
     ]

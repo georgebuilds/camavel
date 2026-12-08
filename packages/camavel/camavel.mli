@@ -25,6 +25,7 @@ module Config = Config
 module Tls_pem_check = Tls_pem_check
 module Config_check = Config_check
 module Mail = Mail
+module Mail_dev_inspector = Mail_dev_inspector
 module Storage = Storage
 module Cache = Cache
 module Schedule_cron = Schedule_cron

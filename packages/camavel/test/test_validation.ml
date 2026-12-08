@@ -533,6 +533,136 @@ let precog_post_contract : precog_post_raw Camavel_shared.Contract.t =
     |> C.Obj.field "seq" C.int64_bigint (fun p -> p.seq)
     |> C.Obj.patch_field "subtitle" C.string (fun p -> p.subtitle))
 
+let test_form_request_invalid_raw_and_validation () =
+  let module Fr = Camavel.Form_request in
+  let json kvs = Fr.Raw_input.of_json_assoc kvs in
+  let form fields = Fr.Raw_input.of_form_fields fields in
+  (match Fr.Raw_input.field_opt (json [ ("x", `Int 1) ]) "x" with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "field_opt accepted an integer");
+  (match Fr.Raw_input.field_opt (json [ ("x", `Null) ]) "x" with
+  | Ok None -> ()
+  | _ -> Alcotest.fail "field_opt null");
+  (match Fr.Raw_input.field_opt (json []) "x" with
+  | Ok None -> ()
+  | _ -> Alcotest.fail "field_opt missing");
+  (match Fr.Raw_input.bool_field (json [ ("b", `Int 1) ]) "b" with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "bool_field accepted an integer");
+  (match
+     Fr.Raw_input.bool_field (json [ ("b", `String " ") ]) ~default:true "b"
+   with
+  | Ok true -> ()
+  | _ -> Alcotest.fail "bool_field empty string default");
+  (match Fr.Raw_input.bool_field (json [ ("b", `String "maybe") ]) "b" with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "bool_field accepted maybe");
+  (match Fr.Raw_input.bool_field (form [ ("b", [ "1" ]) ]) "b" with
+  | Ok true -> ()
+  | _ -> Alcotest.fail "form bool 1");
+  (match Fr.Raw_input.bool_field (form [ ("b", [ "" ]) ]) ~default:true "b" with
+  | Ok true -> ()
+  | _ -> Alcotest.fail "form bool empty default");
+  (match Fr.Raw_input.bool_field (form [ ("b", [ "nope" ]) ]) "b" with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "form bool accepted nope");
+  (match Fr.Raw_input.int32_count_field (json []) "version" with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "int32 missing accepted");
+  (match
+     Fr.Raw_input.int32_count_field
+       (json [ ("version", `String "2147483648") ])
+       "version"
+   with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "int32 overflow accepted");
+  (match
+     Fr.Raw_input.int32_count_field (json [ ("version", `Bool true) ]) "version"
+   with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "int32 accepted bool");
+  (match
+     Fr.Raw_input.patch_string_field
+       (form [ ("x_mode", [ "clear" ]); ("x", [ "ignored" ]) ])
+       "x"
+   with
+  | Ok Camavel_shared.Patch.Clear -> ()
+  | _ -> Alcotest.fail "form patch clear failed");
+  (match Fr.Raw_input.patch_string_field (form [ ("x", [ "v" ]) ]) "x" with
+  | Ok (Camavel_shared.Patch.Set "v") -> ()
+  | _ -> Alcotest.fail "form patch set failed");
+  (match Fr.Raw_input.patch_string_field (json [ ("x", `Int 1) ]) "x" with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "patch accepted integer");
+
+  let mk_req ?(headers = []) ?(body = "") target =
+    Camavel_http.Request.make ~headers ~body ~meth:Camavel_http.Method.POST
+      ~target ()
+  in
+  (match
+     Fr.decode_raw
+       (mk_req "/x"
+          ~headers:[ ("Content-Type", "application/json") ]
+          ~body:"not-json")
+   with
+  | Error (Fr.Malformed_body errs) ->
+      Alcotest.(check bool)
+        "malformed JSON body errors" true
+        (not (Camavel.Validation.Field_errors.is_empty errs))
+  | _ -> Alcotest.fail "malformed JSON not reported");
+  (match
+     Fr.decode_raw
+       (mk_req "/x"
+          ~headers:[ ("Content-Type", "application/json") ]
+          ~body:"[]")
+   with
+  | Error (Fr.Malformed_body _) -> ()
+  | _ -> Alcotest.fail "non-object JSON not reported");
+  (match Fr.decode_raw (mk_req "/x") with
+  | Error (Fr.Unsupported_media_type None) -> ()
+  | _ -> Alcotest.fail "missing content type not reported");
+  (match
+     Fr.validate_raw
+       (mk_req "/x"
+          ~headers:[ ("Content-Type", "application/json") ]
+          ~body:{|{"x":1}|})
+       (fun raw -> Fr.Raw_input.field_opt raw "x")
+   with
+  | Error (`Invalid errs) ->
+      Alcotest.(check bool)
+        "validate_raw invalid errors" true
+        (not (Camavel.Validation.Field_errors.is_empty errs))
+  | _ -> Alcotest.fail "validate_raw should return Invalid");
+  (match
+     Fr.validate_contract Camavel_shared.Contract.string
+       (fun s -> Camavel.Validation.ok s)
+       (mk_req "/x"
+          ~headers:[ ("Content-Type", "application/json") ]
+          ~body:{|{"x":"y"}|})
+   with
+  | Error (`Invalid _) -> ()
+  | _ -> Alcotest.fail "validate_contract object for string should be Invalid");
+  let desc =
+    { Camavel_http.Contract_yojson.path = [ "field"; "sub" ]; message = "bad" }
+  in
+  let errs = Fr.field_errors_of_contract_errors [ desc ] in
+  Alcotest.(check bool)
+    "contract errors mapped" true
+    (not (Camavel.Validation.Field_errors.is_empty errs));
+  Alcotest.(check bool)
+    "expects_json_api api path" true
+    (Fr.expects_json_api (mk_req "/api/x"));
+  Alcotest.(check bool)
+    "expects_json_api accept" true
+    (Fr.expects_json_api
+       (mk_req ~headers:[ ("Accept", "application/json") ] "/x"));
+  Alcotest.(check bool)
+    "expects_json_api inertia excluded" false
+    (Fr.expects_json_api
+       (mk_req
+          ~headers:[ ("Accept", "application/json"); ("X-Inertia", "true") ]
+          "/x"))
+
 let test_form_request_precognition_isolation () =
   let validate_raw_post (raw : Fr.Raw_input.t) =
     let open V.Syntax in
@@ -743,5 +873,7 @@ let () =
           Alcotest.test_case
             "Precognition raw and contract isolation (zero side effects)" `Quick
             test_form_request_precognition_isolation;
+          Alcotest.test_case "invalid Raw_input types and decode failures"
+            `Quick test_form_request_invalid_raw_and_validation;
         ] );
     ]

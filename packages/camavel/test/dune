@@ -18,6 +18,7 @@
   unix
   yojson
   digestif.c
+  cstruct
   base64
   alcotest
   qcheck-core))
@@ -137,6 +138,7 @@
   eio
   eio_main
   eio.mock
+  ptime
   unix
   yojson
   alcotest

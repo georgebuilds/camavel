@@ -1,3 +1,5 @@
+[@@@warning "-16"]
+
 module Cache = Camavel.Cache
 module Contract = Camavel_shared.Contract
 module Ids = Camavel_shared.Ids
@@ -234,7 +236,42 @@ let test_memory_lru_and_sql_shared () =
       (sql_mock.get ~key:"short");
     Alcotest.(check (option string))
       (dialect_name ^ " long kept")
-      (Some "still-here") (sql_mock.get ~key:"long")
+      (Some "still-here") (sql_mock.get ~key:"long");
+
+    let sql_edge = Cache.Sql.make ~clock:clock_res ~prefix:"edge" env1.db in
+    sql_edge.put ~key:"zero" ~ttl_s:0.0 "gone";
+    Alcotest.(check (option string))
+      (dialect_name ^ " zero ttl put deletes")
+      None (sql_edge.get ~key:"zero");
+    Alcotest.(check int64)
+      (dialect_name ^ " zero ttl increment returns by")
+      3L
+      (sql_edge.increment ~key:"counter" ~by:3L ~ttl_s:0.0);
+    Alcotest.(check (option string))
+      (dialect_name ^ " zero ttl increment not stored")
+      None
+      (sql_edge.get ~key:"counter");
+    Alcotest.(check string)
+      (dialect_name ^ " remember computes")
+      "remembered"
+      (sql_edge.remember ~key:"r" ~ttl_s:60.0 (fun () -> "remembered"));
+    Alcotest.(check (option string))
+      (dialect_name ^ " remember stored")
+      (Some "remembered") (sql_edge.get ~key:"r");
+    sql_edge.forget ~key:"r";
+    Alcotest.(check (option string))
+      (dialect_name ^ " forget removes")
+      None (sql_edge.get ~key:"r");
+    sql_edge.put ~key:"flush" ~ttl_s:60.0 "v";
+    sql_edge.flush ();
+    Alcotest.(check (option string))
+      (dialect_name ^ " flush clears")
+      None
+      (sql_edge.get ~key:"flush");
+    try
+      sql_edge.put ~key:"" ~ttl_s:1.0 "v";
+      Alcotest.fail (dialect_name ^ " empty sql key accepted")
+    with Invalid_argument _ -> ()
   in
   with_migrated_sqlite check_shared;
   with_migrated_pg_opt check_shared;
@@ -570,7 +607,139 @@ let test_cache_driver_locality_and_tiered_inheritance () =
   Alcotest.(check string) "tiered driver_name" "tiered_redis" tiered.driver_name;
   Alcotest.(check bool)
     "tiered inherits Shared_multi_instance" true
-    (Camavel.Cache.locality tiered = Camavel.Cache.Shared_multi_instance)
+    (Camavel.Cache.locality tiered = Camavel.Cache.Shared_multi_instance);
+  (try
+     ignore (Camavel.Cache.Tiered.make ~l1 ~l2 ~l1_max_ttl_s:0.0);
+     Alcotest.fail "zero l1_max_ttl_s accepted"
+   with Invalid_argument _ -> ());
+  (try
+     ignore (Camavel.Cache.Tiered.make ~l1 ~l2 ~l1_max_ttl_s:Float.nan);
+     Alcotest.fail "nan l1_max_ttl_s accepted"
+   with Invalid_argument _ -> ());
+  tiered.put ~key:"tiered:key" ~ttl_s:10.0 "value";
+  Alcotest.(check (option string))
+    "tiered writes l1" (Some "value") (l1.get ~key:"tiered:key");
+  Alcotest.(check (option string))
+    "tiered writes l2" (Some "value") (l2.get ~key:"tiered:key");
+  l1.forget ~key:"tiered:key";
+  Alcotest.(check (option string))
+    "tiered l2 read repopulates l1" (Some "value")
+    (tiered.get ~key:"tiered:key");
+  Alcotest.(check (option string))
+    "tiered l1 repopulated" (Some "value") (l1.get ~key:"tiered:key");
+  ignore (tiered.increment ~key:"tiered:counter" ~by:2L ~ttl_s:10.0);
+  Alcotest.(check (option string))
+    "tiered increment delegates to l2" (Some "2")
+    (l2.get ~key:"tiered:counter");
+  tiered.forget ~key:"tiered:key";
+  Alcotest.(check (option string))
+    "tiered forget removes l1" None (l1.get ~key:"tiered:key");
+  Alcotest.(check (option string))
+    "tiered forget removes l2" None (l2.get ~key:"tiered:key");
+  tiered.put ~key:"tiered:flush" ~ttl_s:10.0 "v";
+  tiered.flush ();
+  Alcotest.(check (option string))
+    "tiered flush l1" None
+    (l1.get ~key:"tiered:flush");
+  Alcotest.(check (option string))
+    "tiered flush l2" None
+    (l2.get ~key:"tiered:flush")
+
+let test_cache_validation_and_increment () =
+  Eio_main.run @@ fun _stdenv ->
+  let mock_clock = Eio_mock.Clock.make () in
+  Eio_mock.Clock.set_time mock_clock 1_700_000_000.0;
+  let clock = (mock_clock :> float Eio.Time.clock_ty Eio.Resource.t) in
+  Alcotest.(check (result string string))
+    "validate_key with prefix" (Ok "app:key")
+    (Result.map_error
+       (fun _ -> "invalid")
+       (Ok (Cache.validate_key ~prefix:"app" "key")));
+  Alcotest.(check string)
+    "validate_key empty prefix" "key"
+    (Cache.validate_key ~prefix:"" "key");
+  List.iter
+    (fun (label, f) ->
+      match f () with
+      | _ -> Alcotest.fail (label ^ " was accepted")
+      | exception Invalid_argument _ -> ())
+    [
+      ( "control prefix",
+        fun () -> ignore (Cache.validate_key ~prefix:"a\001b" "key") );
+      ( "combined too long",
+        fun () ->
+          ignore
+            (Cache.validate_key ~prefix:(String.make 300 'p')
+               (String.make 300 'k')) );
+      ("empty key", fun () -> ignore (Cache.validate_key ""));
+      ( "memory max_entries",
+        fun () -> ignore (Cache.Memory.create ~clock ~max_entries:0 ()) );
+      ( "memory control prefix",
+        fun () -> ignore (Cache.Memory.create ~clock ~prefix:"a\001b" ()) );
+      ( "empty driver name",
+        fun () ->
+          ignore
+            (Cache.Driver.make ~driver_name:" " ~locality:Cache.Process_local
+               ~get:(fun ~key:_ -> None)
+               ~put:(fun ~key:_ ~ttl_s:_ _ -> ())
+               ~remember:(fun ~key:_ ~ttl_s:_ f -> f ())
+               ~forget:(fun ~key:_ -> ())
+               ~flush:(fun () -> ())
+               ~increment:(fun ~key:_ ?by:_ ~ttl_s:_ -> 0L)) );
+    ];
+
+  let mem = Cache.Memory.create ~clock ~prefix:"inc" ~max_entries:8 () in
+  let svc = Cache.Memory.service mem in
+  Alcotest.(check int64)
+    "increment creates at by" 5L
+    (svc.increment ~key:"counter" ~by:5L ~ttl_s:60.0);
+  Alcotest.(check int64)
+    "increment adds" 8L
+    (svc.increment ~key:"counter" ~by:3L ~ttl_s:60.0);
+  svc.put ~key:"non-int" ~ttl_s:60.0 "not-a-number";
+  Alcotest.(check int64)
+    "increment resets non-integer values" 2L
+    (svc.increment ~key:"non-int" ~by:2L ~ttl_s:60.0);
+  Alcotest.(check int64)
+    "zero ttl increment does not persist" 7L
+    (svc.increment ~key:"ephemeral" ~by:7L ~ttl_s:0.0);
+  Alcotest.(check (option string))
+    "ephemeral increment not stored" None (svc.get ~key:"ephemeral");
+  Eio_mock.Clock.set_time mock_clock 1_700_000_100.0;
+  Alcotest.(check int64)
+    "expired increment restarts at by" 4L
+    (svc.increment ~key:"counter" ~by:4L ~ttl_s:60.0);
+  svc.forget ~key:"counter";
+  Alcotest.(check (option string))
+    "forget removes key" None (svc.get ~key:"counter");
+  svc.put ~key:"to-flush" ~ttl_s:60.0 "v";
+  svc.flush ();
+  Alcotest.(check (option string))
+    "flush clears memory cache" None (svc.get ~key:"to-flush");
+
+  let custom_calls = ref 0 in
+  let custom =
+    Cache.Driver.make ~driver_name:"  custom  "
+      ~locality:Cache.Shared_multi_instance
+      ~get:(fun ~key:_ -> None)
+      ~put:(fun ~key:_ ~ttl_s:_ _ -> incr custom_calls)
+      ~remember:(fun ~key:_ ~ttl_s:_ f -> f ())
+      ~forget:(fun ~key:_ -> ())
+      ~flush:(fun () -> ())
+      ~increment:(fun ~key:_ ?by:_ ~ttl_s:_ -> 0L)
+  in
+  Alcotest.(check string) "driver name trimmed" "custom" custom.driver_name;
+  Alcotest.(check bool)
+    "custom locality registered" true
+    (Cache.locality custom = Cache.Shared_multi_instance);
+  custom.put ~key:"x" ~ttl_s:1.0 "v";
+  Alcotest.(check int) "custom put invoked" 1 !custom_calls;
+  custom.remember ~key:"x" ~ttl_s:1.0 (fun () -> "one") |> ignore;
+  custom.forget ~key:"x";
+  custom.flush ();
+  Alcotest.(check int64)
+    "custom increment" 0L
+    (custom.increment ~key:"x" ~by:1L ~ttl_s:1.0)
 
 let () =
   Alcotest.run "test_cache_tiers"
@@ -584,6 +753,9 @@ let () =
           Alcotest.test_case
             "Cache.Driver locality ephemeron and Tiered inheritance" `Quick
             test_cache_driver_locality_and_tiered_inheritance;
+          Alcotest.test_case
+            "validation, prefixing, increment, forget, and flush" `Quick
+            test_cache_validation_and_increment;
         ] );
       ( "Typed_contract_and_schema_drift",
         [

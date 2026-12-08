@@ -184,3 +184,15 @@ module Registry : sig
       [camavel.workflow.tick] onto [jobs_registry] so standard
       [camavel queue:work] workers execute all registered workflows. *)
 end
+
+(** {1 Deterministic test seams}
+
+    Implementation details exposed for codec and validation tests. Not part of
+    the stable public API. *)
+module For_tests : sig
+  val encode : 'a Codec.t -> 'a -> Yojson.Safe.t
+  (** Encode a value through a workflow codec. *)
+
+  val decode : 'a Codec.t -> Yojson.Safe.t -> ('a, string) result
+  (** Decode a JSON value through a workflow codec. *)
+end

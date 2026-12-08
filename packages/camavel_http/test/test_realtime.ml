@@ -778,6 +778,377 @@ let test_hub_router_auth_and_typed_contracts () =
           | Error _ -> Alcotest.fail "failed to decode typed contract payload");
           Eio.Flow.close sock))
 
+let test_channel_event_and_broker_units () =
+  let open Realtime in
+  List.iter
+    (fun bad ->
+      match Channel.validate_name bad with
+      | Error _ -> ()
+      | Ok _ -> Alcotest.fail ("channel name accepted: " ^ bad))
+    [
+      "";
+      String.make 129 'a';
+      "Upper";
+      "_leading";
+      "has space";
+      "has*star";
+      "has?mark";
+      "nul\000byte";
+      "ctl\001byte";
+      "bad\\slash";
+    ];
+  List.iter
+    (fun good ->
+      match Channel.validate_name good with
+      | Ok name ->
+          Alcotest.(check string)
+            ("channel roundtrip " ^ good)
+            good
+            (Channel.name_to_string name)
+      | Error msg -> Alcotest.fail ("channel rejected: " ^ msg))
+    [ "a"; "posts:42"; "users/42"; "app.events"; "0abc"; String.make 128 'z' ];
+  (match
+     Channel.make ~name:"posts:42" ~event_name:"created"
+       ~contract:Camavel_shared.Contract.string
+   with
+  | Ok ch ->
+      Alcotest.(check string)
+        "channel name" "posts:42"
+        (Channel.name_to_string ch.name);
+      Alcotest.(check string) "channel event name" "created" ch.event_name
+  | Error msg -> Alcotest.fail ("Channel.make failed: " ^ msg));
+  (match
+     Channel.make ~name:"posts:42" ~event_name:""
+       ~contract:Camavel_shared.Contract.string
+   with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "empty event name accepted");
+  (match
+     Channel.make ~name:"posts:42"
+       ~event_name:("e" ^ String.make 129 'x')
+       ~contract:Camavel_shared.Contract.string
+   with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "over-long event name accepted");
+  (match
+     Channel.make ~name:"posts:42" ~event_name:"bad\001event"
+       ~contract:Camavel_shared.Contract.string
+   with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "control event name accepted");
+
+  let event : event =
+    {
+      id = "ev-1";
+      channel = "posts:42";
+      event_name = "created";
+      data_json = `Assoc [ ("id", `Int 42) ];
+      published_at_s = 123.5;
+    }
+  in
+  let json = event_to_yojson event in
+  (match event_of_yojson json with
+  | Ok decoded ->
+      Alcotest.(check string) "event roundtrip id" event.id decoded.id;
+      Alcotest.(check string)
+        "event roundtrip channel" event.channel decoded.channel;
+      Alcotest.(check string)
+        "event roundtrip name" event.event_name decoded.event_name;
+      Alcotest.(check (float 0.001))
+        "event roundtrip publishedAt" event.published_at_s
+        decoded.published_at_s
+  | Error msg -> Alcotest.fail ("event decode failed: " ^ msg));
+  (match
+     event_of_yojson
+       (`Assoc
+          [
+            ("id", `String "ev-int");
+            ("channel", `String "c");
+            ("eventName", `String "e");
+            ("data", `Null);
+            ("publishedAt", `Int 7);
+          ])
+   with
+  | Ok decoded ->
+      Alcotest.(check (float 0.001))
+        "integer time accepted" 7.0 decoded.published_at_s
+  | Error _ -> Alcotest.fail "integer publishedAt rejected");
+  List.iter
+    (fun bad ->
+      match event_of_yojson bad with
+      | Error _ -> ()
+      | Ok _ -> Alcotest.fail "invalid event envelope accepted")
+    [
+      `String "nope";
+      `Assoc [];
+      `Assoc [ ("id", `String "x") ];
+      `Assoc
+        [
+          ("id", `Int 1);
+          ("channel", `String "c");
+          ("eventName", `String "e");
+          ("data", `Null);
+          ("publishedAt", `Float 1.0);
+        ];
+      `Assoc
+        [
+          ("id", `String "x");
+          ("channel", `String "c");
+          ("eventName", `String "e");
+          ("data", `Null);
+          ("publishedAt", `String "soon");
+        ];
+    ];
+
+  (try
+     ignore (Broker.in_memory ~replay_buffer_size:(-1) ());
+     Alcotest.fail "negative replay buffer accepted"
+   with Invalid_argument _ -> ());
+  let broker = Broker.in_memory ~replay_buffer_size:2 () in
+  Alcotest.(check string) "broker driver" "in_memory" broker.driver_name;
+  let received = ref [] in
+  let received_count = ref 0 in
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let sub =
+    Result.get_ok
+      (broker.subscribe ~sw ~channel:"posts:42" ~on_event:(fun ev ->
+           received := ev.id :: !received))
+  in
+  let publish id =
+    Result.get_ok
+      (broker.publish ~channel:"posts:42"
+         ~event:
+           {
+             event with
+             id;
+             published_at_s = float_of_int (int_of_string id |> fun x -> x);
+           })
+  in
+  publish "1";
+  publish "2";
+  publish "3";
+  Alcotest.(check (list string))
+    "subscriber saw all events" [ "3"; "2"; "1" ] !received;
+  (match
+     broker.replay_since ~channel:"posts:42" ~last_event_id:"" ~limit:10
+   with
+  | Ok [] -> ()
+  | _ -> Alcotest.fail "empty last id should yield no replay");
+  (match
+     broker.replay_since ~channel:"posts:42" ~last_event_id:"1" ~limit:10
+   with
+  | Ok [] -> ()
+  | _ -> Alcotest.fail "evicted id should yield no replay");
+  (match
+     broker.replay_since ~channel:"posts:42" ~last_event_id:"2" ~limit:10
+   with
+  | Ok [ ev ] -> Alcotest.(check string) "replay after id" "3" ev.id
+  | _ -> Alcotest.fail "replay after id failed");
+  (match
+     broker.replay_since ~channel:"posts:42" ~last_event_id:"2" ~limit:0
+   with
+  | Ok [] -> ()
+  | _ -> Alcotest.fail "zero replay limit should yield no replay");
+  (match
+     broker.replay_since ~channel:"missing" ~last_event_id:"2" ~limit:10
+   with
+  | Ok [] -> ()
+  | _ -> Alcotest.fail "missing channel should yield no replay");
+  broker.unsubscribe sub;
+  publish "4";
+  Alcotest.(check (list string))
+    "unsubscribe stops delivery" [ "3"; "2"; "1" ] !received;
+  let manual_sub =
+    Broker.Driver.create_subscription (fun () -> incr received_count)
+  in
+  Broker.Driver.run_unsubscribe manual_sub;
+  Alcotest.(check int) "manual subscription cancel runs" 1 !received_count;
+  let custom =
+    Broker.Driver.make ~driver_name:"custom"
+      ~publish:(fun ~channel:_ ~event:_ -> Ok ())
+      ~subscribe:(fun ~sw:_ ~channel:_ ~on_event:_ -> Error "no")
+      ~unsubscribe:(fun _ -> ())
+      ()
+  in
+  Alcotest.(check string) "custom broker driver" "custom" custom.driver_name;
+  (try
+     ignore
+       (Broker.Driver.make ~driver_name:" "
+          ~publish:(fun ~channel:_ ~event:_ -> Ok ())
+          ~subscribe:(fun ~sw:_ ~channel:_ ~on_event:_ ->
+            Ok (Broker.Driver.create_subscription (fun () -> ())))
+          ~unsubscribe:(fun _ -> ())
+          ());
+     Alcotest.fail "empty broker driver name accepted"
+   with Invalid_argument _ -> ());
+  (match custom.replay_since ~channel:"c" ~last_event_id:"1" ~limit:1 with
+  | Ok [] -> ()
+  | _ -> Alcotest.fail "custom broker default replay should be empty");
+  match custom.subscribe ~sw ~channel:"c" ~on_event:(fun _ -> ()) with
+  | Error "no" -> ()
+  | _ -> Alcotest.fail "custom broker subscribe error not propagated"
+
+let test_realtime_handshake_and_sse_errors () =
+  let hub =
+    Realtime.Hub.create
+      ~authorizer:(fun ~principal:_ ~channel ~request:_ ->
+        if String.starts_with ~prefix:"admin:" channel then
+          `Deny "admin channel"
+        else `Allow)
+      ()
+  in
+  let base =
+    [
+      ("Host", "127.0.0.1:8000");
+      ("Origin", "http://127.0.0.1:8000");
+      ("Connection", "Upgrade");
+      ("Upgrade", "websocket");
+      ("Sec-WebSocket-Version", "13");
+      ("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==");
+    ]
+  in
+  let req ?(headers = base) ?(meth = Method.GET) target =
+    Request.make ~headers ~meth ~target ()
+  in
+  let ws ?(initial_channels = []) req =
+    Realtime.websocket ~hub ~initial_channels ~principal:alice req
+  in
+  let check_status label expected resp =
+    Alcotest.(check int) label expected (Response.status resp)
+  in
+  check_status "websocket non-GET" 405 (ws (req ~meth:Method.POST "/ws"));
+  check_status "websocket missing upgrade" 426
+    (ws (req ~headers:[ ("Host", "127.0.0.1:8000") ] "/ws"));
+  let version_resp =
+    ws
+      (req
+         ~headers:
+           [
+             ("Host", "127.0.0.1:8000");
+             ("Connection", "Upgrade");
+             ("Upgrade", "websocket");
+             ("Sec-WebSocket-Version", "12");
+             ("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==");
+           ]
+         "/ws")
+  in
+  check_status "websocket unsupported version" 426 version_resp;
+  Alcotest.(check (option string))
+    "websocket version hint" (Some "13")
+    (Response.header version_resp "Sec-WebSocket-Version");
+  check_status "websocket invalid key" 400
+    (ws
+       (req
+          ~headers:
+            [
+              ("Host", "127.0.0.1:8000");
+              ("Connection", "Upgrade");
+              ("Upgrade", "websocket");
+              ("Sec-WebSocket-Version", "13");
+              ("Sec-WebSocket-Key", "bad");
+            ]
+          "/ws"));
+  check_status "websocket missing origin" 403
+    (ws
+       (req
+          ~headers:
+            [
+              ("Host", "127.0.0.1:8000");
+              ("Connection", "Upgrade");
+              ("Upgrade", "websocket");
+              ("Sec-WebSocket-Version", "13");
+              ("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==");
+            ]
+          "/ws"));
+  let evil_origin =
+    List.map
+      (fun (k, v) ->
+        if String.lowercase_ascii k = "origin" then (k, "http://evil.test")
+        else (k, v))
+      base
+  in
+  check_status "websocket forbidden origin" 403
+    (ws (req ~headers:evil_origin "/ws"));
+  check_status "websocket invalid channel" 400
+    (ws ~initial_channels:[ "Bad Name" ] (req "/ws"));
+  check_status "websocket channel limit" 400
+    (ws
+       ~initial_channels:(List.init 33 (fun i -> Printf.sprintf "ch:%d" i))
+       (req "/ws"));
+  check_status "websocket denied channel" 403
+    (ws ~initial_channels:[ "admin:secret" ] (req "/ws"));
+  let ok = ws ~initial_channels:[ "posts:42" ] (req "/ws") in
+  check_status "websocket valid upgrade" 101 ok;
+  Alcotest.(check bool)
+    "websocket accept header present" true
+    (Response.header ok "Sec-WebSocket-Accept" <> None);
+
+  check_status "sse invalid channel" 400
+    (Realtime.sse ~hub ~channel:"Bad Name" ~principal:alice (req "/sse"));
+  check_status "sse denied channel" 403
+    (Realtime.sse ~hub ~channel:"admin:secret" ~principal:alice (req "/sse"));
+  let sse_ok =
+    Realtime.sse ~hub ~channel:"posts:42" ~principal:alice (req "/sse")
+  in
+  check_status "sse allowed channel" 200 sse_ok;
+  Alcotest.(check bool)
+    "sse content type" true
+    (match Response.header sse_ok "Content-Type" with
+    | Some ct -> String.starts_with ~prefix:"text/event-stream" ct
+    | None -> false)
+
+let test_ws_frame_validation_errors () =
+  let module Ws = Realtime.Ws in
+  let raises_invalid f =
+    try
+      ignore (f ());
+      false
+    with Invalid_argument _ -> true
+  in
+  let frame ?(fin = true) ?(masked = false) ?mask_key opcode payload =
+    { Ws.fin; opcode; masked; mask_key; payload }
+  in
+  Alcotest.(check bool)
+    "control frame must be final" true
+    (raises_invalid (fun () -> Ws.encode_frame (frame ~fin:false Ws.Ping "x")));
+  Alcotest.(check bool)
+    "control payload max 125" true
+    (raises_invalid (fun () ->
+         Ws.encode_frame (frame Ws.Ping (String.make 126 'x'))));
+  Alcotest.(check bool)
+    "masked needs mask key" true
+    (raises_invalid (fun () -> Ws.encode_frame (frame ~masked:true Ws.Text "x")));
+  Alcotest.(check bool)
+    "mask key must be 4 bytes" true
+    (raises_invalid (fun () ->
+         Ws.encode_frame (frame ~masked:true ~mask_key:"abc" Ws.Text "x")));
+  let read raw =
+    Ws.read_frame ~max_payload_bytes:1024 (Eio.Buf_read.of_string raw)
+  in
+  (match read "" with
+  | Error `Eof -> ()
+  | _ -> Alcotest.fail "empty ws frame should be Eof");
+  (match read "\xc1\x80\x00\x00\x00\x00" with
+  | Error (`Protocol_error _) -> ()
+  | _ -> Alcotest.fail "reserved bits should be rejected");
+  (match read "\x09\x80\x00\x00\x00\x00" with
+  | Error (`Protocol_error _) -> ()
+  | _ -> Alcotest.fail "fragmented control frame should be rejected");
+  (match read "\x83\x80\x00\x00\x00\x00" with
+  | Error (`Protocol_error _) -> ()
+  | _ -> Alcotest.fail "unknown opcode should be rejected");
+  (match read "\x89\xfe\x00\x7e" with
+  | Error (`Protocol_error _) -> ()
+  | _ -> Alcotest.fail "oversized control frame should be rejected");
+  (match read "\x81\xff\x00\x00\x00\x00\x00\x01\x00\x00" with
+  | Error (`Message_too_big _) -> ()
+  | _ -> Alcotest.fail "oversized ws frame should be too big");
+  let close = Ws.encode_close ~reason:"bye" 1000 in
+  Alcotest.(check bool) "close frame nonempty" true (String.length close > 0);
+  Alcotest.(check bool) "valid utf8" true (Ws.is_valid_utf8 "hello");
+  Alcotest.(check bool) "invalid utf8" false (Ws.is_valid_utf8 "\xff")
+
 let () =
   Alcotest.run "realtime"
     [
@@ -800,5 +1171,11 @@ let () =
         [
           Alcotest.test_case "hub router auth isolation and typed contracts"
             `Quick test_hub_router_auth_and_typed_contracts;
+          Alcotest.test_case "channel, event, and broker units" `Quick
+            test_channel_event_and_broker_units;
+          Alcotest.test_case "handshake and SSE error responses" `Quick
+            test_realtime_handshake_and_sse_errors;
+          Alcotest.test_case "WebSocket frame validation errors" `Quick
+            test_ws_frame_validation_errors;
         ] );
     ]

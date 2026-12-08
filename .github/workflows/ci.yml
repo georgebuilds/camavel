@@ -242,6 +242,7 @@ jobs:
     env:
       DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/camavel_test
       TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/camavel_test
+      BISECT_FILE: ${{ github.workspace }}/_coverage_postgres/bisect
     steps:
       - uses: actions/checkout@v7
 
@@ -296,8 +297,15 @@ jobs:
           restore-keys: |
             v1-dune-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Build and run full PostgreSQL 16 integration and cancellation test suites
-        run: opam exec -- dune build --profile ci @all @runtest
+      - name: Install bisect_ppx_ng for OCaml coverage
+        run: opam exec -- opam install bisect_ppx_ng.3.0.0 --yes
+
+      - name: Build and run full PostgreSQL 16 integration and cancellation test suites with coverage
+        run: |
+          rm -rf _coverage_postgres coverage-postgres.xml
+          mkdir -p _coverage_postgres
+          opam exec -- dune build --profile ci @all
+          DUNE_CONFIG__LANDLOCK=disabled opam exec -- dune runtest --profile ci --instrument-with bisect_ppx_ng --force
 
       - name: Verify live CLI migrate, migrate:check-drift (exit 0 and exit 5), and db:check on fresh DB
         run: |
@@ -317,6 +325,16 @@ jobs:
           set -e
           test "$RC" -eq 5
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "DROP TABLE ci_drift_canary"
+
+      - name: Generate PostgreSQL coverage report
+        run: opam exec -- bisect-ppx-report cobertura coverage-postgres.xml --coverage-path _coverage_postgres
+
+      - name: Upload PostgreSQL coverage to Codecov
+        uses: codecov/codecov-action@v6
+        with:
+          files: coverage-postgres.xml
+          flags: postgres
+          token: ${{ secrets.CODECOV_TOKEN }}
 
   frontend-cli-and-docs-check:
     name: Contracts, Vue typecheck, Vite, CLI scaffold, skills, and docs (ubuntu-24.04)
@@ -385,12 +403,18 @@ jobs:
             starter-react/package-lock.json
             docs/package-lock.json
 
+      - name: Install bisect_ppx_ng for OCaml coverage
+        run: opam exec -- opam install bisect_ppx_ng.3.0.0 --yes
+
       - name: Build workspace and verify contracts, starter frontend, CLI scaffold, skills, odoc, and doc snippets
         env:
           DOCS_ORIGIN: https://georgebuilds.github.io
           ODOC_WARN_ERROR: "true"
+          BISECT_FILE: ${{ github.workspace }}/_coverage_frontend/bisect
         run: |
           set -euo pipefail
+          rm -rf _coverage_frontend coverage-frontend.xml
+          mkdir -p _coverage_frontend
           npm --prefix starter ci &
           PID_NPM=$!
           npm --prefix starter-react ci &
@@ -407,6 +431,7 @@ jobs:
           opam exec -- opam install tls.2.1.5 tls-eio.2.1.5 ca-certs.1.0.3 --assume-depexts --yes
           OCAMLPATH="$PWD/_build/install/default/lib" opam exec -- dune build --workspace "$PWD/dune-workspace.drivers" --root drivers @doc
 
+          opam exec -- dune build --profile ci packages/camavel_cli/bin/main.exe --instrument-with bisect_ppx_ng
           CAMAVEL_BIN="$PWD/_build/default/packages/camavel_cli/bin/main.exe"
           opam exec -- "$CAMAVEL_BIN" route:list --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and len(d['data']['routes'])>0"
           opam exec -- "$CAMAVEL_BIN" contract:generate --check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['status']=='up_to_date'"
@@ -461,3 +486,12 @@ jobs:
           wait "$PID_FRONTEND"
           wait "$PID_SCAFFOLD"
           wait "$PID_DOCS"
+
+          opam exec -- bisect-ppx-report cobertura coverage-frontend.xml --coverage-path _coverage_frontend
+
+      - name: Upload frontend and CLI coverage to Codecov
+        uses: codecov/codecov-action@v6
+        with:
+          files: coverage-frontend.xml
+          flags: frontend
+          token: ${{ secrets.CODECOV_TOKEN }}

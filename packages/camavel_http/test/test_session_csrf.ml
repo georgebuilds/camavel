@@ -335,6 +335,75 @@ let test_session_codec_aead_and_principals () =
       Alcotest.(check bool) "reported length > 4096" true (len > 4096)
   | Ok _ -> Alcotest.fail "Expected Cookie_too_large"
 
+let test_session_codec_malformed_and_payload_validation () =
+  let module S = Camavel_http.Session in
+  let codec =
+    S.Codec.create ~key_material:key_a ~cookie_name:"camavel_session"
+      ~ttl_s:3600 ()
+  in
+  List.iter
+    (fun raw ->
+      let expected =
+        if raw = "v1." ^ String.make 32 'A' then `Malformed else `Malformed
+      in
+      Alcotest.(check bool)
+        ("malformed cookie rejected: " ^ raw)
+        true
+        (S.Codec.decode codec ~now_s:1_700_000_000.0 raw = Error expected))
+    [ ""; "not-a-session"; "v2."; "v1."; "v1.!!!!"; "v1." ^ String.make 32 'A' ];
+  List.iter
+    (fun (label, f) ->
+      match f () with
+      | _ -> Alcotest.fail (label ^ " accepted")
+      | exception Invalid_argument _ -> ())
+    [
+      ( "empty cookie name",
+        fun () ->
+          ignore
+            (S.Codec.create ~key_material:key_a ~cookie_name:" " ~ttl_s:1 ()) );
+      ( "zero ttl",
+        fun () ->
+          ignore
+            (S.Codec.create ~key_material:key_a ~cookie_name:"c" ~ttl_s:0 ()) );
+      ( "short key",
+        fun () ->
+          ignore
+            (S.Codec.create ~key_material:"short" ~cookie_name:"c" ~ttl_s:1 ())
+      );
+    ];
+  let default = 1_700_000_000.0 in
+  (match
+     S.Internal.payload_of_yojson ~default_created_at_s:default (`Assoc [])
+   with
+  | Ok (t, false, [], [], []) when t = default -> ()
+  | _ -> Alcotest.fail "empty session payload");
+  (match
+     S.Internal.payload_of_yojson ~default_created_at_s:default
+       (`Assoc
+          [
+            ("created_at_s", `Float 1.5);
+            ("remember_me", `Bool true);
+            ("data", `Assoc [ ("k", `String "v") ]);
+            ("flash", `Assoc [ ("ok", `String "y") ]);
+            ("errors", `Assoc []);
+          ])
+   with
+  | Ok (1.5, true, [ ("k", "v") ], [ ("ok", `String "y") ], []) -> ()
+  | _ -> Alcotest.fail "valid session payload");
+  List.iter
+    (fun (label, json) ->
+      match S.Internal.payload_of_yojson ~default_created_at_s:default json with
+      | Error _ -> ()
+      | Ok _ -> Alcotest.fail (label ^ " accepted"))
+    [
+      ("non-object", `List []);
+      ("bad data", `Assoc [ ("data", `Assoc [ ("k", `Int 1) ]) ]);
+      ("non-object data", `Assoc [ ("data", `String "x") ]);
+      ("non-object flash", `Assoc [ ("flash", `String "x") ]);
+      ("non-object errors", `Assoc [ ("errors", `String "x") ]);
+      ("bad error bag", `Assoc [ ("errors", `Assoc [ ("bag", `Int 1) ]) ]);
+    ]
+
 let test_session_codec_qcheck_500_tamper () =
   let clock = Eio_mock.Clock.make () in
   Eio_mock.Clock.set_time clock 1_700_000_000.0;
@@ -729,6 +798,8 @@ let () =
             `Quick test_session_codec_aead_and_principals;
           Alcotest.test_case "QCheck2 500-case tamper rejection" `Quick
             test_session_codec_qcheck_500_tamper;
+          Alcotest.test_case "malformed cookies and payload validation" `Quick
+            test_session_codec_malformed_and_payload_validation;
         ] );
       ( "Session_lifecycle",
         [

@@ -27,6 +27,8 @@
   caqti
   uri
   unix
+  eio
+  eio_main
   yojson
   alcotest))
 
@@ -146,3 +148,39 @@
   %{bin:camavel}
   starter_migrations
   workflow_migrations))
+
+(test
+ (name test_dev_supervisor_seams)
+ (modules test_dev_supervisor_seams)
+ (package camavel_cli)
+ (enabled_if
+  (<> %{profile} release))
+ (modes exe)
+ (libraries
+  camavel_cli
+  camavel_http
+  eio
+  eio.unix
+  eio_main
+  csexp
+  unix
+  yojson
+  alcotest))
+
+(test
+ (name test_dev_supervisor_run)
+ (modules test_dev_supervisor_run)
+ (package camavel_cli)
+ (enabled_if
+  (<> %{profile} release))
+ (modes exe)
+ (libraries
+  camavel_cli
+  camavel_http
+  eio
+  eio.unix
+  eio_main
+  csexp
+  unix
+  yojson
+  alcotest))

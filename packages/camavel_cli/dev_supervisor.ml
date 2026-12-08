@@ -1017,7 +1017,19 @@ let forward_over_unix_socket ~net ~(socket_path : string) ~(meth_s : string)
         | Some n when n >= 0 -> Eio.Buf_read.take n reader
         | _ -> Eio.Buf_read.take_all reader
     in
-    let headers = Http.Headers.of_list (List.rev !resp_headers_rev) in
+    let parsed_headers = List.rev !resp_headers_rev in
+    (* RFC 9112 section 6.3: Transfer-Encoding overrides Content-Length. The
+       worker framing is already decoded, so never forward a conflicting
+       Content-Length alongside a de-chunked body. *)
+    let parsed_headers =
+      if !is_chunked then
+        List.filter
+          (fun (name, _) ->
+            not (String.equal (String.lowercase_ascii name) "content-length"))
+          parsed_headers
+      else parsed_headers
+    in
+    let headers = Http.Headers.of_list parsed_headers in
     Ok (Http.Response.make ~headers status_code (Http.Body.String resp_body))
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -2368,3 +2380,45 @@ let run ~sw:_ ~env ~(config : config) : unit =
       stop_child dune_proc;
       emit_json_event ~enabled:config.json_events
         [ ("event", `String "supervisor_stopped") ])
+
+(** Deterministic seams for the development-supervisor test suite. These helpers
+    are implementation details of {!run}, not a stable public API. *)
+module For_tests = struct
+  type sse_hub = Sse_hub.t
+  type eio_chan = Eio_chan.t
+
+  let read_source_excerpt = read_source_excerpt
+
+  let render_html_with_root : base_dir:string -> state -> string =
+   fun ~base_dir st -> Overlay.render_html_with_root ~base_dir st
+
+  let strip_prefix = strip_prefix
+  let mkdir_p = mkdir_p
+  let resolve_socket_dir = resolve_socket_dir
+  let run_capture_first_line = run_capture_first_line
+  let collect_build_stublib_dirs = collect_build_stublib_dirs
+  let resolve_stublibs_path = resolve_stublibs_path
+  let resolve_ocamlrun = resolve_ocamlrun
+  let sample_rss_kb = sample_rss_kb
+  let generate_hex_app_key = generate_hex_app_key
+  let dotenv_has_app_key = dotenv_has_app_key
+  let native_env_overrides = native_env_overrides
+  let format_exit_status = format_exit_status
+  let wants_json_response = wants_json_response
+  let read_chunked_body = read_chunked_body
+  let has_unsafe_header_wire_chars = has_unsafe_header_wire_chars
+  let forward_over_unix_socket = forward_over_unix_socket
+  let connect_dune_where = connect_dune_where
+  let convert_dune_diagnostic = convert_dune_diagnostic
+  let dune_where_get = Dune_where.get
+  let run_direct_csexp_fallback = run_direct_csexp_fallback
+  let sse_create = Sse_hub.create
+  let sse_subscribe = Sse_hub.subscribe
+  let sse_unsubscribe = Sse_hub.unsubscribe
+  let sse_broadcast = Sse_hub.broadcast
+  let sse_close_all = Sse_hub.close_all
+  let eio_chan_create = Eio_chan.create
+  let eio_chan_read = Eio_chan.read
+  let eio_chan_write = Eio_chan.write
+  let eio_chan_close = Eio_chan.close
+end

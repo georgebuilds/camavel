@@ -6,6 +6,11 @@ Camavel follows pre-1.0 Semantic Versioning across all twelve published opam pac
 
 ## [Unreleased]
 
+### Changed
+
+- Expanded the zero-Docker, PostgreSQL integration, CLI scaffold, and documentation coverage runs so Codecov measures the database, migration, workflow, HTTP, storage, mail, realtime, and CLI suites together, and added focused tests for previously weak modules.
+- `camavel dev` now strips a worker response `Content-Length` header after de-chunking, matching RFC 9112 framing rules instead of forwarding a conflicting length to the browser.
+
 ### Added
 
 - `Camavel_http.Signed_url` for HKDF-HMAC-SHA256 temporary URLs over method, path, sorted query parameters, and expiry, with constant-time `Eqaf.equal` verification for local-disk storage and email links.

@@ -2237,7 +2237,7 @@
         {
           "module": "Camavel",
           "mliPath": "packages/camavel/camavel.mli",
-          "normalizedSha256": "a539087bc67dc65bdc5b3f4964a7d59a4c0e2e53d3e6f0661acd9b650fbe9242",
+          "normalizedSha256": "185f35dc206d3f205d7539bfeb0c42d265b69c451dd21be2a9f9c96d49440aa8",
           "declarations": [
             "module Shared = Camavel_shared",
             "module Db = Camavel_db",
@@ -2260,6 +2260,7 @@
             "module Tls_pem_check = Tls_pem_check",
             "module Config_check = Config_check",
             "module Mail = Mail",
+            "module Mail_dev_inspector = Mail_dev_inspector",
             "module Storage = Storage",
             "module Cache = Cache",
             "module Schedule_cron = Schedule_cron",
@@ -2805,7 +2806,7 @@
         {
           "module": "Camavel.Workflow",
           "mliPath": "packages/camavel/workflow.mli",
-          "normalizedSha256": "35c525b2b6e739a3baf91734db95b5afbd440bf792aa0bb955209e638a26de9d",
+          "normalizedSha256": "7026b0ba93e7a7f31f7de6b24b816d6f1906b2533fcebffa6c005e7102459fa7",
           "declarations": [
             "module Codec : sig ... end",
             "module Retry : sig ... end",
@@ -2823,7 +2824,8 @@
             "val cancel : Camavel_db.Tx.t -> run_id:string -> ?reason:string -> unit -> ( Camavel_db.Workflow_store.run_record, [ `Run_not_found | `Already_terminal of string ] ) result",
             "type lifecycle_event = { run_id : string; workflow_name : string; workflow_version : int; status : Camavel_db.Workflow_store.run_status; step_key : string option; correlation_id : string option; error : string option; }",
             "val tick_job_name : string",
-            "module Registry : sig ... end"
+            "module Registry : sig ... end",
+            "module For_tests : sig ... end"
           ]
         }
       ]
@@ -3014,7 +3016,7 @@
         {
           "module": "Camavel_cli",
           "mliPath": "packages/camavel_cli/camavel_cli.mli",
-          "normalizedSha256": "a3d5328946253564eab8017f923c3fc968b5fa99dc29d959f5d8c1a09f1f5a9a",
+          "normalizedSha256": "b65e54c016fe096ec5c0122438a7e9c236778e096d89878779c8a2d70a89a8eb",
           "declarations": [
             "module Exit_code = Exit_code",
             "module Cli_json = Cli_json",
@@ -3030,6 +3032,7 @@
             "module Cmd_contract_generate = Cmd_contract_generate",
             "module Cmd_dev = Cmd_dev",
             "module Cmd_tinker = Cmd_tinker",
+            "module Cmd_healthcheck = Cmd_healthcheck",
             "module Cmd_doctor = Cmd_doctor",
             "module Cmd_new = Cmd_new",
             "module Cmd_make = Cmd_make",
@@ -3246,7 +3249,7 @@
         {
           "module": "Camavel_cli.Dev_supervisor",
           "mliPath": "packages/camavel_cli/dev_supervisor.mli",
-          "normalizedSha256": "de874960e5671f487b83cd01880ec6aab610a021c376e93df1f9a51c3bfaecc8",
+          "normalizedSha256": "e2e6f1a3c7fb14c79ec1773ab28f91a6876ea812ccef1e08a3ad4faf61c5779c",
           "declarations": [
             "module Diagnostic : sig ... end",
             "type transport_mode = Proxy_unix_fd | Direct_fd",
@@ -3257,7 +3260,8 @@
             "val normalize_source_path : dune_root:string -> string -> string",
             "module Overlay : sig ... end",
             "val resolve_bind_addr : string -> (Unix.inet_addr, string) result",
-            "val run : sw:Eio.Switch.t -> env:Eio_unix.Stdenv.base -> config:config -> unit"
+            "val run : sw:Eio.Switch.t -> env:Eio_unix.Stdenv.base -> config:config -> unit",
+            "module For_tests : sig ... end"
           ]
         },
         {

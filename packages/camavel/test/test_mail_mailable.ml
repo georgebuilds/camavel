@@ -1,6 +1,7 @@
 (* MIT License. Unit and QCheck2 tests for Camavel.Mail headers, addresses, mailables, and capture. *)
 
 module Mail = Camavel.Mail
+module Cfg = Camavel.Config
 
 let with_temp_dir stdenv prefix f =
   let root_fs = Eio.Stdenv.fs stdenv in
@@ -704,6 +705,363 @@ let test_mail_driver_make_validates_messages () =
   Alcotest.(check int) "send called once on valid message" 1 !invoked;
   Alcotest.(check string) "receipt driver" "custom_smtp" receipt.driver
 
+let test_capture_link_extraction_and_eml_variants () =
+  let links =
+    Mail.Capture_driver.extract_links
+      ~html_body:
+        (Some
+           "<p>See <A HREF='https://Example.test/A?x=1&amp;y=2'>A &amp; B</A> \
+            and <a href=https://example.test/unquoted>unquoted</a>.\n\
+            <a href=\"javascript:alert(1)\">bad</a>\n\
+            <a href=\"mailto:test@example.test\">mail</a>\n\
+            <a href=\"/relative\">relative</a>\n\
+            <a href=\"https://example.test/nested\">one <b>two</b></a>\n\
+            <a>no href</a>\n\
+            <a href=\"https://example.test/entity&#x2F;path\">entity</a>")
+      ~text_body:
+        "(https://text.test/docs). Also https://text.test/docs, \
+         mailto:x@y.test, javascript:void(0), and https://text.test/end."
+  in
+  let rendered =
+    List.map
+      (fun (l : Mail.Capture_driver.extracted_link) ->
+        match l.source with
+        | Mail.Capture_driver.Html_anchor { label } ->
+            Printf.sprintf "html:%s|%s" l.url label
+        | Plain_text -> "text:" ^ l.url)
+      links
+  in
+  Alcotest.(check (list string))
+    "HTML anchors and plain-text links deduplicated"
+    [
+      "html:https://Example.test/A?x=1&y=2|A & B";
+      "html:https://example.test/unquoted|unquoted";
+      "html:https://example.test/nested|one two";
+      "html:https://example.test/entity&#x2F;path|entity";
+      "text:https://text.test/docs";
+      "text:https://text.test/end";
+    ]
+    rendered;
+  (match
+     Mail.Capture_driver.extract_links ~html_body:None
+       ~text_body:"No links here."
+   with
+  | [] -> ()
+  | _ -> Alcotest.fail "plain text without URLs produced links");
+
+  let now = Option.get (Ptime.of_date_time ((2026, 6, 1), ((12, 0, 0), 0))) in
+  let entry_id = "20260601T120000000Z-0123456789abcdef0123456789abcdef" in
+  let message_id = "msg-1@camavel.local" in
+  let text_only =
+    Mail.Capture_driver.format_eml ~entry_id ~message_id ~now
+      { base_valid_msg with html_body = None; text_body = "Body text" }
+  in
+  Alcotest.(check bool)
+    "text-only eml has Date" true
+    (contains_sub ~needle:"Date: " text_only);
+  Alcotest.(check bool)
+    "text-only eml has Message-ID" true
+    (contains_sub ~needle:("Message-ID: <" ^ message_id ^ ">") text_only);
+  Alcotest.(check bool)
+    "text-only eml has text/plain" true
+    (contains_sub ~needle:"Content-Type: text/plain; charset=UTF-8" text_only);
+  Alcotest.(check bool)
+    "text-only eml has no multipart" false
+    (contains_sub ~needle:"multipart/alternative" text_only);
+  Alcotest.(check bool)
+    "text-only eml has capture id" true
+    (contains_sub ~needle:("X-Camavel-Capture-Id: " ^ entry_id) text_only);
+  Alcotest.(check bool)
+    "text-only eml quoted-printable body" true
+    (contains_sub ~needle:"Body text" text_only);
+  let count_sub needle haystack =
+    let nlen = String.length needle in
+    let hlen = String.length haystack in
+    let rec loop i acc =
+      if i + nlen > hlen then acc
+      else if String.sub haystack i nlen = needle then loop (i + nlen) (acc + 1)
+      else loop (i + 1) acc
+    in
+    if nlen = 0 then 0 else loop 0 0
+  in
+  Alcotest.(check int)
+    "camavel mailable header not duplicated by fixture" 0
+    (count_sub "X-Camavel-Mailable: auth.password_reset" text_only);
+  let html_and_text =
+    Mail.Capture_driver.format_eml ~entry_id ~message_id ~now
+      {
+        base_valid_msg with
+        html_body = Some "<p>Hello</p>";
+        text_body = "Hello";
+        reply_to = Some { name = None; email = "support@example.test" };
+        cc = [ { name = Some "Cc"; email = "cc@example.test" } ];
+      }
+  in
+  Alcotest.(check bool)
+    "multipart eml" true
+    (contains_sub ~needle:"multipart/alternative" html_and_text);
+  Alcotest.(check bool)
+    "multipart has html part" true
+    (contains_sub ~needle:"Content-Type: text/html; charset=UTF-8" html_and_text);
+  Alcotest.(check bool)
+    "cc header emitted" true
+    (contains_sub ~needle:"Cc: " html_and_text);
+  Alcotest.(check bool)
+    "reply-to header emitted" true
+    (contains_sub ~needle:"Reply-To: " html_and_text)
+
+let test_mail_dev_inspector_handler () =
+  Eio_main.run @@ fun stdenv ->
+  let clock = Eio.Stdenv.clock stdenv in
+  with_temp_dir stdenv "camavel_mail_inspector" @@ fun ~path_str:_ ~dir ->
+  let driver = Mail.Capture_driver.make ~fs:dir ~clock ~dir:"mail" () in
+  let receipt = Result.get_ok (driver.send base_valid_msg) in
+  ignore receipt;
+  let root_fs = Eio.Stdenv.fs stdenv in
+  let mail_dir = Option.get (Eio.Path.native dir) ^ "/mail" in
+  let before = Result.get_ok (Mail.Capture_driver.list ~fs:dir ~dir:"mail") in
+  Alcotest.(check int) "capture entries before handler" 1 (List.length before);
+  let dev_cfg =
+    Cfg.make_test ~app_env:Cfg.App_env.Development ~mail_capture_dir:mail_dir ()
+  in
+  let prod_cfg =
+    Cfg.make_test ~app_env:Cfg.App_env.Production ~mail_capture_dir:mail_dir ()
+  in
+  let dev_handler =
+    Camavel.Mail_dev_inspector.handler ~config:dev_cfg ~fs:root_fs ()
+  in
+  let prod_handler =
+    Camavel.Mail_dev_inspector.handler ~config:prod_cfg ~fs:root_fs ()
+  in
+  let request ?(headers = []) ?(addr = "127.0.0.1:1234") ?body meth target =
+    Camavel_http.Request.make ~headers ?body ~client_addr:addr ~meth ~target ()
+  in
+  (match prod_handler (request Camavel_http.Method.GET "/_dev/mail") with
+  | resp ->
+      Alcotest.(check int)
+        "production inspector 404" 404
+        (Camavel_http.Response.status resp);
+      Alcotest.(check (option string))
+        "production inspector no-store" (Some "no-store")
+        (Camavel_http.Response.header resp "Cache-Control"));
+  (match
+     dev_handler
+       (request ~addr:"203.0.113.9:1234" Camavel_http.Method.GET "/_dev/mail")
+   with
+  | resp ->
+      Alcotest.(check int)
+        "remote inspector forbidden" 403
+        (Camavel_http.Response.status resp));
+  (match dev_handler (request Camavel_http.Method.GET "/_dev/mail") with
+  | resp ->
+      Alcotest.(check int)
+        "dev inspector inbox 200" 200
+        (Camavel_http.Response.status resp);
+      let body = Camavel_http.Response.body_string resp in
+      if not (contains_sub ~needle:"Hello" body) then
+        Alcotest.fail ("dev inbox missing subject: " ^ body));
+  (match
+     dev_handler
+       (request
+          ~headers:[ ("Accept", "application/json") ]
+          Camavel_http.Method.GET "/_dev/mail")
+   with
+  | resp ->
+      Alcotest.(check int)
+        "dev inspector JSON inbox" 200
+        (Camavel_http.Response.status resp);
+      let json =
+        Yojson.Safe.from_string (Camavel_http.Response.body_string resp)
+      in
+      Alcotest.(check bool)
+        "inbox JSON messages array" true
+        (match Yojson.Safe.Util.member "messages" json with
+        | `List _ -> true
+        | _ -> false));
+  let entries = Result.get_ok (Mail.Capture_driver.list ~fs:dir ~dir:"mail") in
+  let entry = List.hd entries in
+  let detail_path = "/_dev/mail/" ^ entry.id in
+  List.iter
+    (fun target ->
+      match dev_handler (request Camavel_http.Method.GET target) with
+      | resp ->
+          Alcotest.(check int)
+            ("detail 200 for " ^ target)
+            200
+            (Camavel_http.Response.status resp))
+    [
+      detail_path;
+      detail_path ^ "?tab=text";
+      detail_path ^ "?tab=headers";
+      detail_path ^ "?format=json";
+    ];
+  (match
+     dev_handler (request Camavel_http.Method.GET (detail_path ^ "?format=eml"))
+   with
+  | resp ->
+      Alcotest.(check int)
+        "eml detail 200" 200
+        (Camavel_http.Response.status resp);
+      Alcotest.(check bool)
+        "eml content type" true
+        (match Camavel_http.Response.header resp "Content-Type" with
+        | Some ct ->
+            contains_sub ~needle:"message/rfc822" (String.lowercase_ascii ct)
+        | None -> false));
+  (match
+     dev_handler (request Camavel_http.Method.GET "/_dev/mail/not-an-id")
+   with
+  | resp ->
+      Alcotest.(check int)
+        "invalid detail id 404" 404
+        (Camavel_http.Response.status resp));
+  (match dev_handler (request Camavel_http.Method.PUT "/_dev/mail") with
+  | resp ->
+      Alcotest.(check int)
+        "unsupported method 404" 404
+        (Camavel_http.Response.status resp));
+  (match dev_handler (request Camavel_http.Method.DELETE "/_dev/mail") with
+  | resp ->
+      Alcotest.(check int)
+        "delete without origin rejected" 419
+        (Camavel_http.Response.status resp));
+  (match dev_handler (request Camavel_http.Method.POST "/_dev/mail/clear") with
+  | resp ->
+      Alcotest.(check int)
+        "POST clear without override 405" 405
+        (Camavel_http.Response.status resp));
+  (match
+     dev_handler
+       (request
+          ~headers:
+            [
+              ("Origin", "http://127.0.0.1:8000");
+              ("Content-Type", "application/x-www-form-urlencoded");
+            ]
+          ~body:"_method=DELETE" Camavel_http.Method.POST "/_dev/mail/clear")
+   with
+  | resp ->
+      Alcotest.(check int)
+        "POST clear with override 303" 303
+        (Camavel_http.Response.status resp));
+  (match
+     dev_handler
+       (request
+          ~headers:[ ("Origin", "http://127.0.0.1:8000") ]
+          Camavel_http.Method.DELETE "/_dev/mail")
+   with
+  | resp ->
+      Alcotest.(check int)
+        "delete with origin 200" 200
+        (Camavel_http.Response.status resp);
+      let json =
+        Yojson.Safe.from_string (Camavel_http.Response.body_string resp)
+      in
+      Alcotest.(check int)
+        "cleared count" 0
+        Yojson.Safe.Util.(json |> member "cleared" |> to_int));
+  Alcotest.(check bool)
+    "dev router entries present" true
+    (List.length
+       (Camavel.Mail_dev_inspector.router_entries ~config:dev_cfg ~fs:root_fs ())
+    > 0);
+  Alcotest.(check bool)
+    "production router entries empty" true
+    (Camavel.Mail_dev_inspector.router_entries ~config:prod_cfg ~fs:root_fs ()
+    = [])
+
+let test_capture_formatting_and_entry_validation () =
+  let now_for month =
+    Option.get (Ptime.of_date_time ((2026, month, 2), ((12, 0, 0), 0)))
+  in
+  List.iter
+    (fun month ->
+      let eml =
+        Mail.Capture_driver.format_eml
+          ~entry_id:"20260601T120000000Z-0123456789abcdef0123456789abcdef"
+          ~message_id:"m@test" ~now:(now_for month) base_valid_msg
+      in
+      Alcotest.(check bool)
+        ("Date header month " ^ string_of_int month)
+        true
+        (contains_sub ~needle:"Date: " eml))
+    (List.init 12 (fun i -> i + 1));
+  Alcotest.(check bool)
+    "valid capture id" true
+    (Mail.Capture_driver.is_valid_entry_id
+       "20260601T120000000Z-0123456789abcdef0123456789abcdef");
+  List.iter
+    (fun bad ->
+      Alcotest.(check bool)
+        ("invalid capture id " ^ bad)
+        false
+        (Mail.Capture_driver.is_valid_entry_id bad))
+    [
+      "";
+      "20260601T120000000Z";
+      "20260601T12000000Z-0123456789abcdef0123456789abcdef";
+      "20260601X120000000Z-0123456789abcdef0123456789abcdef";
+      "20260601T120000000Z-0123456789ABCDEF0123456789abcdef";
+      "../20260601T120000000Z-0123456789abcdef0123456789abcdef";
+    ];
+  let links =
+    Mail.Capture_driver.extract_links ~html_body:None
+      ~text_body:
+        "See https://a.test/?x=1&amp;y=2 and (https://b.test/path). \
+         <https://c.test/>"
+  in
+  let urls =
+    List.map (fun (l : Mail.Capture_driver.extracted_link) -> l.url) links
+  in
+  Alcotest.(check (list string))
+    "plain text entity and punctuation trimming"
+    [ "https://a.test/?x=1&amp;y=2"; "https://b.test/path"; "https://c.test/" ]
+    urls;
+  let html_links =
+    Mail.Capture_driver.extract_links
+      ~html_body:
+        (Some
+           "<a href=\"https://d.test/a?x=1&amp;y=2&amp;z=3\">A &lt;b&gt; \
+            &quot;q&quot; &#39;s&#39; &#x27;t&#x27;</a>")
+      ~text_body:""
+  in
+  (match html_links with
+  | [
+   {
+     Mail.Capture_driver.url = "https://d.test/a?x=1&y=2&z=3";
+     source = Mail.Capture_driver.Html_anchor { label };
+     _;
+   };
+  ] ->
+      Alcotest.(check string) "HTML entity label" "A <b> \"q\" 's' 't'" label
+  | _ -> Alcotest.fail "HTML entity link not parsed");
+  Eio_main.run @@ fun stdenv ->
+  let clock = Eio.Stdenv.clock stdenv in
+  with_temp_dir stdenv "camavel_capture_edges" @@ fun ~path_str:_ ~dir ->
+  let capture_dir = Eio.Path.(dir / "mail") in
+  Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 capture_dir;
+  let id = "20260601T120000000Z-0123456789abcdef0123456789abcdef" in
+  let write name content =
+    Out_channel.with_open_bin
+      (Option.get (Eio.Path.native Eio.Path.(capture_dir / name)))
+      (fun oc -> output_string oc content)
+  in
+  write (id ^ ".json") "not-json";
+  (match Mail.Capture_driver.get ~fs:dir ~dir:"mail" ~id with
+  | Error _ -> ()
+  | Ok None -> Alcotest.fail "corrupt capture entry returned None"
+  | Ok (Some _) -> Alcotest.fail "corrupt capture entry decoded");
+  (match Mail.Capture_driver.read_eml ~fs:dir ~dir:"mail" ~id with
+  | Ok None -> ()
+  | _ -> Alcotest.fail "missing eml expected Ok None");
+  let driver = Mail.Capture_driver.make ~fs:dir ~clock ~dir:"mail" () in
+  ignore (Result.get_ok (driver.send base_valid_msg));
+  match Mail.Capture_driver.list ~fs:dir ~dir:"mail" with
+  | Ok entries ->
+      Alcotest.(check int)
+        "corrupt entry skipped on list" 1 (List.length entries)
+  | Error _ -> Alcotest.fail "capture list failed"
+
 let () =
   Alcotest.run "test_mail_mailable"
     [
@@ -738,5 +1096,12 @@ let () =
             "0o600 permissions, RFC 2047 folding, reserved \
              X-Camavel-Capture-Id, and outside-Eio safety"
             `Quick test_mail_hardening_perms_folding_and_outside_eio;
+          Alcotest.test_case "link extraction and eml variants" `Quick
+            test_capture_link_extraction_and_eml_variants;
+          Alcotest.test_case
+            "dev inspector production/remote/inbox/detail/delete" `Quick
+            test_mail_dev_inspector_handler;
+          Alcotest.test_case "formatting, IDs, entities, and corrupt entries"
+            `Quick test_capture_formatting_and_entry_validation;
         ] );
     ]

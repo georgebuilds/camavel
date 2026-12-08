@@ -199,6 +199,148 @@ let test_non_image_and_limit_validation () =
   | exception Invalid_argument _ -> ()
   | _ -> Alcotest.fail "non-positive maximum width must raise Invalid_argument"
 
+let test_sniff_classification_and_invalid_headers () =
+  let sniff ?(allowlist = Sniff.default_allowlist) ?(complete = true) raw =
+    Sniff.sniff ~allowlist ~is_complete:complete raw
+  in
+  let expect_mime label expected raw =
+    match sniff raw with
+    | Ok mime ->
+        Alcotest.(check string) label expected (Sniff.to_mime_string mime)
+    | Error rejection ->
+        Alcotest.fail
+          (Format.asprintf "%s: unexpected sniff rejection %a" label
+             Sniff.pp_rejection rejection)
+  in
+  expect_mime "PDF sniff" "application/pdf" "%PDF-1.7\n1 0 obj\n";
+  expect_mime "PNG sniff" "image/png" (png ~width:2 ~height:2);
+  expect_mime "JPEG sniff" "image/jpeg" (jpeg ~sof:0xC0 ~width:2 ~height:2 ());
+  expect_mime "WebP sniff" "image/webp" (webp_lossy ~width:2 ~height:2);
+  expect_mime "text sniff" "text/plain" "hello\nworld\t!";
+  expect_mime "BOM text sniff" "text/plain" "\xef\xbb\xbfhello";
+
+  let expect_blocked label raw =
+    match sniff raw with
+    | Error (Sniff.Blocked_active_content _ | Sniff.Blocked_executable _) -> ()
+    | Error rejection ->
+        Alcotest.fail
+          (Format.asprintf "%s: wrong rejection %a" label Sniff.pp_rejection
+             rejection)
+    | Ok mime ->
+        Alcotest.fail
+          (Printf.sprintf "%s: unexpectedly accepted %s" label
+             (Sniff.to_mime_string mime))
+  in
+  List.iter
+    (fun raw -> expect_blocked "active content" raw)
+    [
+      "<!doctype html><html></html>";
+      "<html><body>x</body></html>";
+      "<script>alert(1)</script>";
+      "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
+      "<?xml version=\"1.0\"?>";
+      "<iframe src=x></iframe>";
+      "<object data=x></object>";
+      "<embed src=x>";
+      "%PDF-1.7\n<html><script>x</script></html>";
+    ];
+  List.iter
+    (fun raw -> expect_blocked "executable" raw)
+    [
+      "\x7fELF\x02\x01\x01";
+      "MZ\x90\x00";
+      "\xfe\xed\xfa\xce";
+      "\xcf\xfa\xed\xfe";
+      "\xca\xfe\xba\xbe";
+      "\x00asm\x01\x00\x00\x00";
+      "#!/bin/sh\necho hi";
+      "\xef\xbb\xbf#!/usr/bin/env python3";
+    ];
+  (match sniff "" with
+  | Error Sniff.Empty_payload -> ()
+  | _ -> Alcotest.fail "empty upload should be Empty_payload");
+  (match sniff "a\x00b" with
+  | Error Sniff.Binary_or_invalid_utf8 -> ()
+  | _ -> Alcotest.fail "NUL text should be Binary_or_invalid_utf8");
+  (match sniff "a\x01b" with
+  | Error Sniff.Binary_or_invalid_utf8 -> ()
+  | _ -> Alcotest.fail "control text should be Binary_or_invalid_utf8");
+  (match sniff "\xff\xfe\xfd" with
+  | Error Sniff.Binary_or_invalid_utf8 -> ()
+  | _ -> Alcotest.fail "invalid UTF-8 should be Binary_or_invalid_utf8");
+  (match sniff ~complete:false (String.make 512 '\xe2') with
+  | Error Sniff.Binary_or_invalid_utf8 -> ()
+  | _ -> Alcotest.fail "truncated UTF-8 split should be rejected");
+  (match sniff ~allowlist:[ Sniff.Pdf ] (png ~width:2 ~height:2) with
+  | Error
+      (Sniff.Disallowed_mime
+         { detected = "image/png"; allowed = [ "application/pdf" ] }) ->
+      ()
+  | _ -> Alcotest.fail "allowlist should reject PNG");
+
+  List.iter
+    (fun (label, raw) ->
+      match Sniff.image_dimensions raw with
+      | Error (Sniff.Invalid_image_header _) -> ()
+      | _ -> Alcotest.fail (label ^ " should be Invalid_image_header"))
+    [
+      ( "PNG bad IHDR length",
+        String.sub (png ~width:2 ~height:2) 0 12
+        ^ "\x00\x00\x00\x0cIHDR" ^ String.make 12 '\x00' );
+      ("PNG missing IHDR", String.make 32 '\x00');
+      ("JPEG missing SOF", "\xff\xd8\xff\xe0\x00\x02\xff\xd9");
+      ("JPEG truncated SOF", "\xff\xd8\xff\xc0\x00\x01\x00");
+      ("JPEG bad segment length", "\xff\xd8\xff\xe0\x00\x01\x00\xff\xd9");
+      ("VP8 truncated", webp ~fourcc:"VP8 " ~chunk_data:"\x00\x00");
+      ( "VP8 bad keyframe",
+        webp ~fourcc:"VP8 " ~chunk_data:(String.make 10 '\x00') );
+      ("VP8L truncated", webp ~fourcc:"VP8L" ~chunk_data:"\x2f");
+      ("VP8X truncated", webp ~fourcc:"VP8X" ~chunk_data:(String.make 5 '\x00'));
+      ("RIFF truncated", "RIFF");
+    ];
+  (match Sniff.image_dimensions (png ~width:0 ~height:1) with
+  | Error (Sniff.Invalid_image_header _) -> ()
+  | _ -> Alcotest.fail "zero PNG width should be rejected");
+  (match Sniff.image_dimensions ~max_width:0 (png ~width:1 ~height:1) with
+  | exception Invalid_argument _ -> ()
+  | _ -> Alcotest.fail "max_width 0 should raise Invalid_argument");
+  List.iter
+    (fun (rejection, expected) ->
+      Alcotest.(check bool)
+        ("user message " ^ expected)
+        true
+        (String.length (Sniff.rejection_to_user_message rejection) > 0);
+      Alcotest.(check bool)
+        ("pp rejection " ^ expected)
+        true
+        (String.length (Format.asprintf "%a" Sniff.pp_rejection rejection) > 0))
+    [
+      (Sniff.Empty_payload, "empty");
+      (Sniff.Binary_or_invalid_utf8, "binary");
+      (Sniff.Blocked_active_content { detected = "text/html" }, "active");
+      (Sniff.Blocked_executable { detected = "application/x-elf" }, "exec");
+      ( Sniff.Disallowed_mime
+          { detected = "image/png"; allowed = [ "application/pdf" ] },
+        "disallowed" );
+      ( Sniff.Invalid_image_header { detected = "image/png"; reason = "x" },
+        "header" );
+      ( Sniff.Image_dimensions_exceeded
+          {
+            detected = "image/png";
+            width = 10L;
+            height = 20L;
+            max_width = 5;
+            max_height = 5;
+          },
+        "dims" );
+    ];
+  Alcotest.(check (option string))
+    "of_mime_string png" (Some "image/png")
+    (Option.map Sniff.to_mime_string (Sniff.of_mime_string "IMAGE/PNG"));
+  Alcotest.(check bool)
+    "of_mime_string unknown" true
+    (Sniff.of_mime_string "application/zip" = None)
+
 let test_random_headers_never_raise () =
   let gen_tail =
     QCheck2.Gen.(
@@ -314,6 +456,8 @@ let () =
             test_non_image_and_limit_validation;
           Alcotest.test_case "random headers never raise" `Quick
             test_random_headers_never_raise;
+          Alcotest.test_case "sniff classification and malformed headers" `Quick
+            test_sniff_classification_and_invalid_headers;
         ] );
       ( "multipart",
         [

@@ -17,6 +17,7 @@ module Cmd_route_list = Cmd_route_list
 module Cmd_contract_generate = Cmd_contract_generate
 module Cmd_dev = Cmd_dev
 module Cmd_tinker = Cmd_tinker
+module Cmd_healthcheck = Cmd_healthcheck
 module Cmd_doctor = Cmd_doctor
 module Cmd_new = Cmd_new
 module Cmd_make = Cmd_make

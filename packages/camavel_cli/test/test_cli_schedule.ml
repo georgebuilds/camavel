@@ -345,6 +345,47 @@ let test_schedule_work_sigterm_wakeup_and_drain () =
         "work command" "schedule:work"
         (member "command" j |> to_string))
 
+let test_schedule_list_in_process_errors () =
+  let registry = Starter_app.Console.Schedule_kernel.build () in
+  let tz = Camavel.Schedule.Timezone.utc in
+  let code_bad, env_bad, _ =
+    Camavel_cli.Cmd_schedule.run_list_in_process ~registry ~default_tz:tz
+      ~now_raw:"not-a-timestamp" ()
+  in
+  Alcotest.(check int)
+    "schedule:list bad --now exit 2" 2
+    (Camavel_cli.Exit_code.to_int code_bad);
+  Alcotest.(check bool) "schedule:list bad --now ok=false" false env_bad.ok;
+  let code_ok, env_ok, human =
+    Camavel_cli.Cmd_schedule.run_list_in_process ~registry ~default_tz:tz
+      ~now_raw:"2026-06-01T12:00:00Z" ()
+  in
+  Alcotest.(check int)
+    "schedule:list valid exit 0" 0
+    (Camavel_cli.Exit_code.to_int code_ok);
+  Alcotest.(check bool) "schedule:list valid ok" true env_ok.ok;
+  let open Yojson.Safe.Util in
+  Alcotest.(check bool)
+    "schedule:list taskCount positive" true
+    (env_ok.data |> member "taskCount" |> to_int > 0);
+  Alcotest.(check bool)
+    "schedule:list tasks array" true
+    (match env_ok.data |> member "tasks" with `List _ -> true | _ -> false);
+  Alcotest.(check bool)
+    "schedule:list human lines" true
+    (match human with _ :: _ -> true | [] -> false);
+  let empty_registry = Camavel.Schedule.Registry.create () in
+  let code_empty, env_empty, _ =
+    Camavel_cli.Cmd_schedule.run_list_in_process ~registry:empty_registry
+      ~default_tz:tz ~now_raw:"2026-06-01T12:00:00Z" ()
+  in
+  Alcotest.(check int)
+    "empty schedule:list exit 0" 0
+    (Camavel_cli.Exit_code.to_int code_empty);
+  Alcotest.(check int)
+    "empty schedule:list taskCount" 0
+    (env_empty.data |> member "taskCount" |> to_int)
+
 let () =
   Alcotest.run "test_cli_schedule"
     [
@@ -357,5 +398,8 @@ let () =
             "schedule:work SIGTERM wakeup < 100ms, active task drain, and exit \
              0"
             `Quick test_schedule_work_sigterm_wakeup_and_drain;
+          Alcotest.test_case
+            "schedule:list in-process errors and empty registry" `Quick
+            test_schedule_list_in_process_errors;
         ] );
     ]

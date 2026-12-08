@@ -914,9 +914,89 @@ let test_ssr_fallback_ndjson_telemetry () =
           Alcotest.failf "Expected 1 NDJSON warning line, got %d"
             (List.length other))
 
+let test_correlation_ids_and_redaction_units () =
+  let module T = Camavel.Telemetry in
+  let is_hex c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') in
+  Eio_main.run @@ fun _stdenv ->
+  let uuid =
+    T.Correlation_id.generate_uuid_v4 () |> T.Correlation_id.to_string
+  in
+  Alcotest.(check int) "uuid length" 36 (String.length uuid);
+  Alcotest.(check char) "uuid version" '4' uuid.[14];
+  Alcotest.(check bool)
+    "uuid variant" true
+    (List.mem uuid.[19] [ '8'; '9'; 'a'; 'b' ]);
+  Alcotest.(check bool)
+    "uuid hex" true
+    (String.for_all (fun c -> c = '-' || is_hex c) uuid);
+  let span = T.Correlation_id.new_span_id () in
+  Alcotest.(check int) "span length" 16 (String.length span);
+  Alcotest.(check bool) "span hex" true (String.for_all is_hex span);
+  Alcotest.(check string)
+    "sentinel outside" "none"
+    (T.Correlation_id.current_or_sentinel ());
+  let cid = T.Correlation_id.generate () in
+  T.Correlation_id.with_correlation_id cid (fun () ->
+      Alcotest.(check string)
+        "current sentinel"
+        (T.Correlation_id.to_string cid)
+        (T.Correlation_id.current_or_sentinel ()));
+  Alcotest.(check string)
+    "sentinel restored" "none"
+    (T.Correlation_id.current_or_sentinel ());
+  (try T.Correlation_id.with_correlation_id cid (fun () -> failwith "boom")
+   with Failure _ -> ());
+  Alcotest.(check string)
+    "sentinel after exception" "none"
+    (T.Correlation_id.current_or_sentinel ());
+  let cfg =
+    Camavel.Config.make_test ~app_env:Camavel.Config.App_env.Test
+      ~app_key_raw:"0123456789abcdef0123456789abcdef" ()
+  in
+  let redactor = T.Redactor.create cfg in
+  let json =
+    `Assoc
+      [
+        ("password", `String "secret-value");
+        ("safe", `String "visible");
+        ("nested", `List [ `Assoc [ ("api_key", `String "k") ] ]);
+        ("token", `Int 1);
+        ("null", `Null);
+      ]
+  in
+  let scrubbed = T.Redactor.scrub_yojson redactor json in
+  let open Yojson.Safe.Util in
+  Alcotest.(check string)
+    "password redacted" "<REDACTED>"
+    (scrubbed |> member "password" |> to_string);
+  Alcotest.(check string)
+    "safe preserved" "visible"
+    (scrubbed |> member "safe" |> to_string);
+  Alcotest.(check string)
+    "nested api key redacted" "<REDACTED>"
+    (scrubbed |> member "nested" |> index 0 |> member "api_key" |> to_string);
+  Alcotest.(check string)
+    "token redacted" "<REDACTED>"
+    (scrubbed |> member "token" |> to_string);
+  let headers =
+    T.Redactor.scrub_headers redactor
+      [ ("Authorization", "Bearer x"); ("X-Safe", "visible") ]
+  in
+  Alcotest.(check (option string))
+    "authorization header redacted" (Some "<REDACTED>")
+    (List.assoc_opt "Authorization" headers);
+  Alcotest.(check (option string))
+    "safe header preserved" (Some "visible")
+    (List.assoc_opt "X-Safe" headers)
+
 let () =
   Alcotest.run "test_telemetry"
     [
+      ( "Correlation_ids_and_redaction_units",
+        [
+          Alcotest.test_case "UUID/span IDs, fiber correlation, and redaction"
+            `Quick test_correlation_ids_and_redaction_units;
+        ] );
       ( "Correlation_and_traceparent",
         [
           Alcotest.test_case

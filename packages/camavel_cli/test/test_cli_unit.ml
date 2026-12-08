@@ -457,6 +457,648 @@ let test_dev_supervisor_helpers () =
     (Result.is_error
        (Camavel_cli.Dev_supervisor.resolve_bind_addr "not-a-host-ip"))
 
+let with_cli_temp_dir prefix fn =
+  let rec rm_rf path =
+    if Sys.file_exists path then
+      if Sys.is_directory path then (
+        Array.iter (fun n -> rm_rf (Filename.concat path n)) (Sys.readdir path);
+        Unix.rmdir path)
+      else Unix.unlink path
+  in
+  let dir =
+    Filename.concat
+      (Filename.get_temp_dir_name ())
+      (Printf.sprintf "%s_%d_%06x" prefix (Unix.getpid ())
+         (Random.bits () land 0xFFFFFF))
+  in
+  rm_rf dir;
+  Unix.mkdir dir 0o755;
+  Fun.protect
+    ~finally:(fun () -> try rm_rf dir with _ -> ())
+    (fun () -> fn dir)
+
+let write_cli_file path content =
+  let rec mkdir_p p =
+    if p = "" || p = "." || p = "/" || Sys.file_exists p then ()
+    else (
+      mkdir_p (Filename.dirname p);
+      try Unix.mkdir p 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ())
+  in
+  mkdir_p (Filename.dirname path);
+  Out_channel.with_open_bin path (fun oc ->
+      Out_channel.output_string oc content)
+
+let json_int j key = Yojson.Safe.Util.(j |> member key |> to_int)
+let json_float j key = Yojson.Safe.Util.(j |> member key |> to_float)
+let json_string j key = Yojson.Safe.Util.(j |> member key |> to_string)
+let json_bool j key = Yojson.Safe.Util.(j |> member key |> to_bool)
+let json_member j key = Yojson.Safe.Util.member key j
+
+let test_dev_supervisor_overlay_states () =
+  let mk_diag ?loc ?(related = []) ~id ~severity ~message () :
+      Camavel_cli.Dev_supervisor.Diagnostic.t =
+    { id; severity; loc; message; related }
+  in
+  let loc =
+    {
+      Camavel_cli.Dev_supervisor.Diagnostic.path = "app/main.ml";
+      start_line = 3;
+      start_col = 7;
+      stop_line = 3;
+      stop_col = 15;
+    }
+  in
+  let diag_with_loc =
+    mk_diag ~loc ~related:[ "app/other.ml:9: hint" ] ~id:11
+      ~severity:Camavel_cli.Dev_supervisor.Diagnostic.Error
+      ~message:"This expression has type <script>alert(1)</script>" ()
+  in
+  let diag_without_loc =
+    mk_diag ~id:12 ~severity:Camavel_cli.Dev_supervisor.Diagnostic.Warning
+      ~message:"Unused value warning" ()
+  in
+
+  (* Diagnostic.to_yojson covers both located and location-free diagnostics. *)
+  let j_loc = Camavel_cli.Dev_supervisor.Diagnostic.to_yojson diag_with_loc in
+  Alcotest.(check int) "diagnostic id" 11 (json_int j_loc "id");
+  Alcotest.(check string)
+    "diagnostic severity" "error"
+    (json_string j_loc "severity");
+  Alcotest.(check string)
+    "diagnostic path" "app/main.ml" (json_string j_loc "path");
+  Alcotest.(check int) "diagnostic startLine" 3 (json_int j_loc "startLine");
+  Alcotest.(check bool)
+    "diagnostic related is array" true
+    (match json_member j_loc "related" with `List _ -> true | _ -> false);
+  let j_no_loc =
+    Camavel_cli.Dev_supervisor.Diagnostic.to_yojson diag_without_loc
+  in
+  Alcotest.(check string)
+    "location-free severity" "warning"
+    (json_string j_no_loc "severity");
+  Alcotest.(check bool)
+    "location-free path is null" true
+    (match json_member j_no_loc "path" with `Null -> true | _ -> false);
+
+  (* Located diagnostic renders an excerpt, related list, and escapes HTML. *)
+  with_cli_temp_dir "camavel_dev_overlay" (fun dir ->
+      let src_path = Filename.concat dir "excerpt.ml" in
+      write_cli_file src_path
+        "let one = 1\nlet two = 2\nlet three = missing_name\nlet four = 4\n";
+      let excerpt_loc =
+        {
+          Camavel_cli.Dev_supervisor.Diagnostic.path = src_path;
+          start_line = 3;
+          start_col = 12;
+          stop_line = 3;
+          stop_col = 24;
+        }
+      in
+      let diag =
+        mk_diag ~loc:excerpt_loc ~related:[ "see also helper.ml:4" ] ~id:1
+          ~severity:Camavel_cli.Dev_supervisor.Diagnostic.Error
+          ~message:"Unbound value missing_name" ()
+      in
+      let st =
+        Camavel_cli.Dev_supervisor.Build_failed
+          { diagnostics = [ diag ]; failed_at_s = 123.5 }
+      in
+      let html = Camavel_cli.Dev_supervisor.Overlay.render_html st in
+      Alcotest.(check bool)
+        "build failure title" true
+        (contains_sub html "Compilation error");
+      Alcotest.(check bool)
+        "build failed badge" true
+        (contains_sub html "Build failed");
+      Alcotest.(check bool)
+        "diagnostic message rendered" true
+        (contains_sub html "Unbound value missing_name");
+      Alcotest.(check bool)
+        "workspace path and position rendered" true
+        (contains_sub html (src_path ^ ":3:12"));
+      Alcotest.(check bool)
+        "source excerpt rendered" true
+        (contains_sub html "let three = missing_name");
+      Alcotest.(check bool)
+        "error line highlighted" true
+        (contains_sub html "class=\"hl\"");
+      Alcotest.(check bool)
+        "related diagnostic rendered" true
+        (contains_sub html "see also helper.ml:4");
+
+      let j = Camavel_cli.Dev_supervisor.Overlay.render_json st in
+      let j = Yojson.Safe.from_string j in
+      Alcotest.(check string)
+        "build failure state" "build_failed" (json_string j "state");
+      Alcotest.(check int) "build failure status" 500 (json_int j "status");
+      Alcotest.(check (float 0.001))
+        "failedAt echoed" 123.5 (json_float j "failedAt");
+
+      (* Location-free diagnostics render severity text only. *)
+      let st_noloc =
+        Camavel_cli.Dev_supervisor.Build_failed
+          { diagnostics = [ diag_without_loc ]; failed_at_s = 0.0 }
+      in
+      let html_noloc =
+        Camavel_cli.Dev_supervisor.Overlay.render_html st_noloc
+      in
+      Alcotest.(check bool)
+        "location-free diagnostic shows severity" true
+        (contains_sub html_noloc "warning");
+      Alcotest.(check bool)
+        "location-free diagnostic still shows message" true
+        (contains_sub html_noloc "Unused value warning");
+
+      (* Zero structured diagnostics must not produce an empty card set. *)
+      let html_empty =
+        Camavel_cli.Dev_supervisor.Overlay.render_html
+          (Camavel_cli.Dev_supervisor.Build_failed
+             { diagnostics = []; failed_at_s = 0.0 })
+      in
+      Alcotest.(check bool)
+        "empty build failure explains absence of diagnostics" true
+        (contains_sub html_empty
+           "Compilation failed without structured diagnostics."));
+
+  (* Worker crash overlays cover populated and empty stderr tails. *)
+  let crashed =
+    Camavel_cli.Dev_supervisor.Worker_crashed
+      {
+        generation = 3;
+        exit_status = "exited(7)";
+        stderr_tail = "Fatal error: database unavailable";
+      }
+  in
+  let html = Camavel_cli.Dev_supervisor.Overlay.render_html crashed in
+  Alcotest.(check bool)
+    "worker crash title" true
+    (contains_sub html "Worker startup failure");
+  Alcotest.(check bool)
+    "worker crash badge" true
+    (contains_sub html "Worker crashed");
+  Alcotest.(check bool)
+    "worker crash generation" true
+    (contains_sub html "Worker generation 3 exited (exited(7))");
+  Alcotest.(check bool)
+    "worker crash stderr" true
+    (contains_sub html "Fatal error: database unavailable");
+  let j_crash =
+    Camavel_cli.Dev_supervisor.Overlay.render_json crashed
+    |> Yojson.Safe.from_string
+  in
+  Alcotest.(check string)
+    "worker crash state" "worker_crashed"
+    (json_string j_crash "state");
+  Alcotest.(check int) "worker crash status" 500 (json_int j_crash "status");
+  Alcotest.(check int)
+    "worker crash json generation" 3
+    (json_int j_crash "generation");
+  Alcotest.(check string)
+    "worker crash exit status" "exited(7)"
+    (json_string j_crash "exitStatus");
+  Alcotest.(check bool)
+    "empty worker stderr explained" true
+    (contains_sub
+       (Camavel_cli.Dev_supervisor.Overlay.render_html
+          (Camavel_cli.Dev_supervisor.Worker_crashed
+             { generation = 1; exit_status = "signaled(9)"; stderr_tail = " " }))
+       "(stderr was empty)");
+
+  let starting = Camavel_cli.Dev_supervisor.Starting in
+  Alcotest.(check bool)
+    "starting title" true
+    (contains_sub
+       (Camavel_cli.Dev_supervisor.Overlay.render_html starting)
+       "Starting development server");
+  Alcotest.(check bool)
+    "starting explains progress" true
+    (contains_sub
+       (Camavel_cli.Dev_supervisor.Overlay.render_html starting)
+       "Initial build and worker startup are in progress.");
+  Alcotest.(check string)
+    "starting json state" "starting"
+    ( Camavel_cli.Dev_supervisor.Overlay.render_json starting
+    |> Yojson.Safe.from_string
+    |> fun j -> json_string j "state" );
+  Alcotest.(check int)
+    "starting json status" 503
+    ( Camavel_cli.Dev_supervisor.Overlay.render_json starting
+    |> Yojson.Safe.from_string
+    |> fun j -> json_int j "status" );
+
+  let swapping_first =
+    Camavel_cli.Dev_supervisor.Swapping
+      { previous_generation = None; next_generation = 5 }
+  in
+  let html_swap =
+    Camavel_cli.Dev_supervisor.Overlay.render_html swapping_first
+  in
+  Alcotest.(check bool)
+    "swapping title" true
+    (contains_sub html_swap "Reloading worker");
+  Alcotest.(check bool)
+    "swapping generation" true
+    (contains_sub html_swap "Waiting for worker generation 5.");
+  let j_swap =
+    Camavel_cli.Dev_supervisor.Overlay.render_json swapping_first
+    |> Yojson.Safe.from_string
+  in
+  Alcotest.(check string)
+    "swapping state" "swapping"
+    (json_string j_swap "state");
+  Alcotest.(check bool)
+    "first swap previousGeneration null" true
+    (match json_member j_swap "previousGeneration" with
+    | `Null -> true
+    | _ -> false);
+  let j_swap_prev =
+    Camavel_cli.Dev_supervisor.Overlay.render_json
+      (Camavel_cli.Dev_supervisor.Swapping
+         { previous_generation = Some 4; next_generation = 5 })
+    |> Yojson.Safe.from_string
+  in
+  Alcotest.(check int)
+    "later swap previousGeneration" 4
+    (json_int j_swap_prev "previousGeneration");
+
+  let healthy_unix =
+    Camavel_cli.Dev_supervisor.Healthy
+      { generation = 2; pid = 1234; socket_path = Some "/tmp/worker-2.sock" }
+  in
+  let html_healthy =
+    Camavel_cli.Dev_supervisor.Overlay.render_html healthy_unix
+  in
+  Alcotest.(check bool)
+    "healthy title" true
+    (contains_sub html_healthy "Healthy");
+  Alcotest.(check bool)
+    "healthy pid" true
+    (contains_sub html_healthy "Worker generation 2 (PID 1234) is active.");
+  let j_healthy =
+    Camavel_cli.Dev_supervisor.Overlay.render_json healthy_unix
+    |> Yojson.Safe.from_string
+  in
+  Alcotest.(check string)
+    "healthy state" "healthy"
+    (json_string j_healthy "state");
+  Alcotest.(check int) "healthy status" 200 (json_int j_healthy "status");
+  Alcotest.(check string)
+    "healthy socket path" "/tmp/worker-2.sock"
+    (json_string j_healthy "socketPath");
+  let j_healthy_socketless =
+    Camavel_cli.Dev_supervisor.Overlay.render_json
+      (Camavel_cli.Dev_supervisor.Healthy
+         { generation = 1; pid = 2; socket_path = None })
+    |> Yojson.Safe.from_string
+  in
+  Alcotest.(check bool)
+    "socketless healthy has null socketPath" true
+    (match json_member j_healthy_socketless "socketPath" with
+    | `Null -> true
+    | _ -> false);
+
+  (* Path normalization handles trailing roots, cwd prefixes, and _build. *)
+  Alcotest.(check string)
+    "normalize absolute _build path" "starter/app.ml"
+    (Camavel_cli.Dev_supervisor.normalize_source_path ~dune_root:"/repo"
+       "/repo/_build/default/starter/app.ml");
+  Alcotest.(check string)
+    "normalize trailing-slash root" "starter/app.ml"
+    (Camavel_cli.Dev_supervisor.normalize_source_path ~dune_root:"/repo/"
+       "/repo/starter/app.ml");
+  Alcotest.(check string)
+    "normalize already-relative path" "starter/app.ml"
+    (Camavel_cli.Dev_supervisor.normalize_source_path ~dune_root:"/repo"
+       "starter/app.ml");
+  let excls = Camavel_cli.Dev_supervisor.watch_exclusions in
+  Alcotest.(check int) "watch exclusion count" 14 (List.length excls);
+  let uniq = List.sort_uniq String.compare excls in
+  Alcotest.(check int) "watch exclusions unique" 14 (List.length uniq)
+
+let test_route_list_metadata_roundtrip () =
+  let open Camavel_shared in
+  let route : Route.Meta.t =
+    {
+      name = "users.show";
+      group = Route.Group.Api;
+      meth = Route.Method.GET;
+      access = "public";
+      pattern = "/api/users/:id";
+      params = [ { Route.Meta.name = "id"; ts_type = "string" } ];
+    }
+  in
+  let json = Camavel_cli.Cmd_route_list.route_meta_to_yojson route in
+  let parsed =
+    Camavel_cli.Cmd_route_list.route_meta_of_yojson json |> Result.get_ok
+  in
+  Alcotest.(check string) "roundtrip name" route.name parsed.name;
+  Alcotest.(check string)
+    "roundtrip group" "api"
+    (Route.Group.to_string parsed.group);
+  Alcotest.(check string)
+    "roundtrip method" "GET"
+    (Route.Method.to_string parsed.meth);
+  Alcotest.(check string) "roundtrip access" route.access parsed.access;
+  Alcotest.(check string) "roundtrip pattern" route.pattern parsed.pattern;
+  Alcotest.(check int) "roundtrip params" 1 (List.length parsed.params);
+
+  let bad_cases =
+    [
+      (`String "nope", "Expected JSON object for route metadata");
+      (`Assoc [ ("name", `String "x") ], "Missing required fields");
+      ( `Assoc
+          [
+            ("name", `String "x");
+            ("group", `String "unknown-group");
+            ("method", `String "GET");
+            ("access", `String "public");
+            ("pattern", `String "/");
+            ("params", `List []);
+          ],
+        "Unknown route group" );
+      ( `Assoc
+          [
+            ("name", `String "x");
+            ("group", `String "web");
+            ("method", `String "BOGUS");
+            ("access", `String "public");
+            ("pattern", `String "/");
+            ("params", `List []);
+          ],
+        "Unknown HTTP method" );
+      ( `Assoc
+          [
+            ("name", `String "x");
+            ("group", `String "web");
+            ("method", `String "GET");
+            ("access", `String "public");
+            ("pattern", `String "/");
+            ( "params",
+              `List [ `Assoc [ ("name", `String "id"); ("tsType", `Int 1) ] ] );
+          ],
+        "Invalid route param metadata JSON" );
+      ( `Assoc
+          [
+            ("name", `String "x");
+            ("group", `String "web");
+            ("method", `String "GET");
+            ("access", `String "public");
+            ("pattern", `String "/");
+            ("params", `List [ `String "bad" ]);
+          ],
+        "Expected JSON object for route param metadata" );
+    ]
+  in
+  List.iter
+    (fun (json, expected) ->
+      match Camavel_cli.Cmd_route_list.route_meta_of_yojson json with
+      | Ok _ -> Alcotest.fail ("Expected route metadata error: " ^ expected)
+      | Error msg ->
+          Alcotest.(check bool)
+            ("route metadata error contains: " ^ expected)
+            true
+            (contains_sub msg expected))
+    bad_cases;
+
+  let dup = [ route; { route with name = "users.show.again" } ] in
+  let code, env, _ = Camavel_cli.Cmd_route_list.run_with_routes dup in
+  Alcotest.(check int)
+    "duplicate route validation exit 1" 1
+    (Camavel_cli.Exit_code.to_int code);
+  Alcotest.(check bool) "duplicate route envelope ok=false" false env.ok;
+  let code_ok, env_ok, _ =
+    Camavel_cli.Cmd_route_list.run_with_routes [ route ]
+  in
+  Alcotest.(check int)
+    "route list exit 0" 0
+    (Camavel_cli.Exit_code.to_int code_ok);
+  Alcotest.(check bool) "route list envelope ok" true env_ok.ok;
+  let routes_json = json_member env_ok.data "routes" in
+  Alcotest.(check int)
+    "route list data count" 1
+    (match routes_json with `List xs -> List.length xs | _ -> 0);
+  let filtered_code, filtered_env, _ =
+    Camavel_cli.Cmd_route_list.run_with_routes ~group:Route.Group.Web [ route ]
+  in
+  Alcotest.(check int)
+    "route group filter exit 0" 0
+    (Camavel_cli.Exit_code.to_int filtered_code);
+  Alcotest.(check bool)
+    "route group filter keeps envelope ok" true filtered_env.ok
+
+let test_healthcheck_run_probe () =
+  Eio_main.run @@ fun env ->
+  let net = Eio.Stdenv.net env in
+  let clock = Eio.Stdenv.clock env in
+  let serve_once ~response fn =
+    Eio.Switch.run @@ fun sw ->
+    let server =
+      Eio.Net.listen ~sw ~backlog:8 net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+    in
+    let port =
+      match Eio.Net.listening_addr server with
+      | `Tcp (_, p) -> p
+      | `Unix _ -> Alcotest.fail "expected TCP listener"
+    in
+    Eio.Fiber.fork ~sw (fun () ->
+        let flow, _ = Eio.Net.accept ~sw server in
+        let reader = Eio.Buf_read.of_flow ~max_size:4096 flow in
+        let strip_cr s =
+          let len = String.length s in
+          if len > 0 && s.[len - 1] = '\r' then String.sub s 0 (len - 1) else s
+        in
+        let rec drain_headers () =
+          if strip_cr (Eio.Buf_read.line reader) <> "" then drain_headers ()
+        in
+        drain_headers ();
+        Eio.Flow.copy_string response flow;
+        Eio.Flow.shutdown flow `Send);
+    Fun.protect ~finally:(fun () -> Eio.Net.close server) (fun () -> fn port)
+  in
+  serve_once
+    ~response:
+      "HTTP/1.1 200 OK\r\n\
+       Content-Type: application/json\r\n\
+       Content-Length: 11\r\n\
+       \r\n\
+       {\"ok\":true}"
+  @@ fun port ->
+  let code, env, lines =
+    Camavel_cli.Cmd_healthcheck.run_probe ~net ~clock
+      ~url:(Printf.sprintf "http://127.0.0.1:%d/healthz" port)
+      ~timeout_s:2.0
+  in
+  Alcotest.(check int)
+    "healthcheck 200 exit 0" 0
+    (Camavel_cli.Exit_code.to_int code);
+  Alcotest.(check bool) "healthcheck 200 ok" true env.ok;
+  Alcotest.(check int)
+    "healthcheck status code" 200
+    (json_int env.data "statusCode");
+  Alcotest.(check bool)
+    "healthcheck healthy" true
+    (json_bool env.data "healthy");
+  Alcotest.(check bool)
+    "healthcheck body parsed as JSON" true
+    (match json_member env.data "body" with `Assoc _ -> true | _ -> false);
+  Alcotest.(check bool)
+    "healthcheck emits human line" true
+    (match lines with l :: _ -> contains_sub l "healthcheck ok" | [] -> false);
+
+  serve_once
+    ~response:
+      "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 7\r\n\r\nnot-jsn"
+  @@ fun port ->
+  let code, env, _ =
+    Camavel_cli.Cmd_healthcheck.run_probe ~net ~clock
+      ~url:(Printf.sprintf "http://127.0.0.1:%d/readyz" port)
+      ~timeout_s:2.0
+  in
+  Alcotest.(check int)
+    "healthcheck 503 exit 1" 1
+    (Camavel_cli.Exit_code.to_int code);
+  Alcotest.(check bool) "healthcheck 503 ok=false" false env.ok;
+  Alcotest.(check int)
+    "healthcheck 503 status" 503
+    (json_int env.data "statusCode");
+  Alcotest.(check bool)
+    "healthcheck non-JSON body preserved" true
+    (json_string env.data "body" = "not-jsn");
+
+  List.iter
+    (fun (url, expected) ->
+      let code, env, lines =
+        Camavel_cli.Cmd_healthcheck.run_probe ~net ~clock ~url ~timeout_s:0.25
+      in
+      Alcotest.(check int)
+        ("healthcheck bad url exit 2: " ^ url)
+        2
+        (Camavel_cli.Exit_code.to_int code);
+      Alcotest.(check bool)
+        ("healthcheck bad url ok=false: " ^ url)
+        false env.ok;
+      Alcotest.(check bool)
+        ("healthcheck bad url diagnostics: " ^ url)
+        true
+        (match lines with l :: _ -> contains_sub l expected | [] -> false))
+    [
+      ("", "empty");
+      ("ftp://example.com", "http");
+      ("https://example.com", "http");
+    ];
+
+  let code, env, _ =
+    Camavel_cli.Cmd_healthcheck.run_probe ~net ~clock
+      ~url:"http://127.0.0.1:1/healthz" ~timeout_s:0.2
+  in
+  Alcotest.(check int)
+    "healthcheck connection refusal exit 4" 4
+    (Camavel_cli.Exit_code.to_int code);
+  Alcotest.(check bool) "healthcheck connection refusal ok=false" false env.ok
+
+let test_contract_generate_in_process () =
+  with_cli_temp_dir "camavel_contract_gen" (fun dir ->
+      let fixtures_dir =
+        match
+          List.find_opt Sys.file_exists
+            [
+              "../../../starter/test/fixtures/contracts";
+              "starter/test/fixtures/contracts";
+            ]
+        with
+        | Some d -> d
+        | None ->
+            Alcotest.fail "Could not locate starter/test/fixtures/contracts"
+      in
+      let out_dir = Filename.concat dir "out" in
+      let contracts =
+        Starter_shared.Posts_contract.all @ Starter_shared.Auth_contract.all
+      in
+      let routes = Starter_app.Application.route_meta in
+      let code, env, _ =
+        Camavel_cli.Cmd_contract_generate.run_in_process ~output_dir:out_dir
+          ~fixtures_dir ~check:false ~contracts ~routes
+      in
+      Alcotest.(check int)
+        "contract generate exit 0" 0
+        (Camavel_cli.Exit_code.to_int code);
+      Alcotest.(check bool) "contract generate ok" true env.ok;
+      List.iter
+        (fun name ->
+          Alcotest.(check bool)
+            ("generated " ^ name ^ " exists")
+            true
+            (Sys.file_exists (Filename.concat out_dir name)))
+        [ "patch.ts"; "routes.ts"; "scalars.ts"; "types.ts" ];
+
+      let check_code, check_env, _ =
+        Camavel_cli.Cmd_contract_generate.run_in_process ~output_dir:out_dir
+          ~fixtures_dir ~check:true ~contracts ~routes
+      in
+      Alcotest.(check int)
+        "contract check exits 0 when current" 0
+        (Camavel_cli.Exit_code.to_int check_code);
+      Alcotest.(check bool) "contract check ok when current" true check_env.ok;
+
+      write_cli_file (Filename.concat out_dir "types.ts") "// drift\n";
+      let drift_code, drift_env, lines =
+        Camavel_cli.Cmd_contract_generate.run_in_process ~output_dir:out_dir
+          ~fixtures_dir ~check:true ~contracts ~routes
+      in
+      Alcotest.(check int)
+        "contract check drift exits 1" 1
+        (Camavel_cli.Exit_code.to_int drift_code);
+      Alcotest.(check bool) "contract check drift ok=false" false drift_env.ok;
+      Alcotest.(check bool)
+        "contract check drift reports a line" true
+        (match lines with _ :: _ -> true | [] -> false);
+      let missing_code, missing_env, _ =
+        Camavel_cli.Cmd_contract_generate.run_in_process
+          ~output_dir:(Filename.concat dir "missing")
+          ~fixtures_dir ~check:true ~contracts ~routes
+      in
+      Alcotest.(check int)
+        "contract check missing output exits 1" 1
+        (Camavel_cli.Exit_code.to_int missing_code);
+      Alcotest.(check bool)
+        "contract check missing ok=false" false missing_env.ok;
+      (* Fixture, route, and IO error branches. *)
+      let empty_fixtures = Filename.concat dir "empty-fixtures" in
+      Unix.mkdir empty_fixtures 0o755;
+      let fix_code, fix_env, _ =
+        Camavel_cli.Cmd_contract_generate.run_in_process
+          ~output_dir:(Filename.concat dir "fix-out")
+          ~fixtures_dir:empty_fixtures ~check:false ~contracts ~routes:[]
+      in
+      Alcotest.(check int)
+        "fixture error exits 1" 1
+        (Camavel_cli.Exit_code.to_int fix_code);
+      Alcotest.(check bool) "fixture error ok=false" false fix_env.ok;
+      let duplicate_routes =
+        match routes with
+        | r :: _ -> [ r; { r with Camavel_shared.Route.Meta.name = r.name } ]
+        | [] -> []
+      in
+      let dup_code, dup_env, _ =
+        Camavel_cli.Cmd_contract_generate.run_in_process
+          ~output_dir:(Filename.concat dir "dup-out")
+          ~fixtures_dir ~check:false ~contracts ~routes:duplicate_routes
+      in
+      Alcotest.(check int)
+        "duplicate route exits 1" 1
+        (Camavel_cli.Exit_code.to_int dup_code);
+      Alcotest.(check bool) "duplicate route ok=false" false dup_env.ok;
+      let file_out = Filename.concat dir "not-a-dir" in
+      write_cli_file file_out "x";
+      let io_code, io_env, _ =
+        Camavel_cli.Cmd_contract_generate.run_in_process ~output_dir:file_out
+          ~fixtures_dir ~check:false ~contracts ~routes:[]
+      in
+      Alcotest.(check int)
+        "IO error exits 2" 2
+        (Camavel_cli.Exit_code.to_int io_code);
+      Alcotest.(check bool) "IO error ok=false" false io_env.ok)
+
 let test_skills_snippet_parser () =
   let md_ok =
     "---\n\
@@ -521,9 +1163,9 @@ let test_skills_snippet_parser () =
      let x = 1\n\
      ```\n"
   in
-  match
-    Camavel_cli.Cmd_skills.extract_ocaml_snippets ~skill:"sample" md_ignore
-  with
+  (match
+     Camavel_cli.Cmd_skills.extract_ocaml_snippets ~skill:"sample" md_ignore
+   with
   | Ok _ -> Alcotest.fail "Expected ocaml ignore to be rejected"
   | Error findings ->
       Alcotest.(check bool)
@@ -531,7 +1173,719 @@ let test_skills_snippet_parser () =
         (List.exists
            (fun (f : Camavel_cli.Cmd_skills.finding) ->
              f.rule = "disallowed_ignore_tag")
-           findings)
+           findings));
+
+  let md_languages =
+    "# Mixed\n\n\
+     ```bash\n\
+     echo skipped\n\
+     ```\n\n\
+     ```mlx\n\
+     let view = <div />\n\
+     ```\n\n\
+     ```tsx\n\
+     // expect-error: JSX element type does not have any construct\n\
+     const broken: number = <div />;\n\
+     ```\n"
+  in
+  (match
+     Camavel_cli.Cmd_skills.extract_ocaml_snippets ~skill:"mixed" md_languages
+   with
+  | Error _ -> Alcotest.fail "Expected mixed-language extraction to succeed"
+  | Ok [ mlx; tsx ] ->
+      Alcotest.(check string)
+        "mlx language preserved" "mlx"
+        (match mlx.lang with
+        | Camavel_cli.Cmd_skills.Mlx -> "mlx"
+        | Ocaml -> "ocaml"
+        | Tsx -> "tsx");
+      Alcotest.(check string)
+        "tsx language preserved" "tsx"
+        (match tsx.lang with
+        | Camavel_cli.Cmd_skills.Tsx -> "tsx"
+        | Ocaml -> "ocaml"
+        | Mlx -> "mlx");
+      Alcotest.(check (option string))
+        "tsx expect-error parsed"
+        (Some "JSX element type does not have any construct") tsx.expect_error;
+      Alcotest.(check bool)
+        "bash fence skipped" true
+        (not (contains_sub mlx.code "echo skipped"))
+  | Ok _ -> Alcotest.fail "Expected exactly mlx and tsx snippets");
+
+  let expect_unclosed ~require_check_tag content rule =
+    match
+      Camavel_cli.Cmd_skills.extract_ocaml_snippets ~require_check_tag
+        ~skill:"sample" content
+    with
+    | Ok _ -> Alcotest.fail ("Expected " ^ rule ^ " finding")
+    | Error findings ->
+        Alcotest.(check bool)
+          (rule ^ " reported") true
+          (List.exists
+             (fun (f : Camavel_cli.Cmd_skills.finding) -> f.rule = rule)
+             findings)
+  in
+  expect_unclosed ~require_check_tag:false "```ocaml\nlet x = 1\n"
+    "unclosed_code_fence";
+  expect_unclosed ~require_check_tag:true "```ocaml check\nlet x = 1\n"
+    "unclosed_code_fence";
+
+  let md_unclosed_other = "```bash\necho hi\n" in
+  (match
+     Camavel_cli.Cmd_skills.extract_ocaml_snippets ~skill:"sample"
+       md_unclosed_other
+   with
+  | Ok [] -> ()
+  | Ok _ -> Alcotest.fail "Expected no snippets from an unclosed bash fence"
+  | Error _ -> Alcotest.fail "Unclosed non-code fence must be ignored");
+
+  let md_crlf =
+    "---\r\n\
+     name: sample\r\n\
+     description: Test.\r\n\
+     ---\r\n\
+     \r\n\
+     ```ocaml\r\n\
+     let x = 1\r\n\
+     ```\r\n"
+  in
+  (match
+     Camavel_cli.Cmd_skills.extract_ocaml_snippets ~skill:"sample" md_crlf
+   with
+  | Ok [ snip ] ->
+      Alcotest.(check string) "CRLF fences are normalized" "let x = 1" snip.code;
+      Alcotest.(check int) "CRLF start line" 7 snip.start_line
+  | _ -> Alcotest.fail "Expected one CRLF snippet");
+
+  let md_empty_expect =
+    "```ocaml compile-fail\n(* expect-error:   *)\nlet x : int = \"bad\"\n```\n"
+  in
+  (match
+     Camavel_cli.Cmd_skills.extract_ocaml_snippets ~skill:"sample"
+       md_empty_expect
+   with
+  | Ok [ snip ] ->
+      Alcotest.(check (option string))
+        "empty expect-error ignored" None snip.expect_error
+  | _ -> Alcotest.fail "Expected one snippet with empty expect-error");
+
+  (* Docs mode without a check tag must skip code blocks, not fail. *)
+  match
+    Camavel_cli.Cmd_skills.extract_ocaml_snippets ~require_check_tag:true
+      ~skill:"sample" "```ocaml\nlet x = 1\n```\n"
+  with
+  | Ok [] -> ()
+  | Ok _ -> Alcotest.fail "Untagged docs snippet should be skipped"
+  | Error _ -> Alcotest.fail "Untagged docs snippet should not be an error"
+
+let mkdir_p_local path =
+  let rec loop p =
+    if p = "" || p = "." || p = "/" || Sys.file_exists p then ()
+    else (
+      loop (Filename.dirname p);
+      try Unix.mkdir p 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ())
+  in
+  loop path
+
+let test_skills_check_findings_project () =
+  with_cli_temp_dir "camavel_skills_project" (fun tmp ->
+      write_cli_file
+        (Filename.concat tmp "dune-project")
+        "(lang dune 3.25)\n(name acme_blog)\n";
+      write_cli_file
+        (Filename.concat tmp "app/dune")
+        "(library (name acme_blog_app))\n";
+      write_cli_file
+        (Filename.concat tmp "shared/dune")
+        "(library (name acme_blog_shared))\n";
+      write_cli_file
+        (Filename.concat tmp "bin/dune")
+        "(executable (name main))\n";
+      mkdir_p_local (Filename.concat tmp "app");
+      let skills_dir = Filename.concat tmp ".agents/skills" in
+      let mkdir_p p =
+        let rec loop d =
+          if d = "" || d = "." || d = "/" || Sys.file_exists d then ()
+          else (
+            loop (Filename.dirname d);
+            Unix.mkdir d 0o755)
+        in
+        loop p
+      in
+      ignore mkdir_p;
+      let write_skill name content =
+        write_cli_file
+          (Filename.concat skills_dir (Filename.concat name "SKILL.md"))
+          content
+      in
+      (* Missing: env-and-tx. Mismatched frontmatter: contracts-and-ts. *)
+      write_skill "contracts-and-ts"
+        "---\n\
+         name: something-else\n\
+         description: Test.\n\
+         ---\n\n\
+         ```ocaml\n\
+         let x = 1\n\
+         ```\n";
+      (* Missing name and description. *)
+      write_skill "migrations-and-schema"
+        "---\ndescription: \n---\n\n```ocaml\nlet x = 1\n```\n";
+      (* Forbidden prose, over-long file, and ignore fence. *)
+      let long_body =
+        String.concat "\n" (List.init 170 (fun i -> "line " ^ string_of_int i))
+      in
+      write_skill "models-and-queries"
+        ("---\n\
+          name: models-and-queries\n\
+          description: Test.\n\
+          ---\n\n\
+          This mentions Dream. and an em-dash \xe2\x80\x94 token.\n\n\
+          ```ocaml ignore\n\
+          let x = 1\n\
+          ```\n\n" ^ long_body ^ "\n");
+      (* No OCaml snippet. *)
+      write_skill "routes-and-pages"
+        "---\nname: routes-and-pages\ndescription: Test.\n---\n\nNo code.\n";
+      (* Valid frontmatter but no checked docs. *)
+      write_skill "testing-and-cli"
+        "---\n\
+         name: testing-and-cli\n\
+         description: Test.\n\
+         ---\n\n\
+         ```ocaml\n\
+         let x = 1\n\
+         ```\n\n\
+         ```tsx\n\
+         const x: number = 1;\n\
+         ```\n\n\
+         ```mlx\n\
+         let view = <div />;\n\
+         ```\n";
+      let docs_dir = Filename.concat tmp "docs" in
+      write_cli_file
+        (Filename.concat docs_dir "guide.md")
+        "# Guide\n\n\
+         ```ocaml\n\
+         let ignored = 1\n\
+         ```\n\n\
+         ```ocaml check\n\
+         let ok = 1\n\
+         ```\n\n\
+         ```ocaml check compile-fail\n\
+         let bad : int = \"x\"\n\
+         ```\n";
+      let code, env, lines =
+        Camavel_cli.Cmd_skills.run_skills_check ~root_override:tmp
+          ~include_docs:true ~docs_dir ~min_doc_snippets:1
+          ~min_doc_compile_fail:1 ~json:true ()
+      in
+      Alcotest.(check int)
+        "skills:check findings exit 1" 1
+        (Camavel_cli.Exit_code.to_int code);
+      Alcotest.(check bool) "skills:check envelope ok=false" false env.ok;
+      let findings =
+        Yojson.Safe.Util.(env.data |> member "findings" |> to_list)
+      in
+      let rules =
+        List.map
+          (fun f -> Yojson.Safe.Util.(f |> member "rule" |> to_string))
+          findings
+      in
+      let has rule =
+        Alcotest.(check bool) ("finding " ^ rule) true (List.mem rule rules)
+      in
+      has "missing_skill_file";
+      has "frontmatter_name_mismatch";
+      has "missing_frontmatter_name";
+      has "missing_frontmatter_description";
+      has "forbidden_em_dash";
+      has "forbidden_legacy_token";
+      has "disallowed_ignore_tag";
+      has "line_limit_exceeded";
+      has "missing_ocaml_snippet";
+      Alcotest.(check bool)
+        "min_snippets satisfied" false
+        (List.mem "min_snippets" rules);
+      Alcotest.(check bool)
+        "skills:check human lines" true
+        (match lines with _ :: _ -> true | [] -> false);
+
+      (* Missing docs directory is reported deterministically. *)
+      let code_missing, env_missing, _ =
+        Camavel_cli.Cmd_skills.run_skills_check ~root_override:tmp
+          ~include_docs:true
+          ~docs_dir:(Filename.concat tmp "does-not-exist")
+          ~min_doc_snippets:0 ~min_doc_compile_fail:0 ~json:true ()
+      in
+      Alcotest.(check int)
+        "missing docs dir exits 1" 1
+        (Camavel_cli.Exit_code.to_int code_missing);
+      let missing_rules =
+        Yojson.Safe.Util.(
+          env_missing.data |> member "findings" |> to_list
+          |> List.map (fun f -> f |> member "rule" |> to_string))
+      in
+      Alcotest.(check bool)
+        "missing_docs_dir reported" true
+        (List.mem "missing_docs_dir" missing_rules);
+
+      (* Unknown project root exits 2 with project_not_found. *)
+      let code_noproj, env_noproj, _ =
+        Camavel_cli.Cmd_skills.run_skills_check
+          ~root_override:
+            (Filename.concat
+               (Filename.get_temp_dir_name ())
+               ("camavel_no_project_" ^ string_of_int (Unix.getpid ())))
+          ~json:true ()
+      in
+      Alcotest.(check int)
+        "missing project exits 2" 2
+        (Camavel_cli.Exit_code.to_int code_noproj);
+      Alcotest.(check bool) "missing project ok=false" false env_noproj.ok)
+
+let test_queue_work_flag_validation () =
+  let reg = Camavel_cli.Subcommand_registry.create_default () in
+  let run argv =
+    Camavel_cli.Cli_runner.run ~registry:reg ~argv:(Array.of_list argv) ()
+  in
+  let cases =
+    [
+      [ "camavel"; "queue:work"; "--queues"; "" ];
+      [ "camavel"; "queue:work"; "--queues"; "Bad Queue" ];
+      [ "camavel"; "queue:work"; "--concurrency"; "0" ];
+      [ "camavel"; "queue:work"; "--max-jobs"; "0" ];
+      [ "camavel"; "queue:work"; "--poll-interval-ms"; "1" ];
+      [ "camavel"; "queue:work"; "--lease-s"; "0" ];
+      [ "camavel"; "queue:work"; "--drain-timeout-s"; "0" ];
+      [ "camavel"; "queue:work"; "--ready-file"; "" ];
+      [ "camavel"; "queue:work"; "--database-url"; "mysql://x/y" ];
+    ]
+  in
+  List.iter
+    (fun argv ->
+      Alcotest.(check int)
+        ("queue:work invalid flags exit 2: " ^ String.concat " " (List.tl argv))
+        2 (run argv))
+    cases
+
+let capture_stdout f =
+  let tmp =
+    Filename.concat
+      (Filename.get_temp_dir_name ())
+      (Printf.sprintf "camavel_capture_%d_%d" (Unix.getpid ()) (Random.bits ()))
+  in
+  let old = Unix.dup Unix.stdout in
+  let fd =
+    Unix.openfile tmp [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o600
+  in
+  Unix.dup2 fd Unix.stdout;
+  Unix.close fd;
+  let finally () =
+    flush stdout;
+    Unix.dup2 old Unix.stdout;
+    Unix.close old
+  in
+  let rc = Fun.protect ~finally f in
+  let out = In_channel.with_open_bin tmp In_channel.input_all in
+  (try Unix.unlink tmp with _ -> ());
+  (rc, out)
+
+let test_migration_cli_error_paths () =
+  with_cli_temp_dir "camavel_mig_errors" (fun tmp ->
+      let run args =
+        Camavel_cli.Cli_runner.run
+          ~registry:(Camavel_cli.Cli_runner.default_registry ())
+          ~argv:(Array.of_list ("camavel" :: args))
+          ()
+      in
+      let missing = Filename.concat tmp "missing-migrations" in
+      let db = "sqlite3://" ^ Filename.concat tmp "db.sqlite3" in
+      List.iter
+        (fun (label, args) ->
+          Alcotest.(check int) ("migration " ^ label ^ " exit 2") 2 (run args))
+        [
+          ( "migrate missing dir",
+            [
+              "migrate";
+              "--migrations-dir";
+              missing;
+              "--database-url";
+              db;
+              "--json";
+            ] );
+          ( "status missing dir",
+            [
+              "migrate:status";
+              "--migrations-dir";
+              missing;
+              "--database-url";
+              db;
+              "--json";
+            ] );
+          ( "pretend missing dir",
+            [
+              "migrate:pretend";
+              "--migrations-dir";
+              missing;
+              "--database-url";
+              db;
+              "--json";
+            ] );
+          ( "drift missing dir",
+            [
+              "migrate:check-drift";
+              "--migrations-dir";
+              missing;
+              "--database-url";
+              db;
+              "--json";
+            ] );
+        ];
+      Alcotest.(check int)
+        "migrate invalid url exit 3" 3
+        (run
+           [
+             "migrate";
+             "--migrations-dir";
+             Filename.concat tmp "migs";
+             "--database-url";
+             "mysql://x/y";
+             "--json";
+           ]);
+      Alcotest.(check int)
+        "make:migration invalid name exit 2" 2
+        (run [ "make:migration"; "../bad"; "--migrations-dir"; tmp; "--json" ]))
+
+let test_queue_failed_sqlite_inspection () =
+  with_cli_temp_dir "camavel_queue_failed" (fun dir ->
+      let path = Filename.concat dir "queue.sqlite3" in
+      let stmts =
+        [
+          "CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, queue TEXT \
+           NOT NULL DEFAULT 'default', job_name TEXT NOT NULL, payload_version \
+           INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL, attempts INTEGER \
+           NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 5, \
+           available_at TEXT NOT NULL DEFAULT '2026-06-01T12:00:00.000Z', \
+           leased_until TEXT, leased_by TEXT, created_at TEXT NOT NULL DEFAULT \
+           '2026-06-01T12:00:00.000Z')";
+          "CREATE TABLE failed_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, \
+           original_job_id INTEGER NOT NULL UNIQUE, queue TEXT NOT NULL, \
+           job_name TEXT NOT NULL, payload_version INTEGER NOT NULL, payload \
+           TEXT NOT NULL, last_error TEXT NOT NULL, failed_at TEXT NOT NULL \
+           DEFAULT '2026-06-01T12:00:00.000Z')";
+          "INSERT INTO failed_jobs (original_job_id, queue, job_name, \
+           payload_version, payload, last_error) VALUES (1, 'mail', \
+           'Auth.welcome', 1, '{}', 'smtp down')";
+        ]
+      in
+      (match
+         Camavel_db.Pool.Admin.sqlite_exec_statements ~file_path:path stmts
+       with
+      | Ok () -> ()
+      | Error msg -> Alcotest.fail ("sqlite setup failed: " ^ msg));
+      let db_url = "sqlite3://" ^ path in
+      let run args =
+        Camavel_cli.Cli_runner.run
+          ~registry:(Camavel_cli.Cli_runner.default_registry ())
+          ~argv:(Array.of_list ("camavel" :: args))
+          ()
+      in
+      let code, out =
+        capture_stdout (fun () ->
+            run [ "queue:failed"; "--database-url"; db_url; "--json" ])
+      in
+      Alcotest.(check int) "queue:failed exit 0" 0 code;
+      let env = Yojson.Safe.from_string (String.trim out) in
+      Alcotest.(check bool)
+        "queue:failed ok" true
+        Yojson.Safe.Util.(env |> member "ok" |> to_bool);
+      let rows =
+        Yojson.Safe.Util.(
+          env |> member "data" |> member "failedJobs" |> to_list)
+      in
+      Alcotest.(check int) "queue:failed rows" 1 (List.length rows);
+      let row = List.hd rows in
+      Alcotest.(check string)
+        "queue:failed job name" "Auth.welcome"
+        Yojson.Safe.Util.(row |> member "jobName" |> to_string);
+      Alcotest.(check string)
+        "queue:failed queue" "mail"
+        Yojson.Safe.Util.(row |> member "queue" |> to_string);
+      let code_other, out_other =
+        capture_stdout (fun () ->
+            run
+              [
+                "queue:failed";
+                "--database-url";
+                db_url;
+                "--queue";
+                "other";
+                "--json";
+              ])
+      in
+      Alcotest.(check int) "queue:failed filtered exit 0" 0 code_other;
+      let env_other = Yojson.Safe.from_string (String.trim out_other) in
+      Alcotest.(check int)
+        "queue:failed filtered rows" 0
+        Yojson.Safe.Util.(
+          env_other |> member "data" |> member "failedJobs" |> to_list
+          |> List.length);
+      let code_retry, out_retry =
+        capture_stdout (fun () ->
+            run [ "queue:retry"; "1"; "--database-url"; db_url; "--json" ])
+      in
+      Alcotest.(check int) "queue:retry one exit 0" 0 code_retry;
+      let env_retry = Yojson.Safe.from_string (String.trim out_retry) in
+      Alcotest.(check bool)
+        "queue:retry one ok" true
+        Yojson.Safe.Util.(env_retry |> member "ok" |> to_bool);
+      let _, out_missing =
+        capture_stdout (fun () ->
+            run [ "queue:retry"; "99"; "--database-url"; db_url; "--json" ])
+      in
+      let env_missing = Yojson.Safe.from_string (String.trim out_missing) in
+      Alcotest.(check bool)
+        "queue:retry missing fails" false
+        Yojson.Safe.Util.(env_missing |> member "ok" |> to_bool))
+
+let test_migration_exit_code_mapping () =
+  let module R = Camavel_migrations.Runner in
+  let cases =
+    [
+      (R.Invalid_migration_dir "x", 2);
+      (R.Invalid_database_url "x", 3);
+      (R.Connection_failed "x", 4);
+      ( R.Lock_timeout
+          {
+            dialect = Camavel_db.Dialect.Postgres;
+            class_id = None;
+            obj_id = None;
+            schema = None;
+            timeout_ms = 1;
+          },
+        4 );
+      ( R.Checksum_mismatch
+          { version = "1"; name = "n"; expected = "a"; actual = "b" },
+        5 );
+      ( R.Missing_applied_file
+          { version = "1"; name = "n"; recorded_checksum = "a" },
+        5 );
+      (R.Resolution_failed { version = "1"; message = "m" }, 4);
+    ]
+  in
+  List.iter
+    (fun (err, expected) ->
+      Alcotest.(check int)
+        "runner error exit code" expected
+        (Camavel_cli.Exit_code.to_int
+           (Camavel_cli.Cmd_migrations.exit_code_of_runner_error err)))
+    cases
+
+let test_make_new_validation_edges () =
+  let module M = Camavel_cli.Cmd_make in
+  List.iter
+    (fun (input, expected) ->
+      Alcotest.(check string)
+        ("pluralize " ^ input) expected (M.pluralize input))
+    [
+      ("man", "men");
+      ("woman", "women");
+      ("foot", "feet");
+      ("tooth", "teeth");
+      ("mouse", "mice");
+      ("index", "indices");
+      ("status", "statuses");
+      ("bus", "buses");
+      ("alias", "aliases");
+      ("campus", "campuses");
+      ("virus", "viruses");
+      ("lens", "lenses");
+      ("gas", "gases");
+      ("canvas", "canvases");
+      ("dish", "dishes");
+      ("church", "churches");
+      ("baby", "babies");
+      ("category", "categories");
+      ("day", "days");
+      ("key", "keys");
+      ("quiz", "quizzes");
+      ("box", "boxes");
+    ];
+  List.iter
+    (fun bad ->
+      match M.validate_module_name bad with
+      | Error _ -> ()
+      | Ok _ -> Alcotest.fail ("module name accepted: " ^ bad))
+    [
+      "";
+      "lowercase";
+      "Match";
+      "Module";
+      "Bad-Dash";
+      "A/B";
+      "A\\B";
+      "..";
+      "A\000B";
+      "type";
+    ];
+  (match M.validate_module_name "BlogPost" with
+  | Ok _ -> ()
+  | Error _ -> Alcotest.fail "valid module name rejected");
+  let module N = Camavel_cli.Cmd_new in
+  List.iter
+    (fun good ->
+      match N.validate_package_slug good with
+      | Ok _ -> ()
+      | Error msg -> Alcotest.fail ("valid slug rejected: " ^ msg))
+    [ "ab"; "acme-blog"; "a-b"; String.make 63 'a' ];
+  List.iter
+    (fun bad ->
+      match N.validate_package_slug bad with
+      | Error _ -> ()
+      | Ok _ -> Alcotest.fail ("invalid slug accepted: " ^ bad))
+    [
+      "";
+      "a";
+      String.make 64 'a';
+      "Upper";
+      "under_score";
+      "trailing-";
+      "-leading";
+      "camavel";
+      "camavel-blog";
+      "match";
+    ];
+  let bad_target =
+    Camavel_cli.Cmd_new.run_new
+      {
+        target_dir = "";
+        package_name = None;
+        db = Camavel_cli.Cmd_new.Sqlite;
+        melange = false;
+        react = false;
+        minimal = false;
+        framework_path = None;
+        force = false;
+        json = true;
+      }
+  in
+  let code, env, _ = bad_target in
+  Alcotest.(check int)
+    "empty target dir exit 2" 2
+    (Camavel_cli.Exit_code.to_int code);
+  Alcotest.(check bool) "empty target dir ok=false" false env.ok;
+  with_cli_temp_dir "camavel_new_bad_framework" (fun tmp ->
+      let code, env, _ =
+        Camavel_cli.Cmd_new.run_new
+          {
+            target_dir = Filename.concat tmp "app";
+            package_name = None;
+            db = Camavel_cli.Cmd_new.Sqlite;
+            melange = false;
+            react = false;
+            minimal = false;
+            framework_path = Some (Filename.concat tmp "missing-framework");
+            force = false;
+            json = true;
+          }
+      in
+      Alcotest.(check int)
+        "missing framework path exit 2" 2
+        (Camavel_cli.Exit_code.to_int code);
+      Alcotest.(check bool) "missing framework path ok=false" false env.ok)
+
+let test_worker_cli_flag_validation () =
+  let build_registry (_ : Camavel.Env.t) = Camavel_db.Jobs.Registry.create () in
+  let run args =
+    Camavel.Worker_cli.run_from_argv
+      ~argv:(Array.of_list ("app" :: args))
+      ~build_registry ()
+  in
+  let cases =
+    [
+      ("empty queues", [ "--queues"; "" ], 2);
+      ("invalid queue", [ "--queues"; "Bad Queue" ], 2);
+      ("zero concurrency", [ "--concurrency"; "0" ], 2);
+      ("zero max jobs", [ "--max-jobs"; "0" ], 2);
+      ("small poll interval", [ "--poll-interval-ms"; "1" ], 2);
+      ("zero lease", [ "--lease-s"; "0" ], 2);
+      ("negative drain", [ "--drain-timeout-s"; "-1" ], 2);
+      ("empty worker id", [ "--worker-id"; "" ], 2);
+      ("empty ready file", [ "--ready-file"; "" ], 2);
+      ("unknown option", [ "--not-an-option" ], 2);
+      ("missing value", [ "--queues" ], 2);
+    ]
+  in
+  List.iter
+    (fun (label, args, expected) ->
+      Alcotest.(check int)
+        ("worker:work " ^ label ^ " exit code")
+        expected (run args))
+    cases;
+  (* JSON mode emits a usage envelope on stderr without starting a worker. *)
+  Alcotest.(check int)
+    "worker:work json usage error" 2
+    (run [ "--json"; "--concurrency"; "0" ])
+
+let test_tinker_project_and_empty_eval () =
+  with_cli_temp_dir "camavel_tinker" (fun tmp ->
+      let options expr : Camavel_cli.Cmd_tinker.options =
+        { root_override = Some tmp; eval_expr = expr; json = true }
+      in
+      let code_missing, env_missing, _ =
+        Camavel_cli.Cmd_tinker.run_tinker
+          {
+            root_override =
+              Some
+                (Filename.concat
+                   (Filename.get_temp_dir_name ())
+                   ("camavel_tinker_missing_" ^ string_of_int (Unix.getpid ())));
+            eval_expr = None;
+            json = true;
+          }
+      in
+      Alcotest.(check int)
+        "tinker missing project exits 2" 2
+        (Camavel_cli.Exit_code.to_int code_missing);
+      Alcotest.(check bool)
+        "tinker missing project ok=false" false env_missing.ok;
+
+      write_cli_file
+        (Filename.concat tmp "dune-project")
+        "(lang dune 3.25)\n(name acme_blog)\n";
+      write_cli_file
+        (Filename.concat tmp "app/dune")
+        "(library (name acme_blog_app))\n";
+      write_cli_file
+        (Filename.concat tmp "shared/dune")
+        "(library (name acme_blog_shared))\n";
+      write_cli_file
+        (Filename.concat tmp "bin/dune")
+        "(executable (name main))\n";
+      mkdir_p_local (Filename.concat tmp "app");
+      let code_empty, env_empty, lines =
+        Camavel_cli.Cmd_tinker.run_tinker (options (Some "   "))
+      in
+      Alcotest.(check int)
+        "tinker empty eval exits 2" 2
+        (Camavel_cli.Exit_code.to_int code_empty);
+      Alcotest.(check bool) "tinker empty eval ok=false" false env_empty.ok;
+      Alcotest.(check bool)
+        "tinker empty eval diagnostic" true
+        (match lines with
+        | l :: _ -> contains_sub l "must not be empty"
+        | [] -> false);
+      let init_file = Filename.concat tmp "storage/dev/tinker.init.ml" in
+      Alcotest.(check bool)
+        "tinker init file written" true
+        (Sys.file_exists init_file);
+      let init_content =
+        In_channel.with_open_bin init_file In_channel.input_all
+      in
+      Alcotest.(check bool)
+        "tinker init references Dev" true
+        (contains_sub init_content "module Dev"))
 
 let test_dev_with_tx_sqlite_and_postgres () =
   let migrations_dir =
@@ -1019,15 +2373,50 @@ let () =
         [
           Alcotest.test_case "watch exclusions, path normalization, overlays"
             `Quick test_dev_supervisor_helpers;
+          Alcotest.test_case
+            "all overlay states, diagnostic JSON, and path normalization" `Quick
+            test_dev_supervisor_overlay_states;
+        ] );
+      ( "route_list",
+        [
+          Alcotest.test_case "route metadata JSON roundtrip and validation"
+            `Quick test_route_list_metadata_roundtrip;
+        ] );
+      ( "healthcheck",
+        [
+          Alcotest.test_case "probe HTTP outcomes, URL errors, and refusals"
+            `Quick test_healthcheck_run_probe;
+        ] );
+      ( "contract_generate",
+        [
+          Alcotest.test_case "in-process generation, no-op check, and drift"
+            `Quick test_contract_generate_in_process;
         ] );
       ( "skills",
         [
           Alcotest.test_case "snippet parser and ignore guard" `Quick
             test_skills_snippet_parser;
+          Alcotest.test_case
+            "skills:check findings across skills, docs, and project errors"
+            `Quick test_skills_check_findings_project;
         ] );
       ( "tinker_dev",
         [
           Alcotest.test_case "Starter_app.Dev.with_tx SQLite + PG zero leaks"
             `Quick test_dev_with_tx_sqlite_and_postgres;
+          Alcotest.test_case "project detection and empty eval guards" `Quick
+            test_tinker_project_and_empty_eval;
+          Alcotest.test_case "queue:work flag validation and JSON errors" `Quick
+            test_worker_cli_flag_validation;
+          Alcotest.test_case "make/new name, slug, and path validation" `Quick
+            test_make_new_validation_edges;
+          Alcotest.test_case "migration runner error exit codes" `Quick
+            test_migration_exit_code_mapping;
+          Alcotest.test_case "queue:work invalid flag matrix" `Quick
+            test_queue_work_flag_validation;
+          Alcotest.test_case "queue:failed and retry over SQLite" `Quick
+            test_queue_failed_sqlite_inspection;
+          Alcotest.test_case "migration CLI missing dir and invalid URL errors"
+            `Quick test_migration_cli_error_paths;
         ] );
     ]

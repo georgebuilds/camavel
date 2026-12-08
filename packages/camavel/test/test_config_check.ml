@@ -513,6 +513,55 @@ let make_rsa_fixture ~modulus ~exponent ~not_before_der ~not_after_der =
     pem_wrap "PRIVATE KEY" pkcs8_der,
     pem_wrap "RSA PRIVATE KEY" pkcs1_der )
 
+let test_production_driver_guards () =
+  with_temp_vite_public_dir @@ fun public_dir ->
+  let base = base_valid_env ~public_dir in
+  let evaluate overrides =
+    let source = Camavel.Config.Source.of_assoc (override_env base overrides) in
+    Camavel.Config_check.evaluate ~target_env:Camavel.Config.App_env.Production
+      ~source ~file_exists:disk_file_exists ~file_size:disk_file_size ()
+  in
+  let check_code overrides expected =
+    let r = evaluate overrides in
+    Alcotest.(check bool) ("production driver " ^ expected) false r.ok;
+    Alcotest.(check string)
+      ("production driver code " ^ expected)
+      expected (find_check r "production_drivers_and_probes").code
+  in
+  check_code
+    [ ("SESSION_DRIVER", "memory") ]
+    "ephemeral_session_driver_in_production";
+  check_code [ ("MAIL_DRIVER", "http") ] "mail_http_credentials_missing";
+  check_code
+    [
+      ("STORAGE_DRIVER", "s3");
+      ("S3_BUCKET", "");
+      ("AWS_ACCESS_KEY_ID", "");
+      ("AWS_SECRET_ACCESS_KEY", "");
+    ]
+    "s3_credentials_missing";
+  check_code
+    [ ("CAMAVEL_INERTIA_SSR_URL", "http://remote.example.com/render") ]
+    "invalid_inertia_ssr_url";
+  let allowed_capture =
+    evaluate
+      [
+        ("MAIL_DRIVER", "capture");
+        ("CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION", "true");
+      ]
+  in
+  let item = find_check allowed_capture "production_drivers_and_probes" in
+  Alcotest.(check bool)
+    "acknowledged capture mail is a warning" true
+    (item.status = Camavel.Config_check.Warn);
+  Alcotest.(check string)
+    "acknowledged capture mail code" "mail_capture_allowed_in_production"
+    item.code;
+  let good_ssr =
+    evaluate [ ("CAMAVEL_INERTIA_SSR_URL", "http://127.0.0.1:13714/render") ]
+  in
+  Alcotest.(check bool) "loopback SSR passes" true good_ssr.ok
+
 let test_tls_certificate_preflight_matrix () =
   let now = Option.get (Ptime.of_date_time ((2026, 6, 1), ((12, 0, 0), 0))) in
   let mod_a = String.make 32 '\xab' in
@@ -668,6 +717,234 @@ let test_tls_certificate_preflight_matrix () =
   in
   Alcotest.(check bool) "5d remaining passes at min_days=3" true r_soon_ok.ok
 
+let test_tls_pem_check_direct () =
+  let now = Option.get (Ptime.of_date_time ((2026, 6, 1), ((12, 0, 0), 0))) in
+  let modulus = String.make 32 '\xab' in
+  let exponent = "\x01\x00\x01" in
+  let valid_cert, valid_key_p8, valid_key_p1 =
+    make_rsa_fixture ~modulus ~exponent
+      ~not_before_der:(der_utc_time "260101000000Z")
+      ~not_after_der:(der_utc_time "261231235959Z")
+  in
+  let code_of = function
+    | Camavel.Tls_pem_check.Ok _ -> "ok"
+    | Error e -> e.code
+  in
+  let check_code expected result =
+    Alcotest.(check string)
+      ("TLS preflight code " ^ expected)
+      expected (code_of result)
+  in
+  let verify ?(min_days = 0) cert_pem key_pem =
+    Camavel.Tls_pem_check.verify_pem_strings ~cert_pem ~key_pem ~min_days ~now
+  in
+  check_code "ok" (verify valid_cert valid_key_p8);
+  check_code "ok" (verify valid_cert valid_key_p1);
+
+  (* Malformed PEM armor. *)
+  check_code "tls_pem_invalid" (verify "" valid_key_p8);
+  check_code "tls_pem_invalid" (verify "not a pem" valid_key_p8);
+  check_code "tls_pem_invalid"
+    (verify "-----BEGIN CERTIFICATE-----\nAAAA\n-----END OTHER-----\n"
+       valid_key_p8);
+  check_code "tls_pem_invalid"
+    (verify "-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n"
+       valid_key_p8);
+  check_code "tls_pem_invalid"
+    (verify "-----BEGIN CERTIFICATE-----\nAAAA\n" valid_key_p8);
+  check_code "tls_pem_invalid"
+    (verify "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"
+       valid_key_p8);
+
+  (* Structurally invalid DER certificates exercise the bounded parser. *)
+  let bad_der_cases =
+    [
+      ("trailing DER bytes", der_seq [ der_int "\x01" ] ^ "\x00");
+      ("top-level not a sequence", der_int "\x01");
+      ("truncated length", "\x30\x82");
+      ("indefinite length", "\x30\x80\x00\x00");
+      ("high-tag-number form", "\x1f\x80\x00");
+      ("truncated value", "\x30\x03\x02\x01");
+      ( "too few tbs fields",
+        der_seq [ der_tlv 0xa0 (der_int "\x02"); der_int "\x01" ] );
+      ("unknown time tag", der_seq [ der_tlv 0x19 "260101000000Z" ]);
+    ]
+  in
+  List.iter
+    (fun (label, der) ->
+      check_code "tls_pem_invalid"
+        (verify (pem_wrap "CERTIFICATE" der) valid_key_p8);
+      ignore label)
+    bad_der_cases;
+
+  let rsa_oid = "\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01" in
+  let alg_id = der_seq [ der_oid rsa_oid; der_null ] in
+  let validity =
+    der_seq [ der_utc_time "260101000000Z"; der_utc_time "261231235959Z" ]
+  in
+  let tbs_with ~spki =
+    der_seq
+      [
+        der_tlv 0xa0 (der_int "\x02");
+        der_int "\x01";
+        alg_id;
+        der_seq [];
+        validity;
+        der_seq [];
+        spki;
+      ]
+  in
+  let cert_from_tbs tbs =
+    pem_wrap "CERTIFICATE" (der_seq [ tbs; alg_id; der_bit_string "\x00" ])
+  in
+  check_code "tls_pem_invalid"
+    (verify
+       (cert_from_tbs (tbs_with ~spki:(der_seq [ der_int "\x01" ])))
+       valid_key_p8);
+  check_code "tls_pem_invalid"
+    (verify
+       (cert_from_tbs
+          (tbs_with
+             ~spki:
+               (der_seq
+                  [ der_seq [ der_int "\x01" ]; der_bit_string (der_seq []) ])))
+       valid_key_p8);
+
+  (* Invalid private key DER and unsupported key labels. *)
+  check_code "tls_pem_invalid"
+    (verify valid_cert (pem_wrap "PRIVATE KEY" (der_seq [ der_int "\x01" ])));
+  check_code "tls_pem_invalid"
+    (verify valid_cert (pem_wrap "RSA PRIVATE KEY" (der_seq [])));
+  check_code "tls_pem_invalid"
+    (verify valid_cert (pem_wrap "EC PRIVATE KEY" (der_seq [])));
+  check_code "tls_pem_invalid"
+    (verify valid_cert (pem_wrap "CERTIFICATE" (der_seq [ der_int "\x01" ])));
+
+  (* File-level verification reports missing paths deterministically. *)
+  with_temp_vite_public_dir @@ fun public_dir ->
+  let cert_path = Filename.concat public_dir "valid.crt" in
+  let key_path = Filename.concat public_dir "valid.key" in
+  Out_channel.with_open_bin cert_path (fun oc ->
+      Out_channel.output_string oc valid_cert);
+  Out_channel.with_open_bin key_path (fun oc ->
+      Out_channel.output_string oc valid_key_p8);
+  (match Camavel.Tls_pem_check.verify ~cert_path ~key_path ~min_days:0 ~now with
+  | Ok _ -> ()
+  | Error e -> Alcotest.fail ("valid TLS files failed: " ^ e.code));
+  (match
+     Camavel.Tls_pem_check.verify
+       ~cert_path:(Filename.concat public_dir "missing.crt")
+       ~key_path ~min_days:0 ~now
+   with
+  | Error e ->
+      Alcotest.(check string) "missing cert code" "tls_cert_missing" e.code
+  | Ok _ -> Alcotest.fail "missing cert unexpectedly passed");
+  match
+    Camavel.Tls_pem_check.verify ~cert_path
+      ~key_path:(Filename.concat public_dir "missing.key")
+      ~min_days:0 ~now
+  with
+  | Error e ->
+      Alcotest.(check string) "missing key code" "tls_key_missing" e.code
+  | Ok _ -> Alcotest.fail "missing key unexpectedly passed"
+
+let test_tls_pem_ec_ed25519_and_other_keys () =
+  let now = Option.get (Ptime.of_date_time ((2026, 6, 1), ((12, 0, 0), 0))) in
+  let validity =
+    der_seq [ der_utc_time "260101000000Z"; der_utc_time "261231235959Z" ]
+  in
+  let make_cert ~alg_id ~spki =
+    let tbs =
+      der_seq
+        [
+          der_tlv 0xa0 (der_int "\x02");
+          der_int "\x01";
+          alg_id;
+          der_seq [];
+          validity;
+          der_seq [];
+          spki;
+        ]
+    in
+    pem_wrap "CERTIFICATE" (der_seq [ tbs; alg_id; der_bit_string "\x00" ])
+  in
+  let ec_oid = "\x2a\x86\x48\xce\x3d\x02\x01" in
+  let curve_oid = "\x2a\x86\x48\xce\x3d\x03\x01\x07" in
+  let ed_oid = "\x2b\x65\x70" in
+  let ec_point = "\x04" ^ String.make 32 '\x11' in
+  let ec_alg = der_seq [ der_oid ec_oid; der_oid curve_oid ] in
+  let ec_spki = der_seq [ ec_alg; der_bit_string ec_point ] in
+  let ec_cert = make_cert ~alg_id:ec_alg ~spki:ec_spki in
+  let ec_sec1 =
+    der_seq
+      [
+        der_int "\x01";
+        der_tlv 0x04 (String.make 32 '\x22');
+        der_tlv 0xa0 (der_oid curve_oid);
+        der_tlv 0xa1 (der_bit_string ec_point);
+      ]
+  in
+  let ec_key = pem_wrap "EC PRIVATE KEY" ec_sec1 in
+  let ec_pkcs8 =
+    pem_wrap "PRIVATE KEY"
+      (der_seq [ der_int "\x00"; ec_alg; der_tlv 0x04 ec_sec1 ])
+  in
+  let check_code expected result =
+    match result with
+    | Camavel.Tls_pem_check.Ok _ ->
+        Alcotest.(check string)
+          ("TLS code " ^ expected) expected
+          (if expected = "ok" then "ok" else "unexpected-ok")
+    | Error e ->
+        Alcotest.(check string) ("TLS code " ^ expected) expected e.code
+  in
+  let verify cert key =
+    Camavel.Tls_pem_check.verify_pem_strings ~cert_pem:cert ~key_pem:key
+      ~min_days:0 ~now
+  in
+  check_code "ok" (verify ec_cert ec_key);
+  check_code "ok" (verify ec_cert ec_pkcs8);
+  let other_curve_sec1 =
+    der_seq
+      [
+        der_int "\x01";
+        der_tlv 0x04 (String.make 32 '\x33');
+        der_tlv 0xa0 (der_oid "\x2a\x86\x48\xce\x3d\x03\x01\x08");
+        der_tlv 0xa1 (der_bit_string ec_point);
+      ]
+  in
+  check_code "tls_key_cert_mismatch"
+    (verify ec_cert (pem_wrap "EC PRIVATE KEY" other_curve_sec1));
+
+  let ed_alg = der_seq [ der_oid ed_oid ] in
+  let ed_spki = der_seq [ ed_alg; der_bit_string (String.make 32 '\x44') ] in
+  let ed_cert = make_cert ~alg_id:ed_alg ~spki:ed_spki in
+  let ed_key =
+    pem_wrap "PRIVATE KEY"
+      (der_seq
+         [
+           der_int "\x00";
+           ed_alg;
+           der_tlv 0x04 (der_tlv 0x04 (String.make 32 '\x55'));
+         ])
+  in
+  check_code "ok" (verify ed_cert ed_key);
+  let bad_ed_key =
+    pem_wrap "PRIVATE KEY"
+      (der_seq [ der_int "\x00"; ed_alg; der_tlv 0x04 (der_tlv 0x04 "short") ])
+  in
+  check_code "tls_pem_invalid" (verify ed_cert bad_ed_key);
+
+  let other_oid = "\x2a\x03\x04" in
+  let other_alg = der_seq [ der_oid other_oid ] in
+  let other_spki = der_seq [ other_alg; der_bit_string "opaque" ] in
+  let other_cert = make_cert ~alg_id:other_alg ~spki:other_spki in
+  let other_key =
+    pem_wrap "PRIVATE KEY"
+      (der_seq [ der_int "\x00"; other_alg; der_tlv 0x04 "secret" ])
+  in
+  check_code "ok" (verify other_cert other_key)
+
 let () =
   Alcotest.run "test_config_check"
     [
@@ -683,5 +960,11 @@ let () =
             `Quick test_inertia_ssr_and_history_config;
           Alcotest.test_case "TLS PEM/DER preflight failure matrix" `Quick
             test_tls_certificate_preflight_matrix;
+          Alcotest.test_case "production driver guard branches" `Quick
+            test_production_driver_guards;
+          Alcotest.test_case "TLS PEM parser direct malformed matrix" `Quick
+            test_tls_pem_check_direct;
+          Alcotest.test_case "EC, Ed25519, and opaque key verification" `Quick
+            test_tls_pem_ec_ed25519_and_other_keys;
         ] );
     ]

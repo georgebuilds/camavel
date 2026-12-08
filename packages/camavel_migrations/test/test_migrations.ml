@@ -984,6 +984,225 @@ let test_credential_redaction () =
     "unreachable stderr does not leak password" false
     (contains_sub ~needle:secret_pw err2)
 
+let test_runner_serializers_and_errors () =
+  let module R = Camavel_migrations.Runner in
+  let check_dialect label uri expected =
+    match R.dialect_of_uri (Uri.of_string uri) with
+    | Ok d ->
+        Alcotest.(check string) label expected (Camavel_db.Dialect.to_string d)
+    | Error _ -> Alcotest.fail (label ^ " rejected")
+  in
+  check_dialect "postgres url" "postgresql://u:p@h/db" "postgres";
+  check_dialect "postgres scheme" "postgres://u:p@h/db" "postgres";
+  check_dialect "sqlite url" "sqlite3:///tmp/db.sqlite3" "sqlite";
+  check_dialect "sqlite scheme" "sqlite:///tmp/db.sqlite3" "sqlite";
+  List.iter
+    (fun uri ->
+      match R.dialect_of_uri (Uri.of_string uri) with
+      | Error _ -> ()
+      | Ok _ -> Alcotest.fail ("accepted unsupported URI " ^ uri))
+    [ "mysql://u:p@h/db"; "not a uri" ];
+  let redacted = R.redact_uri (Uri.of_string "postgresql://user:secret@h/db") in
+  Alcotest.(check bool)
+    "redact_uri hides password" false
+    (let n = "secret" in
+     let rec scan i =
+       i + String.length n <= String.length redacted
+       && (String.sub redacted i (String.length n) = n || scan (i + 1))
+     in
+     scan 0);
+  Alcotest.(check bool)
+    "recovery commands available" true
+    (List.length (R.recovery_commands_for ~version:"0004") > 0);
+
+  let errors : R.error list =
+    [
+      R.Invalid_database_url "bad";
+      R.Invalid_migration_dir "missing";
+      R.Connection_failed "down";
+      R.Lock_timeout
+        {
+          dialect = Camavel_db.Dialect.Postgres;
+          class_id = Some 1l;
+          obj_id = None;
+          schema = Some "public";
+          timeout_ms = 1000;
+        };
+      R.Checksum_mismatch
+        { version = "0001"; name = "init"; expected = "a"; actual = "b" };
+      R.Missing_applied_file
+        { version = "0001"; name = "init"; recorded_checksum = "a" };
+      R.Blocked_by_failed_nontx
+        {
+          version = "0002";
+          name = "idx";
+          applied_at = "2026-01-01T00:00:00Z";
+          recovery_commands = [ "camavel migrate:resolve" ];
+        };
+      R.Sql_execution_failed
+        {
+          version = "0003";
+          name = "update";
+          statement_index = 2;
+          tx_mode = Camavel_migrations.Splitter.Transactional;
+          state_recorded = Some Camavel_migrations.Ledger.Applied;
+          recovery_commands = [ "fix" ];
+          message = "boom secret";
+        };
+      R.Resolution_failed { version = "0004"; message = "nope" };
+    ]
+  in
+  List.iter
+    (fun err ->
+      Alcotest.(check bool)
+        "error code nonempty" true
+        (String.length (R.error_code err) > 0);
+      Alcotest.(check bool)
+        "error string nonempty" true
+        (String.length (R.error_to_string err) > 0);
+      Alcotest.(check bool)
+        "error details JSON" true
+        (match R.error_details_to_yojson err with
+        | Some (`Assoc _) | None -> true
+        | Some _ -> false))
+    errors;
+
+  let summary : R.apply_summary =
+    {
+      dialect = Camavel_db.Dialect.Postgres;
+      applied =
+        [
+          {
+            version = "0001";
+            name = "init";
+            tx_mode = Camavel_migrations.Splitter.Transactional;
+            execution_ms = 12;
+            checksum_sha256 = "abc";
+          };
+          {
+            version = "0002";
+            name = "nontx";
+            tx_mode = Camavel_migrations.Splitter.Non_transactional;
+            execution_ms = 5;
+            checksum_sha256 = "def";
+          };
+        ];
+      already_applied_count = 1;
+      elapsed_ms = 42;
+    }
+  in
+  let summary_json = R.apply_summary_data_to_yojson summary in
+  let open Yojson.Safe.Util in
+  Alcotest.(check int)
+    "apply summary appliedCount" 2
+    (summary_json |> member "appliedCount" |> to_int);
+  Alcotest.(check int)
+    "apply summary alreadyApplied" 1
+    (summary_json |> member "alreadyAppliedCount" |> to_int);
+
+  let status_entries : R.status_entry list =
+    [
+      {
+        version = "0001";
+        name = "init";
+        path = Some "migrations/0001_init.sql";
+        dialect_override = None;
+        status = R.Applied;
+        tx_mode = Some Camavel_migrations.Splitter.Transactional;
+        execution_ms = Some 3;
+        applied_at = Some "2026-01-01T00:00:00Z";
+        checksum_sha256 = "abc";
+      };
+      {
+        version = "0002";
+        name = "idx";
+        path = None;
+        dialect_override = Some Camavel_db.Dialect.Sqlite;
+        status = R.Pending;
+        tx_mode = None;
+        execution_ms = None;
+        applied_at = None;
+        checksum_sha256 = "";
+      };
+      {
+        version = "0003";
+        name = "bad";
+        path = Some "x";
+        dialect_override = None;
+        status = R.Failed_nontx;
+        tx_mode = Some Camavel_migrations.Splitter.Non_transactional;
+        execution_ms = Some 1;
+        applied_at = None;
+        checksum_sha256 = "z";
+      };
+      {
+        version = "0004";
+        name = "drift";
+        path = Some "y";
+        dialect_override = None;
+        status = R.Checksum_mismatch { recorded = "a"; current = "b" };
+        tx_mode = None;
+        execution_ms = None;
+        applied_at = None;
+        checksum_sha256 = "b";
+      };
+      {
+        version = "0005";
+        name = "missing";
+        path = None;
+        dialect_override = None;
+        status = R.Missing_file;
+        tx_mode = None;
+        execution_ms = None;
+        applied_at = None;
+        checksum_sha256 = "";
+      };
+    ]
+  in
+  let status_json =
+    R.status_data_to_yojson ~dialect:Camavel_db.Dialect.Sqlite status_entries
+  in
+  Alcotest.(check int)
+    "status appliedCount" 1
+    (status_json |> member "appliedCount" |> to_int);
+  Alcotest.(check int)
+    "status pendingCount" 1
+    (status_json |> member "pendingCount" |> to_int);
+  Alcotest.(check int)
+    "status checksumMismatchCount" 1
+    (status_json |> member "checksumMismatchCount" |> to_int);
+  Alcotest.(check int)
+    "status missingFileCount" 1
+    (status_json |> member "missingFileCount" |> to_int);
+  Alcotest.(check bool)
+    "status migrations array" true
+    (match status_json |> member "migrations" with
+    | `List xs -> List.length xs = 5
+    | _ -> false);
+
+  let pretend_items : (R.migration_file * string list) list =
+    [
+      ( {
+          version = "0001";
+          name = "init";
+          path = "migrations/0001_init.sql";
+          dialect_override = Some Camavel_db.Dialect.Postgres;
+          tx_mode = Camavel_migrations.Splitter.Transactional;
+          sql = "CREATE TABLE t (id INT);";
+          checksum_sha256 = "abc";
+        },
+        [ "CREATE TABLE t (id INT)" ] );
+    ]
+  in
+  let pretend_json =
+    R.pretend_data_to_yojson ~dialect:Camavel_db.Dialect.Postgres pretend_items
+  in
+  Alcotest.(check bool)
+    "pretend migrations array" true
+    (match pretend_json |> member "migrations" with
+    | `List [ _ ] -> true
+    | _ -> false)
+
 let () =
   Alcotest.run "camavel_migrations"
     [
@@ -1009,5 +1228,7 @@ let () =
             test_nontx_concurrently_and_recovery;
           Alcotest.test_case "database URL credential redaction" `Quick
             test_credential_redaction;
+          Alcotest.test_case "runner errors, dialect parsing, and JSON" `Quick
+            test_runner_serializers_and_errors;
         ] );
     ]

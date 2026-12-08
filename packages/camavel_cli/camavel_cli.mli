@@ -11,6 +11,7 @@ module Starter_bundle = Starter_bundle
 module Dev_supervisor = Dev_supervisor
 module Subcommand_registry = Subcommand_registry
 module App_introspect = App_introspect
+module Cmd_config_check = Cmd_config_check
 module Cmd_db_check = Cmd_db_check
 module Cmd_migrations = Cmd_migrations
 module Cmd_route_list = Cmd_route_list

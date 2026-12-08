@@ -1035,6 +1035,76 @@ let test_capture_formatting_and_entry_validation () =
   ] ->
       Alcotest.(check string) "HTML entity label" "A <b> \"q\" 's' 't'" label
   | _ -> Alcotest.fail "HTML entity link not parsed");
+  List.iter
+    (fun bad ->
+      Alcotest.(check bool)
+        ("capture id rejected " ^ bad)
+        false
+        (Mail.Capture_driver.is_valid_entry_id bad))
+    [
+      "2026060T120000000Z-0123456789abcdef0123456789abcdef";
+      "20260601T120000000Z_0123456789abcdef0123456789abcdef";
+      "20260601T120000000Z-0123456789abcdef0123456789abcde";
+      "20260601T120000000Z-0123456789abcdef0123456789abcdef0";
+      "2026O601T120000000Z-0123456789abcdef0123456789abcdef";
+      "20260601T120000000Z-0123456789abcdef0123456789abcdeF";
+      " 20260601T120000000Z-0123456789abcdef0123456789abcdef";
+    ];
+  let html_edges =
+    Mail.Capture_driver.extract_links
+      ~html_body:
+        (Some
+           "<A HREF='https://upper.test/x'>Up</A><a class=\"c\" \
+            href=https://unquoted.test/y>Unquoted</a><a name=\"anchor\">No \
+            href</a><a href=\"mailto:ada@example.test\">Mail</a><a \
+            href=\"https://nested.test/z\"><span>Nested</span> label</a>")
+      ~text_body:""
+  in
+  let html_urls =
+    List.map (fun (l : Mail.Capture_driver.extracted_link) -> l.url) html_edges
+  in
+  Alcotest.(check (list string))
+    "HTML anchor case, quoting, and no-href handling"
+    [
+      "https://upper.test/x"; "https://unquoted.test/y"; "https://nested.test/z";
+    ]
+    html_urls;
+  let qp_body =
+    "line with equals = and trailing spaces   \n\
+     caf\xc3\xa9 and a very long line that should wrap when the quoted \
+     printable encoder reaches its soft limit because it keeps going with more \
+     words"
+  in
+  let now = now_for 6 in
+  let entry_id = "20260601T120000000Z-0123456789abcdef0123456789abcdef" in
+  let message_id = "msg-1@camavel.local" in
+  let qp_eml =
+    Mail.Capture_driver.format_eml ~entry_id ~message_id ~now
+      { base_valid_msg with text_body = qp_body }
+  in
+  Alcotest.(check bool)
+    "quoted-printable equals escaped" true
+    (contains_sub ~needle:"=3D" qp_eml);
+  Alcotest.(check bool)
+    "quoted-printable UTF-8 bytes escaped" true
+    (contains_sub ~needle:"=C3=A9" qp_eml);
+  Alcotest.(check bool)
+    "quoted-printable long body folds" true
+    (contains_sub ~needle:"=\r\n" qp_eml);
+  Alcotest.(check bool)
+    "quoted-printable trailing spaces escaped" true
+    (contains_sub ~needle:"=20" qp_eml);
+  let invalid_from =
+    Mail.Capture_driver.format_eml ~entry_id ~message_id ~now
+      {
+        base_valid_msg with
+        from_ = { name = Some "Bad <Name>"; email = "not an email" };
+      }
+  in
+  Alcotest.(check bool)
+    "invalid from falls back to raw email" true
+    (contains_sub ~needle:"not an email" invalid_from);
+
   Eio_main.run @@ fun stdenv ->
   let clock = Eio.Stdenv.clock stdenv in
   with_temp_dir stdenv "camavel_capture_edges" @@ fun ~path_str:_ ~dir ->

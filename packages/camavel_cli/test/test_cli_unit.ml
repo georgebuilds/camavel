@@ -965,6 +965,39 @@ let test_healthcheck_run_probe () =
     "healthcheck non-JSON body preserved" true
     (json_string env.data "body" = "not-jsn");
 
+  serve_once ~response:"HTTP/1.1 200 OK\r\n\r\nbody-until-eof" @@ fun port ->
+  let code, env, _ =
+    Camavel_cli.Cmd_healthcheck.run_probe ~net ~clock
+      ~url:(Printf.sprintf "http://127.0.0.1:%d/" port)
+      ~timeout_s:2.0
+  in
+  Alcotest.(check int)
+    "healthcheck eof body exit 0" 0
+    (Camavel_cli.Exit_code.to_int code);
+  Alcotest.(check string)
+    "healthcheck eof body read" "body-until-eof"
+    (json_string env.data "body");
+
+  serve_once ~response:"BOGUS\r\n\r\n" @@ fun port ->
+  let code, env, _ =
+    Camavel_cli.Cmd_healthcheck.run_probe ~net ~clock
+      ~url:(Printf.sprintf "http://127.0.0.1:%d/" port)
+      ~timeout_s:2.0
+  in
+  Alcotest.(check int)
+    "healthcheck malformed status exit 4" 4
+    (Camavel_cli.Exit_code.to_int code);
+  Alcotest.(check bool) "healthcheck malformed status ok=false" false env.ok;
+
+  let code, env, _ =
+    Camavel_cli.Cmd_healthcheck.run_probe ~net ~clock ~url:"http://127.0.0.1:1/"
+      ~timeout_s:Float.nan
+  in
+  Alcotest.(check int)
+    "healthcheck nan timeout exit 2" 2
+    (Camavel_cli.Exit_code.to_int code);
+  Alcotest.(check bool) "healthcheck nan timeout ok=false" false env.ok;
+
   List.iter
     (fun (url, expected) ->
       let code, env, lines =
@@ -1444,6 +1477,92 @@ let test_skills_check_findings_project () =
         (Camavel_cli.Exit_code.to_int code_noproj);
       Alcotest.(check bool) "missing project ok=false" false env_noproj.ok)
 
+let test_new_scaffold_profiles () =
+  with_cli_temp_dir "camavel_new_profiles" (fun tmp ->
+      let base target : Camavel_cli.Cmd_new.options =
+        {
+          target_dir = target;
+          package_name = None;
+          db = Camavel_cli.Cmd_new.Sqlite;
+          melange = false;
+          react = false;
+          minimal = false;
+          framework_path = None;
+          force = false;
+          json = true;
+        }
+      in
+      let run ?(mutate = fun o -> o) target =
+        Camavel_cli.Cmd_new.run_new (mutate (base target))
+      in
+      let created env =
+        Yojson.Safe.Util.(
+          env.Camavel_cli.Cli_json.data |> member "createdFiles" |> to_list
+          |> List.map to_string)
+      in
+      let check_profile label mutate expected_file =
+        let target = Filename.concat tmp label in
+        let code, env, lines = run ~mutate target in
+        if Camavel_cli.Exit_code.to_int code <> 0 then
+          Alcotest.fail
+            (Printf.sprintf "%s scaffold exit %d: %s" label
+               (Camavel_cli.Exit_code.to_int code)
+               (String.concat " | " lines));
+        Alcotest.(check bool) (label ^ " ok") true env.ok;
+        Alcotest.(check bool) (label ^ " created files") true (created env <> []);
+        Alcotest.(check bool)
+          (label ^ " contains " ^ expected_file)
+          true
+          (List.mem expected_file (created env));
+        Alcotest.(check bool)
+          (label ^ " dune-project written")
+          true
+          (Sys.file_exists (Filename.concat target "dune-project"))
+      in
+      check_profile "vue" (fun o -> o) "resources/js/app.ts";
+      check_profile "minimal"
+        (fun o -> { o with minimal = true })
+        "app/application.ml";
+      check_profile "react"
+        (fun o -> { o with react = true })
+        "resources/js/app.tsx";
+      check_profile "melange"
+        (fun o -> { o with melange = true })
+        "resources/js/app.js";
+      let code_conflict, _, _ =
+        run
+          ~mutate:(fun o -> { o with react = true; melange = true })
+          (Filename.concat tmp "conflict")
+      in
+      Alcotest.(check int)
+        "react and melange conflict exit 2" 2
+        (Camavel_cli.Exit_code.to_int code_conflict);
+      let code_empty, _, _ = run "" in
+      Alcotest.(check int)
+        "empty target exit 2" 2
+        (Camavel_cli.Exit_code.to_int code_empty);
+      let code_bad_pkg, _, _ =
+        run
+          ~mutate:(fun o -> { o with package_name = Some "../bad" })
+          (Filename.concat tmp "badpkg")
+      in
+      Alcotest.(check int)
+        "invalid package slug exit 2" 2
+        (Camavel_cli.Exit_code.to_int code_bad_pkg);
+      let existing = Filename.concat tmp "existing" in
+      write_cli_file (Filename.concat existing "keep.txt") "keep";
+      let code_existing, _, _ = run existing in
+      Alcotest.(check int)
+        "existing non-empty target exit 1" 1
+        (Camavel_cli.Exit_code.to_int code_existing);
+      let code_force, env_force, _ =
+        run ~mutate:(fun o -> { o with force = true }) existing
+      in
+      Alcotest.(check int)
+        "force overwrites existing target exit 0" 0
+        (Camavel_cli.Exit_code.to_int code_force);
+      Alcotest.(check bool) "force result ok" true env_force.ok)
+
 let test_skills_tsx_and_mlx_compilation () =
   with_cli_temp_dir "camavel_skills_tsx" (fun tmp ->
       write_cli_file
@@ -1689,6 +1808,324 @@ let test_migration_cli_error_paths () =
       Alcotest.(check int)
         "make:migration invalid name exit 2" 2
         (run [ "make:migration"; "../bad"; "--migrations-dir"; tmp; "--json" ]))
+
+let test_workflow_cli_list_inspect_retry_cancel () =
+  with_cli_temp_dir "camavel_workflow_cli" (fun tmp ->
+      let starter =
+        match
+          List.find_opt Sys.file_exists
+            [
+              "../../../starter/database/migrations";
+              "starter/database/migrations";
+            ]
+        with
+        | Some d -> d
+        | None -> Alcotest.fail "Could not locate starter migrations"
+      in
+      let migs = Filename.concat tmp "migrations" in
+      Array.iter
+        (fun name ->
+          let src = Filename.concat starter name in
+          if not (Sys.is_directory src) then
+            write_cli_file
+              (Filename.concat migs name)
+              (In_channel.with_open_bin src In_channel.input_all))
+        (Sys.readdir starter);
+      (match
+         Camavel_db.Workflow_store.Migration.write_to_dir ~migrations_dir:migs
+           ()
+       with
+      | Ok _ -> ()
+      | Error msg -> Alcotest.fail ("workflow migration write failed: " ^ msg));
+      let db = "sqlite3://" ^ Filename.concat tmp "workflow.sqlite3" in
+      let run args =
+        Camavel_cli.Cli_runner.run
+          ~registry:(Camavel_cli.Cli_runner.default_registry ())
+          ~argv:(Array.of_list ("camavel" :: args))
+          ()
+      in
+      let run_json args =
+        let rc, out = capture_stdout (fun () -> run (args @ [ "--json" ])) in
+        (rc, Yojson.Safe.from_string out)
+      in
+      let rc_mig =
+        let rc, _ =
+          run_json [ "migrate"; "--migrations-dir"; migs; "--database-url"; db ]
+        in
+        rc
+      in
+      Alcotest.(check int) "workflow cli migrate exit 0" 0 rc_mig;
+      let module Wf = Camavel.Workflow in
+      let module Ws = Camavel_db.Workflow_store in
+      let module Tx = Camavel_db.Tx in
+      let spec =
+        Wf.define ~name:"cli.demo" ~version:1 ~input:Wf.Codec.unit
+          ~output:Wf.Codec.string
+          ~run:(fun _ () -> "ok")
+          ()
+      in
+      let uri = Uri.of_string db in
+      let with_pool fn =
+        Eio_main.run @@ fun stdenv ->
+        Eio.Switch.run @@ fun sw ->
+        Camavel_db.Pool.with_pool ~sw ~clock:stdenv#clock
+          ~stdenv:(stdenv :> Eio_unix.Stdenv.base)
+          ~config:(Camavel_db.Pool.default_config uri)
+          fn
+      in
+      let start key =
+        with_pool @@ fun pool ->
+        Result.get_ok
+          (Tx.transaction pool (fun tx ->
+               match Wf.start tx spec ~idempotency_key:key () with
+               | Ok (Wf.Started r | Wf.Already_started r) -> Ok r.id
+               | Error msg -> Error msg))
+      in
+      let run_id = start "cli-run-1" in
+      let failed_id = start "cli-run-2" in
+      with_pool @@ fun pool ->
+      Result.get_ok
+        (Tx.transaction pool (fun tx ->
+             Ws.mark_run_terminal_tx tx ~run_id:failed_id ~status:`Failed
+               ~error:(Some "boom") ~now:(Ptime_clock.now ());
+             Ok ()));
+      let rc_list, list = run_json [ "workflow:list"; "--database-url"; db ] in
+      Alcotest.(check int) "workflow:list exit 0" 0 rc_list;
+      Alcotest.(check int)
+        "workflow:list count" 2
+        (json_int (json_member list "data") "count");
+      let rc_failed, failed =
+        run_json [ "workflow:list"; "--database-url"; db; "--status"; "failed" ]
+      in
+      Alcotest.(check int) "workflow:list failed exit 0" 0 rc_failed;
+      Alcotest.(check int)
+        "workflow:list failed count" 1
+        (json_int (json_member failed "data") "count");
+      let rc_bad_status, _ =
+        run_json
+          [ "workflow:list"; "--database-url"; db; "--status"; "nonsense" ]
+      in
+      Alcotest.(check int) "workflow:list bad status exit 2" 2 rc_bad_status;
+      let rc_bad_limit, _ =
+        run_json [ "workflow:list"; "--database-url"; db; "--limit"; "0" ]
+      in
+      Alcotest.(check int) "workflow:list bad limit exit 2" 2 rc_bad_limit;
+      let rc_inspect, inspect =
+        run_json [ "workflow:inspect"; run_id; "--database-url"; db ]
+      in
+      Alcotest.(check int) "workflow:inspect exit 0" 0 rc_inspect;
+      Alcotest.(check string)
+        "workflow:inspect run id" run_id
+        (json_string (json_member (json_member inspect "data") "run") "id");
+      let rc_missing, _ =
+        run_json [ "workflow:inspect"; "missing"; "--database-url"; db ]
+      in
+      Alcotest.(check int) "workflow:inspect missing exit 1" 1 rc_missing;
+      let rc_cancel, cancel =
+        run_json
+          [
+            "workflow:cancel";
+            run_id;
+            "--database-url";
+            db;
+            "--reason";
+            "operator";
+          ]
+      in
+      Alcotest.(check int) "workflow:cancel exit 0" 0 rc_cancel;
+      Alcotest.(check string)
+        "workflow:cancel run id" run_id
+        (json_string (json_member cancel "data") "runId");
+      let rc_cancel_missing, _ =
+        run_json [ "workflow:cancel"; "missing"; "--database-url"; db ]
+      in
+      Alcotest.(check int) "workflow:cancel missing exit 1" 1 rc_cancel_missing;
+      let rc_retry, retry =
+        run_json [ "workflow:retry"; failed_id; "--database-url"; db ]
+      in
+      Alcotest.(check int) "workflow:retry exit 0" 0 rc_retry;
+      Alcotest.(check string)
+        "workflow:retry run id" failed_id
+        (json_string (json_member retry "data") "runId");
+      let rc_retry_again, _ =
+        run_json [ "workflow:retry"; failed_id; "--database-url"; db ]
+      in
+      Alcotest.(check int) "workflow:retry settled run exit 1" 1 rc_retry_again;
+      let rc_retry_missing, _ =
+        run_json [ "workflow:retry"; "missing"; "--database-url"; db ]
+      in
+      Alcotest.(check int) "workflow:retry missing exit 1" 1 rc_retry_missing)
+
+let test_tinker_eval_and_interactive_paths () =
+  with_cli_temp_dir "camavel_tinker_paths" (fun tmp ->
+      let project = Filename.concat tmp "project" in
+      write_cli_file
+        (Filename.concat project "dune-project")
+        "(lang dune 3.25)\n(name acme_blog)\n";
+      write_cli_file
+        (Filename.concat project "app/dune")
+        "(library (name acme_blog_app))\n";
+      write_cli_file
+        (Filename.concat project "bin/dune")
+        "(executable (name main))\n";
+      write_cli_file
+        (Filename.concat project "shared/dune")
+        "(library (name acme_blog_shared))\n";
+      let fake_bin = Filename.concat tmp "fake-bin" in
+      Unix.mkdir fake_bin 0o755;
+      let fake_dune = Filename.concat fake_bin "dune" in
+      write_cli_file fake_dune
+        "#!/bin/sh\n\
+         case \"$FAKE_DUNE_MODE\" in\n\
+         error) echo 'Error: This expression has type string'; exit 2 ;;\n\
+         nonzero) exit 3 ;;\n\
+         *) echo '- : int = 2'; exit 0 ;;\n\
+         esac\n";
+      Unix.chmod fake_dune 0o755;
+      let old_path = Option.value (Sys.getenv_opt "PATH") ~default:"" in
+      let old_mode = Sys.getenv_opt "FAKE_DUNE_MODE" in
+      Fun.protect
+        ~finally:(fun () ->
+          Unix.putenv "PATH" old_path;
+          Unix.putenv "FAKE_DUNE_MODE" (Option.value old_mode ~default:""))
+        (fun () ->
+          Unix.putenv "PATH" (fake_bin ^ ":" ^ old_path);
+          let opts expr : Camavel_cli.Cmd_tinker.options =
+            { root_override = Some project; eval_expr = expr; json = true }
+          in
+          Unix.putenv "FAKE_DUNE_MODE" "success";
+          let code, env, _ =
+            Camavel_cli.Cmd_tinker.run_tinker (opts (Some "1 + 1"))
+          in
+          Alcotest.(check int)
+            "tinker eval success exit 0" 0
+            (Camavel_cli.Exit_code.to_int code);
+          Alcotest.(check bool) "tinker eval success ok" true env.ok;
+          Alcotest.(check bool)
+            "tinker eval output contains result" true
+            (let out =
+               Yojson.Safe.Util.(env.data |> member "output" |> to_string)
+             in
+             contains_sub out "2");
+          Unix.putenv "FAKE_DUNE_MODE" "error";
+          let code_err, env_err, _ =
+            Camavel_cli.Cmd_tinker.run_tinker (opts (Some "bad expression"))
+          in
+          Alcotest.(check int)
+            "tinker eval error exit 1" 1
+            (Camavel_cli.Exit_code.to_int code_err);
+          Alcotest.(check bool) "tinker eval error ok=false" false env_err.ok;
+          Unix.putenv "FAKE_DUNE_MODE" "success";
+          let code_int, env_int, _ =
+            Camavel_cli.Cmd_tinker.run_tinker (opts None)
+          in
+          Alcotest.(check int)
+            "tinker interactive success exit 0" 0
+            (Camavel_cli.Exit_code.to_int code_int);
+          Alcotest.(check string)
+            "tinker interactive status" "exited"
+            (json_string env_int.data "status");
+          Unix.putenv "FAKE_DUNE_MODE" "nonzero";
+          let code_int_err, env_int_err, _ =
+            Camavel_cli.Cmd_tinker.run_tinker (opts None)
+          in
+          Alcotest.(check int)
+            "tinker interactive nonzero exit 4" 4
+            (Camavel_cli.Exit_code.to_int code_int_err);
+          Alcotest.(check bool)
+            "tinker interactive nonzero ok=false" false env_int_err.ok))
+
+let test_config_check_cli () =
+  with_cli_temp_dir "camavel_config_check_cli" (fun tmp ->
+      let public_dir = Filename.concat tmp "public" in
+      write_cli_file
+        (Filename.concat public_dir "build/.vite/manifest.json")
+        {|{"resources/js/app.ts":{"file":"assets/app-abc123.js","css":["assets/app-abc123.css"],"isEntry":true}}|};
+      write_cli_file
+        (Filename.concat public_dir "build/assets/app-abc123.js")
+        "console.log('camavel');\n";
+      write_cli_file
+        (Filename.concat public_dir "build/assets/app-abc123.css")
+        "body { margin: 0; }\n";
+      let empty_dotenv = Filename.concat tmp "empty.env" in
+      write_cli_file empty_dotenv "";
+      let bad_dotenv = Filename.concat tmp "bad.env" in
+      write_cli_file bad_dotenv "NOT A VALID LINE\n";
+      let app_key =
+        "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+      in
+      let base =
+        [
+          ("APP_ENV", "production");
+          ("APP_NAME", "CamavelProd");
+          ("APP_URL", "https://publish.example.com");
+          ("APP_KEY", app_key);
+          ( "DATABASE_URL",
+            "postgresql://camavel:SuperSecretDbPass99@postgres:5432/camavel" );
+          ("PUBLIC_DIR", public_dir);
+          ("TRUSTED_PROXIES", "172.28.0.0/24");
+          ("SESSION_DRIVER", "database");
+          ("MAIL_DRIVER", "smtp");
+          ("SECURE_COOKIES", "true");
+        ]
+      in
+      let env_of pairs key = List.assoc_opt key pairs in
+      let evaluate ?env_override ?dotenv_path ?public_dir pairs =
+        Camavel_cli.Cmd_config_check.evaluate_from_env ?env_override
+          ?dotenv_path ?public_dir ~process_env:(env_of pairs) ()
+      in
+      let code, env, lines =
+        evaluate ~dotenv_path:empty_dotenv ~public_dir base
+      in
+      if Camavel_cli.Exit_code.to_int code <> 0 then
+        Alcotest.fail
+          (Printf.sprintf "config:check valid exit %d: %s"
+             (Camavel_cli.Exit_code.to_int code)
+             (String.concat " | " lines));
+      Alcotest.(check bool) "config:check valid ok" true env.ok;
+      Alcotest.(check bool)
+        "config:check human header" true
+        (match lines with
+        | l :: _ -> contains_sub l "env=production" && contains_sub l "ok=true"
+        | [] -> false);
+      let code_env, env_env, _ = evaluate ~env_override:"staging" [] in
+      Alcotest.(check int)
+        "config:check invalid env exit 2" 2
+        (Camavel_cli.Exit_code.to_int code_env);
+      Alcotest.(check bool) "config:check invalid env ok=false" false env_env.ok;
+      let code_tls, _, _ =
+        Camavel_cli.Cmd_config_check.evaluate_from_env ~tls_min_days:(-1)
+          ~process_env:(env_of base) ()
+      in
+      Alcotest.(check int)
+        "config:check negative tls days exit 2" 2
+        (Camavel_cli.Exit_code.to_int code_tls);
+      let no_key = List.remove_assoc "APP_KEY" base in
+      let code_key, env_key, _ = evaluate ~dotenv_path:empty_dotenv no_key in
+      Alcotest.(check int)
+        "config:check missing key exit 3" 3
+        (Camavel_cli.Exit_code.to_int code_key);
+      Alcotest.(check bool) "config:check missing key ok=false" false env_key.ok;
+      let code_dotenv, _, _ =
+        evaluate ~dotenv_path:(Filename.concat tmp "missing.env") base
+      in
+      Alcotest.(check int)
+        "config:check missing dotenv exit 3" 3
+        (Camavel_cli.Exit_code.to_int code_dotenv);
+      let code_bad_dotenv, _, _ = evaluate ~dotenv_path:bad_dotenv base in
+      Alcotest.(check int)
+        "config:check bad dotenv exit 3" 3
+        (Camavel_cli.Exit_code.to_int code_bad_dotenv);
+      let no_manifest = Filename.concat tmp "no-manifest" in
+      write_cli_file (Filename.concat no_manifest "index.html") "ok";
+      let code_manifest, env_manifest, _ =
+        evaluate ~dotenv_path:empty_dotenv ~public_dir:no_manifest base
+      in
+      Alcotest.(check int)
+        "config:check missing manifest exit 3" 3
+        (Camavel_cli.Exit_code.to_int code_manifest);
+      Alcotest.(check bool)
+        "config:check missing manifest ok=false" false env_manifest.ok)
 
 let test_migration_cli_success_paths () =
   with_cli_temp_dir "camavel_mig_success" (fun tmp ->
@@ -2796,6 +3233,8 @@ let () =
             `Quick test_skills_check_findings_project;
           Alcotest.test_case "skills:check TSX and MLX compilation" `Quick
             test_skills_tsx_and_mlx_compilation;
+          Alcotest.test_case "new scaffold profiles and conflicts" `Quick
+            test_new_scaffold_profiles;
         ] );
       ( "tinker_dev",
         [
@@ -2819,6 +3258,12 @@ let () =
             `Quick test_migration_cli_error_paths;
           Alcotest.test_case "migration CLI success paths" `Quick
             test_migration_cli_success_paths;
+          Alcotest.test_case "config:check CLI success and error paths" `Quick
+            test_config_check_cli;
+          Alcotest.test_case "tinker eval and interactive process paths" `Quick
+            test_tinker_eval_and_interactive_paths;
+          Alcotest.test_case "workflow CLI list, inspect, retry, and cancel"
+            `Quick test_workflow_cli_list_inspect_retry_cancel;
           Alcotest.test_case "migration resolve failed nontx over SQLite" `Quick
             test_migration_resolve_failed_nontx_sqlite;
         ] );

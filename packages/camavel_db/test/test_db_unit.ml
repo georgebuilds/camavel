@@ -21,6 +21,111 @@ let test_database_url_redaction () =
         "dialect is postgres" true
         (Camavel_db.Database_url.dialect url = Camavel_db.Dialect.Postgres)
 
+let test_database_url_parse_and_redact_matrix () =
+  let module U = Camavel_db.Database_url in
+  let expect_error label raw check =
+    match U.parse raw with
+    | Ok _ -> Alcotest.fail (label ^ " unexpectedly parsed")
+    | Error err -> check err
+  in
+  expect_error "empty" "" (function
+    | `Empty -> ()
+    | _ -> Alcotest.fail "expected Empty");
+  expect_error "blank" "   " (function
+    | `Empty -> ()
+    | _ -> Alcotest.fail "expected Empty");
+  expect_error "missing postgres host" "postgresql://" (function
+    | `Missing_postgres_host _ -> ()
+    | _ -> Alcotest.fail "expected Missing_postgres_host");
+  expect_error "missing sqlite target" "sqlite3:" (function
+    | `Missing_sqlite_target _ -> ()
+    | _ -> Alcotest.fail "expected Missing_sqlite_target");
+  expect_error "sqlite relative target" "sqlite3:relative.db" (function
+    | `Malformed_uri _ -> ()
+    | _ -> Alcotest.fail "expected Malformed_uri");
+  expect_error "postgres without slashes" "postgresql:host/db" (function
+    | `Malformed_uri _ -> ()
+    | _ -> Alcotest.fail "expected Malformed_uri");
+  expect_error "unsupported scheme" "mysql://host/db" (function
+    | `Unsupported_scheme _ -> ()
+    | _ -> Alcotest.fail "expected Unsupported_scheme");
+  expect_error "control characters" "postgresql://ho\nst/db" (function
+    | `Malformed_uri _ -> ()
+    | _ -> Alcotest.fail "expected Malformed_uri");
+  expect_error "non numeric port" "postgresql://host:abc/db" (function
+    | `Malformed_uri _ -> ()
+    | _ -> Alcotest.fail "expected Malformed_uri");
+  expect_error "empty port" "postgresql://host:/db" (function
+    | `Malformed_uri _ -> ()
+    | _ -> Alcotest.fail "expected Malformed_uri");
+  expect_error "port zero" "postgresql://host:0/db" (function
+    | `Malformed_uri _ -> ()
+    | _ -> Alcotest.fail "expected Malformed_uri");
+  expect_error "port too large" "postgresql://host:70000/db" (function
+    | `Malformed_uri _ -> ()
+    | _ -> Alcotest.fail "expected Malformed_uri");
+  expect_error "unterminated ipv6" "postgresql://[::1/db" (function
+    | `Malformed_uri _ -> ()
+    | _ -> Alcotest.fail "expected Malformed_uri");
+  expect_error "ipv6 trailing characters" "postgresql://[::1]x/db" (function
+    | `Malformed_uri _ -> ()
+    | _ -> Alcotest.fail "expected Malformed_uri");
+  expect_error "ipv6 empty port" "postgresql://[::1]:/db" (function
+    | `Malformed_uri _ -> ()
+    | _ -> Alcotest.fail "expected Malformed_uri");
+  (match U.parse "sqlite::memory:" with
+  | Ok url ->
+      Alcotest.(check bool)
+        "sqlite memory dialect" true
+        (U.dialect url = Camavel_db.Dialect.Sqlite)
+  | Error err -> Alcotest.fail (U.error_to_string err));
+  (match U.parse "postgres://u:p@127.0.0.1:5432/db?password=secret&token=t" with
+  | Error err -> Alcotest.fail (U.error_to_string err)
+  | Ok url ->
+      let fingerprint = U.non_secret_fingerprint_input url in
+      Alcotest.(check bool)
+        "fingerprint omits password" false
+        (String.length fingerprint > 0
+        &&
+        let rec has sub s i =
+          if i + String.length sub > String.length s then false
+          else if String.sub s i (String.length sub) = sub then true
+          else has sub s (i + 1)
+        in
+        has "secret" fingerprint 0 || has "token=t" fingerprint 0));
+  let redacted =
+    U.redact_raw
+      "postgresql://user:supersecret@host:bad/db?password=p1&pass=p2&pwd=p3&sslpassword=p4&secret=p5&token=p6&api_key=p7&sslmode=require"
+  in
+  List.iter
+    (fun secret ->
+      Alcotest.(check bool)
+        ("redacts " ^ secret) false
+        (let rec has sub s i =
+           if i + String.length sub > String.length s then false
+           else if String.sub s i (String.length sub) = sub then true
+           else has sub s (i + 1)
+         in
+         has secret redacted 0))
+    [
+      "supersecret";
+      "password=p1";
+      "pass=p2";
+      "pwd=p3";
+      "sslpassword=p4";
+      "secret=p5";
+      "token=p6";
+      "api_key=p7";
+    ];
+  Alcotest.(check bool)
+    "redaction keeps non-secret query" true
+    (let rec has sub s i =
+       if i + String.length sub > String.length s then false
+       else if String.sub s i (String.length sub) = sub then true
+       else has sub s (i + 1)
+     in
+     has "sslmode=require" redacted 0)
+
 let test_sqlite_pool_ping_and_tx () =
   Eio_main.run @@ fun stdenv ->
   Eio.Switch.run @@ fun sw ->
@@ -176,6 +281,8 @@ let () =
         [
           Alcotest.test_case "database_url redaction" `Quick
             test_database_url_redaction;
+          Alcotest.test_case "database_url parse and redact matrix" `Quick
+            test_database_url_parse_and_redact_matrix;
           Alcotest.test_case "sqlite pool ping and tx" `Quick
             test_sqlite_pool_ping_and_tx;
           Alcotest.test_case "job spec validation and backoff" `Quick

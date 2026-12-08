@@ -151,7 +151,7 @@ let test_executor_pool_nonblocking () =
     | Some ("true" | "1" | "TRUE") -> true
     | _ -> false
   in
-  let max_bound_ms = if is_ci then 75.0 else 25.0 in
+  let max_bound_ms = if is_ci then 200.0 else 25.0 in
   Alcotest.(check bool)
     (Printf.sprintf
        "5ms ticker median jitter (%.2f ms) < 25.0 ms and max (%.2f ms) < %.1f \

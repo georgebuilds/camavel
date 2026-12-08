@@ -590,6 +590,71 @@ let run_legacy_password_upgrade _dialect pool =
           ~email:"short-legacy@example.com" ~password:"short888"
           ~remember_me:false))
 
+let test_password_cost_plaintext_and_phc_validation () =
+  let module A = Camavel.Auth.Password in
+  let valid = A.owasp_production in
+  (match A.validate_cost valid with
+  | Ok _ -> ()
+  | Error msg -> Alcotest.fail ("OWASP cost rejected: " ^ msg));
+  let invalid_cost label cost =
+    match A.validate_cost cost with
+    | Error msg ->
+        Alcotest.(check bool) (label ^ " message") true (String.length msg > 0)
+    | Ok _ -> Alcotest.fail (label ^ " was accepted")
+  in
+  invalid_cost "small memory" { valid with m_cost_kib = 1023 };
+  invalid_cost "large memory" { valid with m_cost_kib = 4_194_305 };
+  invalid_cost "zero time" { valid with t_cost = 0 };
+  invalid_cost "large time" { valid with t_cost = 1001 };
+  invalid_cost "zero lanes" { valid with parallelism = 0 };
+  invalid_cost "large lanes" { valid with parallelism = 65 };
+  invalid_cost "memory below lanes"
+    { valid with m_cost_kib = 1024; parallelism = 200 };
+  invalid_cost "small hash" { valid with hash_len = 15 };
+  invalid_cost "large hash" { valid with hash_len = 1025 };
+  invalid_cost "small salt" { valid with salt_len = 15 };
+  invalid_cost "large salt" { valid with salt_len = 1025 };
+  (match A.validate_plain "correct horse battery staple" with
+  | Ok _ -> ()
+  | Error _ -> Alcotest.fail "valid password rejected");
+  (match A.validate_plain "short" with
+  | Error (`Too_short _) -> ()
+  | _ -> Alcotest.fail "short password accepted");
+  (match A.validate_plain (String.make 129 'a') with
+  | Error (`Too_long _) -> ()
+  | _ -> Alcotest.fail "long password accepted");
+  (match A.validate_plain "has\000nul byte" with
+  | Error `Contains_null_byte -> ()
+  | _ -> Alcotest.fail "NUL password accepted");
+  let valid_phc =
+    "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHRzb21lc2FsdA$AAAAAAAAAAAAAAAAAAAAAA"
+  in
+  (match A.of_phc_string valid_phc with
+  | Ok hash ->
+      Alcotest.(check string) "PHC roundtrip" valid_phc (A.to_phc_string hash)
+  | Error err ->
+      Alcotest.fail
+        ("valid PHC rejected: " ^ Format.asprintf "%a" A.pp_error err));
+  List.iter
+    (fun bad ->
+      match A.of_phc_string bad with
+      | Error err ->
+          Alcotest.(check bool)
+            ("malformed PHC message " ^ bad)
+            true
+            (String.length (Format.asprintf "%a" A.pp_error err) > 0)
+      | Ok _ -> Alcotest.fail ("malformed PHC accepted: " ^ bad))
+    [
+      "";
+      "not-a-phc";
+      "$argon2i$v=19$m=19456,t=2,p=1$c29tZXNhbHRzb21lc2FsdA$AAAAAAAAAAAAAAAAAAAAAA";
+      "$argon2id$v=18$m=19456,t=2,p=1$c29tZXNhbHRzb21lc2FsdA$AAAAAAAAAAAAAAAAAAAAAA";
+      "$argon2id$v=19$m=abc,t=2,p=1$c29tZXNhbHRzb21lc2FsdA$AAAAAAAAAAAAAAAAAAAAAA";
+      "$argon2id$v=19$m=19456,t=2,p=1$***$AAAAAAAAAAAAAAAAAAAAAA";
+      "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHRzb21lc2FsdA$short";
+      "$argon2id$v=19$m=19456,t=2,p=1";
+    ]
+
 let () =
   let mdir = migrations_dir () in
   Alcotest.run "test_auth_flows"
@@ -603,4 +668,10 @@ let () =
         Camavel_test.Db_harness.dual_dialect_cases ~migrations_dir:mdir
           "legacy_verifier fallback and immediate transparent Argon2id upgrade"
           run_legacy_password_upgrade );
+      ( "Password_validation",
+        [
+          Alcotest.test_case
+            "Argon2id cost bounds, plaintext limits, and PHC validation" `Quick
+            test_password_cost_plaintext_and_phc_validation;
+        ] );
     ]

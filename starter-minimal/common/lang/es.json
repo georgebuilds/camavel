@@ -1,0 +1,6 @@
+{
+  "home.title": "Una aplicación Camavel limpia",
+  "home.body": "Empieza a crear con autenticación, trabajos, correo, caché y rutas tipadas ya configurados.",
+  "auth.sign_in": "Iniciar sesión",
+  "auth.register": "Crear cuenta"
+}

@@ -30,6 +30,22 @@ Camavel supports four first-class frontend paths that share the exact same domai
 
 For the full audited 19-capability matrix across `@inertiajs/vue3` and `@inertiajs/react` backed by golden wire fixtures, see [Inertia v3 compatibility](/reference/inertia-compatibility).
 
+### Localization shared props and `Accept-Language`
+
+`Camavel_http.Accept_language.negotiate` parses client language ranges and q-values, distinguishes exact locale matches from same-language regional fallbacks, honors more-specific `q=0` exclusions, and returns a deterministic fallback. The minimal scaffold negotiates `en_US`, `es`, and `fr`, loads the matching `lang/<locale>.json` catalog, and exposes `locale` and `translations` through Inertia shared props while using the BCP 47 tag for `<html lang>`:
+
+```ocaml check
+let negotiate_locale (req : Camavel_http.Request.t) =
+  Camavel_http.Accept_language.negotiate
+    (Camavel_http.Request.header req "Accept-Language")
+
+let negotiate_lang_attribute (req : Camavel_http.Request.t) =
+  negotiate_locale req
+  |> String.map (fun c -> if c = '_' then '-' else c)
+```
+
+Applications can pass the negotiated catalog through `Config.make ~shared_props`, and use the same value in `~default_lang`. Locale responses should vary on `Accept-Language` (the minimal scaffold adds that header automatically). A session-backed locale override can wrap this resolver by checking the session first and validating the value against the supported catalog list.
+
 ### Per-request `<head>`, `lang`, and `body_class`
 
 Use `Config.make ~default_head ~default_lang` for site-wide `<head>` tags and session or header locale resolution, and pass `?lang`, `?body_class`, and `?head` to `Camavel_inertia.render` for page-specific social metadata, canonical links, or JSON-LD:

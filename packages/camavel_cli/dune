@@ -117,6 +117,14 @@
    ../../.env.production.example
    %{target})))
 
+(rule
+ (target starter_minimal_bundle.ml)
+ (deps
+  (:gen ./gen/gen_starter_minimal_bundle.exe)
+  (source_tree ../../starter-minimal))
+ (action
+  (run %{gen} ../../starter-minimal %{target})))
+
 (library
  (name camavel_cli)
  (public_name camavel_cli)
@@ -129,7 +137,9 @@
    --exclude-files
    starter_melange_bundle.ml
    --exclude-files
-   starter_react_bundle.ml))
+   starter_react_bundle.ml
+   --exclude-files
+   starter_minimal_bundle.ml))
  (libraries
   camavel_db.pg_bytecode_shim
   camavel

@@ -289,6 +289,7 @@
         "workspaceLabel": "Default MIT",
         "apiHref": "/api/camavel_http/index.html",
         "modules": [
+          "Accept_language",
           "Body",
           "Camavel_http",
           "Client",
@@ -326,6 +327,10 @@
           "Trusted_proxy"
         ],
         "moduleLinks": [
+          {
+            "name": "Accept_language",
+            "apiHref": "/api/camavel_http/Camavel_http/Accept_language/index.html"
+          },
           {
             "name": "Body",
             "apiHref": "/api/camavel_http/Camavel_http/Body/index.html"
@@ -452,7 +457,7 @@
           },
           {
             "name": "Signed_url",
-            "apiHref": "/api/camavel_http/Camavel_http/Signed_url/index.html"
+            "apiHref": "/api/camavel_http/Camavel_http/index.html"
           },
           {
             "name": "Static",
@@ -686,7 +691,7 @@
           },
           {
             "name": "Auth_email_verification",
-            "apiHref": "/api/camavel/Camavel/Auth/Email_verification/index.html"
+            "apiHref": "/api/camavel/Camavel/Auth/index.html"
           },
           {
             "name": "Auth_password",
@@ -940,6 +945,7 @@
           "Project_context",
           "Starter_bundle",
           "Starter_melange_bundle",
+          "Starter_minimal_bundle",
           "Starter_react_bundle",
           "Subcommand_registry"
         ],
@@ -1042,6 +1048,10 @@
           },
           {
             "name": "Starter_melange_bundle",
+            "apiHref": "/api/camavel_cli/Camavel_cli/index.html"
+          },
+          {
+            "name": "Starter_minimal_bundle",
             "apiHref": "/api/camavel_cli/Camavel_cli/index.html"
           },
           {

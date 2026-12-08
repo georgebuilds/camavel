@@ -10,6 +10,10 @@ type limits = {
   max_file_bytes : int64;  (** Default: 10_485_760L (10 MiB per file) *)
   max_total_bytes : int;  (** Default: 11_534_336 (11 MiB total wire body) *)
   allowed_mimes : Mime_sniff.verified_mime list;
+  max_image_width : int;
+      (** Default: [Mime_sniff.default_max_image_width] (8192 pixels) *)
+  max_image_height : int;
+      (** Default: [Mime_sniff.default_max_image_height] (8192 pixels) *)
 }
 
 val default_limits : limits
@@ -77,10 +81,14 @@ val parse_request :
     writing past [512] bytes, streams subsequent chunks directly to
     [<temp_dir>/<uuid>.part] (created with [`Exclusive 0o600]), updates
     [Digestif.SHA256.ctx] incrementally, and checks [max_file_bytes] before
-    every write. 4. Parts without [filename] are accumulated as UTF-8 form
-    fields bounded by [limits.max_field_bytes] and [limits.max_fields]. 5.
-    Registers an [Eio.Switch.on_release (Request.sw req)] hook for every staged
-    file and immediately unlinks all staged [.part] files if [parse_request]
-    returns [Error _] or raises [Eio.Cancel.Cancelled]. *)
+    every write. PNG, JPEG, and WebP parts additionally retain at most
+    [Mime_sniff.max_image_header_bytes] and must pass
+    [Mime_sniff.image_dimensions] with [max_image_width] and [max_image_height]
+    before staging succeeds. 4. Parts without [filename] are accumulated as
+    UTF-8 form fields bounded by [limits.max_field_bytes] and
+    [limits.max_fields]. 5. Registers an
+    [Eio.Switch.on_release (Request.sw req)] hook for every staged file and
+    immediately unlinks all staged [.part] files if [parse_request] returns
+    [Error _] or raises [Eio.Cancel.Cancelled]. *)
 
 val cleanup_all : parsed -> unit

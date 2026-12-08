@@ -1,5 +1,6 @@
-(** Pure 512-byte magic-signature MIME classifier for verifying streamed uploads
-    independently of client-supplied extensions. *)
+(** Pure 512-byte magic-signature MIME classifier and decoder-free image header
+    dimension parser for verifying streamed uploads independently of
+    client-supplied extensions. *)
 
 (** {1 Overview} *)
 
@@ -11,6 +12,8 @@ type verified_mime =
   | Jpeg  (** "image/jpeg" *)
   | Webp  (** "image/webp" *)
   | Text_plain  (** "text/plain" *)
+
+type dimensions = { width : int; height : int }
 
 type rejection =
   | Empty_payload
@@ -28,9 +31,29 @@ type rejection =
   | Disallowed_mime of { detected : string; allowed : string list }
       (** Matched a valid signature that is not enabled in the caller's
           [allowlist]. *)
+  | Invalid_image_header of { detected : string; reason : string }
+      (** The image signature matched, but its dimension-bearing header was
+          truncated, malformed, or unsupported. *)
+  | Image_dimensions_exceeded of {
+      detected : string;
+      width : int64;
+      height : int64;
+      max_width : int;
+      max_height : int;
+    }  (** The declared dimensions exceed the configured decode-safety cap. *)
 
 val max_sniff_bytes : int
 (** Equal to [512]. *)
+
+val max_image_header_bytes : int
+(** Equal to [65_536]. Multipart retains at most this many initial image bytes
+    while looking for dimensions, preserving bounded memory. *)
+
+val default_max_image_width : int
+(** Equal to [8_192] pixels. *)
+
+val default_max_image_height : int
+(** Equal to [8_192] pixels. *)
 
 val default_allowlist : verified_mime list
 (** [[Pdf; Png; Jpeg; Webp; Text_plain]]. *)
@@ -41,6 +64,16 @@ val equal : verified_mime -> verified_mime -> bool
 val pp : Format.formatter -> verified_mime -> unit
 val pp_rejection : Format.formatter -> rejection -> unit
 val rejection_to_user_message : rejection -> string
+
+val image_dimensions :
+  ?max_width:int -> ?max_height:int -> string -> (dimensions, rejection) result
+(** Reads dimensions directly from PNG [IHDR], JPEG [SOF0], [SOF1], or [SOF2],
+    and WebP [VP8 ], [VP8L], or [VP8X] headers without decoding pixels or using
+    C bindings. JPEG APP/COM segments and non-image WebP RIFF chunks are skipped
+    with bounds checks. Width and height must be positive and are checked
+    against [max_width] and [max_height] (both default to [8192]) before being
+    returned. The input must include the complete dimension-bearing header;
+    [Multipart] supplies at most [max_image_header_bytes]. *)
 
 val sniff :
   ?allowlist:verified_mime list ->

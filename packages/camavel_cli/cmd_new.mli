@@ -11,6 +11,7 @@ type options = {
   db : db_profile;
   melange : bool;
   react : bool;
+  minimal : bool;
   framework_path : string option;
   force : bool;
   json : bool;

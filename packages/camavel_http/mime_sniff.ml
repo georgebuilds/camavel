@@ -1,6 +1,8 @@
-(* MIT License. Pure 512-byte magic-signature MIME classifier for streaming uploads. *)
+(* MIT License. Pure magic-signature MIME classifier and image-header dimension
+   parser for streaming uploads. *)
 
 type verified_mime = Pdf | Png | Jpeg | Webp | Text_plain
+type dimensions = { width : int; height : int }
 
 type rejection =
   | Empty_payload
@@ -8,8 +10,19 @@ type rejection =
   | Blocked_executable of { detected : string }
   | Binary_or_invalid_utf8
   | Disallowed_mime of { detected : string; allowed : string list }
+  | Invalid_image_header of { detected : string; reason : string }
+  | Image_dimensions_exceeded of {
+      detected : string;
+      width : int64;
+      height : int64;
+      max_width : int;
+      max_height : int;
+    }
 
 let max_sniff_bytes = 512
+let max_image_header_bytes = 65_536
+let default_max_image_width = 8_192
+let default_max_image_height = 8_192
 let default_allowlist = [ Pdf; Png; Jpeg; Webp; Text_plain ]
 
 let to_mime_string = function
@@ -42,6 +55,12 @@ let pp_rejection fmt = function
   | Disallowed_mime { detected; allowed } ->
       Format.fprintf fmt "disallowed_mime(%s; allowed=%s)" detected
         (String.concat "," allowed)
+  | Invalid_image_header { detected; reason } ->
+      Format.fprintf fmt "invalid_image_header(%s; %s)" detected reason
+  | Image_dimensions_exceeded { detected; width; height; max_width; max_height }
+    ->
+      Format.fprintf fmt "image_dimensions_exceeded(%s; %Ldx%Ld; max=%dx%d)"
+        detected width height max_width max_height
 
 let rejection_to_user_message = function
   | Empty_payload -> "Uploaded file is empty."
@@ -56,6 +75,14 @@ let rejection_to_user_message = function
       Printf.sprintf "File type %s is not allowed (accepted types: %s)."
         detected
         (String.concat ", " allowed)
+  | Invalid_image_header { detected; reason } ->
+      Printf.sprintf "The %s header is incomplete or invalid (%s)." detected
+        reason
+  | Image_dimensions_exceeded { detected; width; height; max_width; max_height }
+    ->
+      Printf.sprintf
+        "The %s dimensions %Ldx%Ld exceed the maximum allowed %dx%d pixels."
+        detected width height max_width max_height
 
 let index_substring ~haystack ~needle =
   let hlen = String.length haystack in
@@ -274,3 +301,200 @@ let sniff ?(allowlist = default_allowlist) ~is_complete raw =
               if is_clean_utf8_text ~allow_trailing_split s then
                 check_allowlist allowlist Text_plain
               else Error Binary_or_invalid_utf8)
+
+let byte s i = Char.code s.[i]
+let u16_be s i = (byte s i lsl 8) lor byte s (i + 1)
+let u16_le s i = byte s i lor (byte s (i + 1) lsl 8)
+
+let u24_le s i =
+  Int64.logor
+    (Int64.of_int (byte s i))
+    (Int64.logor
+       (Int64.shift_left (Int64.of_int (byte s (i + 1))) 8)
+       (Int64.shift_left (Int64.of_int (byte s (i + 2))) 16))
+
+let u32_be s i =
+  Int64.logor
+    (Int64.shift_left (Int64.of_int (byte s i)) 24)
+    (Int64.logor
+       (Int64.shift_left (Int64.of_int (byte s (i + 1))) 16)
+       (Int64.logor
+          (Int64.shift_left (Int64.of_int (byte s (i + 2))) 8)
+          (Int64.of_int (byte s (i + 3)))))
+
+let u32_le s i =
+  Int64.logor
+    (Int64.of_int (byte s i))
+    (Int64.logor
+       (Int64.shift_left (Int64.of_int (byte s (i + 1))) 8)
+       (Int64.logor
+          (Int64.shift_left (Int64.of_int (byte s (i + 2))) 16)
+          (Int64.shift_left (Int64.of_int (byte s (i + 3))) 24)))
+
+let invalid_image detected reason =
+  Error (Invalid_image_header { detected; reason })
+
+let checked_dimensions ~detected ~max_width ~max_height (width, height) =
+  if Int64.compare width 1L < 0 || Int64.compare height 1L < 0 then
+    invalid_image detected "width and height must both be positive"
+  else if
+    Int64.compare width (Int64.of_int max_width) > 0
+    || Int64.compare height (Int64.of_int max_height) > 0
+  then
+    Error
+      (Image_dimensions_exceeded
+         { detected; width; height; max_width; max_height })
+  else Ok { width = Int64.to_int width; height = Int64.to_int height }
+
+let parse_png_dimensions s =
+  let detected = "image/png" in
+  let len = String.length s in
+  if len < 24 then invalid_image detected "truncated IHDR"
+  else if u32_be s 8 <> 13L then
+    invalid_image detected "IHDR length must be 13 bytes"
+  else Ok (u32_be s 16, u32_be s 20)
+
+let parse_jpeg_dimensions s =
+  let detected = "image/jpeg" in
+  let len = String.length s in
+  let rec scan pos =
+    if pos >= len then invalid_image detected "missing SOF0, SOF1, or SOF2"
+    else if s.[pos] <> '\xff' then
+      invalid_image detected "expected a JPEG marker"
+    else
+      let rec skip_fill i =
+        if i < len && s.[i] = '\xff' then skip_fill (i + 1) else i
+      in
+      let marker_pos = skip_fill pos in
+      if marker_pos >= len then invalid_image detected "truncated JPEG marker"
+      else
+        let marker = byte s marker_pos in
+        let segment = marker_pos + 1 in
+        match marker with
+        | 0xD8 | 0x01 | 0xD0 | 0xD1 | 0xD2 | 0xD3 | 0xD4 | 0xD5 | 0xD6 | 0xD7 ->
+            scan segment
+        | 0xD9 | 0xDA ->
+            invalid_image detected "scan started before a supported SOF"
+        | 0xC0 | 0xC1 | 0xC2 ->
+            if segment + 2 > len then
+              invalid_image detected "truncated SOF segment length"
+            else
+              let segment_len = u16_be s segment in
+              if segment_len < 7 then
+                invalid_image detected "SOF segment is shorter than 7 bytes"
+              else if segment + segment_len > len then
+                invalid_image detected "truncated SOF segment"
+              else
+                let height = u16_be s (segment + 3) in
+                let width = u16_be s (segment + 5) in
+                Ok (Int64.of_int width, Int64.of_int height)
+        | 0x00 ->
+            invalid_image detected "unexpected stuffed byte outside scan data"
+        | _ ->
+            if segment + 2 > len then
+              invalid_image detected "truncated segment length"
+            else
+              let segment_len = u16_be s segment in
+              if segment_len < 2 then
+                invalid_image detected "segment length is smaller than 2"
+              else if segment + segment_len > len then
+                invalid_image detected "truncated segment before SOF"
+              else scan (segment + segment_len)
+  in
+  if len < 2 || not (String.starts_with ~prefix:"\xff\xd8" s) then
+    invalid_image detected "missing SOI signature"
+  else scan 2
+
+let parse_webp_lossy s ~data ~chunk_size =
+  let detected = "image/webp" in
+  let len = String.length s in
+  if chunk_size < 10 || data + 10 > len then
+    invalid_image detected "truncated VP8 frame header"
+  else if
+    byte s data land 1 <> 0 || not (String.sub s (data + 3) 3 = "\x9d\x01\x2a")
+  then invalid_image detected "VP8 key-frame start code is missing"
+  else
+    let width = u16_le s (data + 6) land 0x3fff in
+    let height = u16_le s (data + 8) land 0x3fff in
+    Ok (Int64.of_int width, Int64.of_int height)
+
+let parse_webp_lossless s ~data ~chunk_size =
+  let detected = "image/webp" in
+  let len = String.length s in
+  if chunk_size < 5 || data + 5 > len then
+    invalid_image detected "truncated VP8L header"
+  else if byte s data <> 0x2f then
+    invalid_image detected "VP8L signature is missing"
+  else
+    let bits = u32_le s (data + 1) in
+    let width = Int64.add (Int64.logand bits 0x3fffL) 1L in
+    let height =
+      Int64.add (Int64.logand (Int64.shift_right_logical bits 14) 0x3fffL) 1L
+    in
+    Ok (width, height)
+
+let parse_webp_extended s ~data ~chunk_size =
+  let detected = "image/webp" in
+  let len = String.length s in
+  if chunk_size < 10 || data + 10 > len then
+    invalid_image detected "truncated VP8X canvas"
+  else
+    let width = Int64.add (u24_le s (data + 4)) 1L in
+    let height = Int64.add (u24_le s (data + 7)) 1L in
+    Ok (width, height)
+
+let parse_webp_dimensions s =
+  let detected = "image/webp" in
+  let len = String.length s in
+  let rec scan pos =
+    if pos + 8 > len then
+      invalid_image detected "missing VP8, VP8L, or VP8X chunk"
+    else
+      let chunk_size64 = u32_le s (pos + 4) in
+      if chunk_size64 > Int64.of_int max_int then
+        invalid_image detected "chunk is too large"
+      else
+        let chunk_size = Int64.to_int chunk_size64 in
+        let data = pos + 8 in
+        match String.sub s pos 4 with
+        | "VP8 " -> parse_webp_lossy s ~data ~chunk_size
+        | "VP8L" -> parse_webp_lossless s ~data ~chunk_size
+        | "VP8X" -> parse_webp_extended s ~data ~chunk_size
+        | _ ->
+            if chunk_size > len - data then
+              invalid_image detected "truncated chunk before image dimensions"
+            else scan (data + chunk_size + (chunk_size land 1))
+  in
+  if len < 12 then invalid_image detected "truncated RIFF header" else scan 12
+
+let image_dimensions ?(max_width = default_max_image_width)
+    ?(max_height = default_max_image_height) raw =
+  if max_width < 1 || max_height < 1 then
+    invalid_arg
+      "Mime_sniff.image_dimensions: maximum dimensions must be positive";
+  let parsed =
+    if String.starts_with ~prefix:"\x89PNG\r\n\x1a\n" raw then
+      if String.length raw >= 16 && String.sub raw 12 4 = "IHDR" then
+        parse_png_dimensions raw
+      else invalid_image "image/png" "IHDR is missing"
+    else if String.starts_with ~prefix:"\xff\xd8" raw then
+      parse_jpeg_dimensions raw
+    else if
+      String.length raw >= 12
+      && String.sub raw 0 4 = "RIFF"
+      && String.sub raw 8 4 = "WEBP"
+    then parse_webp_dimensions raw
+    else
+      invalid_image "application/octet-stream"
+        "expected a PNG, JPEG, or WebP signature"
+  in
+  match parsed with
+  | Error _ as err -> err
+  | Ok dimensions ->
+      checked_dimensions
+        ~detected:
+          (if String.starts_with ~prefix:"\x89PNG\r\n\x1a\n" raw then
+             "image/png"
+           else if String.starts_with ~prefix:"\xff\xd8" raw then "image/jpeg"
+           else "image/webp")
+        ~max_width ~max_height dimensions

@@ -29,6 +29,7 @@ const MODULE_API_OVERRIDES = {
     Realtime_sse: '/api/camavel_http/Camavel_http/Realtime/Sse/index.html',
     Realtime_ws: '/api/camavel_http/Camavel_http/Realtime/Ws/index.html',
     Rng_init: '/api/camavel_http/Camavel_http/index.html',
+    Signed_url: '/api/camavel_http/Camavel_http/index.html',
   },
   camavel_html: {
     Html: '/api/camavel_html/Camavel_html/index.html',
@@ -43,7 +44,7 @@ const MODULE_API_OVERRIDES = {
   camavel: {
     'Argon2_preload.Argon2_preload': '/api/camavel/Camavel_argon2_preload/Argon2_preload/index.html',
     'Argon2_preload.Gen_argon2_flags': '/api/camavel/Camavel_argon2_preload/index.html',
-    Auth_email_verification: '/api/camavel/Camavel/Auth/Email_verification/index.html',
+    Auth_email_verification: '/api/camavel/Camavel/Auth/index.html',
     Auth_password: '/api/camavel/Camavel/Auth/Password/index.html',
     Auth_reset_token: '/api/camavel/Camavel/Auth/Reset_token/index.html',
     Auth_throttle: '/api/camavel/Camavel/Auth/Throttle/index.html',
@@ -61,6 +62,7 @@ const MODULE_API_OVERRIDES = {
     Cmd_config_check: '/api/camavel_cli/Camavel_cli/index.html',
     Cmd_healthcheck: '/api/camavel_cli/Camavel_cli/index.html',
     Starter_melange_bundle: '/api/camavel_cli/Camavel_cli/index.html',
+    Starter_minimal_bundle: '/api/camavel_cli/Camavel_cli/index.html',
     Starter_react_bundle: '/api/camavel_cli/Camavel_cli/index.html',
   },
 }

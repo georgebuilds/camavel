@@ -10,6 +10,28 @@ let contains_sub haystack needle =
     in
     loop 0
 
+let capture_stdout f =
+  let tmp =
+    Filename.concat
+      (Filename.get_temp_dir_name ())
+      (Printf.sprintf "camavel_capture_%d_%d" (Unix.getpid ()) (Random.bits ()))
+  in
+  let old = Unix.dup Unix.stdout in
+  let fd =
+    Unix.openfile tmp [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o600
+  in
+  Unix.dup2 fd Unix.stdout;
+  Unix.close fd;
+  let finally () =
+    flush stdout;
+    Unix.dup2 old Unix.stdout;
+    Unix.close old
+  in
+  let rc = Fun.protect ~finally f in
+  let out = In_channel.with_open_bin tmp In_channel.input_all in
+  (try Unix.unlink tmp with _ -> ());
+  (rc, out)
+
 let test_all_32_canonical_commands_implemented () =
   let reg = Camavel_cli.Cli_runner.default_registry () in
   let grammar = Camavel_cli.Subcommand_registry.canonical_grammar in
@@ -232,6 +254,32 @@ let test_doctor_healthy_and_missing () =
   Alcotest.(check (pair string bool))
     "missing tsc warns and is non-fatal" ("warn", false)
     (find_check_status env_no_tsc "typescript_compiler")
+
+let test_doctor_cli () =
+  let rc, out =
+    capture_stdout (fun () ->
+        Camavel_cli.Cli_runner.run
+          ~registry:(Camavel_cli.Cli_runner.default_registry ())
+          ~argv:[| "camavel"; "doctor"; "--json" |]
+          ())
+  in
+  Alcotest.(check bool) "doctor CLI exit 0 or 1" true (rc = 0 || rc = 1);
+  let json = Yojson.Safe.from_string out in
+  Alcotest.(check bool)
+    "doctor CLI ok matches exit" true
+    (Yojson.Safe.Util.(json |> member "ok" |> to_bool) = (rc = 0));
+  let checks =
+    Yojson.Safe.Util.(json |> member "data" |> member "checks" |> to_list)
+  in
+  Alcotest.(check bool) "doctor CLI checks present" true (checks <> []);
+  let statuses =
+    List.map
+      (fun c -> Yojson.Safe.Util.(c |> member "status" |> to_string))
+      checks
+  in
+  Alcotest.(check bool)
+    "doctor CLI statuses known" true
+    (List.for_all (fun s -> List.mem s [ "pass"; "warn"; "fail" ]) statuses)
 
 let test_doctor_default_probe_runner () =
   let r = Camavel_cli.Cmd_doctor.default_probe_runner () in
@@ -514,28 +562,6 @@ let json_float j key = Yojson.Safe.Util.(j |> member key |> to_float)
 let json_string j key = Yojson.Safe.Util.(j |> member key |> to_string)
 let json_bool j key = Yojson.Safe.Util.(j |> member key |> to_bool)
 let json_member j key = Yojson.Safe.Util.member key j
-
-let capture_stdout f =
-  let tmp =
-    Filename.concat
-      (Filename.get_temp_dir_name ())
-      (Printf.sprintf "camavel_capture_%d_%d" (Unix.getpid ()) (Random.bits ()))
-  in
-  let old = Unix.dup Unix.stdout in
-  let fd =
-    Unix.openfile tmp [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o600
-  in
-  Unix.dup2 fd Unix.stdout;
-  Unix.close fd;
-  let finally () =
-    flush stdout;
-    Unix.dup2 old Unix.stdout;
-    Unix.close old
-  in
-  let rc = Fun.protect ~finally f in
-  let out = In_channel.with_open_bin tmp In_channel.input_all in
-  (try Unix.unlink tmp with _ -> ());
-  (rc, out)
 
 let test_dev_supervisor_overlay_states () =
   let mk_diag ?loc ?(related = []) ~id ~severity ~message () :
@@ -1662,6 +1688,12 @@ let test_new_scaffold_profiles () =
       check_profile "melange"
         (fun o -> { o with melange = true })
         "resources/js/app.js";
+      check_profile "postgres"
+        (fun o -> { o with db = Camavel_cli.Cmd_new.Postgres })
+        "app/application.ml";
+      check_profile "named"
+        (fun o -> { o with package_name = Some "acme-blog" })
+        "dune-project";
       let code_conflict, _, _ =
         run
           ~mutate:(fun o -> { o with react = true; melange = true })
@@ -1997,14 +2029,33 @@ let test_workflow_cli_list_inspect_retry_cancel () =
       with_pool @@ fun pool ->
       Result.get_ok
         (Tx.transaction pool (fun tx ->
+             let now = Ptime_clock.now () in
+             ignore
+               (Ws.upsert_step_started_tx tx ~run_id ~step_key:"one"
+                  ~step_kind:Ws.Step_run ~max_attempts:3 ~has_compensation:true
+                  ~now);
+             ignore
+               (Ws.complete_step_tx tx ~run_id ~step_key:"one"
+                  ~output_json:{|"done"|} ~now);
+             ignore
+               (Ws.record_event_tx tx ~run_id ~event_name:"approved"
+                  ~idempotency_key:(Some "evt-1") ~payload_json:{|{"ok":true}|});
              Ws.mark_run_terminal_tx tx ~run_id:failed_id ~status:`Failed
-               ~error:(Some "boom") ~now:(Ptime_clock.now ());
+               ~error:(Some "boom") ~now;
              Ok ()));
       let rc_list, list = run_json [ "workflow:list"; "--database-url"; db ] in
       Alcotest.(check int) "workflow:list exit 0" 0 rc_list;
       Alcotest.(check int)
         "workflow:list count" 2
         (json_int (json_member list "data") "count");
+      let rc_filter, filtered =
+        run_json
+          [ "workflow:list"; "--database-url"; db; "--workflow"; "cli.demo" ]
+      in
+      Alcotest.(check int) "workflow:list workflow filter exit 0" 0 rc_filter;
+      Alcotest.(check int)
+        "workflow:list workflow filter count" 2
+        (json_int (json_member filtered "data") "count");
       let rc_failed, failed =
         run_json [ "workflow:list"; "--database-url"; db; "--status"; "failed" ]
       in
@@ -2028,6 +2079,16 @@ let test_workflow_cli_list_inspect_retry_cancel () =
       Alcotest.(check string)
         "workflow:inspect run id" run_id
         (json_string (json_member (json_member inspect "data") "run") "id");
+      Alcotest.(check int)
+        "workflow:inspect steps" 1
+        (List.length
+           Yojson.Safe.Util.(
+             json_member inspect "data" |> member "steps" |> to_list));
+      Alcotest.(check int)
+        "workflow:inspect events" 1
+        (List.length
+           Yojson.Safe.Util.(
+             json_member inspect "data" |> member "events" |> to_list));
       let rc_missing, _ =
         run_json [ "workflow:inspect"; "missing"; "--database-url"; db ]
       in
@@ -3267,6 +3328,7 @@ let () =
             `Quick test_doctor_version_floors;
           Alcotest.test_case "default probe runner resolves tools" `Quick
             test_doctor_default_probe_runner;
+          Alcotest.test_case "doctor CLI JSON envelope" `Quick test_doctor_cli;
           Alcotest.test_case "contract:generate melange_direct mode" `Quick
             test_contract_generate_melange_direct;
         ] );

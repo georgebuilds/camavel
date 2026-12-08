@@ -744,6 +744,62 @@ let run_suite ~label ~sw ~clock pool =
          st.step_key = "first" && st.status = Ws.Step_compensation_failed)
        steps);
 
+  (* 7e. Context exposes run identity, correlation, time, and cancellation. *)
+  let ctx_wf =
+    Wf.define ~name:("ctx." ^ label) ~version:2 ~input:Wf.Codec.unit
+      ~output:Wf.Codec.yojson
+      ~run:(fun ctx () ->
+        `Assoc
+          [
+            ("runId", `String (Wf.Context.run_id ctx));
+            ("name", `String (Wf.Context.workflow_name ctx));
+            ("version", `Int (Wf.Context.workflow_version ctx));
+            ( "correlation",
+              match Wf.Context.correlation_id ctx with
+              | None -> `Null
+              | Some c -> `String c );
+            ("cancelling", `Bool (Wf.Context.is_cancelling ctx));
+            ("now", `String (Ptime.to_rfc3339 (Wf.Context.now ctx)));
+          ])
+      ()
+  in
+  Wf.Registry.register wf_reg ctx_wf;
+  let ctx_id =
+    Camavel_db.Trace_context.with_context tc (fun () ->
+        Result.get_ok
+          (Tx.transaction pool (fun tx ->
+               match
+                 Result.get_ok (Wf.start tx ctx_wf ~idempotency_key:"ctx-1" ())
+               with
+               | Wf.Started r | Wf.Already_started r -> Ok r.id)))
+  in
+  run_worker_until ~sw ~clock ~pool ~jobs_registry:jobs_reg ~timeout_s:5.0
+    ~predicate:(fun () ->
+      match Ws.find_run pool ~id:ctx_id with
+      | Some r -> r.status = Ws.Completed
+      | None -> false);
+  let ctx_run = Option.get (Ws.find_run pool ~id:ctx_id) in
+  let ctx_json = Yojson.Safe.from_string (Option.get ctx_run.output_json) in
+  let open Yojson.Safe.Util in
+  Alcotest.(check string)
+    "context run_id" ctx_id
+    (ctx_json |> member "runId" |> to_string);
+  Alcotest.(check string)
+    "context workflow name" ("ctx." ^ label)
+    (ctx_json |> member "name" |> to_string);
+  Alcotest.(check int)
+    "context workflow version" 2
+    (ctx_json |> member "version" |> to_int);
+  Alcotest.(check string)
+    "context correlation id" ("req-corr-" ^ label)
+    (ctx_json |> member "correlation" |> to_string);
+  Alcotest.(check bool)
+    "context not cancelling" false
+    (ctx_json |> member "cancelling" |> to_bool);
+  Alcotest.(check bool)
+    "context now is RFC3339" true
+    (String.length (ctx_json |> member "now" |> to_string) >= 20);
+
   (* 8. Guard rails for start/signal/cancel and step-name validation. *)
   let _guards =
     Tx.transaction pool (fun tx ->

@@ -386,6 +386,48 @@ let test_schedule_list_in_process_errors () =
     "empty schedule:list taskCount" 0
     (env_empty.data |> member "taskCount" |> to_int)
 
+let test_schedule_cli_argv_parsing () =
+  let empty () = Camavel.Schedule.Registry.create () in
+  let tick args =
+    let argv = Array.of_list ("app" :: "--camavel-schedule-run" :: args) in
+    Camavel.Schedule_cli.run_tick_from_argv ~argv ~build_registry:empty ()
+  in
+  let work args =
+    let argv = Array.of_list ("app" :: "--camavel-schedule-work" :: args) in
+    Camavel.Schedule_cli.run_work_from_argv ~argv ~build_registry:empty ()
+  in
+  let list args =
+    let argv = Array.of_list ("app" :: "--camavel-schedule-list" :: args) in
+    Camavel.Schedule_cli.run_list_from_argv ~argv ~build_registry:empty ()
+  in
+  Alcotest.(check int)
+    "tick bad concurrency" 2
+    (tick [ "--max-concurrency"; "0" ]);
+  Alcotest.(check int)
+    "tick bad now" 2
+    (tick [ "--now"; "not-a-time"; "--json" ]);
+  Alcotest.(check int)
+    "tick invalid database url" 3
+    (tick [ "--database-url"; "mysql://u:p@h/db" ]);
+  Alcotest.(check int)
+    "work bad poll interval" 2
+    (work [ "--poll-interval-ms"; "1"; "--json" ]);
+  Alcotest.(check int)
+    "work bad drain timeout" 2
+    (work [ "--drain-timeout"; "0" ]);
+  Alcotest.(check int)
+    "work bad max concurrency" 2
+    (work [ "--max-concurrency"; "x" ]);
+  Alcotest.(check int)
+    "work invalid database url" 3
+    (work [ "--database-url"; "mysql://u:p@h/db"; "--json" ]);
+  Alcotest.(check int)
+    "list invalid now" 2
+    (list [ "--now"; "2026-13-40T00:00:00Z"; "--json" ]);
+  Alcotest.(check int)
+    "list empty registry" 0
+    (list [ "--now"; "2026-06-01T12:00:00Z"; "--json" ])
+
 let test_schedule_tick_guards () =
   Eio_main.run @@ fun stdenv ->
   Eio.Switch.run @@ fun sw ->
@@ -458,5 +500,7 @@ let () =
             test_schedule_list_in_process_errors;
           Alcotest.test_case "schedule:run argument guards and empty registry"
             `Quick test_schedule_tick_guards;
+          Alcotest.test_case "schedule CLI argv parsing guards" `Quick
+            test_schedule_cli_argv_parsing;
         ] );
     ]

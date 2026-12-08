@@ -1444,6 +1444,139 @@ let test_skills_check_findings_project () =
         (Camavel_cli.Exit_code.to_int code_noproj);
       Alcotest.(check bool) "missing project ok=false" false env_noproj.ok)
 
+let test_skills_tsx_and_mlx_compilation () =
+  with_cli_temp_dir "camavel_skills_tsx" (fun tmp ->
+      write_cli_file
+        (Filename.concat tmp "dune-project")
+        "(lang dune 3.25)\n(name acme_blog)\n";
+      write_cli_file
+        (Filename.concat tmp "app/dune")
+        "(library (name acme_blog_app))\n";
+      write_cli_file
+        (Filename.concat tmp "bin/dune")
+        "(executable (name main))\n";
+      let skills_dir = Filename.concat tmp ".agents/skills" in
+      let write_skill name body =
+        write_cli_file
+          (Filename.concat skills_dir (Filename.concat name "SKILL.md"))
+          (Printf.sprintf
+             "---\n\
+              name: %s\n\
+              description: Test.\n\
+              ---\n\n\
+              ```ocaml\n\
+              let x = 1\n\
+              ```\n\n\
+              %s\n"
+             name body)
+      in
+      List.iter
+        (fun name -> write_skill name "")
+        [
+          "env-and-tx";
+          "contracts-and-ts";
+          "migrations-and-schema";
+          "models-and-queries";
+          "routes-and-pages";
+          "testing-and-cli";
+        ];
+      write_skill "contracts-and-ts" "```tsx\nconst n: number = 1;\n```";
+      write_skill "models-and-queries" "```mlx\nlet view = 1;\n```";
+      let bin = Filename.concat tmp "fake-bin" in
+      Unix.mkdir bin 0o755;
+      let write_exe name content =
+        let path = Filename.concat bin name in
+        write_cli_file path content;
+        Unix.chmod path 0o755
+      in
+      write_exe "ocamlc.opt" "#!/bin/sh\nexit 0\n";
+      write_exe "mlx-pp" "#!/bin/sh\ncat <<'EOF'\nlet view = 1\nEOF\n";
+      write_exe "melc"
+        "#!/bin/sh\n\
+         if [ \"$CAMAVEL_FAKE_MELC_FAIL\" = \"1\" ]; then\n\
+        \  echo 'Error: This expression has type string but an expression was \
+         expected of type int' >&2\n\
+        \  exit 2\n\
+         fi\n\
+         exit 0\n";
+      let tsc_dir = Filename.concat tmp "node_modules/.bin" in
+      Unix.mkdir (Filename.concat tmp "node_modules") 0o755;
+      Unix.mkdir tsc_dir 0o755;
+      Unix.mkdir (Filename.concat tmp "node_modules/@inertiajs") 0o755;
+      Unix.mkdir (Filename.concat tmp "node_modules/@inertiajs/react") 0o755;
+      let tsc = Filename.concat tsc_dir "tsc" in
+      write_cli_file tsc
+        "#!/bin/sh\n\
+         if [ \"$CAMAVEL_FAKE_TSC_FAIL\" = \"1\" ]; then\n\
+        \  for f in \"$(dirname \"$2\")\"/snippet_*.tsx \"$(dirname \
+         \"$2\")\"/snippet_*.ml; do\n\
+        \    if [ -f \"$f\" ]; then\n\
+        \      echo \"$(basename \"$f\")(2,1): error TS2322: Type 'string' is \
+         not assignable to type 'number'.\"\n\
+        \      exit 2\n\
+        \    fi\n\
+        \  done\n\
+         fi\n\
+         exit 0\n";
+      Unix.chmod tsc 0o755;
+      let old_path = Option.value (Sys.getenv_opt "PATH") ~default:"" in
+      Unix.putenv "PATH" (bin ^ ":" ^ old_path);
+      Fun.protect
+        ~finally:(fun () ->
+          Unix.putenv "PATH" old_path;
+          Unix.putenv "CAMAVEL_FAKE_TSC_FAIL" "";
+          Unix.putenv "CAMAVEL_FAKE_MELC_FAIL" "")
+        (fun () ->
+          let code, env, lines =
+            Camavel_cli.Cmd_skills.run_skills_check ~root_override:tmp
+              ~json:true ()
+          in
+          if Camavel_cli.Exit_code.to_int code <> 0 then
+            Alcotest.fail
+              (Printf.sprintf "skills tsx/mlx exit %d: %s"
+                 (Camavel_cli.Exit_code.to_int code)
+                 (String.concat " | " lines));
+          Alcotest.(check bool) "skills tsx/mlx ok" true env.ok;
+          Alcotest.(check int)
+            "one tsx snippet checked" 1
+            (json_int env.data "tsxSnippetsChecked");
+          Alcotest.(check int)
+            "one mlx snippet checked" 1
+            (json_int env.data "mlxSnippetsChecked");
+          Unix.putenv "CAMAVEL_FAKE_TSC_FAIL" "1";
+          let code_tsx, env_tsx, _ =
+            Camavel_cli.Cmd_skills.run_skills_check ~root_override:tmp
+              ~json:true ()
+          in
+          Alcotest.(check int)
+            "tsx failure exit 1" 1
+            (Camavel_cli.Exit_code.to_int code_tsx);
+          let rules =
+            Yojson.Safe.Util.(
+              env_tsx.data |> member "findings" |> to_list
+              |> List.map (fun f -> f |> member "rule" |> to_string))
+          in
+          Alcotest.(check bool)
+            "tsx_typecheck_failed reported" true
+            (List.mem "tsx_typecheck_failed" rules);
+          Unix.putenv "CAMAVEL_FAKE_TSC_FAIL" "";
+          Unix.putenv "CAMAVEL_FAKE_MELC_FAIL" "1";
+          let code_mlx, env_mlx, _ =
+            Camavel_cli.Cmd_skills.run_skills_check ~root_override:tmp
+              ~json:true ()
+          in
+          Alcotest.(check int)
+            "mlx failure exit 1" 1
+            (Camavel_cli.Exit_code.to_int code_mlx);
+          let mlx_rules =
+            Yojson.Safe.Util.(
+              env_mlx.data |> member "findings" |> to_list
+              |> List.map (fun f -> f |> member "rule" |> to_string))
+          in
+          Alcotest.(check bool)
+            "mlx_typecheck_failed reported" true
+            (List.mem "mlx_typecheck_failed" mlx_rules)))
+
 let test_queue_work_flag_validation () =
   let reg = Camavel_cli.Subcommand_registry.create_default () in
   let run argv =
@@ -1556,6 +1689,143 @@ let test_migration_cli_error_paths () =
       Alcotest.(check int)
         "make:migration invalid name exit 2" 2
         (run [ "make:migration"; "../bad"; "--migrations-dir"; tmp; "--json" ]))
+
+let test_migration_cli_success_paths () =
+  with_cli_temp_dir "camavel_mig_success" (fun tmp ->
+      let migs = Filename.concat tmp "db/migrations" in
+      write_cli_file
+        (Filename.concat migs "0001_create_widgets.sql")
+        "CREATE TABLE widgets (id INTEGER PRIMARY KEY, name TEXT NOT NULL);\n";
+      let db = "sqlite3://" ^ Filename.concat tmp "app.sqlite3" in
+      let run args =
+        Camavel_cli.Cli_runner.run
+          ~registry:(Camavel_cli.Cli_runner.default_registry ())
+          ~argv:(Array.of_list ("camavel" :: args))
+          ()
+      in
+      let run_json args =
+        let rc, out = capture_stdout (fun () -> run (args @ [ "--json" ])) in
+        (rc, Yojson.Safe.from_string out)
+      in
+      let rc_mig, mig =
+        run_json [ "migrate"; "--migrations-dir"; migs; "--database-url"; db ]
+      in
+      Alcotest.(check int) "migrate success exit 0" 0 rc_mig;
+      Alcotest.(check int)
+        "migrate applied count" 1
+        (json_int (json_member mig "data") "appliedCount");
+      let rc_status, status =
+        run_json
+          [ "migrate:status"; "--migrations-dir"; migs; "--database-url"; db ]
+      in
+      Alcotest.(check int) "status success exit 0" 0 rc_status;
+      Alcotest.(check int)
+        "status applied count" 1
+        (json_int (json_member status "data") "appliedCount");
+      Alcotest.(check int)
+        "status pending count" 0
+        (json_int (json_member status "data") "pendingCount");
+      let rc_pretend, pretend =
+        run_json
+          [ "migrate:pretend"; "--migrations-dir"; migs; "--dialect"; "sqlite" ]
+      in
+      Alcotest.(check int) "pretend success exit 0" 0 rc_pretend;
+      Alcotest.(check int)
+        "pretend migration count" 1
+        (json_int (json_member pretend "data") "migrationCount");
+      Alcotest.(check int)
+        "pretend statement count" 1
+        (json_int (json_member pretend "data") "statementCount");
+      let rc_pending, pending =
+        run_json
+          [
+            "migrate:pretend";
+            "--migrations-dir";
+            migs;
+            "--database-url";
+            db;
+            "--only-pending";
+          ]
+      in
+      Alcotest.(check int) "pretend only pending exit 0" 0 rc_pending;
+      Alcotest.(check int)
+        "pretend only pending empty" 0
+        (json_int (json_member pending "data") "migrationCount");
+      write_cli_file
+        (Filename.concat migs "0002_add_widget_color.sql")
+        "ALTER TABLE widgets ADD COLUMN color TEXT;\n";
+      let rc_status2, status2 =
+        run_json
+          [ "migrate:status"; "--migrations-dir"; migs; "--database-url"; db ]
+      in
+      Alcotest.(check int) "status with pending exit 0" 0 rc_status2;
+      Alcotest.(check int)
+        "status pending count one" 1
+        (json_int (json_member status2 "data") "pendingCount");
+      let rc_pending2, pending2 =
+        run_json
+          [
+            "migrate:pretend";
+            "--migrations-dir";
+            migs;
+            "--database-url";
+            db;
+            "--only-pending";
+          ]
+      in
+      Alcotest.(check int) "pretend pending exit 0" 0 rc_pending2;
+      Alcotest.(check int)
+        "pretend pending one" 1
+        (json_int (json_member pending2 "data") "migrationCount");
+      let rc_mig2, mig2 =
+        run_json [ "migrate"; "--migrations-dir"; migs; "--database-url"; db ]
+      in
+      Alcotest.(check int) "migrate second exit 0" 0 rc_mig2;
+      Alcotest.(check int)
+        "migrate second applied count" 1
+        (json_int (json_member mig2 "data") "appliedCount");
+      let rc_drift, drift =
+        run_json
+          [
+            "migrate:check-drift";
+            "--migrations-dir";
+            migs;
+            "--database-url";
+            db;
+          ]
+      in
+      Alcotest.(check int) "drift check exit 0" 0 rc_drift;
+      let diffs =
+        Yojson.Safe.Util.(drift |> member "data" |> member "diffs" |> to_list)
+      in
+      Alcotest.(check int) "drift check no diffs" 0 (List.length diffs);
+      Alcotest.(check int)
+        "resolve flags conflict exit 2" 2
+        (run
+           [
+             "migrate";
+             "--migrations-dir";
+             migs;
+             "--database-url";
+             db;
+             "--resolve-failed-nontx";
+             "0002";
+             "--mark-applied";
+             "--delete-record";
+             "--json";
+           ]);
+      Alcotest.(check int)
+        "resolve flags without version exit 2" 2
+        (run
+           [
+             "migrate";
+             "--migrations-dir";
+             migs;
+             "--database-url";
+             db;
+             "--mark-applied";
+             "--json";
+           ]))
 
 let test_queue_failed_sqlite_inspection () =
   with_cli_temp_dir "camavel_queue_failed" (fun dir ->
@@ -2399,6 +2669,8 @@ let () =
           Alcotest.test_case
             "skills:check findings across skills, docs, and project errors"
             `Quick test_skills_check_findings_project;
+          Alcotest.test_case "skills:check TSX and MLX compilation" `Quick
+            test_skills_tsx_and_mlx_compilation;
         ] );
       ( "tinker_dev",
         [
@@ -2418,5 +2690,7 @@ let () =
             test_queue_failed_sqlite_inspection;
           Alcotest.test_case "migration CLI missing dir and invalid URL errors"
             `Quick test_migration_cli_error_paths;
+          Alcotest.test_case "migration CLI success paths" `Quick
+            test_migration_cli_success_paths;
         ] );
     ]

@@ -431,10 +431,10 @@ jobs:
           opam exec -- opam install tls.2.1.5 tls-eio.2.1.5 ca-certs.1.0.3 --assume-depexts --yes
           OCAMLPATH="$PWD/_build/install/default/lib" opam exec -- dune build --workspace "$PWD/dune-workspace.drivers" --root drivers @doc
 
-          opam exec -- dune build --profile ci packages/camavel_cli/bin/main.exe --instrument-with bisect_ppx_ng
-          opam exec -- dune build --profile ci packages/camavel_cli/test/test_dev_supervisor_run.exe --instrument-with bisect_ppx_ng
-          CAMAVEL_REAL_DUNE_TESTS=1 opam exec -- ./_build/default/packages/camavel_cli/test/test_dev_supervisor_run.exe test real_dune
-          CAMAVEL_BIN="$PWD/_build/default/packages/camavel_cli/bin/main.exe"
+          opam exec -- dune build --build-dir _build_frontend_cov --profile ci packages/camavel_cli/bin/main.exe --instrument-with bisect_ppx_ng
+          opam exec -- dune build --build-dir _build_frontend_cov --profile ci packages/camavel_cli/test/test_dev_supervisor_run.exe --instrument-with bisect_ppx_ng
+          CAMAVEL_REAL_DUNE_TESTS=1 opam exec -- ./_build_frontend_cov/default/packages/camavel_cli/test/test_dev_supervisor_run.exe test real_dune
+          CAMAVEL_BIN="$PWD/_build_frontend_cov/default/packages/camavel_cli/bin/main.exe"
           opam exec -- "$CAMAVEL_BIN" route:list --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and len(d['data']['routes'])>0"
           opam exec -- "$CAMAVEL_BIN" contract:generate --check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['status']=='up_to_date'"
           opam exec -- "$CAMAVEL_BIN" skills:check --include-docs --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['data']['findingCount']==0 and d['data']['checkedSkills']==6"

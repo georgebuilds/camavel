@@ -590,7 +590,16 @@ let test_services_and_live_env () =
               "posts\\win.txt";
               "bad\000key.txt";
               "trailing/";
+              "a//b.txt";
+              ".hidden/file.txt";
+              "a/b/c/d/e/f/g/h/i";
+              String.make 121 'a';
+              String.make 513 'a';
             ];
+          (try
+             ignore (Camavel.Storage.Key.generate ~namespace:".bad" ());
+             Alcotest.fail "Key.generate accepted a dot namespace"
+           with Invalid_argument _ -> ());
           let payload = "Hello atomic Camavel storage!" in
           let meta =
             Result.get_ok

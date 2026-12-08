@@ -1122,6 +1122,23 @@ let test_healthcheck_run_probe () =
     (Camavel_cli.Exit_code.to_int code);
   Alcotest.(check bool) "healthcheck connection refusal ok=false" false env.ok
 
+let test_healthcheck_cli_usage () =
+  let run args =
+    Camavel_cli.Cli_runner.run
+      ~registry:(Camavel_cli.Cli_runner.default_registry ())
+      ~argv:(Array.of_list ("camavel" :: args))
+      ()
+  in
+  Alcotest.(check int)
+    "healthcheck CLI invalid probe exit 2" 2
+    (run [ "healthcheck"; "--probe"; "bogus"; "--json" ]);
+  Alcotest.(check int)
+    "healthcheck CLI zero timeout exit 2" 2
+    (run [ "healthcheck"; "--timeout-ms"; "0"; "--json" ]);
+  Alcotest.(check int)
+    "healthcheck CLI invalid URL exit 2" 2
+    (run [ "healthcheck"; "--url"; "ftp://example.com"; "--json" ])
+
 let test_contract_generate_in_process () =
   with_cli_temp_dir "camavel_contract_gen" (fun dir ->
       let fixtures_dir =
@@ -1877,6 +1894,9 @@ let test_queue_work_flag_validation () =
       [ "camavel"; "queue:work"; "--drain-timeout-s"; "0" ];
       [ "camavel"; "queue:work"; "--ready-file"; "" ];
       [ "camavel"; "queue:work"; "--database-url"; "mysql://x/y" ];
+      [
+        "camavel"; "queue:work"; "--app-bin"; "/definitely/missing/camavel-app";
+      ];
     ]
   in
   List.iter
@@ -3363,6 +3383,8 @@ let () =
         [
           Alcotest.test_case "probe HTTP outcomes, URL errors, and refusals"
             `Quick test_healthcheck_run_probe;
+          Alcotest.test_case "healthcheck CLI usage guards" `Quick
+            test_healthcheck_cli_usage;
         ] );
       ( "contract_generate",
         [

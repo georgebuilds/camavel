@@ -184,6 +184,57 @@ let test_parse_inertia_page_errors_and_embedded_payload () =
         "embedded flash present" true
         (match page.flash with Some (`Assoc _) -> true | _ -> false)
 
+let test_multipart_encoding () =
+  let ct, body =
+    Client.encode_multipart ~boundary:"BOUNDARY"
+      [
+        Client.Field_part { name = "ti\"tle"; value = "hello" };
+        Client.Field_part { name = "bad\r\nname"; value = "v" };
+        Client.File_part
+          {
+            name = "file";
+            filename = "a\"b.txt";
+            content_type = Some "text/plain\r\nX-Evil: 1";
+            content = "file-body";
+          };
+      ]
+  in
+  Alcotest.(check bool)
+    "multipart content type" true
+    (String.starts_with ~prefix:"multipart/form-data; boundary=BOUNDARY" ct);
+  Alcotest.(check bool)
+    "field name escaped" true
+    (let rec has sub s i =
+       if i + String.length sub > String.length s then false
+       else if String.sub s i (String.length sub) = sub then true
+       else has sub s (i + 1)
+     in
+     has "name=\"ti\\\"tle\"" body 0);
+  Alcotest.(check bool)
+    "CRLF stripped from field name" false
+    (let rec has sub s i =
+       if i + String.length sub > String.length s then false
+       else if String.sub s i (String.length sub) = sub then true
+       else has sub s (i + 1)
+     in
+     has "bad\r\nname" body 0);
+  Alcotest.(check bool)
+    "file content present" true
+    (let rec has sub s i =
+       if i + String.length sub > String.length s then false
+       else if String.sub s i (String.length sub) = sub then true
+       else has sub s (i + 1)
+     in
+     has "file-body" body 0);
+  Alcotest.(check bool)
+    "file content type header sanitized" false
+    (let rec has sub s i =
+       if i + String.length sub > String.length s then false
+       else if String.sub s i (String.length sub) = sub then true
+       else has sub s (i + 1)
+     in
+     has "text/plain\r\nX-Evil" body 0)
+
 let () =
   Alcotest.run "test_test_client"
     [
@@ -195,5 +246,7 @@ let () =
           Alcotest.test_case
             "parse Inertia page errors and embedded script payload" `Quick
             test_parse_inertia_page_errors_and_embedded_payload;
+          Alcotest.test_case "multipart field and file encoding" `Quick
+            test_multipart_encoding;
         ] );
     ]

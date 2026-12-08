@@ -97,7 +97,11 @@ let parse_transport ?(allow_remote = false) raw =
          unix://."
     else if String.starts_with ~prefix:"unix://" lower then
       let socket_path = String.sub trimmed 7 (String.length trimmed - 7) in
-      if String.length socket_path = 0 || socket_path.[0] <> '/' then
+      if
+        String.length socket_path = 0
+        || socket_path.[0] <> '/'
+        || String.equal (String.trim socket_path) "/"
+      then
         Error
           "Unix-socket SSR URL must use an absolute path (for example, \
            unix:///tmp/inertia-ssr.sock)."

@@ -280,6 +280,38 @@ let test_savepoint_and_on_unique dialect pool =
       Alcotest.(check int64) "exactly 2 users committed (u1 + u4)" 2L count
   | Error () -> Alcotest.fail "Unexpected transaction error"
 
+let test_pool_admin_paths_and_mock_state () =
+  let module P = Camavel_db.Pool in
+  let path uri expected =
+    Alcotest.(check string)
+      ("sqlite path " ^ uri) expected
+      (P.Admin.sqlite_file_path_of_uri (Uri.of_string uri))
+  in
+  path "sqlite3::memory:" ":memory:";
+  path "sqlite::memory:" ":memory:";
+  path "sqlite3:///tmp/camavel-test.sqlite3" "/tmp/camavel-test.sqlite3";
+  path "sqlite3://relative/app.sqlite3" "relative/app.sqlite3";
+  path "sqlite3:///tmp/x.sqlite3?mode=rwc" "/tmp/x.sqlite3";
+  path "sqlite3:///tmp/space%20name.sqlite3" "/tmp/space name.sqlite3";
+  let mock = P.make_mock ~dialect:Camavel_db.Dialect.Sqlite ~max_size:1 () in
+  (match P.ping ~timeout_s:1.0 mock with
+  | Error "mock_pool" -> ()
+  | _ -> Alcotest.fail "mock pool ping should return mock_pool");
+  (match P.ping ~timeout_s:0.0 mock with
+  | Error "invalid_timeout" -> ()
+  | _ -> Alcotest.fail "invalid ping timeout accepted");
+  (match P.ping ~timeout_s:Float.nan mock with
+  | Error "invalid_timeout" -> ()
+  | _ -> Alcotest.fail "nan ping timeout accepted");
+  P.drain mock ~timeout_s:0.05;
+  (match P.ping ~timeout_s:1.0 mock with
+  | Error "pool_draining" -> ()
+  | _ -> Alcotest.fail "draining pool ping should fail");
+  P.close mock;
+  match P.ping ~timeout_s:1.0 mock with
+  | Error "pool_draining" -> ()
+  | _ -> Alcotest.fail "closed pool ping should fail"
+
 let () =
   let mdir = migrations_dir () in
   Alcotest.run "pool_and_tx"
@@ -287,6 +319,8 @@ let () =
       ( "pool_init_and_drain",
         [
           Alcotest.test_case "SQLite 3 WAL pragmas" `Quick test_sqlite_pragmas;
+          Alcotest.test_case "Admin SQLite paths and mock pool state" `Quick
+            test_pool_admin_paths_and_mock_state;
           Alcotest.test_case "PostgreSQL 16 session UTC, app_name, and drain"
             `Quick test_pg_session_and_drain;
         ] );

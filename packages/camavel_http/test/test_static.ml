@@ -281,6 +281,37 @@ let test_etag_matching () =
     "If-Range mismatch" false
     (Static.Etag.matches_if_range ~header_value:"\"other\"" ~etag:strong)
 
+let test_config_validation () =
+  Eio_main.run @@ fun env ->
+  let fs = Eio.Stdenv.fs env in
+  let raises label f =
+    match f () with
+    | _ -> Alcotest.fail (label ^ " was accepted")
+    | exception Invalid_argument _ -> ()
+  in
+  raises "empty root" (fun () -> ignore (Static.Config.make ~fs ~root:"" ()));
+  raises "NUL root" (fun () ->
+      ignore (Static.Config.make ~fs ~root:"a\000b" ()));
+  raises "zero chunk size" (fun () ->
+      ignore (Static.Config.make ~fs ~root:"." ~chunk_size:0 ()));
+  raises "CRLF cache control" (fun () ->
+      ignore
+        (Static.Config.make ~fs ~root:"."
+           ~default_cache_control:(Some "public\r\nX-Evil: 1") ()));
+  raises "CRLF mime type" (fun () ->
+      ignore
+        (Static.Config.make ~fs ~root:"."
+           ~mime_types:[ (".foo", "text/plain\r\nX-Evil: 1") ]
+           ()));
+  raises "ETag CRLF" (fun () ->
+      ignore (Static.Etag.make_strong_sha256 "abc\r\ndef"));
+  let cfg =
+    Static.Config.make ~fs ~root:"." ~url_prefix:"static" ~chunk_size:1024
+      ~mime_types:[ (".foo", "text/x-foo") ]
+      ()
+  in
+  ignore (Static.create cfg)
+
 let test_traversal_symlink_and_dotfile_defense () =
   Eio_main.run @@ fun env ->
   with_temp_tree ~env @@ fun ~fs ~base_dir ->
@@ -941,6 +972,8 @@ let () =
             test_cache_rules_etag_modes_prefix_and_methods;
           Alcotest.test_case "64 KiB streaming chunks (full and partial)" `Quick
             test_streaming_64kib_chunks;
+          Alcotest.test_case "Config and ETag validation" `Quick
+            test_config_validation;
         ] );
       ( "http_integration",
         [

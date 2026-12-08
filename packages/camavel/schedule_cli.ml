@@ -64,9 +64,12 @@ let load_config_with_override ?database_url () =
   | Ok cfg -> Ok cfg
   | Error issues -> (
       match database_url with
-      | Some db_url ->
-          let fallback = Config.make_test ~database_url:db_url () in
-          Ok fallback
+      | Some db_url -> (
+          match Camavel_db.Database_url.parse db_url with
+          | Error err -> Error (Camavel_db.Database_url.error_to_string err)
+          | Ok _ -> (
+              try Ok (Config.make_test ~database_url:db_url ())
+              with Invalid_argument msg -> Error msg))
       | None -> Error (Config.Boot_error.to_human_string issues))
 
 let default_timezone_from_env () =

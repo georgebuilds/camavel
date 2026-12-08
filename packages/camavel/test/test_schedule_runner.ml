@@ -366,6 +366,55 @@ let test_multi_instance_overlap_and_recovery () =
         (dialect_name ^ " recovery executed_count=1")
         1 r_recovered.executed_count)
 
+let test_task_and_registry_validation () =
+  let task ?(name = "valid.task") ?timeout_s ?overlap () =
+    Schedule.Task.inline ~name ?timeout_s ?overlap ~schedule:Cron.every_minute
+      (fun _ -> Ok ())
+  in
+  let raises label f =
+    match f () with
+    | _ -> Alcotest.fail (label ^ " was accepted")
+    | exception Invalid_argument _ -> ()
+  in
+  raises "empty task name" (fun () -> task ~name:"" ());
+  raises "uppercase task name" (fun () -> task ~name:"Valid.Task" ());
+  raises "dash-leading task name" (fun () -> task ~name:"-valid" ());
+  raises "slash task name" (fun () -> task ~name:"valid/task" ());
+  raises "long task name" (fun () -> task ~name:(String.make 129 'a') ());
+  raises "zero timeout" (fun () -> task ~timeout_s:0.0 ());
+  raises "nan timeout" (fun () -> task ~timeout_s:Float.nan ());
+  raises "small lease" (fun () ->
+      task ~overlap:(Schedule.Without_overlapping { lease_s = 4 }) ());
+  raises "large lease" (fun () ->
+      task ~overlap:(Schedule.Without_overlapping { lease_s = 86_401 }) ());
+  let base = task () in
+  let overlapping = Schedule.Task.without_overlapping ~lease_s:120 base in
+  (match overlapping.Schedule.Task.overlap with
+  | Schedule.Without_overlapping { lease_s = 120 } -> ()
+  | _ -> Alcotest.fail "without_overlapping did not set policy");
+  let allowed = Schedule.Task.allow_overlap overlapping in
+  (match allowed.Schedule.Task.overlap with
+  | Schedule.Allow_overlap -> ()
+  | _ -> Alcotest.fail "allow_overlap did not set policy");
+  let registry = Schedule.Registry.create () in
+  (match Schedule.Registry.register registry base with
+  | Ok () -> ()
+  | Error _ -> Alcotest.fail "first task registration failed");
+  (match Schedule.Registry.register registry base with
+  | Error (`Duplicate_task "valid.task") -> ()
+  | _ -> Alcotest.fail "duplicate task registration accepted");
+  raises "register_exn duplicate" (fun () ->
+      Schedule.Registry.register_exn registry base);
+  (match Schedule.Registry.list registry with
+  | [ t ] -> Alcotest.(check string) "registry task name" "valid.task" t.name
+  | _ -> Alcotest.fail "registry list mismatch");
+  (match Schedule.Registry.find registry "valid.task" with
+  | Some _ -> ()
+  | None -> Alcotest.fail "registry find missed task");
+  Alcotest.(check bool)
+    "registry find missing" true
+    (Schedule.Registry.find registry "missing.task" = None)
+
 let () =
   Alcotest.run "test_schedule_runner"
     [
@@ -382,5 +431,7 @@ let () =
             "simultaneous race, same-minute dedup, cross-minute overlap guard, \
              and crash lease recovery"
             `Quick test_multi_instance_overlap_and_recovery;
+          Alcotest.test_case "task and registry validation" `Quick
+            test_task_and_registry_validation;
         ] );
     ]

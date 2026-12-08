@@ -275,8 +275,8 @@ let wait_client_eof input =
   in
   loop ()
 
-let write_response ~output ?input ?stop ?(unbuffered_stream = false) ~keep_alive
-    (resp : Response.t) =
+let write_response ~output ?input ?stop ?(unbuffered_stream = false)
+    ?(head = false) ~keep_alive (resp : Response.t) =
   let resp_headers_list = Headers.to_list resp.headers in
   validate_headers_wire_safe resp_headers_list;
   let base_headers =
@@ -320,7 +320,8 @@ let write_response ~output ?input ?stop ?(unbuffered_stream = false) ~keep_alive
       match resp.body with
       | Body.Empty -> ()
       | Body.String "" -> ()
-      | Body.String s -> Resp_io.write_body writer s
+      | Body.String s -> if not head then Resp_io.write_body writer s
+      | Body.Stream _ when head -> ()
       | Body.Stream { write; _ } ->
           if unbuffered_stream then (
             Eio.Buf_write.flush output;
@@ -591,7 +592,9 @@ let serve_socket ~sw:_ ~clock ~(config : Config.t) ~socket ~stop
                                         ?stop:
                                           (if unbuffered_stream then Some stop
                                            else None)
-                                        ~unbuffered_stream ~keep_alive resp;
+                                        ~unbuffered_stream
+                                        ~head:(meth = Method.HEAD) ~keep_alive
+                                        resp;
                                       if keep_alive then loop ~is_first:false)))
                       )
               in

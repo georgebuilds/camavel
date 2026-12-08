@@ -590,7 +590,16 @@ let test_services_and_live_env () =
               "posts\\win.txt";
               "bad\000key.txt";
               "trailing/";
+              "a//b.txt";
+              ".hidden/file.txt";
+              "a/b/c/d/e/f/g/h/i";
+              String.make 121 'a';
+              String.make 513 'a';
             ];
+          (try
+             ignore (Camavel.Storage.Key.generate ~namespace:".bad" ());
+             Alcotest.fail "Key.generate accepted a dot namespace"
+           with Invalid_argument _ -> ());
           let payload = "Hello atomic Camavel storage!" in
           let meta =
             Result.get_ok
@@ -926,6 +935,991 @@ let test_storage_driver_and_presign () =
         (List.assoc_opt "Content-Type" presigned.required_headers
         = Some "application/pdf"))
 
+let with_storage_temp_dir fn =
+  let tmp_root =
+    Filename.concat
+      (Filename.get_temp_dir_name ())
+      (Printf.sprintf "camavel_storage_local_%d_%d" (Unix.getpid ())
+         (int_of_float (Unix.gettimeofday () *. 1000.0) land 0xFFFFFF))
+  in
+  let rec rm_rf p =
+    if Sys.file_exists p then
+      if Sys.is_directory p then (
+        Array.iter (fun n -> rm_rf (Filename.concat p n)) (Sys.readdir p);
+        try Unix.rmdir p with _ -> ())
+      else try Unix.unlink p with _ -> ()
+  in
+  rm_rf tmp_root;
+  Unix.mkdir tmp_root 0o700;
+  Fun.protect ~finally:(fun () -> rm_rf tmp_root) (fun () -> fn tmp_root)
+
+let test_storage_local_and_fake () =
+  Eio_main.run @@ fun stdenv ->
+  let fs = Eio.Stdenv.fs stdenv in
+  let clock = Eio.Stdenv.clock stdenv in
+  with_storage_temp_dir @@ fun tmp_root ->
+  let tmp_dir = Eio.Path.(fs / tmp_root) in
+  Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 tmp_dir;
+
+  (* Key validation matrix. *)
+  let invalid_keys =
+    [
+      "";
+      String.make 513 'a';
+      "a\000b";
+      "a\\b";
+      "a\001b";
+      "/absolute";
+      "trailing/";
+      "empty//segment";
+      "dot/./segment";
+      "dot/../segment";
+      "hidden/.file";
+      "spaces in/segment";
+      "nine/a/b/c/d/e/f/g/h";
+      "short/" ^ String.make 121 'x';
+    ]
+  in
+  List.iter
+    (fun key ->
+      match Camavel.Storage.Key.of_string key with
+      | Ok _ -> Alcotest.fail ("Key.of_string accepted invalid key: " ^ key)
+      | Error (`Invalid_key _) -> ())
+    invalid_keys;
+  List.iter
+    (fun key ->
+      match Camavel.Storage.Key.of_string key with
+      | Ok k ->
+          Alcotest.(check string)
+            ("key roundtrip " ^ key) key
+            (Camavel.Storage.Key.to_string k)
+      | Error (`Invalid_key msg) ->
+          Alcotest.fail ("Key.of_string rejected valid key: " ^ msg))
+    [ "a"; "docs/readme.txt"; "a/b/c_d-e.f" ];
+  let key_a = Result.get_ok (Camavel.Storage.Key.of_string "docs/a.txt") in
+  let key_b = Result.get_ok (Camavel.Storage.Key.of_string "docs/b.txt") in
+  Alcotest.(check bool)
+    "Key.equal true" true
+    (Camavel.Storage.Key.equal key_a
+       (Result.get_ok (Camavel.Storage.Key.of_string "docs/a.txt")));
+  Alcotest.(check bool)
+    "Key.equal false" false
+    (Camavel.Storage.Key.equal key_a key_b);
+  Alcotest.(check int)
+    "Key.compare ordering" (-1)
+    (Camavel.Storage.Key.compare key_a key_b);
+  Alcotest.(check string)
+    "Key.pp" "docs/a.txt"
+    (Format.asprintf "%a" Camavel.Storage.Key.pp key_a);
+  (match Camavel.Storage.Key.generate ~namespace:"attachments/4f" () with
+  | generated ->
+      Alcotest.(check bool)
+        "Key.generate namespace prefix" true
+        (String.starts_with ~prefix:"attachments/4f/"
+           (Camavel.Storage.Key.to_string generated)));
+  (try
+     ignore (Camavel.Storage.Key.generate ~namespace:"../escape" ());
+     Alcotest.fail "Key.generate accepted invalid namespace"
+   with Invalid_argument _ -> ());
+
+  (* Local backend CRUD, metadata, and streaming. *)
+  let local = Camavel.Storage.Local.make ~fs:tmp_dir ~clock ~root:"store" in
+  Alcotest.(check bool)
+    "local put creates object" true
+    (match local.put ~key:"docs/a.txt" ~content_type:"text/plain" "hello" with
+    | Ok meta ->
+        meta.key = "docs/a.txt" && meta.size_bytes = 5L
+        && meta.content_type = "text/plain"
+        && String.length meta.sha256_hex = 64
+    | Error _ -> false);
+  (match local.exists ~key:"docs/a.txt" with
+  | Ok true -> ()
+  | _ -> Alcotest.fail "local exists true expected");
+  (match local.exists ~key:"docs/missing.txt" with
+  | Ok false -> ()
+  | _ -> Alcotest.fail "local exists false expected");
+  (match local.get ~key:"docs/a.txt" with
+  | Ok (data, meta) ->
+      Alcotest.(check string) "local get body" "hello" data;
+      Alcotest.(check string) "local get meta key" "docs/a.txt" meta.key
+  | Error _ -> Alcotest.fail "local get failed");
+  (match
+     local.with_stream ~key:"docs/a.txt" (fun src _meta ->
+         let buf = Buffer.create 8 in
+         let chunk = Cstruct.create 4 in
+         let rec read () =
+           match Eio.Flow.single_read src chunk with
+           | n ->
+               Buffer.add_string buf (Cstruct.to_string ~len:n chunk);
+               read ()
+           | exception End_of_file -> ()
+         in
+         read ();
+         Buffer.contents buf)
+   with
+  | Ok body -> Alcotest.(check string) "local with_stream body" "hello" body
+  | Error _ -> Alcotest.fail "local with_stream failed");
+  (match
+     local.put_stream ~key:"docs/stream.txt" ~content_type:"text/plain"
+       ~max_bytes:16L
+       (Eio.Flow.string_source "streamed" :> Eio.Flow.source_ty Eio.Resource.t)
+   with
+  | Ok meta ->
+      Alcotest.(check bool) "put_stream size" true (meta.size_bytes = 8L)
+  | Error _ -> Alcotest.fail "local put_stream failed");
+  (match
+     local.put_stream ~key:"docs/too-big.txt" ~content_type:"text/plain"
+       ~max_bytes:3L
+       (Eio.Flow.string_source "four" :> Eio.Flow.source_ty Eio.Resource.t)
+   with
+  | Error (`Quota_exceeded 3L) -> ()
+  | _ -> Alcotest.fail "local put_stream quota not enforced");
+  (match local.get ~key:"docs/missing.txt" with
+  | Error (`Not_found "docs/missing.txt") -> ()
+  | _ -> Alcotest.fail "local get missing expected Not_found");
+  (match local.put ~key:"../escape.txt" ~content_type:"text/plain" "bad" with
+  | Error (`Invalid_key _) -> ()
+  | _ -> Alcotest.fail "local put accepted invalid key");
+  (match local.delete ~key:"docs/a.txt" with
+  | Ok () -> ()
+  | Error _ -> Alcotest.fail "local delete failed");
+  (match local.delete ~key:"docs/a.txt" with
+  | Ok () -> ()
+  | Error _ -> Alcotest.fail "local delete should be idempotent");
+  (match local.exists ~key:"docs/a.txt" with
+  | Ok false -> ()
+  | _ -> Alcotest.fail "local object should be gone");
+
+  (* Metadata fallback when the sidecar is absent. *)
+  (match
+     local.put ~key:"docs/fallback.txt" ~content_type:"text/plain" "meta"
+   with
+  | Error _ -> Alcotest.fail "local put for fallback failed"
+  | Ok meta ->
+      let hash = Digestif.SHA256.(digest_string meta.key |> to_hex) in
+      let meta_path =
+        Filename.concat tmp_root
+          (Filename.concat "store/.camavel_meta" (hash ^ ".json"))
+      in
+      if Sys.file_exists meta_path then Unix.unlink meta_path);
+  (match local.get ~key:"docs/fallback.txt" with
+  | Ok (_, meta) ->
+      Alcotest.(check string)
+        "fallback content type" "application/octet-stream" meta.content_type
+  | Error _ -> Alcotest.fail "local fallback get failed");
+
+  (* Symlink rejection inside the storage root. *)
+  let outside = Filename.concat tmp_root "outside.txt" in
+  Out_channel.with_open_bin outside (fun oc -> output_string oc "outside");
+  let link_path =
+    Filename.concat tmp_root (Filename.concat "store" "link.txt")
+  in
+  Unix.symlink outside link_path;
+  (match local.get ~key:"link.txt" with
+  | Error (`Io_error msg) ->
+      Alcotest.(check bool)
+        "symlink rejection message" true
+        (contains_substring ~sub:"Symlink rejected" msg)
+  | _ -> Alcotest.fail "local get followed a symlink");
+
+  (* Staging directory and stale temp sweeping. *)
+  let staging =
+    Result.get_ok (Camavel.Storage.staging_dir local ~fallback_fs:tmp_dir)
+  in
+  Alcotest.(check bool)
+    "local staging dir under .tmp" true
+    (String.ends_with ~suffix:"store/.tmp"
+       (Option.get (Eio.Path.native staging)));
+  let stale =
+    Filename.concat tmp_root (Filename.concat "store/.tmp" "old.part")
+  in
+  let fresh =
+    Filename.concat tmp_root (Filename.concat "store/.tmp" "new.part")
+  in
+  Out_channel.with_open_bin stale (fun oc -> output_string oc "old");
+  Out_channel.with_open_bin fresh (fun oc -> output_string oc "new");
+  let old_time = Unix.gettimeofday () -. 7200.0 in
+  Unix.utimes stale old_time old_time;
+  (match
+     Camavel.Storage.Local.sweep_stale_tmp ~fs:tmp_dir ~clock ~root:"store"
+       ~max_age_s:3600.0 ()
+   with
+  | Ok 1 -> ()
+  | Ok n -> Alcotest.fail (Printf.sprintf "expected 1 swept file, got %d" n)
+  | Error _ -> Alcotest.fail "sweep_stale_tmp failed");
+  Alcotest.(check bool) "stale part removed" false (Sys.file_exists stale);
+  Alcotest.(check bool) "fresh part kept" true (Sys.file_exists fresh);
+
+  (* Fake backend and injected faults. *)
+  let fake = Camavel.Storage.Fake.make ~clock () in
+  let fake_svc = Camavel.Storage.Fake.service fake in
+  (match fake_svc.put ~key:"fake/a.txt" ~content_type:"text/plain" "a" with
+  | Ok _ -> ()
+  | Error _ -> Alcotest.fail "fake put failed");
+  (match fake_svc.put ~key:"fake/b.txt" ~content_type:"text/plain" "b" with
+  | Ok _ -> ()
+  | Error _ -> Alcotest.fail "fake put b failed");
+  Alcotest.(check (list string))
+    "fake keys sorted"
+    [ "fake/a.txt"; "fake/b.txt" ]
+    (Camavel.Storage.Fake.keys fake);
+  Alcotest.(check bool)
+    "fake inspect" true
+    (Camavel.Storage.Fake.inspect fake ~key:"fake/a.txt" <> None);
+  (match
+     fake_svc.with_stream ~key:"fake/a.txt" (fun src _meta ->
+         let buf = Buffer.create 4 in
+         let chunk = Cstruct.create 4 in
+         (try
+            while true do
+              let n = Eio.Flow.single_read src chunk in
+              Buffer.add_string buf (Cstruct.to_string ~len:n chunk)
+            done
+          with End_of_file -> ());
+         Buffer.contents buf)
+   with
+  | Ok "a" -> ()
+  | _ -> Alcotest.fail "fake with_stream failed");
+  ignore (fake_svc.delete ~key:"fake/a.txt");
+  Alcotest.(check (list string))
+    "fake delete log" [ "fake/a.txt" ]
+    (Camavel.Storage.Fake.delete_calls fake);
+
+  Camavel.Storage.Fake.fail_next_on fake `Get (`Io_error "injected get failure");
+  (match fake_svc.get ~key:"fake/b.txt" with
+  | Error (`Io_error "injected get failure") -> ()
+  | _ -> Alcotest.fail "fake injected get fault not raised");
+  Camavel.Storage.Fake.fail_next_on fake `Exists (`Io_error "injected exists");
+  (match fake_svc.exists ~key:"fake/b.txt" with
+  | Error (`Io_error "injected exists") -> ()
+  | _ -> Alcotest.fail "fake injected exists fault not raised");
+  Camavel.Storage.Fake.fail_next_on fake `Delete (`Io_error "injected delete");
+  (match fake_svc.delete ~key:"fake/b.txt" with
+  | Error (`Io_error "injected delete") -> ()
+  | _ -> Alcotest.fail "fake injected delete fault not raised");
+  Camavel.Storage.Fake.fail_next fake (`Io_error "injected next");
+  (match fake_svc.put ~key:"fake/c.txt" ~content_type:"text/plain" "c" with
+  | Error (`Io_error "injected next") -> ()
+  | _ -> Alcotest.fail "fake injected next fault not raised");
+  Camavel.Storage.Fake.clear fake;
+  Alcotest.(check (list string))
+    "fake clear" []
+    (Camavel.Storage.Fake.keys fake);
+  Alcotest.(check (list string))
+    "fake clear delete log" []
+    (Camavel.Storage.Fake.delete_calls fake);
+
+  let fake_staging =
+    Result.get_ok (Camavel.Storage.staging_dir fake_svc ~fallback_fs:tmp_dir)
+  in
+  Alcotest.(check bool)
+    "fake fallback staging dir created" true
+    (Sys.file_exists (Option.get (Eio.Path.native fake_staging)));
+
+  (* Staged upload promotion: Local zero-copy rename, fallback streaming,
+     checksum mismatch cleanup, and Fake promotion. *)
+  let make_staged ~path ~content =
+    let promoted = ref false in
+    let cleaned = ref false in
+    let staged : Camavel_http.Multipart.staged_file =
+      {
+        field_name = "file";
+        original_filename = "upload.txt";
+        client_content_type = Some "text/plain";
+        detected_mime = Camavel_http.Mime_sniff.Text_plain;
+        mime_type = "text/plain";
+        byte_size = Int64.of_int (String.length content);
+        sha256_hex = Digestif.SHA256.(digest_string content |> to_hex);
+        temp_path = Eio.Path.(fs / path);
+        mark_promoted = (fun () -> promoted := true);
+        cleanup =
+          (fun () ->
+            cleaned := true;
+            if Sys.file_exists path then try Unix.unlink path with _ -> ());
+      }
+    in
+    (staged, promoted, cleaned)
+  in
+  let rec mkdir_p path =
+    if path = "" || path = "." || path = "/" || Sys.file_exists path then ()
+    else (
+      mkdir_p (Filename.dirname path);
+      try Unix.mkdir path 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ())
+  in
+  mkdir_p (Filename.concat tmp_root "store/.tmp");
+  let local_part = Filename.concat tmp_root "store/.tmp/local.part" in
+  Out_channel.with_open_bin local_part (fun oc -> output_string oc "local-data");
+  let staged_local, promoted_local, cleaned_local =
+    make_staged ~path:local_part ~content:"local-data"
+  in
+  (match
+     Camavel.Storage.store_staged local ~namespace:"uploads" staged_local
+   with
+  | Ok (key, meta) -> (
+      Alcotest.(check bool)
+        "local staged key namespace" true
+        (String.starts_with ~prefix:"uploads/"
+           (Camavel.Storage.Key.to_string key));
+      Alcotest.(check int64) "local staged size" 10L meta.size_bytes;
+      Alcotest.(check bool) "local staged mark_promoted" true !promoted_local;
+      Alcotest.(check bool)
+        "local staged cleanup not called" false !cleaned_local;
+      Alcotest.(check bool)
+        "local staged source moved" false
+        (Sys.file_exists local_part);
+      match local.get ~key:(Camavel.Storage.Key.to_string key) with
+      | Ok (data, _) ->
+          Alcotest.(check string) "local staged content" "local-data" data
+      | Error _ -> Alcotest.fail "local staged object not readable")
+  | Error _ -> Alcotest.fail "local store_staged failed");
+
+  let stream_part = Filename.concat tmp_root "stream.part" in
+  Out_channel.with_open_bin stream_part (fun oc -> output_string oc "streamed");
+  let staged_stream, _, cleaned_stream =
+    make_staged ~path:stream_part ~content:"streamed"
+  in
+  (match Camavel.Storage.store_staged local staged_stream with
+  | Ok (key, meta) ->
+      Alcotest.(check bool)
+        "fallback staged cleanup called" true !cleaned_stream;
+      (match local.get ~key:(Camavel.Storage.Key.to_string key) with
+      | Ok (data, _) ->
+          Alcotest.(check string) "fallback staged content" "streamed" data
+      | Error _ -> Alcotest.fail "fallback staged object not readable");
+      Alcotest.(check int64) "fallback staged meta" 8L meta.size_bytes
+  | Error _ -> Alcotest.fail "local fallback store_staged failed");
+
+  let mismatch_part = Filename.concat tmp_root "mismatch.part" in
+  Out_channel.with_open_bin mismatch_part (fun oc ->
+      output_string oc "mismatch");
+  let staged_mismatch, _, cleaned_mismatch =
+    make_staged ~path:mismatch_part ~content:"mismatch"
+  in
+  let staged_mismatch =
+    { staged_mismatch with sha256_hex = String.make 64 '0' }
+  in
+  (match Camavel.Storage.store_staged local staged_mismatch with
+  | Error (`Io_error msg) ->
+      Alcotest.(check bool)
+        "mismatch explains checksum" true
+        (contains_substring ~sub:"checksum" (String.lowercase_ascii msg));
+      Alcotest.(check bool) "mismatch cleanup called" true !cleaned_mismatch
+  | _ -> Alcotest.fail "checksum mismatch was accepted");
+
+  let fake_part = Filename.concat tmp_root "fake.part" in
+  Out_channel.with_open_bin fake_part (fun oc -> output_string oc "fake-data");
+  let staged_fake, _, cleaned_fake =
+    make_staged ~path:fake_part ~content:"fake-data"
+  in
+  (match Camavel.Storage.store_staged fake_svc staged_fake with
+  | Ok (key, meta) ->
+      Alcotest.(check bool) "fake staged cleanup called" true !cleaned_fake;
+      Alcotest.(check int64) "fake staged size" 9L meta.size_bytes;
+      Alcotest.(check bool)
+        "fake staged stored" true
+        (Camavel.Storage.Fake.inspect fake
+           ~key:(Camavel.Storage.Key.to_string key)
+        <> None)
+  | Error _ -> Alcotest.fail "fake store_staged failed");
+
+  (* Driver.make raw key validation wrappers cover every operation. *)
+  let raw_driver =
+    Camavel.Storage.Driver.make ~driver_name:"raw"
+      ~put:(fun ~key ~content_type:_ _ -> Error (`Io_error ("put " ^ key)))
+      ~put_stream:(fun ~key ~content_type:_ ?max_bytes:_ _ ->
+        Error (`Io_error ("stream " ^ key)))
+      ~get:(fun ~key -> Error (`Io_error ("get " ^ key)))
+      ~with_stream:(fun ~key _ -> Error (`Io_error ("with " ^ key)))
+      ~exists:(fun ~key -> Error (`Io_error ("exists " ^ key)))
+      ~delete:(fun ~key -> Error (`Io_error ("delete " ^ key)))
+      ()
+  in
+  let check_invalid : 'a. (unit -> ('a, Camavel.Storage.error) result) -> unit =
+   fun f ->
+    match f () with
+    | Error (`Invalid_key _) -> ()
+    | _ -> Alcotest.fail "invalid key accepted"
+  in
+  List.iter
+    (fun f -> f ())
+    [
+      (fun () ->
+        check_invalid (fun () ->
+            raw_driver.put ~key:"../bad" ~content_type:"x" "v"));
+      (fun () -> check_invalid (fun () -> raw_driver.get ~key:"../bad"));
+      (fun () ->
+        check_invalid (fun () ->
+            raw_driver.with_stream ~key:"../bad" (fun _ _ -> ())));
+      (fun () -> check_invalid (fun () -> raw_driver.exists ~key:"../bad"));
+      (fun () -> check_invalid (fun () -> raw_driver.delete ~key:"../bad"));
+      (fun () ->
+        check_invalid (fun () ->
+            raw_driver.put_stream ~key:"../bad" ~content_type:"x"
+              (Eio.Flow.string_source "v" :> Eio.Flow.source_ty Eio.Resource.t)));
+    ];
+  (match raw_driver.put ~key:"ok" ~content_type:"x" "v" with
+  | Error (`Io_error msg) ->
+      Alcotest.(check string) "raw driver put callback" "put ok" msg
+  | _ -> Alcotest.fail "raw driver put callback not used");
+  (* Symlinked parent directory and existing symlink are rejected. *)
+  let outside_dir = Filename.concat tmp_root "outside-dir" in
+  Unix.mkdir outside_dir 0o755;
+  let link_dir = Filename.concat tmp_root (Filename.concat "store" "linkdir") in
+  Unix.symlink outside_dir link_dir;
+  (match local.put ~key:"linkdir/file.txt" ~content_type:"text/plain" "x" with
+  | Error (`Io_error _) -> ()
+  | _ -> Alcotest.fail "local put wrote through a symlinked parent");
+  (match local.exists ~key:"link.txt" with
+  | Error (`Io_error _) -> ()
+  | _ -> Alcotest.fail "local exists followed a symlink");
+  (match local.delete ~key:"link.txt" with
+  | Error (`Io_error _) -> ()
+  | _ -> Alcotest.fail "local delete followed a symlink");
+  (match local.with_stream ~key:"docs/missing.txt" (fun _ _ -> ()) with
+  | Error (`Not_found _) -> ()
+  | _ -> Alcotest.fail "local with_stream missing expected Not_found");
+  (* Corrupt metadata sidecar falls back to computed metadata. *)
+  (match local.put ~key:"docs/badmeta.txt" ~content_type:"text/plain" "m" with
+  | Ok meta -> (
+      let hash = Digestif.SHA256.(digest_string meta.key |> to_hex) in
+      let meta_path =
+        Filename.concat tmp_root
+          (Filename.concat "store/.camavel_meta" (hash ^ ".json"))
+      in
+      Out_channel.with_open_bin meta_path (fun oc -> output_string oc "{bad");
+      match local.get ~key:"docs/badmeta.txt" with
+      | Ok (_, fallback) ->
+          Alcotest.(check string)
+            "corrupt metadata fallback type" "application/octet-stream"
+            fallback.content_type
+      | Error _ -> Alcotest.fail "corrupt metadata get failed")
+  | Error _ -> Alcotest.fail "local put badmeta failed");
+  (* A non-directory storage root yields an IO error instead of raising. *)
+  let not_dir = Filename.concat tmp_root "not-a-dir" in
+  Out_channel.with_open_bin not_dir (fun oc -> output_string oc "x");
+  let broken_root =
+    Camavel.Storage.Local.make ~fs:tmp_dir ~clock ~root:"not-a-dir"
+  in
+  (match broken_root.get ~key:"x" with
+  | Error (`Io_error _) -> ()
+  | _ -> Alcotest.fail "non-directory storage root did not error");
+  (match
+     Camavel.Storage.Local.sweep_stale_tmp ~fs:tmp_dir ~clock
+       ~root:"missing-root" ()
+   with
+  | Ok 0 -> ()
+  | _ -> Alcotest.fail "missing staging root sweep should be zero");
+
+  (* Fallback metadata is recomputed for streamed reads as well. *)
+  (match
+     local.put ~key:"docs/stream-meta.txt" ~content_type:"text/plain" "sm"
+   with
+  | Error _ -> Alcotest.fail "local put stream-meta failed"
+  | Ok meta ->
+      let hash = Digestif.SHA256.(digest_string meta.key |> to_hex) in
+      let meta_path =
+        Filename.concat tmp_root
+          (Filename.concat "store/.camavel_meta" (hash ^ ".json"))
+      in
+      if Sys.file_exists meta_path then Unix.unlink meta_path);
+  (match
+     local.with_stream ~key:"docs/stream-meta.txt" (fun _ m -> m.content_type)
+   with
+  | Ok "application/octet-stream" -> ()
+  | Ok other -> Alcotest.fail ("stream fallback content type was " ^ other)
+  | Error _ -> Alcotest.fail "stream fallback read failed");
+
+  (* Root fallback staging uses the process-wide private temp directory. *)
+  (match
+     Camavel.Storage.staging_dir fake_svc ~fallback_fs:Eio.Path.(fs / "/")
+   with
+  | Ok path ->
+      Alcotest.(check bool)
+        "root fallback staging exists" true
+        (Sys.file_exists (Option.get (Eio.Path.native path)));
+      Alcotest.(check int)
+        "root fallback staging private" 0o700
+        ((Unix.stat (Option.get (Eio.Path.native path))).Unix.st_perm land 0o777)
+  | Error err ->
+      Alcotest.fail
+        ("root fallback staging failed: "
+        ^ Format.asprintf "%a" Camavel.Storage.pp_error err));
+
+  (* Remaining Fake fault injection points and staging permission checks. *)
+  Camavel.Storage.Fake.fail_next_on fake `Put_stream
+    (`Io_error "injected stream");
+  (match
+     fake_svc.put_stream ~key:"fake/stream.txt" ~content_type:"text/plain"
+       (Eio.Flow.string_source "x" :> Eio.Flow.source_ty Eio.Resource.t)
+   with
+  | Error (`Io_error "injected stream") -> ()
+  | _ -> Alcotest.fail "fake injected put_stream fault not raised");
+  Camavel.Storage.Fake.fail_next_on fake `With_stream
+    (`Io_error "injected with_stream");
+  (match fake_svc.with_stream ~key:"fake/b.txt" (fun _ _ -> ()) with
+  | Error (`Io_error "injected with_stream") -> ()
+  | _ -> Alcotest.fail "fake injected with_stream fault not raised");
+  Camavel.Storage.Fake.fail_next_on fake `Promote (`Io_error "injected promote");
+  (match
+     Camavel.Storage.store_staged fake_svc
+       (let staged, _, _ = make_staged ~path:fake_part ~content:"fake-data" in
+        staged)
+   with
+  | Error (`Io_error "injected promote") -> ()
+  | _ -> Alcotest.fail "fake injected promote fault not raised");
+
+  (* Staging fallback rejects a world-writable directory. *)
+  let permissive = Filename.concat tmp_root "permissive-staging" in
+  Unix.mkdir permissive 0o755;
+  let permissive_tmp = Filename.concat permissive ".tmp" in
+  Unix.mkdir permissive_tmp 0o777;
+  Unix.chmod permissive_tmp 0o777;
+  let fallback_fs = Eio.Path.(fs / permissive) in
+  (match Camavel.Storage.staging_dir fake_svc ~fallback_fs with
+  | Error (`Io_error msg) ->
+      Alcotest.(check bool)
+        "permissive staging rejected" true
+        (contains_substring ~sub:"permissions" msg)
+  | _ -> Alcotest.fail "permissive staging directory accepted");
+  (match
+     Camavel.Storage.Local.sweep_stale_tmp ~fs:tmp_dir ~clock ~root:"not-a-dir"
+       ()
+   with
+  | Ok 0 -> ()
+  | _ -> Alcotest.fail "sweep over a file root should be a no-op");
+
+  (* Error pretty-printers cover all variants. *)
+  List.iter
+    (fun err ->
+      Alcotest.(check bool)
+        "storage error pretty-prints" true
+        (String.length (Format.asprintf "%a" Camavel.Storage.pp_error err) > 0))
+    [ `Not_found "k"; `Invalid_key "k"; `Quota_exceeded 10L; `Io_error "boom" ];
+  List.iter
+    (fun err ->
+      Alcotest.(check bool)
+        "presign error pretty-prints" true
+        (String.length
+           (Format.asprintf "%a" Camavel.Storage.pp_presign_error err)
+        > 0))
+    [ `Not_found "k"; `Invalid_presign_ttl 0; `Unsupported_by_driver "local" ]
+
+let test_config_decode_invalid_matrix () =
+  let base = [ ("APP_KEY", valid_raw_key) ] in
+  let expect_issue label overrides key code =
+    let source = Camavel.Config.Source.of_assoc (overrides @ base) in
+    match Camavel.Config.decode source with
+    | Ok _ -> Alcotest.fail (label ^ " unexpectedly decoded")
+    | Error issues ->
+        Alcotest.(check bool)
+          (label ^ " reports " ^ key ^ "/" ^ code)
+          true
+          (List.exists
+             (fun (i : Camavel.Config.Boot_error.issue) ->
+               i.key = key && i.code = code)
+             issues)
+  in
+  expect_issue "invalid APP_ENV"
+    [ ("APP_ENV", "staging") ]
+    "APP_ENV" "invalid_app_env";
+  expect_issue "invalid PORT" [ ("PORT", "70000") ] "PORT" "invalid_int_range";
+  expect_issue "invalid DB_CONNECTION"
+    [ ("DB_CONNECTION", "oracle") ]
+    "DB_CONNECTION" "invalid_dialect";
+  expect_issue "invalid DATABASE_URL"
+    [ ("DATABASE_URL", "postgresql://") ]
+    "DATABASE_URL" "missing_postgres_host";
+  expect_issue "invalid HOST"
+    [ ("HOST", "not-an-ip-host") ]
+    "HOST" "invalid_bind_host";
+  expect_issue "invalid APP_URL scheme"
+    [ ("APP_URL", "ftp://example.com") ]
+    "APP_URL" "invalid_url_scheme";
+  expect_issue "APP_URL userinfo"
+    [ ("APP_URL", "https://user:pass@example.com") ]
+    "APP_URL" "url_userinfo_forbidden";
+  expect_issue "APP_URL invalid characters"
+    [ ("APP_URL", "https://exa mple.com") ]
+    "APP_URL" "invalid_url";
+  expect_issue "empty ALLOWED_ORIGINS"
+    [ ("ALLOWED_ORIGINS", " , ") ]
+    "ALLOWED_ORIGINS" "empty";
+  expect_issue "bad ALLOWED_ORIGINS"
+    [ ("ALLOWED_ORIGINS", "https://ok.test,ftp://bad.test") ]
+    "ALLOWED_ORIGINS" "invalid_url_scheme";
+  expect_issue "ALLOWED_ORIGINS userinfo"
+    [ ("ALLOWED_ORIGINS", "https://user:pass@ok.test") ]
+    "ALLOWED_ORIGINS" "url_userinfo_forbidden";
+  expect_issue "ALLOWED_ORIGINS path"
+    [ ("ALLOWED_ORIGINS", "https://ok.test/path") ]
+    "ALLOWED_ORIGINS" "invalid_origin";
+  expect_issue "invalid cookie name"
+    [ ("SESSION_COOKIE_NAME", "bad name") ]
+    "SESSION_COOKIE_NAME" "invalid_cookie_name";
+  expect_issue "invalid session driver"
+    [ ("SESSION_DRIVER", "redis") ]
+    "SESSION_DRIVER" "invalid_session_driver";
+  expect_issue "zero session TTL"
+    [ ("SESSION_IDLE_TTL_SECONDS", "0") ]
+    "SESSION_IDLE_TTL_SECONDS" "invalid_positive_int";
+  expect_issue "invalid bool"
+    [ ("APP_SECURE_COOKIES", "maybe") ]
+    "APP_SECURE_COOKIES" "invalid_bool";
+  expect_issue "invalid mail address"
+    [ ("MAIL_FROM_ADDRESS", "not-an-email") ]
+    "MAIL_FROM_ADDRESS" "invalid_mail_from_address";
+  expect_issue "empty mail name"
+    [ ("MAIL_FROM_NAME", "") ]
+    "MAIL_FROM_NAME" "empty";
+  expect_issue "newline mail name"
+    [ ("MAIL_FROM_NAME", "bad\rname") ]
+    "MAIL_FROM_NAME" "invalid_mail_from_name";
+  expect_issue "newline CSP"
+    [ ("CONTENT_SECURITY_POLICY", "default-src 'self'\nscript-src *") ]
+    "CONTENT_SECURITY_POLICY" "invalid_csp";
+  expect_issue "invalid cache driver"
+    [ ("CACHE_DRIVER", "redis") ]
+    "CACHE_DRIVER" "invalid_cache_driver";
+  expect_issue "empty cache prefix"
+    [ ("CACHE_KEY_PREFIX", "") ]
+    "CACHE_KEY_PREFIX" "empty";
+  expect_issue "control cache prefix"
+    [ ("CACHE_KEY_PREFIX", "bad\001prefix") ]
+    "CACHE_KEY_PREFIX" "invalid_cache_key_prefix";
+  expect_issue "long cache prefix"
+    [ ("CACHE_KEY_PREFIX", String.make 65 'p') ]
+    "CACHE_KEY_PREFIX" "invalid_cache_key_prefix";
+  expect_issue "invalid rate limit driver"
+    [ ("RATE_LIMIT_DRIVER", "redis") ]
+    "RATE_LIMIT_DRIVER" "invalid_rate_limit_driver";
+  expect_issue "invalid timezone"
+    [ ("SCHEDULE_TIMEZONE", "Mars/Olympus") ]
+    "SCHEDULE_TIMEZONE" "invalid_schedule_timezone";
+  expect_issue "invalid log level"
+    [ ("LOG_LEVEL", "loud") ]
+    "LOG_LEVEL" "invalid_log_level";
+  expect_issue "invalid log format"
+    [ ("LOG_FORMAT", "xml") ]
+    "LOG_FORMAT" "invalid_log_format";
+  expect_issue "zero inbox timeout"
+    [ ("READYZ_TIMEOUT_SECONDS", "0") ]
+    "READYZ_TIMEOUT_SECONDS" "invalid_positive_float";
+  expect_issue "negative readiness drain"
+    [ ("CAMAVEL_READINESS_DRAIN_SECONDS", "-1") ]
+    "CAMAVEL_READINESS_DRAIN_SECONDS" "invalid_non_negative_float";
+  expect_issue "invalid inertia history"
+    [ ("CAMAVEL_INERTIA_ENCRYPT_HISTORY", "maybe") ]
+    "CAMAVEL_INERTIA_ENCRYPT_HISTORY" "invalid_bool";
+  expect_issue "invalid inertia SSR URL"
+    [ ("CAMAVEL_INERTIA_SSR_URL", "ftp://127.0.0.1/render") ]
+    "CAMAVEL_INERTIA_SSR_URL" "invalid_inertia_ssr_url";
+  expect_issue "invalid inertia SSR timeout"
+    [ ("CAMAVEL_INERTIA_SSR_TIMEOUT_MS", "5") ]
+    "CAMAVEL_INERTIA_SSR_TIMEOUT_MS" "invalid_int_range";
+  expect_issue "zero DB pool size"
+    [ ("DB_POOL_MAX_SIZE", "0") ]
+    "DB_POOL_MAX_SIZE" "invalid_int_range";
+  expect_issue "oversized DB pool"
+    [ ("DB_POOL_MAX_SIZE", "257") ]
+    "DB_POOL_MAX_SIZE" "invalid_int_range";
+  expect_issue "zero absolute session TTL"
+    [ ("SESSION_ABSOLUTE_TTL_SECONDS", "0") ]
+    "SESSION_ABSOLUTE_TTL_SECONDS" "invalid_positive_int";
+  expect_issue "zero remember session TTL"
+    [ ("SESSION_REMEMBER_TTL_SECONDS", "0") ]
+    "SESSION_REMEMBER_TTL_SECONDS" "invalid_positive_int";
+  expect_issue "zero L1 cache entries"
+    [ ("CACHE_L1_MAX_ENTRIES", "1") ]
+    "CACHE_L1_MAX_ENTRIES" "invalid_int_range";
+  expect_issue "oversized L1 cache entries"
+    [ ("CACHE_L1_MAX_ENTRIES", "2000000") ]
+    "CACHE_L1_MAX_ENTRIES" "invalid_int_range";
+  expect_issue "zero executor domains"
+    [ ("EXECUTOR_POOL_DOMAINS", "0") ]
+    "EXECUTOR_POOL_DOMAINS" "invalid_int_range";
+  expect_issue "oversized executor domains"
+    [ ("EXECUTOR_POOL_DOMAINS", "65") ]
+    "EXECUTOR_POOL_DOMAINS" "invalid_int_range";
+  expect_issue "negative HSTS"
+    [ ("HSTS_MAX_AGE_SECONDS", "-1") ]
+    "HSTS_MAX_AGE_SECONDS" "invalid_non_negative_int";
+  expect_issue "zero header timeout"
+    [ ("HEADER_READ_TIMEOUT_SECONDS", "0") ]
+    "HEADER_READ_TIMEOUT_SECONDS" "invalid_positive_float";
+  expect_issue "zero keepalive timeout"
+    [ ("IDLE_KEEPALIVE_TIMEOUT_SECONDS", "0") ]
+    "IDLE_KEEPALIVE_TIMEOUT_SECONDS" "invalid_positive_float";
+  expect_issue "zero max body"
+    [ ("MAX_BODY_BYTES", "0") ]
+    "MAX_BODY_BYTES" "invalid_positive_int";
+
+  (* Driver/log/app-env conversion helpers accept canonical spellings. *)
+  List.iter
+    (fun (raw, expected) ->
+      match Camavel.Config.cache_driver_of_string raw with
+      | Ok d ->
+          Alcotest.(check string)
+            ("cache driver " ^ raw) expected
+            (Camavel.Config.cache_driver_to_string d)
+      | Error msg -> Alcotest.fail ("cache driver rejected: " ^ msg))
+    [
+      ("database", "database"); ("sql_shared", "database"); ("memory", "memory");
+    ];
+  (match Camavel.Config.cache_driver_of_string "redis" with
+  | Error msg ->
+      Alcotest.(check bool) "cache driver error" true (String.length msg > 0)
+  | Ok _ -> Alcotest.fail "cache driver accepted redis");
+  List.iter
+    (fun (raw, expected) ->
+      match Camavel.Config.rate_limit_driver_of_string raw with
+      | Ok d ->
+          Alcotest.(check string)
+            ("rate limit driver " ^ raw)
+            expected
+            (Camavel.Config.rate_limit_driver_to_string d)
+      | Error msg -> Alcotest.fail ("rate limit driver rejected: " ^ msg))
+    [ ("database", "database"); ("sql", "database"); ("memory", "memory") ];
+  (match Camavel.Config.rate_limit_driver_of_string "redis" with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "rate limit driver accepted redis");
+  List.iter
+    (fun (raw, expected) ->
+      match Camavel.Config.log_format_of_string raw with
+      | Ok d ->
+          Alcotest.(check string)
+            ("log format " ^ raw) expected
+            (Camavel.Config.log_format_to_string d)
+      | Error msg -> Alcotest.fail ("log format rejected: " ^ msg))
+    [ ("json", "json"); ("pretty", "pretty"); ("JSON", "json") ];
+  (match Camavel.Config.log_format_of_string "xml" with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "log format accepted xml");
+  List.iter
+    (fun (level, expected) ->
+      Alcotest.(check string)
+        ("log level " ^ expected) expected
+        (Camavel.Config.log_level_to_string level);
+      match Camavel.Config.log_level_of_string expected with
+      | Ok parsed ->
+          Alcotest.(check string)
+            ("log level roundtrip " ^ expected)
+            expected
+            (Camavel.Config.log_level_to_string parsed)
+      | Error msg -> Alcotest.fail ("log level rejected: " ^ msg))
+    [
+      (Logs.Debug, "debug");
+      (Logs.Info, "info");
+      (Logs.Warning, "warning");
+      (Logs.Error, "error");
+    ];
+  (match Camavel.Config.log_level_of_string "loud" with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "log level accepted loud");
+  List.iter
+    (fun (raw, expected) ->
+      match Camavel.Config.App_env.of_string raw with
+      | Ok env ->
+          Alcotest.(check string)
+            ("app env " ^ raw) expected
+            (Camavel.Config.App_env.to_string env)
+      | Error msg -> Alcotest.fail ("app env rejected: " ^ msg))
+    [
+      ("development", "development");
+      ("dev", "development");
+      ("test", "test");
+      ("production", "production");
+      ("prod", "production");
+    ];
+  (match Camavel.Config.App_env.of_string "staging" with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "app env accepted staging");
+  List.iter
+    (fun (raw, expected) ->
+      match Camavel.Config.App_env.of_string raw with
+      | Ok env ->
+          Alcotest.(check string)
+            ("app env alias " ^ raw) expected
+            (Camavel.Config.App_env.to_string env)
+      | Error _ -> Alcotest.fail ("app env alias rejected: " ^ raw))
+    [ ("local", "development"); ("testing", "test"); ("prod", "production") ];
+  Alcotest.(check bool)
+    "app env equal automatic" true
+    (Camavel.Config.App_env.equal Camavel.Config.App_env.Test
+       Camavel.Config.App_env.Test);
+  Alcotest.(check bool)
+    "app env not equal" false
+    (Camavel.Config.App_env.equal Camavel.Config.App_env.Test
+       Camavel.Config.App_env.Production);
+  Alcotest.(check string)
+    "app env pp" "test"
+    (Format.asprintf "%a" Camavel.Config.App_env.pp Camavel.Config.App_env.Test);
+  List.iter
+    (fun (raw, expected) ->
+      match Camavel.Config.cache_driver_of_string raw with
+      | Ok d ->
+          Alcotest.(check string)
+            ("cache alias " ^ raw) expected
+            (Camavel.Config.cache_driver_to_string d)
+      | Error _ -> Alcotest.fail ("cache alias rejected: " ^ raw))
+    [ ("sql", "database"); ("in_memory", "memory") ];
+  List.iter
+    (fun (raw, expected) ->
+      match Camavel.Config.rate_limit_driver_of_string raw with
+      | Ok d ->
+          Alcotest.(check string)
+            ("rate alias " ^ raw) expected
+            (Camavel.Config.rate_limit_driver_to_string d)
+      | Error _ -> Alcotest.fail ("rate alias rejected: " ^ raw))
+    [ ("sql", "database"); ("in_memory", "memory") ];
+  Alcotest.(check string)
+    "log level app" "app"
+    (Camavel.Config.log_level_to_string Logs.App);
+  (match Camavel.Config.log_level_of_string "warn" with
+  | Ok Logs.Warning -> ()
+  | _ -> Alcotest.fail "log level warn alias rejected");
+  (match Camavel.Config.log_level_of_string "err" with
+  | Ok Logs.Error -> ()
+  | _ -> Alcotest.fail "log level err alias rejected");
+  (match Camavel.Config.log_format_of_string "pretty" with
+  | Ok Camavel.Config.Pretty -> ()
+  | _ -> Alcotest.fail "pretty log format rejected");
+
+  let src =
+    Camavel.Config.Source.of_assoc
+      [ ("A", "value"); ("EMPTY", " "); ("MISSING_EMPTY", "") ]
+  in
+  (match Camavel.Config.Source.require_nonempty src ~key:"A" with
+  | Ok "value" -> ()
+  | _ -> Alcotest.fail "require_nonempty valid failed");
+  (match Camavel.Config.Source.require_nonempty src ~key:"MISSING" with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "require_nonempty missing accepted");
+  (match Camavel.Config.Source.require_nonempty src ~key:"EMPTY" with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "require_nonempty blank accepted");
+  Alcotest.(check (option string))
+    "optional_nonempty blank" None
+    (Camavel.Config.Source.optional_nonempty src ~key:"EMPTY");
+  Alcotest.(check (option string))
+    "optional_nonempty value" (Some "value")
+    (Camavel.Config.Source.optional_nonempty src ~key:"A");
+  let process_src =
+    Camavel.Config.Source.of_process ~dotenv:[ ("D", "dotenv") ] ()
+  in
+  Alcotest.(check (option string))
+    "of_process dotenv" (Some "dotenv")
+    (Camavel.Config.Source.get process_src "D");
+  let boot : Camavel.Config.Boot_error.t =
+    [ { Camavel.Config.Boot_error.key = "K"; code = "c"; message = "m" } ]
+  in
+  let rendered = Format.asprintf "%a" Camavel.Config.Boot_error.pp boot in
+  Alcotest.(check bool) "boot error pp" true (String.length rendered > 0);
+  (try
+     ignore (Camavel.Config.make_test ~app_key_raw:"short" ());
+     Alcotest.fail "make_test accepted short app key"
+   with Invalid_argument _ -> ());
+  try
+    ignore (Camavel.Config.make_test ~database_url:"mysql://x/y" ());
+    Alcotest.fail "make_test accepted bad database url"
+  with Invalid_argument _ -> ()
+
+let test_config_optional_success_paths () =
+  let app_key =
+    "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+  in
+  let pairs =
+    [
+      ("APP_ENV", "production");
+      ("APP_NAME", "Acme");
+      ("APP_URL", "https://app.example.test:443/");
+      ("APP_KEY", app_key);
+      ("DATABASE_URL", "postgresql://u:p@db.example.test:5432/app");
+      ("HOST", "127.0.0.1");
+      ("PORT", "8080");
+      ("DB_POOL_MAX_SIZE", "8");
+      ("EXECUTOR_POOL_DOMAINS", "2");
+      ("SESSION_DRIVER", "database");
+      ("SESSION_COOKIE_NAME", "acme_session");
+      ("SESSION_IDLE_TTL_SECONDS", "900");
+      ("SESSION_ABSOLUTE_TTL_SECONDS", "3600");
+      ("SESSION_REMEMBER_TTL_SECONDS", "86400");
+      ("MAIL_DRIVER", "smtp");
+      ("MAIL_FROM_ADDRESS", "no-reply@example.test");
+      ("MAIL_FROM_NAME", "Acme Mail");
+      ("ALLOWED_ORIGINS", "https://one.test:443,https://two.test");
+      ("TRUSTED_PROXIES", "10.0.0.0/8,2001:db8::/32");
+      ("HSTS_MAX_AGE_SECONDS", "123");
+      ("CONTENT_SECURITY_POLICY", "default-src 'self'");
+      ("CACHE_DRIVER", "sql_shared");
+      ("CACHE_KEY_PREFIX", "acme");
+      ("CACHE_L1_MAX_ENTRIES", "64");
+      ("RATE_LIMIT_DRIVER", "database");
+      ("LOG_LEVEL", "debug");
+      ("LOG_FORMAT", "pretty");
+      ("READYZ_TIMEOUT_SECONDS", "2.5");
+      ("CAMAVEL_READINESS_DRAIN_SECONDS", "1.5");
+      ("METRICS_BEARER_TOKEN", "metrics-token-123");
+      ("CAMAVEL_INERTIA_SSR_URL", "unix:///tmp/ssr.sock");
+      ("CAMAVEL_INERTIA_SSR_TIMEOUT_MS", "2000");
+      ("CAMAVEL_INERTIA_ENCRYPT_HISTORY", "true");
+      ("PUBLIC_DIR", "public");
+      ("STORAGE_LOCAL_ROOT", "storage");
+    ]
+  in
+  match Camavel.Config.decode (Camavel.Config.Source.of_assoc pairs) with
+  | Error issues ->
+      Alcotest.fail (Camavel.Config.Boot_error.to_human_string issues)
+  | Ok cfg ->
+      Alcotest.(check string) "optional app name" "Acme" cfg.app_name;
+      Alcotest.(check string)
+        "optional app url normalized" "https://app.example.test" cfg.app_url;
+      Alcotest.(check int) "optional port" 8080 cfg.port;
+      Alcotest.(check int) "optional pool size" 8 cfg.db_pool_max_size;
+      Alcotest.(check int)
+        "optional executor domains" 2 cfg.executor_pool_domains;
+      Alcotest.(check string)
+        "optional session cookie" "acme_session" cfg.session_cookie_name;
+      Alcotest.(check int) "optional idle ttl" 900 cfg.session_idle_ttl_s;
+      Alcotest.(check string)
+        "optional mail from" "no-reply@example.test" cfg.mail_from_address;
+      Alcotest.(check string)
+        "optional mail name" "Acme Mail" cfg.mail_from_name;
+      Alcotest.(check (list string))
+        "optional allowed origins normalized"
+        [ "https://one.test"; "https://two.test" ]
+        cfg.allowed_origins;
+      Alcotest.(check int) "optional hsts" 123 cfg.hsts_max_age_s;
+      Alcotest.(check (option string))
+        "optional csp" (Some "default-src 'self'") cfg.csp_override;
+      Alcotest.(check bool)
+        "optional sql cache" true
+        (cfg.cache_driver = Camavel.Config.Sql_shared);
+      Alcotest.(check string)
+        "optional cache prefix" "acme" cfg.cache_key_prefix;
+      Alcotest.(check int) "optional l1 entries" 64 cfg.cache_l1_max_entries;
+      Alcotest.(check bool)
+        "optional sql rate limit" true
+        (cfg.rate_limit_driver = Camavel.Config.Rate_limit_sql);
+      Alcotest.(check string)
+        "optional log level" "debug"
+        (Camavel.Config.log_level_to_string cfg.log_level);
+      Alcotest.(check bool)
+        "optional pretty logs" true
+        (cfg.log_format = Camavel.Config.Pretty);
+      Alcotest.(check (float 0.001))
+        "optional readyz timeout" 2.5 cfg.readyz_timeout_s;
+      Alcotest.(check (float 0.001))
+        "optional readiness grace" 1.5 cfg.shutdown_readiness_grace_s;
+      Alcotest.(check bool)
+        "optional metrics token present" true
+        (Option.is_some cfg.metrics_bearer_token);
+      Alcotest.(check (option string))
+        "optional SSR url" (Some "unix:///tmp/ssr.sock") cfg.inertia_ssr_url;
+      Alcotest.(check int)
+        "optional SSR timeout" 2000 cfg.inertia_ssr_timeout_ms;
+      Alcotest.(check bool)
+        "optional inertia history" true cfg.inertia_encrypt_history
+
 let () =
   Alcotest.run "camavel_core"
     [
@@ -940,6 +1934,9 @@ let () =
         [
           Alcotest.test_case "Storage.Driver make, validation, and presign"
             `Quick test_storage_driver_and_presign;
+          Alcotest.test_case
+            "Storage.Local CRUD, staging, sweep, symlinks, and Fake faults"
+            `Quick test_storage_local_and_fake;
         ] );
       ( "Uuid_v7_and_config_pp",
         [
@@ -954,6 +1951,10 @@ let () =
             test_dotenv_parsing_and_overlay;
           Alcotest.test_case "applicative 5-error accumulation and JSON" `Quick
             test_config_applicative_accumulation;
+          Alcotest.test_case "invalid environment matrix and conversion helpers"
+            `Quick test_config_decode_invalid_matrix;
+          Alcotest.test_case "optional success paths" `Quick
+            test_config_optional_success_paths;
           Alcotest.test_case "Eio fs load and pp redaction" `Quick
             test_config_load_from_eio_fs_and_pp_redaction;
         ] );

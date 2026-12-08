@@ -907,6 +907,61 @@ let test_custom_fetcher_no_pkce_and_200_oauth_error () =
   | Error Socialite.Missing_pending_state -> ()
   | _ -> Alcotest.fail "expected Missing_pending_state after clear_pending"
 
+let test_error_messages_and_create_validation () =
+  let errors : Socialite.error list =
+    [
+      Socialite.Provider_denied { error = "access_denied"; description = None };
+      Socialite.Provider_denied
+        { error = "access_denied"; description = Some "user said no" };
+      Socialite.Missing_pending_state;
+      Socialite.Invalid_pending_state "bad json";
+      Socialite.Expired_pending_state;
+      Socialite.State_mismatch;
+      Socialite.Provider_mismatch { expected = "google"; actual = "github" };
+      Socialite.Missing_authorization_code;
+      Socialite.Token_exchange_failed "network";
+      Socialite.Userinfo_failed "profile";
+    ]
+  in
+  List.iter
+    (fun err ->
+      let msg = Socialite.error_to_string err in
+      Alcotest.(check bool)
+        "error message non-empty" true
+        (String.length msg > 0);
+      Alcotest.(check bool)
+        "error pp matches" true
+        (String.length (Format.asprintf "%a" Socialite.pp_error err) > 0))
+    errors;
+  let provider =
+    Result.get_ok
+      (Socialite.Provider.google ~client_id:"g"
+         ~client_secret:(secret_exn "create_validation_secret_1234567890")
+         ~redirect_uri:(Uri.of_string "https://app.example.test/auth/google/cb")
+         ())
+  in
+  let fake = Client.Fake.make () in
+  let client = Client.Fake.client fake in
+  let raises label f =
+    match f () with
+    | _ -> Alcotest.fail (label ^ " was accepted")
+    | exception Invalid_argument _ -> ()
+  in
+  raises "state ttl too small" (fun () ->
+      ignore (Socialite.create ~client ~state_ttl_s:29 provider));
+  raises "state ttl too large" (fun () ->
+      ignore (Socialite.create ~client ~state_ttl_s:3601 provider));
+  raises "empty session key" (fun () ->
+      ignore (Socialite.create ~client ~session_key:"" provider));
+  raises "empty user agent" (fun () ->
+      ignore (Socialite.create ~client ~user_agent:"" provider));
+  raises "control user agent" (fun () ->
+      ignore (Socialite.create ~client ~user_agent:"bad\001agent" provider));
+  let client = Socialite.create ~client ~state_ttl_s:60 provider in
+  Alcotest.(check string)
+    "provider accessor" "google"
+    (Socialite.Provider.id (Socialite.provider client))
+
 let () =
   Alcotest.run "camavel_socialite"
     [
@@ -927,6 +982,8 @@ let () =
             test_sanitize_redirect_to;
           Alcotest.test_case "OIDC strict email_verified semantics" `Quick
             test_oidc_strict_email_verified;
+          Alcotest.test_case "error messages and create validation" `Quick
+            test_error_messages_and_create_validation;
         ] );
       ( "oauth_flows",
         [

@@ -1394,6 +1394,302 @@ let test_head_lang_body_class_escaping_and_xhr_isolation () =
     "XHR JSON has no lang, body_class, or head keys" false
     (List.mem "lang" keys || List.mem "body_class" keys || List.mem "head" keys)
 
+let test_ssr_parse_sanitize_health_and_dispatcher () =
+  let error = Result.is_error in
+  List.iter
+    (fun raw ->
+      Alcotest.(check bool)
+        ("rejects SSR transport " ^ raw)
+        true
+        (error (Inertia.Ssr.parse_transport raw)))
+    [
+      "";
+      "http://";
+      "http://127.0.0.1:70000/render";
+      "http://127.0.0.1:0/render";
+      "http://user:pass@127.0.0.1:13714/render";
+      "http://127.0.0.1:13714/render\r\nX: y";
+      "unix://";
+      "unix://relative.sock";
+      "unix:///";
+      "https://127.0.0.1:13714/render";
+    ];
+  (match Inertia.Ssr.parse_transport "http://127.0.0.1:13714" with
+  | Ok (Inertia.Ssr.Http_loopback { path = "/render"; _ }) -> ()
+  | _ -> Alcotest.fail "default render path expected");
+  (match Inertia.Ssr.parse_transport "http://127.0.0.1:13714/custom" with
+  | Ok (Inertia.Ssr.Http_loopback { path = "/custom"; _ }) -> ()
+  | _ -> Alcotest.fail "custom render path expected");
+  (match
+     Inertia.Ssr.parse_transport ~allow_remote:true "http://[::1]:9000/x"
+   with
+  | Ok (Inertia.Ssr.Http_loopback { port = 9000; path = "/x"; _ }) -> ()
+  | _ -> Alcotest.fail "remote IPv6 transport expected");
+  (match Inertia.Ssr.parse_transport "unix:///tmp/ssr.sock/app" with
+  | Ok
+      (Inertia.Ssr.Unix_socket
+         { socket_path = "/tmp/ssr.sock/app"; path = "/render" }) ->
+      ()
+  | _ -> Alcotest.fail "Unix socket path expected");
+
+  List.iter
+    (fun raw ->
+      Alcotest.(check bool)
+        ("rejects SSR body " ^ raw)
+        true
+        (error (Inertia.Ssr.sanitize_ssr_body ~app_id:"app" raw)))
+    [
+      "";
+      "<section id=\"app\">x</section>";
+      "<div id=\"other\">x</div>";
+      "<div id=\"app\">x</div> trailing";
+      "<div id=\"app\">unclosed";
+      "<script data-page=\"app\">{}</script><div id=\"app\">x</div><script \
+       data-page=\"app\">{}</script>";
+    ];
+  (match
+     Inertia.Ssr.sanitize_ssr_body ~app_id:"app"
+       "<div id='app' class='x'>ok</div>"
+   with
+  | Ok cleaned ->
+      Alcotest.(check string)
+        "single-quoted root preserved" "<div id='app' class='x'>ok</div>"
+        cleaned
+  | Error msg -> Alcotest.fail ("single-quoted root rejected: " ^ msg));
+
+  List.iter
+    (fun (reason, expected) ->
+      Alcotest.(check string)
+        ("reason " ^ expected) expected
+        (Inertia.Ssr.reason_to_string reason))
+    [
+      (Inertia.Ssr.Timeout { timeout_ms = 42 }, "timeout (42ms)");
+      (Inertia.Ssr.Transport_error "boom", "transport_error: boom");
+      (Inertia.Ssr.Http_status 502, "http_status (502)");
+      ( Inertia.Ssr.Response_too_large { max_bytes = 10 },
+        "response_too_large (> 10 bytes)" );
+      (Inertia.Ssr.Invalid_json "bad", "invalid_json: bad");
+      (Inertia.Ssr.Malformed_body "bad", "malformed_body: bad");
+      (Inertia.Ssr.Circuit_open, "circuit_open");
+    ];
+
+  Eio_main.run @@ fun stdenv ->
+  let clock = stdenv#clock in
+  let body_ok =
+    "{\"head\":[\"<meta name=\\\"x\\\">\"],\"body\":\"<div \
+     id=\\\"app\\\"><p>ok</p></div>\"}"
+  in
+  let render ?(exclude_prefixes = []) ?(on_fallback = fun _ -> ()) dispatcher =
+    let cfg =
+      Inertia.Ssr.make_with_dispatcher ~clock ~exclude_prefixes ~on_fallback
+        dispatcher
+    in
+    ( cfg,
+      Inertia.Ssr.render cfg ~app_id:"app" ~component:"Posts/Index"
+        ~url:"/posts" `Null )
+  in
+  let _, outcome = render (fun _ -> Ok (200, body_ok)) in
+  (match outcome with
+  | Inertia.Ssr.Rendered payload ->
+      Alcotest.(check int) "SSR head count" 1 (List.length payload.head);
+      Alcotest.(check string)
+        "SSR body" "<div id=\"app\"><p>ok</p></div>" payload.body_html
+  | _ -> Alcotest.fail "expected rendered SSR payload");
+  let _, skipped =
+    render ~exclude_prefixes:[ "/posts" ] (fun _ ->
+        Alcotest.fail "excluded prefix dispatched")
+  in
+  Alcotest.(check bool)
+    "excluded SSR is Skipped" true
+    (skipped = Inertia.Ssr.Skipped);
+
+  let fallback_reason dispatcher =
+    match render dispatcher with
+    | _, Inertia.Ssr.Fallback ev -> ev.reason
+    | _ -> Alcotest.fail "expected SSR fallback"
+  in
+  let reason_invalid_json = fallback_reason (fun _ -> Ok (200, "not-json")) in
+  Alcotest.(check string)
+    "invalid SSR JSON fallback" "invalid_json"
+    (match reason_invalid_json with
+    | Inertia.Ssr.Invalid_json _ -> "invalid_json"
+    | _ -> "other");
+  (match fallback_reason (fun _ -> Ok (200, "[]")) with
+  | Inertia.Ssr.Invalid_json _ -> ()
+  | _ -> Alcotest.fail "non-object SSR JSON expected Invalid_json");
+  (match
+     fallback_reason (fun _ ->
+         Ok (200, "{\"head\":[1],\"body\":\"<div id=\\\"app\\\"></div>\"}"))
+   with
+  | Inertia.Ssr.Invalid_json _ -> ()
+  | _ -> Alcotest.fail "non-string SSR head expected Invalid_json");
+  (match
+     fallback_reason (fun _ ->
+         Ok (200, "{\"head\":[],\"body\":\"<section></section>\"}"))
+   with
+  | Inertia.Ssr.Malformed_body _ -> ()
+  | _ -> Alcotest.fail "malformed SSR body expected");
+  (match fallback_reason (fun _ -> Ok (500, body_ok)) with
+  | Inertia.Ssr.Http_status 500 -> ()
+  | _ -> Alcotest.fail "HTTP 500 SSR expected");
+  (match fallback_reason (fun _ -> Error "transport down") with
+  | Inertia.Ssr.Transport_error "transport down" -> ()
+  | _ -> Alcotest.fail "transport failure expected");
+
+  let cfg_health =
+    Inertia.Ssr.make_with_dispatcher ~clock (fun json ->
+        match Yojson.Safe.Util.(json |> member "_health" |> to_bool_option) with
+        | Some true -> Ok (200, "{\"status\":\"OK\"}")
+        | _ -> Ok (200, body_ok))
+  in
+  (match Inertia.Ssr.health_check cfg_health with
+  | Ok () -> ()
+  | Error e ->
+      Alcotest.fail ("health check failed: " ^ Inertia.Ssr.reason_to_string e));
+  let cfg_bad_health =
+    Inertia.Ssr.make_with_dispatcher ~clock (fun _ -> Ok (503, "no"))
+  in
+  (match Inertia.Ssr.health_check cfg_bad_health with
+  | Error (Inertia.Ssr.Http_status 503) -> ()
+  | _ -> Alcotest.fail "health 503 expected");
+  let cfg_bad_health_json =
+    Inertia.Ssr.make_with_dispatcher ~clock (fun _ -> Ok (200, "not-json"))
+  in
+  (match Inertia.Ssr.health_check cfg_bad_health_json with
+  | Error (Inertia.Ssr.Invalid_json _) -> ()
+  | _ -> Alcotest.fail "health invalid JSON expected");
+
+  let fallback_count = ref 0 in
+  let cfg_open =
+    Inertia.Ssr.make_with_dispatcher ~clock ~failure_threshold:1
+      ~on_fallback:(fun _ -> incr fallback_count)
+      (fun _ -> Ok (500, "no"))
+  in
+  ignore
+    (Inertia.Ssr.render cfg_open ~app_id:"app" ~component:"C" ~url:"/x" `Null);
+  Alcotest.(check bool)
+    "circuit opened" true
+    (Inertia.Ssr.circuit_state cfg_open = Inertia.Ssr.Open);
+  (match
+     Inertia.Ssr.render cfg_open ~app_id:"app" ~component:"C" ~url:"/x" `Null
+   with
+  | Inertia.Ssr.Fallback { reason = Inertia.Ssr.Circuit_open; _ } -> ()
+  | _ -> Alcotest.fail "open circuit expected Circuit_open fallback");
+  Alcotest.(check int) "fallback callback fired twice" 2 !fallback_count
+
+let test_ssr_http_error_branches () =
+  Eio_main.run @@ fun stdenv ->
+  let net = stdenv#net in
+  let clock = stdenv#clock in
+  let serve_raw raw fn =
+    Eio.Switch.run @@ fun sw ->
+    let sock =
+      Eio.Net.listen net ~sw ~backlog:4 ~reuse_addr:true
+        (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+    in
+    let port =
+      match Eio.Net.listening_addr sock with
+      | `Tcp (_, p) -> p
+      | _ -> Alcotest.fail "expected TCP listener"
+    in
+    Eio.Fiber.fork ~sw (fun () ->
+        let flow, _ = Eio.Net.accept ~sw sock in
+        let reader = Eio.Buf_read.of_flow ~max_size:65_536 flow in
+        let content_length = ref 0 in
+        let strip_cr line =
+          let len = String.length line in
+          if len > 0 && line.[len - 1] = '\r' then String.sub line 0 (len - 1)
+          else line
+        in
+        let rec headers () =
+          let line = strip_cr (Eio.Buf_read.line reader) in
+          if line <> "" then (
+            (match String.index_opt line ':' with
+            | Some idx ->
+                let k =
+                  String.lowercase_ascii (String.trim (String.sub line 0 idx))
+                in
+                if k = "content-length" then
+                  content_length :=
+                    Option.value ~default:0
+                      (int_of_string_opt
+                         (String.trim
+                            (String.sub line (idx + 1)
+                               (String.length line - idx - 1))))
+            | None -> ());
+            headers ())
+        in
+        headers ();
+        if !content_length > 0 then
+          ignore (Eio.Buf_read.take !content_length reader);
+        Eio.Flow.copy_string raw flow;
+        Eio.Flow.shutdown flow `Send);
+    Fun.protect
+      ~finally:(fun () -> try Eio.Net.close sock with _ -> ())
+      (fun () -> fn port)
+  in
+  let render port =
+    let transport =
+      Result.get_ok
+        (Inertia.Ssr.parse_transport
+           (Printf.sprintf "http://127.0.0.1:%d/render" port))
+    in
+    let cfg =
+      Inertia.Ssr.make ~net ~clock ~transport ~timeout_ms:500
+        ~max_response_bytes:1024 ()
+    in
+    Inertia.Ssr.render cfg ~app_id:"app" ~component:"C" ~url:"/" `Null
+  in
+  let expect_fallback label expected raw =
+    serve_raw raw @@ fun port ->
+    match render port with
+    | Inertia.Ssr.Fallback ev ->
+        let reason = Inertia.Ssr.reason_to_string ev.reason in
+        Alcotest.(check bool)
+          (label ^ " reason " ^ reason)
+          true
+          (let n = String.length expected in
+           let rec scan i =
+             i + n <= String.length reason
+             && (String.sub reason i n = expected || scan (i + 1))
+           in
+           scan 0)
+    | _ -> Alcotest.fail (label ^ ": expected fallback")
+  in
+  expect_fallback "malformed status" "transport_error" "garbage\r\n\r\n";
+  expect_fallback "negative content length" "transport_error"
+    "HTTP/1.1 200 OK\r\nContent-Length: -1\r\n\r\n";
+  expect_fallback "negative chunk" "transport_error"
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n-1\r\nx\r\n0\r\n\r\n";
+  expect_fallback "truncated body" "transport_error"
+    "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nab";
+  expect_fallback "response too large" "response_too_large"
+    ("HTTP/1.1 200 OK\r\nContent-Length: 2048\r\n\r\n" ^ String.make 2048 'x');
+  expect_fallback "http 500" "http_status" "HTTP/1.1 500 Nope\r\n\r\n";
+  (* Health check error branches. *)
+  serve_raw "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nnope" @@ fun port ->
+  let transport =
+    Result.get_ok
+      (Inertia.Ssr.parse_transport
+         (Printf.sprintf "http://127.0.0.1:%d/render" port))
+  in
+  let cfg = Inertia.Ssr.make ~net ~clock ~transport ~timeout_ms:500 () in
+  (match Inertia.Ssr.health_check cfg with
+  | Error (Inertia.Ssr.Invalid_json _) -> ()
+  | Error e ->
+      Alcotest.fail ("health invalid JSON: " ^ Inertia.Ssr.reason_to_string e)
+  | Ok () -> Alcotest.fail "health accepted non-JSON");
+  serve_raw "HTTP/1.1 503 Oops\r\n\r\n" @@ fun port ->
+  let transport =
+    Result.get_ok
+      (Inertia.Ssr.parse_transport
+         (Printf.sprintf "http://127.0.0.1:%d/render" port))
+  in
+  let cfg = Inertia.Ssr.make ~net ~clock ~transport ~timeout_ms:500 () in
+  match Inertia.Ssr.health_check cfg with
+  | Error (Inertia.Ssr.Http_status 503) -> ()
+  | _ -> Alcotest.fail "health 503 expected"
+
 let () =
   Alcotest.run "test_camavel_inertia"
     [
@@ -1432,6 +1728,11 @@ let () =
           Alcotest.test_case
             "live Eio loopback TCP (chunked) and Unix socket round-trips" `Quick
             test_ssr_live_tcp_and_unix_wrapped;
+          Alcotest.test_case
+            "transport, sanitizer, health, and dispatcher edge cases" `Quick
+            test_ssr_parse_sanitize_health_and_dispatcher;
+          Alcotest.test_case "HTTP parser and health error branches" `Quick
+            test_ssr_http_error_branches;
         ] );
       ( "vite",
         [

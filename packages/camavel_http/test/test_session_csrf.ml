@@ -335,6 +335,75 @@ let test_session_codec_aead_and_principals () =
       Alcotest.(check bool) "reported length > 4096" true (len > 4096)
   | Ok _ -> Alcotest.fail "Expected Cookie_too_large"
 
+let test_session_codec_malformed_and_payload_validation () =
+  let module S = Camavel_http.Session in
+  let codec =
+    S.Codec.create ~key_material:key_a ~cookie_name:"camavel_session"
+      ~ttl_s:3600 ()
+  in
+  List.iter
+    (fun raw ->
+      let expected =
+        if raw = "v1." ^ String.make 32 'A' then `Malformed else `Malformed
+      in
+      Alcotest.(check bool)
+        ("malformed cookie rejected: " ^ raw)
+        true
+        (S.Codec.decode codec ~now_s:1_700_000_000.0 raw = Error expected))
+    [ ""; "not-a-session"; "v2."; "v1."; "v1.!!!!"; "v1." ^ String.make 32 'A' ];
+  List.iter
+    (fun (label, f) ->
+      match f () with
+      | _ -> Alcotest.fail (label ^ " accepted")
+      | exception Invalid_argument _ -> ())
+    [
+      ( "empty cookie name",
+        fun () ->
+          ignore
+            (S.Codec.create ~key_material:key_a ~cookie_name:" " ~ttl_s:1 ()) );
+      ( "zero ttl",
+        fun () ->
+          ignore
+            (S.Codec.create ~key_material:key_a ~cookie_name:"c" ~ttl_s:0 ()) );
+      ( "short key",
+        fun () ->
+          ignore
+            (S.Codec.create ~key_material:"short" ~cookie_name:"c" ~ttl_s:1 ())
+      );
+    ];
+  let default = 1_700_000_000.0 in
+  (match
+     S.Internal.payload_of_yojson ~default_created_at_s:default (`Assoc [])
+   with
+  | Ok (t, false, [], [], []) when t = default -> ()
+  | _ -> Alcotest.fail "empty session payload");
+  (match
+     S.Internal.payload_of_yojson ~default_created_at_s:default
+       (`Assoc
+          [
+            ("created_at_s", `Float 1.5);
+            ("remember_me", `Bool true);
+            ("data", `Assoc [ ("k", `String "v") ]);
+            ("flash", `Assoc [ ("ok", `String "y") ]);
+            ("errors", `Assoc []);
+          ])
+   with
+  | Ok (1.5, true, [ ("k", "v") ], [ ("ok", `String "y") ], []) -> ()
+  | _ -> Alcotest.fail "valid session payload");
+  List.iter
+    (fun (label, json) ->
+      match S.Internal.payload_of_yojson ~default_created_at_s:default json with
+      | Error _ -> ()
+      | Ok _ -> Alcotest.fail (label ^ " accepted"))
+    [
+      ("non-object", `List []);
+      ("bad data", `Assoc [ ("data", `Assoc [ ("k", `Int 1) ]) ]);
+      ("non-object data", `Assoc [ ("data", `String "x") ]);
+      ("non-object flash", `Assoc [ ("flash", `String "x") ]);
+      ("non-object errors", `Assoc [ ("errors", `String "x") ]);
+      ("bad error bag", `Assoc [ ("errors", `Assoc [ ("bag", `Int 1) ]) ]);
+    ]
+
 let test_session_codec_qcheck_500_tamper () =
   let clock = Eio_mock.Clock.make () in
   Eio_mock.Clock.set_time clock 1_700_000_000.0;
@@ -712,6 +781,70 @@ let test_deadline_timeout_and_parent_cancellation () =
     "parent cancellation re-raised Cancelled instead of 408" true
     !parent_cancelled
 
+let test_session_state_helpers () =
+  Eio_main.run @@ fun stdenv ->
+  let clock = stdenv#clock in
+  let store =
+    Camavel_http.Session.Store.in_memory ~cookie_name:"camavel_session"
+      ~ttl_s:7200 ()
+  in
+  let s = store.load_or_create ~clock ~cookie_value:None in
+  Alcotest.(check bool)
+    "fresh session does not need persist" false
+    (Camavel_http.Session.needs_persist s);
+  Camavel_http.Session.put s ~key:"theme" "dark";
+  Alcotest.(check bool)
+    "put needs persist" true
+    (Camavel_http.Session.needs_persist s);
+  Alcotest.(check (option string))
+    "session get" (Some "dark")
+    (Camavel_http.Session.get s ~key:"theme");
+  Camavel_http.Session.remove s ~key:"theme";
+  Alcotest.(check (option string))
+    "session remove" None
+    (Camavel_http.Session.get s ~key:"theme");
+  Camavel_http.Session.put s ~key:"name" "Ada";
+  Camavel_http.Session.clear s;
+  Alcotest.(check (option string))
+    "session clear data" None
+    (Camavel_http.Session.get s ~key:"name");
+  Alcotest.(check bool)
+    "session clear principal" true
+    (Camavel_http.Session.principal s = None);
+  Camavel_http.Session.put_flash s ~key:"success" (`String "ok");
+  Alcotest.(check bool)
+    "peek flash keeps entry" true
+    (Camavel_http.Session.peek_flash s <> []);
+  Camavel_http.Session.clear s;
+  Alcotest.(check int)
+    "pop flash empty" 0
+    (List.length (Camavel_http.Session.pop_flash s));
+  Camavel_http.Session.set_remember_me s true;
+  Alcotest.(check bool)
+    "remember me set" true
+    (Camavel_http.Session.remember_me s);
+  Camavel_http.Session.touch s;
+  Alcotest.(check bool)
+    "touch needs persist" true
+    (Camavel_http.Session.needs_persist s);
+  let clear_header =
+    Camavel_http.Session.clear_cookie_header ~cookie_name:"camavel_session"
+      ~secure:true
+  in
+  List.iter
+    (fun needle ->
+      Alcotest.(check bool)
+        ("clear cookie header contains " ^ needle)
+        true
+        (contains_substring ~sub:needle clear_header))
+    [ "Max-Age=0"; "Secure"; "HttpOnly"; "SameSite=Lax" ];
+  Alcotest.(check string)
+    "flash level error key" "error"
+    (Camavel_http.Session.Flash.key_of_level `Error);
+  Alcotest.(check string)
+    "flash level info key" "info"
+    (Camavel_http.Session.Flash.key_of_level `Info)
+
 let () =
   Alcotest.run "camavel_http_session_csrf"
     [
@@ -729,11 +862,15 @@ let () =
             `Quick test_session_codec_aead_and_principals;
           Alcotest.test_case "QCheck2 500-case tamper rejection" `Quick
             test_session_codec_qcheck_500_tamper;
+          Alcotest.test_case "malformed cookies and payload validation" `Quick
+            test_session_codec_malformed_and_payload_validation;
         ] );
       ( "Session_lifecycle",
         [
           Alcotest.test_case "single-hop flash, error bags, and regenerate"
             `Quick test_session_single_hop_flash_errors_and_regenerate;
+          Alcotest.test_case "state helpers, clear cookie, and flash levels"
+            `Quick test_session_state_helpers;
         ] );
       ( "Csrf",
         [

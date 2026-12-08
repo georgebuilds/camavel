@@ -92,6 +92,8 @@ module Codec = struct
   }
 
   let make ~encode ~decode = { encode; decode }
+  let encode t v = t.encode v
+  let decode t j = t.decode j
 
   let of_contract (contract : 'a Camavel_shared.Contract.t) =
     {
@@ -1302,4 +1304,11 @@ module Registry = struct
       make_tick_job_spec ~queue:"default" ~lease_s:effective_lease_s ~handler ()
     in
     Jobs.Registry.register jobs_registry job_spec
+end
+
+(** Deterministic seams for workflow codec and validation tests. Not part of the
+    stable public API. *)
+module For_tests = struct
+  let encode = Codec.encode
+  let decode = Codec.decode
 end

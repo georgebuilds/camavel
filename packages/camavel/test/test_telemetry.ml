@@ -534,6 +534,77 @@ let test_json_logs_reporter_schema () =
         "errorRef emitted on error log" "err_0123456789abcdef0123456789abcdef"
         Yojson.Safe.Util.(member "errorRef" second |> to_string))
 
+let test_pretty_logs_reporter () =
+  Eio_main.run @@ fun _stdenv ->
+  let mock_clock = Eio_mock.Clock.make () in
+  Eio_mock.Clock.set_time mock_clock 1_765_027_204.112;
+  let clock = (mock_clock :> float Eio.Time.clock_ty Eio.Resource.t) in
+  let cfg = Cfg.make_test () in
+  let redactor = T.Redactor.create cfg in
+  let lines : string list ref = ref [] in
+  let prev_reporter = Logs.reporter () in
+  let prev_level = Logs.level () in
+  Fun.protect
+    ~finally:(fun () ->
+      Logs.set_reporter prev_reporter;
+      Logs.set_level prev_level)
+    (fun () ->
+      T.Log.install ~clock ~redactor ~format:T.Log.Pretty ~level:Logs.Info
+        ~output:(fun l -> lines := l :: !lines)
+        ();
+      let cid = T.Correlation_id.generate () in
+      T.Correlation_id.with_correlation_id cid (fun () ->
+          T.Log.info ~component:"http.server" ~event:"http.request"
+            "handled password=supersecretvalue";
+          T.Log.error ~component:"http.error_boundary"
+            ~event:"http.unhandled_exception" ~error_ref:"err_pretty_001"
+            "unhandled");
+      let emitted = List.rev !lines in
+      Alcotest.(check int) "two pretty lines" 2 (List.length emitted);
+      let first = List.nth emitted 0 in
+      Alcotest.(check bool)
+        "pretty line has INFO" true
+        (let rec has sub s i =
+           if i + String.length sub > String.length s then false
+           else if String.sub s i (String.length sub) = sub then true
+           else has sub s (i + 1)
+         in
+         has "INFO" first 0);
+      Alcotest.(check bool)
+        "pretty line has correlation id" true
+        (let rec has sub s i =
+           if i + String.length sub > String.length s then false
+           else if String.sub s i (String.length sub) = sub then true
+           else has sub s (i + 1)
+         in
+         has ("corr=" ^ T.Correlation_id.to_string cid) first 0);
+      Alcotest.(check bool)
+        "pretty line has component and event" true
+        (let rec has sub s i =
+           if i + String.length sub > String.length s then false
+           else if String.sub s i (String.length sub) = sub then true
+           else has sub s (i + 1)
+         in
+         has "http.server/http.request" first 0);
+      Alcotest.(check bool)
+        "pretty line scrubs secret" false
+        (let rec has sub s i =
+           if i + String.length sub > String.length s then false
+           else if String.sub s i (String.length sub) = sub then true
+           else has sub s (i + 1)
+         in
+         has "supersecretvalue" first 0);
+      let second = List.nth emitted 1 in
+      Alcotest.(check bool)
+        "pretty line includes errorRef" true
+        (let rec has sub s i =
+           if i + String.length sub > String.length s then false
+           else if String.sub s i (String.length sub) = sub then true
+           else has sub s (i + 1)
+         in
+         has "errorRef=err_pretty_001" second 0))
+
+(* ---- 4. Recursive_redaction_qcheck ---- *)
 (* ---- 4. Recursive_redaction_qcheck ---- *)
 
 let test_recursive_redaction_qcheck () =
@@ -914,9 +985,89 @@ let test_ssr_fallback_ndjson_telemetry () =
           Alcotest.failf "Expected 1 NDJSON warning line, got %d"
             (List.length other))
 
+let test_correlation_ids_and_redaction_units () =
+  let module T = Camavel.Telemetry in
+  let is_hex c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') in
+  Eio_main.run @@ fun _stdenv ->
+  let uuid =
+    T.Correlation_id.generate_uuid_v4 () |> T.Correlation_id.to_string
+  in
+  Alcotest.(check int) "uuid length" 36 (String.length uuid);
+  Alcotest.(check char) "uuid version" '4' uuid.[14];
+  Alcotest.(check bool)
+    "uuid variant" true
+    (List.mem uuid.[19] [ '8'; '9'; 'a'; 'b' ]);
+  Alcotest.(check bool)
+    "uuid hex" true
+    (String.for_all (fun c -> c = '-' || is_hex c) uuid);
+  let span = T.Correlation_id.new_span_id () in
+  Alcotest.(check int) "span length" 16 (String.length span);
+  Alcotest.(check bool) "span hex" true (String.for_all is_hex span);
+  Alcotest.(check string)
+    "sentinel outside" "none"
+    (T.Correlation_id.current_or_sentinel ());
+  let cid = T.Correlation_id.generate () in
+  T.Correlation_id.with_correlation_id cid (fun () ->
+      Alcotest.(check string)
+        "current sentinel"
+        (T.Correlation_id.to_string cid)
+        (T.Correlation_id.current_or_sentinel ()));
+  Alcotest.(check string)
+    "sentinel restored" "none"
+    (T.Correlation_id.current_or_sentinel ());
+  (try T.Correlation_id.with_correlation_id cid (fun () -> failwith "boom")
+   with Failure _ -> ());
+  Alcotest.(check string)
+    "sentinel after exception" "none"
+    (T.Correlation_id.current_or_sentinel ());
+  let cfg =
+    Camavel.Config.make_test ~app_env:Camavel.Config.App_env.Test
+      ~app_key_raw:"0123456789abcdef0123456789abcdef" ()
+  in
+  let redactor = T.Redactor.create cfg in
+  let json =
+    `Assoc
+      [
+        ("password", `String "secret-value");
+        ("safe", `String "visible");
+        ("nested", `List [ `Assoc [ ("api_key", `String "k") ] ]);
+        ("token", `Int 1);
+        ("null", `Null);
+      ]
+  in
+  let scrubbed = T.Redactor.scrub_yojson redactor json in
+  let open Yojson.Safe.Util in
+  Alcotest.(check string)
+    "password redacted" "<REDACTED>"
+    (scrubbed |> member "password" |> to_string);
+  Alcotest.(check string)
+    "safe preserved" "visible"
+    (scrubbed |> member "safe" |> to_string);
+  Alcotest.(check string)
+    "nested api key redacted" "<REDACTED>"
+    (scrubbed |> member "nested" |> index 0 |> member "api_key" |> to_string);
+  Alcotest.(check string)
+    "token redacted" "<REDACTED>"
+    (scrubbed |> member "token" |> to_string);
+  let headers =
+    T.Redactor.scrub_headers redactor
+      [ ("Authorization", "Bearer x"); ("X-Safe", "visible") ]
+  in
+  Alcotest.(check (option string))
+    "authorization header redacted" (Some "<REDACTED>")
+    (List.assoc_opt "Authorization" headers);
+  Alcotest.(check (option string))
+    "safe header preserved" (Some "visible")
+    (List.assoc_opt "X-Safe" headers)
+
 let () =
   Alcotest.run "test_telemetry"
     [
+      ( "Correlation_ids_and_redaction_units",
+        [
+          Alcotest.test_case "UUID/span IDs, fiber correlation, and redaction"
+            `Quick test_correlation_ids_and_redaction_units;
+        ] );
       ( "Correlation_and_traceparent",
         [
           Alcotest.test_case
@@ -939,6 +1090,8 @@ let () =
           Alcotest.test_case
             "Single-line NDJSON schema for Telemetry.Log and Logs.*" `Quick
             test_json_logs_reporter_schema;
+          Alcotest.test_case "Pretty reporter scrubbing and correlation" `Quick
+            test_pretty_logs_reporter;
           Alcotest.test_case
             "SSR fallback NDJSON warning carries correlationId and zero leaked \
              props"

@@ -518,9 +518,108 @@ let test_fake_stubs_sequences_and_limits () =
     "cleared recorded" 0
     (List.length (Client.Fake.recorded fake))
 
+let test_client_validation_and_error_branches () =
+  Eio_main.run @@ fun stdenv ->
+  let net = Eio.Stdenv.net stdenv in
+  let clock = Eio.Stdenv.clock stdenv in
+  let module C = Camavel_http.Client in
+  let client = C.make ~net ~clock () in
+  let url_error url =
+    match C.get client url with
+    | Error (C.Invalid_url _) -> ()
+    | Error e -> Alcotest.fail ("unexpected error: " ^ C.error_to_string e)
+    | Ok _ -> Alcotest.fail ("unexpected success for " ^ url)
+  in
+  List.iter url_error [ ""; "not a url"; "ftp://example.com/x" ];
+  (match C.get client "https://example.com/" with
+  | Error (C.Https_not_configured _) -> ()
+  | _ -> Alcotest.fail "https without wrapper should fail closed");
+  (try
+     ignore (C.make ~net ~clock ~timeout_s:0.0 ());
+     Alcotest.fail "zero timeout accepted"
+   with Invalid_argument _ -> ());
+  (try
+     ignore (C.make ~net ~clock ~max_response_bytes:(-1) ());
+     Alcotest.fail "negative response cap accepted"
+   with Invalid_argument _ -> ());
+  (try
+     ignore (C.make ~net ~clock ~base_url:"bad" ());
+     Alcotest.fail "invalid base_url accepted"
+   with Invalid_argument _ -> ());
+  (try
+     ignore (C.make ~net ~clock ~default_headers:[ ("X-Bad", "a\r\nb") ] ());
+     Alcotest.fail "control header accepted"
+   with Invalid_argument _ -> ());
+  (try
+     ignore (C.encode_multipart ~boundary:"" []);
+     Alcotest.fail "empty boundary accepted"
+   with Invalid_argument _ -> ());
+  (try
+     ignore (C.encode_multipart ~boundary:(String.make 71 'x') []);
+     Alcotest.fail "over-long boundary accepted"
+   with Invalid_argument _ -> ());
+  let ct, body =
+    C.encode_multipart ~boundary:"b"
+      [
+        C.Field { name = "k"; value = "v" };
+        C.File
+          {
+            name = "f";
+            filename = "a.txt";
+            content_type = Some "text/plain";
+            content = "data";
+          };
+      ]
+  in
+  Alcotest.(check bool)
+    "multipart content type" true
+    (String.starts_with ~prefix:"multipart/form-data; boundary=b" ct);
+  Alcotest.(check bool)
+    "multipart fields" true
+    (String.length body > 0 && String.contains body 'k')
+
+let test_server_bind_from_env () =
+  let module S = Camavel_http.Server in
+  let with_env k v f =
+    let old = Sys.getenv_opt k in
+    (match v with
+    | Some x -> Unix.putenv k x
+    | None -> ( try Unix.unsetenv k with _ -> ()));
+    Fun.protect
+      ~finally:(fun () ->
+        match old with
+        | Some x -> Unix.putenv k x
+        | None -> ( try Unix.unsetenv k with _ -> ()))
+      f
+  in
+  with_env S.default_unix_socket_var None @@ fun () ->
+  with_env "CAMAVEL_LISTEN_FD" None @@ fun () ->
+  (match S.bind_from_env ~default_host:"127.0.0.1" ~default_port:8080 () with
+  | Ok (`Tcp ("127.0.0.1", 8080)) -> ()
+  | _ -> Alcotest.fail "default bind expected");
+  with_env S.default_unix_socket_var (Some "/tmp/camavel.sock") @@ fun () ->
+  (match S.bind_from_env ~default_host:"127.0.0.1" ~default_port:8080 () with
+  | Ok (`Unix_domain "/tmp/camavel.sock") -> ()
+  | _ -> Alcotest.fail "unix bind expected");
+  with_env S.default_unix_socket_var (Some "   ") @@ fun () ->
+  (match S.bind_from_env ~default_host:"0.0.0.0" ~default_port:9000 () with
+  | Ok (`Tcp ("0.0.0.0", 9000)) -> ()
+  | _ -> Alcotest.fail "blank unix env should fall back to tcp");
+  with_env "CAMAVEL_LISTEN_FD" (Some "not-a-fd") @@ fun () ->
+  match S.bind_from_env ~default_host:"127.0.0.1" ~default_port:8080 () with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "invalid listen fd accepted"
+
 let () =
   Alcotest.run "camavel_http.client"
     [
+      ( "validation",
+        [
+          Alcotest.test_case "URL/timeout/header/multipart validation" `Quick
+            test_client_validation_and_error_branches;
+          Alcotest.test_case "Server.bind_from_env TCP/unix/fd branches" `Quick
+            test_server_bind_from_env;
+        ] );
       ( "live_http",
         [
           Alcotest.test_case

@@ -556,6 +556,115 @@ let test_gate_authorize_channel_realtime_bridge () =
     | `Deny msg -> String.length msg > 0
     | `Allow -> false)
 
+let test_error_ref_log_and_dev_pages () =
+  Eio_main.run @@ fun _stdenv ->
+  let mock_clock = Eio_mock.Clock.make () in
+  Eio_mock.Clock.set_time mock_clock 1_700_000_000.0;
+  let clock = (mock_clock :> float Eio.Time.clock_ty Eio.Resource.t) in
+  let cfg =
+    Cfg.make_test ~app_env:Cfg.App_env.Development
+      ~app_key_raw:"0123456789abcdef0123456789abcdef" ()
+  in
+  let scrubber = Eb.make_scrubber cfg in
+  let refs = List.init 5 (fun _ -> Eb.generate_error_ref ()) in
+  List.iter
+    (fun r ->
+      Alcotest.(check int) "error ref length" 36 (String.length r);
+      Alcotest.(check bool)
+        "error ref prefix" true
+        (String.starts_with ~prefix:"err_" r))
+    refs;
+  Alcotest.(check int)
+    "error refs unique" 5
+    (List.length (List.sort_uniq String.compare refs));
+  let entry : Eb.scrubbed_log_entry =
+    {
+      error_ref = "err_0123456789abcdef0123456789abcdef";
+      correlation_id = "corr-1";
+      trace_id = Some "11112222333344445555666677778888";
+      span_id = Some "9999aaaabbbbcccc";
+      timestamp_rfc3339 = "2026-06-01T12:00:00.000Z";
+      meth = "GET";
+      path = "/posts";
+      status = 500;
+      exception_name = "Failure";
+      scrubbed_detail = "boom";
+      scrubbed_backtrace = Some "backtrace line";
+    }
+  in
+  let json = Eb.to_log_json entry in
+  let open Yojson.Safe.Util in
+  Alcotest.(check int) "log schema" 1 (json |> member "schemaVersion" |> to_int);
+  Alcotest.(check string)
+    "log trace" "11112222333344445555666677778888"
+    (json |> member "traceId" |> to_string);
+  Alcotest.(check string)
+    "log backtrace" "backtrace line"
+    (json |> member "backtrace" |> to_string);
+  let no_trace =
+    Eb.to_log_json
+      { entry with trace_id = None; span_id = None; scrubbed_backtrace = None }
+  in
+  Alcotest.(check bool)
+    "log null trace" true
+    (match no_trace |> member "traceId" with `Null -> true | _ -> false);
+
+  Printexc.record_backtrace true;
+  let logged = ref [] in
+  let handler =
+    Eb.wrap ~app_env:Cfg.App_env.Development ~clock ~scrubber
+      ~on_log:(fun e -> logged := e :: !logged)
+      (fun req ->
+        match Http.Request.path req with
+        | "/missing" ->
+            raise
+              (Camavel_db.Error.Record_not_found
+                 { resource = "post"; id = "p-1" })
+        | _ -> failwith "dev boom")
+  in
+  let missing_html =
+    handler (Http.Request.make ~meth:GET ~target:"/missing" ())
+  in
+  Alcotest.(check int) "dev 404 status" 404 (Http.Response.status missing_html);
+  Alcotest.(check bool)
+    "dev 404 page" true
+    (contains_substring
+       ~haystack:(Http.Response.body_string missing_html)
+       ~needle:"404 Not Found");
+  let missing_json =
+    handler
+      (Http.Request.make ~meth:GET ~target:"/missing"
+         ~headers:[ ("Accept", "application/json") ]
+         ())
+  in
+  Alcotest.(check int)
+    "dev 404 JSON status" 404
+    (Http.Response.status missing_json);
+  let boom = handler (Http.Request.make ~meth:GET ~target:"/boom" ()) in
+  Alcotest.(check int) "dev 500 status" 500 (Http.Response.status boom);
+  let boom_body = Http.Response.body_string boom in
+  Alcotest.(check bool)
+    "dev 500 error ref" true
+    (contains_substring ~haystack:boom_body ~needle:"Error reference:");
+  Alcotest.(check bool)
+    "dev 500 backtrace" true
+    (contains_substring ~haystack:boom_body ~needle:"dev boom");
+  Alcotest.(check int) "dev threw logged once" 1 (List.length !logged);
+  let guard = Eb.leak_guard_of_config cfg in
+  (try
+     Camavel_http.Security.Response_leak_guard.inspect_exn guard
+       (Http.Response.text Http.Status.ok
+          "leak 0123456789abcdef0123456789abcdef");
+     Alcotest.fail "dev leak guard missed APP_KEY"
+   with Camavel_http.Security.Response_leak_guard.Secret_leak_detected _ -> ());
+  let prod_guard =
+    Eb.leak_guard_of_config
+      (Cfg.make_test ~app_env:Cfg.App_env.Production
+         ~database_url:"postgresql://u:p@h/db" ())
+  in
+  Camavel_http.Security.Response_leak_guard.inspect_exn prod_guard
+    (Http.Response.text Http.Status.ok "leak 0123456789abcdef0123456789abcdef")
+
 let () =
   Alcotest.run "test_gate_and_redaction"
     [
@@ -577,5 +686,7 @@ let () =
             `Quick test_production_500_redaction_and_cancellation;
           Alcotest.test_case "QCheck2 500 scrubbed log redaction cases" `Quick
             test_qcheck_500_scrubbed_logs;
+          Alcotest.test_case "error refs, log JSON, dev 404/500, leak guard"
+            `Quick test_error_ref_log_and_dev_pages;
         ] );
     ]

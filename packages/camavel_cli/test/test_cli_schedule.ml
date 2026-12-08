@@ -345,6 +345,144 @@ let test_schedule_work_sigterm_wakeup_and_drain () =
         "work command" "schedule:work"
         (member "command" j |> to_string))
 
+let test_schedule_list_in_process_errors () =
+  let registry = Starter_app.Console.Schedule_kernel.build () in
+  let tz = Camavel.Schedule.Timezone.utc in
+  let code_bad, env_bad, _ =
+    Camavel_cli.Cmd_schedule.run_list_in_process ~registry ~default_tz:tz
+      ~now_raw:"not-a-timestamp" ()
+  in
+  Alcotest.(check int)
+    "schedule:list bad --now exit 2" 2
+    (Camavel_cli.Exit_code.to_int code_bad);
+  Alcotest.(check bool) "schedule:list bad --now ok=false" false env_bad.ok;
+  let code_ok, env_ok, human =
+    Camavel_cli.Cmd_schedule.run_list_in_process ~registry ~default_tz:tz
+      ~now_raw:"2026-06-01T12:00:00Z" ()
+  in
+  Alcotest.(check int)
+    "schedule:list valid exit 0" 0
+    (Camavel_cli.Exit_code.to_int code_ok);
+  Alcotest.(check bool) "schedule:list valid ok" true env_ok.ok;
+  let open Yojson.Safe.Util in
+  Alcotest.(check bool)
+    "schedule:list taskCount positive" true
+    (env_ok.data |> member "taskCount" |> to_int > 0);
+  Alcotest.(check bool)
+    "schedule:list tasks array" true
+    (match env_ok.data |> member "tasks" with `List _ -> true | _ -> false);
+  Alcotest.(check bool)
+    "schedule:list human lines" true
+    (match human with _ :: _ -> true | [] -> false);
+  let empty_registry = Camavel.Schedule.Registry.create () in
+  let code_empty, env_empty, _ =
+    Camavel_cli.Cmd_schedule.run_list_in_process ~registry:empty_registry
+      ~default_tz:tz ~now_raw:"2026-06-01T12:00:00Z" ()
+  in
+  Alcotest.(check int)
+    "empty schedule:list exit 0" 0
+    (Camavel_cli.Exit_code.to_int code_empty);
+  Alcotest.(check int)
+    "empty schedule:list taskCount" 0
+    (env_empty.data |> member "taskCount" |> to_int)
+
+let test_schedule_cli_argv_parsing () =
+  let empty () = Camavel.Schedule.Registry.create () in
+  let tick args =
+    let argv = Array.of_list ("app" :: "--camavel-schedule-run" :: args) in
+    Camavel.Schedule_cli.run_tick_from_argv ~argv ~build_registry:empty ()
+  in
+  let work args =
+    let argv = Array.of_list ("app" :: "--camavel-schedule-work" :: args) in
+    Camavel.Schedule_cli.run_work_from_argv ~argv ~build_registry:empty ()
+  in
+  let list args =
+    let argv = Array.of_list ("app" :: "--camavel-schedule-list" :: args) in
+    Camavel.Schedule_cli.run_list_from_argv ~argv ~build_registry:empty ()
+  in
+  Alcotest.(check int)
+    "tick bad concurrency" 2
+    (tick [ "--max-concurrency"; "0" ]);
+  Alcotest.(check int)
+    "tick bad now" 2
+    (tick [ "--now"; "not-a-time"; "--json" ]);
+  Alcotest.(check int)
+    "tick invalid database url" 3
+    (tick [ "--database-url"; "mysql://u:p@h/db" ]);
+  Alcotest.(check int)
+    "work bad poll interval" 2
+    (work [ "--poll-interval-ms"; "1"; "--json" ]);
+  Alcotest.(check int)
+    "work bad drain timeout" 2
+    (work [ "--drain-timeout"; "0" ]);
+  Alcotest.(check int)
+    "work bad max concurrency" 2
+    (work [ "--max-concurrency"; "x" ]);
+  Alcotest.(check int)
+    "work invalid database url" 3
+    (work [ "--database-url"; "mysql://u:p@h/db"; "--json" ]);
+  Alcotest.(check int)
+    "list invalid now" 2
+    (list [ "--now"; "2026-13-40T00:00:00Z"; "--json" ]);
+  Alcotest.(check int)
+    "list empty registry" 0
+    (list [ "--now"; "2026-06-01T12:00:00Z"; "--json" ])
+
+let test_schedule_tick_guards () =
+  Eio_main.run @@ fun stdenv ->
+  Eio.Switch.run @@ fun sw ->
+  let clock = stdenv#clock in
+  let cfg = Camavel.Config.make_test () in
+  let db = Camavel_db.Pool.make_mock ~dialect:Camavel_db.Dialect.Sqlite () in
+  let mail = Camavel.Mail.Fake.service (Camavel.Mail.Fake.make ~clock ()) in
+  let storage =
+    Camavel.Storage.Fake.service (Camavel.Storage.Fake.make ~clock ())
+  in
+  let env =
+    Camavel.Env.make ~config:cfg ~clock ~fs:stdenv#fs
+      ~net:(stdenv#net :> [ `Generic ] Eio.Net.ty Eio.Resource.t)
+      ~executor_pool:
+        (Eio.Executor_pool.create ~sw ~domain_count:1
+           (Eio.Stdenv.domain_mgr stdenv))
+      ~db
+      ~sessions:(Camavel_http.Session.Store.in_memory ())
+      ~mail ~storage
+      ~local_cache:(Camavel.Cache.in_memory ~clock ())
+      ~cache:(Camavel.Cache.in_memory ~clock ())
+      ~rate_limiter:(Camavel_http.Rate_limit.Store.in_memory ~clock ())
+      ~telemetry:(Camavel.Telemetry.create ~clock ~config:cfg ())
+      ()
+  in
+  let registry = Camavel.Schedule.Registry.create () in
+  let code_bad_now, env_bad_now, _ =
+    Camavel_cli.Cmd_schedule.run_tick_in_process ~env ~registry
+      ~now_raw:"not-a-time" ()
+  in
+  Alcotest.(check int)
+    "schedule:run bad now exit 2" 2
+    (Camavel_cli.Exit_code.to_int code_bad_now);
+  Alcotest.(check bool) "schedule:run bad now ok=false" false env_bad_now.ok;
+  let code_bad_conc, env_bad_conc, _ =
+    Camavel_cli.Cmd_schedule.run_tick_in_process ~env ~registry
+      ~max_concurrency:0 ()
+  in
+  Alcotest.(check int)
+    "schedule:run zero concurrency exit 2" 2
+    (Camavel_cli.Exit_code.to_int code_bad_conc);
+  Alcotest.(check bool)
+    "schedule:run zero concurrency ok=false" false env_bad_conc.ok;
+  let code_empty, env_empty, human =
+    Camavel_cli.Cmd_schedule.run_tick_in_process ~env ~registry
+      ~now_raw:"2026-06-01T12:00:00Z" ()
+  in
+  Alcotest.(check int)
+    "schedule:run empty registry exit 0" 0
+    (Camavel_cli.Exit_code.to_int code_empty);
+  Alcotest.(check bool) "schedule:run empty registry ok" true env_empty.ok;
+  Alcotest.(check bool)
+    "schedule:run human lines" true
+    (match human with _ :: _ -> true | [] -> false)
+
 let () =
   Alcotest.run "test_cli_schedule"
     [
@@ -357,5 +495,12 @@ let () =
             "schedule:work SIGTERM wakeup < 100ms, active task drain, and exit \
              0"
             `Quick test_schedule_work_sigterm_wakeup_and_drain;
+          Alcotest.test_case
+            "schedule:list in-process errors and empty registry" `Quick
+            test_schedule_list_in_process_errors;
+          Alcotest.test_case "schedule:run argument guards and empty registry"
+            `Quick test_schedule_tick_guards;
+          Alcotest.test_case "schedule CLI argv parsing guards" `Quick
+            test_schedule_cli_argv_parsing;
         ] );
     ]

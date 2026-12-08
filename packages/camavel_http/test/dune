@@ -158,3 +158,17 @@
   eio_main
   unix
   alcotest))
+
+(test
+ (name test_contract_yojson)
+ (modules test_contract_yojson)
+ (package camavel_http)
+ (modes exe)
+ (libraries camavel_http camavel_shared unix yojson alcotest))
+
+(test
+ (name test_multipart)
+ (modules test_multipart)
+ (package camavel_http)
+ (modes exe)
+ (libraries camavel_http eio eio_main digestif.c unix alcotest))

@@ -3,6 +3,7 @@
 
 # OCaml / Dune / opam local build outputs and switches.
 _build/
+_build_frontend_cov/
 _coverage/
 _opam/
 dune.lock/

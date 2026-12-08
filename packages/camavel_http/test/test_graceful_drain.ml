@@ -114,6 +114,29 @@ let test_two_phase_graceful_drain () =
         ~on_ready:(fun () -> Eio.Promise.resolve ready_u ())
         handler);
   Eio.Promise.await ready_p;
+  (* HEAD responses preserve headers but never write a body. *)
+  let head_status, head_body =
+    Eio.Switch.run @@ fun csw ->
+    let flow =
+      Eio.Net.connect ~sw:csw net (`Tcp (Eio.Net.Ipaddr.V4.loopback, port))
+    in
+    let br =
+      Eio.Buf_read.of_flow ~initial_size:4096 ~max_size:(64 * 1024) flow
+    in
+    Eio.Flow.copy_string
+      "HEAD /ping HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n" flow;
+    let status_line = Eio.Buf_read.line br in
+    let rec skip_headers () =
+      if String.length (trim_cr (Eio.Buf_read.line br)) > 0 then skip_headers ()
+    in
+    skip_headers ();
+    (status_line, Eio.Buf_read.take_all br)
+  in
+  Alcotest.(check bool)
+    "HEAD status 200" true
+    (String.length head_status >= 12
+    && String.equal (String.sub head_status 9 3) "200");
+  Alcotest.(check string) "HEAD response has no body" "" head_body;
   (* Run 6 keep-alive clients continuously across the drain transition *)
   let keep_running = Atomic.make true in
   let client_fibers () =

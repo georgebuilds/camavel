@@ -3,6 +3,7 @@ module Inertia = Camavel_inertia
 module Html = Camavel_html
 module Client = Camavel_test.Test_client
 module Contract = Camavel_shared.Contract
+module Route = Camavel_shared.Route
 
 type demo_props = { greeting : string; seq : int64 }
 
@@ -128,6 +129,209 @@ let test_cookie_jar_csrf_redirects_inertia_and_htmx () =
   Client.assert_html_contains "Swapped" r_hx;
   Client.assert_html_not_contains "<!DOCTYPE html>" r_hx
 
+let test_parse_inertia_page_errors_and_embedded_payload () =
+  let response ?(content_type = "application/json") body : Client.test_response
+      =
+    { status = 200; headers = [ ("Content-Type", content_type) ]; body }
+  in
+  (match Client.parse_inertia_page (response "not-json") with
+  | Error msg ->
+      Alcotest.(check bool)
+        "invalid JSON message" true
+        (String.length msg > 0
+        && String.starts_with ~prefix:"Invalid Inertia page JSON" msg)
+  | Ok _ -> Alcotest.fail "invalid JSON parsed as Inertia page");
+  (match Client.parse_inertia_page (response "[]") with
+  | Error msg ->
+      Alcotest.(check bool)
+        "non-object message" true
+        (String.starts_with ~prefix:"Inertia page payload must be a JSON object"
+           msg)
+  | Ok _ -> Alcotest.fail "non-object parsed as Inertia page");
+  (match Client.parse_inertia_page (response {|{"component":"Demo/Show"}|}) with
+  | Error msg ->
+      Alcotest.(check bool)
+        "missing field message" true
+        (String.length msg > 0
+        && String.starts_with ~prefix:"Missing string field in Inertia page" msg
+        )
+  | Ok _ -> Alcotest.fail "missing field parsed as Inertia page");
+  (match
+     Client.parse_inertia_page
+       (response ~content_type:"text/html" "<html><body>plain</body></html>")
+   with
+  | Error msg ->
+      Alcotest.(check bool)
+        "missing embedded payload message" true
+        (String.length msg > 0)
+  | Ok _ -> Alcotest.fail "HTML without payload parsed as Inertia page");
+  let embedded =
+    "<html><body><script type=\"application/json\" \
+     data-page=\"app\">{\"component\":\"Demo/Embedded\",\"url\":\"/demo\",\"version\":\"v9\",\"props\":{\"count\":2},\"sharedProps\":[\"auth\",\"errors\"],\"flash\":{\"success\":\"Saved\"},\"bigIntegers\":true}</script></body></html>"
+  in
+  match
+    Client.parse_inertia_page (response ~content_type:"text/html" embedded)
+  with
+  | Error msg -> Alcotest.fail ("embedded payload rejected: " ^ msg)
+  | Ok page ->
+      Alcotest.(check string)
+        "embedded component" "Demo/Embedded" page.component;
+      Alcotest.(check string) "embedded url" "/demo" page.url;
+      Alcotest.(check string) "embedded version" "v9" page.version;
+      Alcotest.(check (list string))
+        "embedded shared props" [ "auth"; "errors" ] page.shared_props;
+      Alcotest.(check bool) "embedded big integers" true page.big_integers;
+      Alcotest.(check bool)
+        "embedded flash present" true
+        (match page.flash with Some (`Assoc _) -> true | _ -> false)
+
+let test_multipart_encoding () =
+  let ct, body =
+    Client.encode_multipart ~boundary:"BOUNDARY"
+      [
+        Client.Field_part { name = "ti\"tle"; value = "hello" };
+        Client.Field_part { name = "bad\r\nname"; value = "v" };
+        Client.File_part
+          {
+            name = "file";
+            filename = "a\"b.txt";
+            content_type = Some "text/plain\r\nX-Evil: 1";
+            content = "file-body";
+          };
+      ]
+  in
+  Alcotest.(check bool)
+    "multipart content type" true
+    (String.starts_with ~prefix:"multipart/form-data; boundary=BOUNDARY" ct);
+  Alcotest.(check bool)
+    "field name escaped" true
+    (let rec has sub s i =
+       if i + String.length sub > String.length s then false
+       else if String.sub s i (String.length sub) = sub then true
+       else has sub s (i + 1)
+     in
+     has "name=\"ti\\\"tle\"" body 0);
+  Alcotest.(check bool)
+    "CRLF stripped from field name" false
+    (let rec has sub s i =
+       if i + String.length sub > String.length s then false
+       else if String.sub s i (String.length sub) = sub then true
+       else has sub s (i + 1)
+     in
+     has "bad\r\nname" body 0);
+  Alcotest.(check bool)
+    "file content present" true
+    (let rec has sub s i =
+       if i + String.length sub > String.length s then false
+       else if String.sub s i (String.length sub) = sub then true
+       else has sub s (i + 1)
+     in
+     has "file-body" body 0);
+  Alcotest.(check bool)
+    "file content type header sanitized" false
+    (let rec has sub s i =
+       if i + String.length sub > String.length s then false
+       else if String.sub s i (String.length sub) = sub then true
+       else has sub s (i + 1)
+     in
+     has "text/plain\r\nX-Evil" body 0)
+
+let test_route_helpers () =
+  Eio_main.run @@ fun _stdenv ->
+  Eio.Switch.run @@ fun sw ->
+  let handler (req : Http.Request.t) =
+    let body = Http.Request.body req in
+    Http.Response.json Http.Status.ok
+      (`Assoc
+         [
+           ("method", `String (Http.Method.to_string (Http.Request.meth req)));
+           ("path", `String (Http.Request.path req));
+           ("body", `String body);
+           ( "inertia",
+             `Bool (Option.is_some (Http.Request.header req "X-Inertia")) );
+         ])
+  in
+  let client = Client.make ~sw handler in
+  let get_route =
+    Route.make ~name:"test.get" ~group:Route.Group.Web ~meth:Route.Method.GET
+      ~access:Route.Auth.Public
+      Route.Path.(s "items" /: Route.Param.string ~name:"id")
+  in
+  let post_route =
+    Route.make ~name:"test.post" ~group:Route.Group.Api ~meth:Route.Method.POST
+      ~access:Route.Auth.Public
+      Route.Path.(s "items")
+  in
+  let patch_route =
+    Route.make ~name:"test.patch" ~group:Route.Group.Api
+      ~meth:Route.Method.PATCH ~access:Route.Auth.Public
+      Route.Path.(s "items" /: Route.Param.string ~name:"id")
+  in
+  let delete_route =
+    Route.make ~name:"test.delete" ~group:Route.Group.Api
+      ~meth:Route.Method.DELETE ~access:Route.Auth.Public
+      Route.Path.(s "items" /: Route.Param.string ~name:"id")
+  in
+  let check label response expected_method expected_path =
+    Client.assert_status 200 response;
+    let json = Yojson.Safe.from_string response.body in
+    Alcotest.(check string)
+      (label ^ " method") expected_method
+      Yojson.Safe.Util.(json |> member "method" |> to_string);
+    Alcotest.(check string)
+      (label ^ " path") expected_path
+      Yojson.Safe.Util.(json |> member "path" |> to_string);
+    json
+  in
+  ignore
+    (check "get_route"
+       (Client.get_route client get_route "42")
+       "GET" "/items/42");
+  ignore
+    (check "post_route_json"
+       (Client.post_route_json client post_route ()
+          (`Assoc [ ("name", `String "x") ]))
+       "POST" "/items");
+  ignore
+    (check "patch_route_json"
+       (Client.patch_route_json client patch_route "42"
+          (`Assoc [ ("name", `String "y") ]))
+       "PATCH" "/items/42");
+  ignore
+    (check "post_route_form"
+       (Client.post_route_form client post_route () [ ("name", "x") ])
+       "POST" "/items");
+  ignore
+    (check "patch_route_form"
+       (Client.patch_route_form client patch_route "42" [ ("name", "y") ])
+       "PATCH" "/items/42");
+  ignore
+    (check "delete_route"
+       (Client.delete_route client delete_route "42")
+       "DELETE" "/items/42");
+  let inertia_json =
+    check "get_route_inertia"
+      (Client.get_route_inertia client get_route "42")
+      "GET" "/items/42"
+  in
+  Alcotest.(check bool)
+    "inertia header forwarded" true
+    Yojson.Safe.Util.(inertia_json |> member "inertia" |> to_bool);
+  ignore
+    (check "post_route_inertia"
+       (Client.post_route_inertia client post_route ()
+          (`Assoc [ ("name", `String "x") ]))
+       "POST" "/items");
+  ignore
+    (check "patch_route_inertia"
+       (Client.patch_route_inertia client patch_route "42"
+          (`Assoc [ ("name", `String "y") ]))
+       "PATCH" "/items/42");
+  ignore
+    (check "delete_route_inertia"
+       (Client.delete_route_inertia client delete_route "42")
+       "DELETE" "/items/42")
+
 let () =
   Alcotest.run "test_test_client"
     [
@@ -136,5 +340,11 @@ let () =
           Alcotest.test_case
             "cookie jar, CSRF, redirects, Inertia HTML/JSON, and HTMX helpers"
             `Quick test_cookie_jar_csrf_redirects_inertia_and_htmx;
+          Alcotest.test_case
+            "parse Inertia page errors and embedded script payload" `Quick
+            test_parse_inertia_page_errors_and_embedded_payload;
+          Alcotest.test_case "multipart field and file encoding" `Quick
+            test_multipart_encoding;
+          Alcotest.test_case "typed route helpers" `Quick test_route_helpers;
         ] );
     ]

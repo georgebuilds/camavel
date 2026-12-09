@@ -633,12 +633,22 @@
         "workspaceLabel": "Official add-on (root workspace)",
         "apiHref": "/api/camavel_sanctum/index.html",
         "modules": [
-          "Camavel_sanctum"
+          "Bearer",
+          "Camavel_sanctum",
+          "Token"
         ],
         "moduleLinks": [
           {
+            "name": "Bearer",
+            "apiHref": "/api/camavel_sanctum/Camavel_sanctum/Bearer/index.html"
+          },
+          {
             "name": "Camavel_sanctum",
             "apiHref": "/api/camavel_sanctum/Camavel_sanctum/index.html"
+          },
+          {
+            "name": "Token",
+            "apiHref": "/api/camavel_sanctum/Camavel_sanctum/Token/index.html"
           }
         ],
         "executables": []

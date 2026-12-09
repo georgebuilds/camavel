@@ -12,10 +12,19 @@ unchanged. A bearer token authenticates through the router's existing
 
 {1 Status}
 
-The first release in this repository scaffolds the package, its opam metadata,
-and its documentation. Token generation, strict bearer parsing, storage, and
-the core authentication amendments follow in later pull requests.
+The package, its opam metadata, and its documentation are in place. Token
+generation, checksums, SHA-256 hashing, and strict bearer header parsing are
+implemented. Dual-dialect storage, the authenticating middleware, abilities,
+and the operator commands follow in later pull requests.
 
 {1 Core entry points}
 
 {!modules: Camavel_sanctum}
+
+{1 Key subsystems}
+
+- {!Camavel_sanctum.Token}: CSPRNG generation of a public lookup id, a 256-bit
+  secret, and a CRC-32 checksum. The plain token is an abstract redacted type
+  and the stored value is a SHA-256 hex digest.
+- {!Camavel_sanctum.Bearer}: strict [Authorization: Bearer] parsing that rejects
+  a repeated header, an empty value, and tokens longer than 256 bytes.

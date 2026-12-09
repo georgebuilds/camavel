@@ -5,7 +5,12 @@
     that depends on it, without changing [Camavel_http.Session.Principal.t] or
     any handler signature in the core framework.
 
-    This library is scaffolded empty in the first pull request. Later pull
-    requests add [Camavel_sanctum.Token], [Camavel_sanctum.Bearer],
-    [Camavel_sanctum.Store], [Camavel_sanctum.Credential], and the remaining
-    modules described in the package guide. *)
+    The scaffold pull request ships the package and its release plumbing.
+    {!module:Token} and {!module:Bearer} add token generation, checksums,
+    hashing, and strict header parsing. The authenticating middleware follows in
+    a later pull request. *)
+
+(** {1 Modules} *)
+
+module Token = Token
+module Bearer = Bearer

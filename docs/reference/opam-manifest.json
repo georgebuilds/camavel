@@ -2044,10 +2044,55 @@
       "opamPath": "camavel_sanctum.opam",
       "modules": [
         {
+          "module": "Camavel_sanctum.Bearer",
+          "mliPath": "packages/camavel_sanctum/bearer.mli",
+          "normalizedSha256": "cbfb0001d81b4d7ae4c3e7c8f6cfbac44edadae6fc2e4a6ecb6e13eb9094da3b",
+          "declarations": [
+            "val max_token_bytes : int",
+            "type error = [ `Repeated_header | `Empty_value | `Invalid_scheme | `Malformed | `Token_too_long ]",
+            "val pp_error : Format.formatter -> error -> unit",
+            "val error_to_string : error -> string",
+            "val parse_header_value : string -> (string, error) result",
+            "val of_headers : (string * string) list -> (string option, error) result",
+            "val of_request : Camavel_http.Request.t -> (string option, error) result"
+          ]
+        },
+        {
           "module": "Camavel_sanctum",
           "mliPath": "packages/camavel_sanctum/camavel_sanctum.mli",
-          "normalizedSha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
-          "declarations": []
+          "normalizedSha256": "c25038ef23307a7c80185e07f61a958f362c89490950f2e0dcf1d5eaeedac007",
+          "declarations": [
+            "module Token = Token",
+            "module Bearer = Bearer"
+          ]
+        },
+        {
+          "module": "Camavel_sanctum.Token",
+          "mliPath": "packages/camavel_sanctum/token.mli",
+          "normalizedSha256": "4bc598ee7dccc1b6a59268e31cfafdb33a0705c55ef6d888e71994ce1e4d19d1",
+          "declarations": [
+            "val default_prefix : string",
+            "val max_token_bytes : int",
+            "val lookup_id_length : int",
+            "val secret_length : int",
+            "val checksum_length : int",
+            "val validate_prefix : string -> (string, [ `Invalid_prefix ]) result",
+            "type error = [ `Invalid_prefix | `Token_too_long | `Invalid_length | `Invalid_characters | `Bad_checksum ]",
+            "val pp_error : Format.formatter -> error -> unit",
+            "val error_to_string : error -> string",
+            "module Plain : sig ... end",
+            "type t",
+            "val generate : ?prefix:string -> unit -> t",
+            "val parse : ?prefix:string -> string -> (t, error) result",
+            "val prefix : t -> string",
+            "val lookup_id : t -> string",
+            "val hash : t -> string",
+            "val checksum : t -> string",
+            "val plain : t -> Plain.t",
+            "val equal : t -> t -> bool",
+            "val pp : Format.formatter -> t -> unit",
+            "val show : t -> string"
+          ]
         }
       ]
     },

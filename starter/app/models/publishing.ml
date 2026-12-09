@@ -107,18 +107,20 @@ let list_posts_by_team_pg_req =
     ~name:"Starter_app.Models.Publishing.list_posts_by_team_pg"
     ~module_path:"starter/app/models/publishing.ml"
     Caqti_request.Infix.(
-      (Caqti_type.string ->* post_row_type)
+      (Caqti_type.(t2 string int) ->* post_row_type)
       @@ "SELECT " ^ pg_select_cols
-      ^ " FROM posts WHERE team_slug = ? ORDER BY updated_at DESC, id DESC")
+      ^ " FROM posts WHERE team_slug = ? ORDER BY updated_at DESC, id DESC \
+         LIMIT ?")
 
 let list_posts_by_team_sqlite_req =
   Camavel_db.Query_registry.register ~dialects:`Sqlite_only
     ~name:"Starter_app.Models.Publishing.list_posts_by_team_sqlite"
     ~module_path:"starter/app/models/publishing.ml"
     Caqti_request.Infix.(
-      (Caqti_type.string ->* post_row_type)
+      (Caqti_type.(t2 string int) ->* post_row_type)
       @@ "SELECT " ^ sqlite_select_cols
-      ^ " FROM posts WHERE team_slug = ? ORDER BY updated_at DESC, id DESC")
+      ^ " FROM posts WHERE team_slug = ? ORDER BY updated_at DESC, id DESC \
+         LIMIT ?")
 
 let find_by_team_slug_pg_req =
   Camavel_db.Query_registry.register ~dialects:`Postgres_only
@@ -313,22 +315,22 @@ let find_post_for_update_tx tx post_id =
        (Starter_shared.Ids.Post_id.to_string post_id))
     decode_post
 
-let rec take_list n xs =
-  if n <= 0 then []
-  else match xs with [] -> [] | x :: rest -> x :: take_list (n - 1) rest
-
 let list_posts_by_team ?limit pool team_slug =
-  let req =
-    match Camavel_db.Pool.dialect pool with
-    | Camavel_db.Dialect.Postgres -> list_posts_by_team_pg_req
-    | Camavel_db.Dialect.Sqlite -> list_posts_by_team_sqlite_req
-  in
-  let posts =
-    Camavel_db.Query.On_pool.collect_list ~name:"publishing.list_posts" pool req
-      (Starter_shared.Ids.Team_slug.to_string team_slug)
-    |> List.filter_map decode_post
-  in
-  match limit with Some n -> take_list n posts | None -> posts
+  match limit with
+  | Some n when n <= 0 -> []
+  | _ ->
+      let req =
+        match Camavel_db.Pool.dialect pool with
+        | Camavel_db.Dialect.Postgres -> list_posts_by_team_pg_req
+        | Camavel_db.Dialect.Sqlite -> list_posts_by_team_sqlite_req
+      in
+      let sql_limit =
+        match limit with Some n -> min n 2_147_483_647 | None -> 2_147_483_647
+      in
+      Camavel_db.Query.On_pool.collect_list ~name:"publishing.list_posts" pool
+        req
+        (Starter_shared.Ids.Team_slug.to_string team_slug, sql_limit)
+      |> List.filter_map decode_post
 
 let find_post_or_fail pool post_id =
   let raw_id = Starter_shared.Ids.Post_id.to_string post_id in

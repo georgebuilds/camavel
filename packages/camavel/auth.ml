@@ -59,6 +59,11 @@ type account_record = {
   email_verified_at : string option;
 }
 
+type authenticate_error =
+  [ `Invalid_credentials
+  | `Validation of Validation.Field_errors.t
+  | `Rate_limited of Throttle.rate_limited ]
+
 type repository = {
   find_by_email : Camavel_db.Pool.t -> string -> account_record option;
   find_by_id :
@@ -86,13 +91,15 @@ type t = {
   resolve_client_ip : Camavel_http.Request.t -> string;
   legacy_verifier :
     (pool:Eio.Executor_pool.t -> encoded:string -> string -> bool) option;
+  on_password_reset :
+    (Camavel_db.Tx.t -> user_id:Camavel_shared.Id.User_id.t -> unit) option;
 }
 
 let create ~env ~repo ?(password_cost = Password.owasp_production)
     ?(throttle_policy = Throttle.default_policy)
     ?(reset_ttl_s = Reset_token.default_ttl_s)
     ?(resolve_client_ip = Camavel_http.Trusted_proxy.client_ip) ?legacy_verifier
-    () =
+    ?on_password_reset () =
   let dummy_hash =
     Password.make_dummy_hash ~pool:env.Env.executor_pool ~cost:password_cost ()
   in
@@ -105,6 +112,7 @@ let create ~env ~repo ?(password_cost = Password.owasp_production)
     reset_ttl_s;
     resolve_client_ip;
     legacy_verifier;
+    on_password_reset;
   }
 
 let client_ip t req = t.resolve_client_ip req
@@ -250,7 +258,7 @@ let verify_account_or_dummy t ~stored_hash pwd =
                    pwd);
               false))
 
-let login t ~session ~client_ip ~email ~password ~remember_me =
+let authenticate t ~client_ip ~email ~password =
   let validated =
     let open Validation.Syntax in
     let+ norm_email = validate_email_field email
@@ -310,16 +318,22 @@ let login t ~session ~client_ip ~email ~password ~remember_me =
               Throttle.clear_bucket t.env.db ~app_key:t.env.config.app_key
                 ~scope:t.throttle_policy.login_per_account.scope
                 ~subject:acct_ip_subject;
-              let principal = principal_of_account acct in
-              Camavel_http.Session.regenerate ~rotate_csrf:true session;
-              Camavel_http.Session.set_remember_me session remember_me;
-              Camavel_http.Session.set_principal session (Some principal);
-              Ok principal
+              Ok acct
           | _ ->
               ignore
                 (Throttle.check_many t.env.db ~app_key:t.env.config.app_key ~now
                    login_rules);
               Error `Invalid_credentials))
+
+let login t ~session ~client_ip ~email ~password ~remember_me =
+  match authenticate t ~client_ip ~email ~password with
+  | Error _ as err -> err
+  | Ok acct ->
+      let principal = principal_of_account acct in
+      Camavel_http.Session.regenerate ~rotate_csrf:true session;
+      Camavel_http.Session.set_remember_me session remember_me;
+      Camavel_http.Session.set_principal session (Some principal);
+      Ok principal
 
 let logout _t ~session = Camavel_http.Session.invalidate session
 
@@ -393,6 +407,9 @@ let reset_password t ~session ~client_ip ~raw_token ~password
                     ignore
                       (Camavel_http.Session_store.revoke_user_sessions_tx tx
                          ~user_id);
+                    (match t.on_password_reset with
+                    | None -> ()
+                    | Some hook -> hook tx ~user_id);
                     Ok ())
           in
           match tx_res with

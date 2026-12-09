@@ -22,6 +22,8 @@ Camavel follows pre-1.0 Semantic Versioning across all twelve published opam pac
 
 ### Added
 
+- `Camavel.Auth.authenticate` extracts the session-free credential check from `Auth.login`, and `Auth.create` accepts an atomic `on_password_reset` hook that runs inside the reset transaction.
+- `Camavel.Telemetry.Redactor.add_pattern` and `with_patterns` register regular expressions whose matches are replaced in free text, exception messages, headers, and JSON strings.
 - `camavel_sanctum` scaffolding with `Token` generation, checksums, SHA-256 hashing, the redacted `Plain.t` type, strict `Bearer` header parsing, and dual-dialect `Store` queries plus the first `personal_access_tokens` and `personal_access_token_events` migration.
 - `Camavel.Mail.Outbox.claim_for_send` and `default_claim_stale_after_s` expose the timestamped outbox claim and its safe default stale timeout for operators and deterministic boundary tests.
 - `Camavel_http.Webhook_sig` for Stripe-style `t=<timestamp>,v1=<hex-hmac-sha256>` headers, HMAC-SHA256 verification over the timestamp and raw body with one or more signatures, constant-time `Eqaf.equal` comparison, configurable timestamp tolerance, typed `400`/`401` error variants, and a `sign` helper for fixtures.

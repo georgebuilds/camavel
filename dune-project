@@ -246,6 +246,7 @@
   (uri (>= 4.4.0))
   (ptime (>= 1.2.0))
   (yojson (>= 2.2.0))
+  (re (>= 1.14.0))
   (caqti-eio (and :with-test (>= 3.1.0)))
   (postgresql (and :with-test (>= 5.4.0)))
   (alcotest (and :with-test (>= 1.8.0)))

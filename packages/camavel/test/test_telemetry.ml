@@ -1060,6 +1060,44 @@ let test_correlation_ids_and_redaction_units () =
     "safe header preserved" (Some "visible")
     (List.assoc_opt "X-Safe" headers)
 
+let test_redactor_pattern_amendment () =
+  let cfg = Cfg.make_test () in
+  let token = "cmv_pat_" ^ String.make 61 'A' in
+  let redactor =
+    T.Redactor.add_pattern (T.Redactor.create cfg) "cmv_pat_[0-9A-Za-z]{61}"
+  in
+  let free_text = "request failed for " ^ token ^ " at line 4" in
+  let scrubbed = T.Redactor.scrub_string redactor free_text in
+  Alcotest.(check bool)
+    "free text no longer contains the token" false
+    (contains_substring ~haystack:scrubbed ~needle:token);
+  Alcotest.(check bool)
+    "free text keeps the replacement" true
+    (contains_substring ~haystack:scrubbed ~needle:"<REDACTED>");
+  let exception_text =
+    Printexc.to_string (Failure ("boom " ^ token))
+    |> T.Redactor.scrub_string redactor
+  in
+  Alcotest.(check bool)
+    "exception message no longer contains the token" false
+    (contains_substring ~haystack:exception_text ~needle:token);
+  let json =
+    T.Redactor.scrub_yojson redactor
+      (`Assoc [ ("message", `String ("token=" ^ token)) ])
+  in
+  let rendered = Yojson.Safe.to_string json in
+  Alcotest.(check bool)
+    "JSON string no longer contains the token" false
+    (contains_substring ~haystack:rendered ~needle:token);
+  Alcotest.(check bool)
+    "JSON string keeps the replacement" true
+    (contains_substring ~haystack:rendered ~needle:"<REDACTED>");
+  Alcotest.(check bool)
+    "invalid pattern is rejected" true
+    (match T.Redactor.add_pattern redactor "(" with
+    | _ -> false
+    | exception Invalid_argument _ -> true)
+
 let () =
   Alcotest.run "test_telemetry"
     [
@@ -1110,5 +1148,12 @@ let () =
             "Zero-lock W3C span parent-child hierarchy and user hook exception \
              isolation"
             `Quick test_w3c_span_hooks_hierarchy_and_isolation;
+        ] );
+      ( "Redactor_pattern",
+        [
+          Alcotest.test_case
+            "registered regular expressions scrub free text, exceptions, and \
+             JSON strings"
+            `Quick test_redactor_pattern_amendment;
         ] );
     ]

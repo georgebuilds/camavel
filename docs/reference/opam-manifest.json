@@ -2177,7 +2177,7 @@
         {
           "module": "Camavel.Auth",
           "mliPath": "packages/camavel/auth.mli",
-          "normalizedSha256": "a0736c714270cb771f1bb41e5c3409fea8786890bc30b838cb183d562c3cc8ef",
+          "normalizedSha256": "f67dbac65fc7d4f8cd6639e2d5b53e1f71430aa1ca2860c98a24f4a68b6d6c01",
           "declarations": [
             "module Password = Auth_password",
             "module Reset_token = Auth_reset_token",
@@ -2186,13 +2186,15 @@
             "module Email_verification : sig ... end",
             "module Email_norm : sig ... end",
             "type account_record = { user_id : Camavel_shared.Id.User_id.t; email : string; password_hash : string; email_verified_at : string option; }",
+            "type authenticate_error = [ `Invalid_credentials | `Validation of Validation.Field_errors.t | `Rate_limited of Throttle.rate_limited ]",
             "type repository = { find_by_email : Camavel_db.Pool.t -> string -> account_record option; find_by_id : Camavel_db.Pool.t -> Camavel_shared.Id.User_id.t -> account_record option; insert_user : Camavel_db.Tx.t -> user_id:Camavel_shared.Id.User_id.t -> email:string -> password_hash:Password.encoded_hash -> (account_record, [ `Email_taken ]) result; update_password_hash : Camavel_db.Tx.t -> user_id:Camavel_shared.Id.User_id.t -> password_hash:Password.encoded_hash -> unit; }",
             "type t",
-            "val create : env:Env.t -> repo:repository -> ?password_cost:Password.cost -> ?throttle_policy:Throttle.policy -> ?reset_ttl_s:int -> ?resolve_client_ip:(Camavel_http.Request.t -> string) -> ?legacy_verifier: (pool:Eio.Executor_pool.t -> encoded:string -> string -> bool) -> unit -> t",
+            "val create : env:Env.t -> repo:repository -> ?password_cost:Password.cost -> ?throttle_policy:Throttle.policy -> ?reset_ttl_s:int -> ?resolve_client_ip:(Camavel_http.Request.t -> string) -> ?legacy_verifier: (pool:Eio.Executor_pool.t -> encoded:string -> string -> bool) -> ?on_password_reset: (Camavel_db.Tx.t -> user_id:Camavel_shared.Id.User_id.t -> unit) -> unit -> t",
             "val client_ip : t -> Camavel_http.Request.t -> string",
             "val sanitize_intended_path : ?default:string -> string option -> string",
             "val register : t -> session:Camavel_http.Session.t -> client_ip:string -> new_user_id:(unit -> Camavel_shared.Id.User_id.t) -> email:string -> password:string -> password_confirmation:string -> ( Camavel_http.Session.Principal.t, [ `Validation of Validation.Field_errors.t | `Rate_limited of Throttle.rate_limited ] ) result",
             "val login : t -> session:Camavel_http.Session.t -> client_ip:string -> email:string -> password:string -> remember_me:bool -> ( Camavel_http.Session.Principal.t, [ `Invalid_credentials | `Validation of Validation.Field_errors.t | `Rate_limited of Throttle.rate_limited ] ) result",
+            "val authenticate : t -> client_ip:string -> email:string -> password:string -> (account_record, authenticate_error) result",
             "val logout : t -> session:Camavel_http.Session.t -> unit",
             "val request_password_reset : t -> client_ip:string -> email:string -> ( Reset_token.issued option, [ `Validation of Validation.Field_errors.t | `Rate_limited of Throttle.rate_limited ] ) result",
             "val reset_password : t -> session:Camavel_http.Session.t -> client_ip:string -> raw_token:string -> password:string -> password_confirmation:string -> ( unit, [ `Invalid_or_expired_token | `Validation of Validation.Field_errors.t | `Rate_limited of Throttle.rate_limited ] ) result",
@@ -2810,7 +2812,7 @@
         {
           "module": "Camavel.Telemetry",
           "mliPath": "packages/camavel/telemetry.mli",
-          "normalizedSha256": "25e9c37608a39348ff3356db082b564303b08b804eb2ecc3e3bb025fa2766c0e",
+          "normalizedSha256": "7516518fb578ed2ef875558b503ac1f08ee7132011aa9dedb63be8972a6f5bf3",
           "declarations": [
             "module Correlation_id : sig ... end",
             "module Redactor : sig ... end",

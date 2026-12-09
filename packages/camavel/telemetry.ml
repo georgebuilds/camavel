@@ -134,7 +134,7 @@ module Correlation_id = struct
 end
 
 module Redactor = struct
-  type t = { literals : string list }
+  type t = { literals : string list; patterns : Re.re list }
 
   let min_secret_literal_len = 8
 
@@ -206,13 +206,25 @@ module Redactor = struct
     {
       literals =
         dedup_sort_longest (app_key_lits @ metrics_lits @ db_lits @ extra_lits);
+      patterns = [];
     }
 
   let with_extra_secrets t extras =
     let extra_lits =
       List.concat_map (fun (_label, sec) -> secret_encodings sec) extras
     in
-    { literals = dedup_sort_longest (t.literals @ extra_lits) }
+    { t with literals = dedup_sort_longest (t.literals @ extra_lits) }
+
+  let compile_pattern pattern =
+    try Re.Perl.compile_pat pattern
+    with _ ->
+      invalid_arg
+        "Camavel.Telemetry.Redactor.add_pattern: invalid regular expression"
+
+  let add_pattern t pattern =
+    { t with patterns = t.patterns @ [ compile_pattern pattern ] }
+
+  let with_patterns t patterns = List.fold_left add_pattern t patterns
 
   let exact_sensitive_keys =
     [
@@ -508,7 +520,12 @@ module Redactor = struct
         (fun acc lit -> replace_all ~needle:lit ~replacement:"<REDACTED>" acc)
         raw t.literals
     in
-    let step2 = scrub_embedded_uris step1 in
+    let step_patterns =
+      List.fold_left
+        (fun acc pattern -> Re.replace_string pattern ~by:"<REDACTED>" acc)
+        step1 t.patterns
+    in
+    let step2 = scrub_embedded_uris step_patterns in
     let step3 = scrub_sensitive_headers step2 in
     scrub_sensitive_kv_pairs step3
 

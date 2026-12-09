@@ -90,7 +90,13 @@ const SECTIONS = [
         rel: 'concepts/architecture.md',
         title: 'Architecture and package layers',
         description:
-          'Nine-package acyclic MIT dependency graph, dual-mode camavel_shared, starter layout, and pg_bytecode_shim / argon2_preload shims.',
+          'Nine core package dependency graph, optional official add-ons, dual-mode camavel_shared, starter layout, and pg_bytecode_shim / argon2_preload shims.',
+      },
+      {
+        rel: 'concepts/ecosystem.md',
+        title: 'Camavel ecosystem',
+        description:
+          'Four-tier Camavel ecosystem: nine core packages, two official add-ons, five isolated production drivers, separately released wei companion libraries, naming rules, install lines, and package counts.',
       },
       {
         rel: 'concepts/routing-and-contracts.md',
@@ -118,9 +124,9 @@ const SECTIONS = [
       },
       {
         rel: 'concepts/packages-and-drivers.md',
-        title: 'Packages and optional drivers',
+        title: 'Package isolation and licensing',
         description:
-          'MIT default workspace free of cloud SDKs, Dream, Lwt, and OpenSSL, optional dune-workspace.s3 overlay, and two-tier license audits.',
+          'MIT default workspace free of cloud SDKs, Dream, Lwt, and OpenSSL, five isolated production driver overlays, and runtime, overlay, and dev/build license audits.',
       },
       {
         rel: 'concepts/reload-and-module-boundaries.md',
@@ -149,7 +155,7 @@ const SECTIONS = [
         rel: 'guide/packages-and-extensions.md',
         title: 'Packages and extensions',
         description:
-          'Nine-package MIT workspace, isolated camavel_driver_s3 overlay, closure-record composition on Camavel.Env.t, and scripts/audit-licenses.py.',
+          'Install and compose eleven official packages, five isolated production drivers, separately released companion libraries, closure-record composition on Camavel.Env.t, and scripts/audit-licenses.py.',
       },
       {
         rel: 'guide/configuration-and-lifecycle.md',
@@ -258,7 +264,7 @@ const SECTIONS = [
         rel: 'guide/upgrading.md',
         title: 'Upgrading and dependency pins',
         description:
-          'Application upgrade checklists, three-way .opam.locked parity refresh, lockstep OCaml and Melange compiler upgrades, migration/contract verification, and annotated release tag cutting.',
+          'Application upgrade checklists, six-way .opam.locked parity refresh, lockstep OCaml and Melange compiler upgrades, migration/contract verification, and annotated release tag cutting.',
       },
     ],
   },
@@ -316,7 +322,7 @@ const SECTIONS = [
         rel: 'reference/packages.md',
         title: 'Package map',
         description:
-          'Live inventory of Camavel default MIT packages, isolated S3, SMTP, Redis, OAuth, and TLS overlays, locked opam count, and public .mli interfaces.',
+          'Live inventory of nine core packages, two official add-ons, five isolated production drivers, locked opam count, and public .mli interfaces.',
       },
       {
         rel: 'reference/inertia-compatibility.md',
@@ -434,14 +440,19 @@ function parseDuneProjectPackages(projectText, defaultPlan, workspaceLabel, path
     const name = match[1]
     const synopsis = match[2]
     const pkgPath = pathForPkg(name)
+    const isOfficialAddon = name === 'camavel_socialite' || name === 'camavel_inertia_melange'
     packages.push({
       name,
       path: pkgPath,
       version,
       license,
       synopsis,
-      defaultPlan,
-      workspaceLabel,
+      defaultPlan: isOfficialAddon ? false : defaultPlan,
+      workspaceLabel: isOfficialAddon
+        ? 'Official add-on (root workspace)'
+        : defaultPlan
+          ? 'Core (default workspace)'
+          : workspaceLabel,
       modules: discoverMliModules(pkgPath),
       executables: name === 'camavel_cli' ? ['camavel'] : [],
     })
@@ -730,7 +741,7 @@ export function generateLlmsFiles({ outDir, siteUrl }) {
   const indexLines = [
     '# Camavel',
     '',
-    `> An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (pre-1.0 beta; pinned OCaml ${ctx.pins.ocaml}, Dune ${ctx.pins.dune}, Eio ${ctx.pins.eio}, Caqti ${ctx.pins.caqti}, Melange ${ctx.pins.melange}, PostgreSQL ${ctx.pins.postgres}, Node ${ctx.pins.node}, Inertia ${ctx.pins.inertia}). Features zero-Docker SQLite 3 WAL dev with PostgreSQL ${ctx.pins.postgres} parity, direct-style Eio handlers over explicit Camavel.Env.t capabilities, access-indexed GADT routes, dual-mode camavel_shared contracts for Yojson, TypeScript, and Melange, cancellation-safe single-connection Camavel_db.Tx.t transactions, SQL-first migrations with drift checks, Inertia v3 + Vue 3 alongside Melange + reason-react and zero-PPX Camavel_html + HTMX, and a port-holding camavel dev hot-reload supervisor. Camavel is an independent open-source project and is not affiliated with or endorsed by Laravel.`,
+    `> An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (pre-1.0 beta; pinned OCaml ${ctx.pins.ocaml}, Dune ${ctx.pins.dune}, Eio ${ctx.pins.eio}, Caqti ${ctx.pins.caqti}, Melange ${ctx.pins.melange}, PostgreSQL ${ctx.pins.postgres}, Node ${ctx.pins.node}, Inertia ${ctx.pins.inertia}). Features zero-Docker SQLite 3 WAL dev with PostgreSQL ${ctx.pins.postgres} parity, direct-style Eio handlers over explicit Camavel.Env.t capabilities, access-indexed GADT routes, dual-mode camavel_shared contracts for Yojson, TypeScript, and Melange, cancellation-safe single-connection Camavel_db.Tx.t transactions, SQL-first migrations with drift checks, Inertia v3 + Vue 3 alongside Melange + reason-react and zero-PPX Camavel_html + HTMX, and a port-holding camavel dev hot-reload supervisor. The Camavel ecosystem has nine core packages, two official add-ons, five isolated production drivers, and separately released companion libraries. Camavel is an independent open-source project and is not affiliated with or endorsed by Laravel.`,
     '',
     `For the complete concatenated documentation in reading order, read [llms-full.txt](${llmsFullUrl}).`,
     '',

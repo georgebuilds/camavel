@@ -1,11 +1,11 @@
 ---
 title: Architecture and package layers
-description: "Acyclic nine-package workspace graph, dual-mode camavel.shared re-exports, starter layout, and bytecode/linker C-stub shims."
+description: "Acyclic core package graph, optional official add-ons, dual-mode camavel.shared re-exports, starter layout, and bytecode/linker C-stub shims."
 ---
 
 # Architecture and package layers
 
-Camavel enforces a strict downward dependency graph across nine MIT opam packages so low-level libraries remain reusable, fast to rebuild, and compatible with both native OCaml and Melange.
+Camavel enforces a strict downward dependency graph across nine core MIT opam packages so low-level libraries remain reusable, fast to rebuild, and compatible with both native OCaml and Melange. Two official add-ons sit at optional leaves of the graph, and five production drivers live entirely outside it.
 
 ## Package dependency layers
 
@@ -15,13 +15,17 @@ camavel_shared (Stdlib only; modes: standard + melange)
    │      └── camavel_migrations (SQL runner, SHA-256 ledger, drift check)
    ├── camavel_http (cohttp-eio, Router, Session, Csrf, Contract_yojson, Contract_ts)
    │      ├── camavel_html (zero-PPX HTML5 + Hx.* HTMX helpers)
-   │      └── camavel_inertia (Inertia v3 wire protocol + Vite resolver)
+   │      ├── camavel_inertia (Inertia v3 wire protocol + Vite resolver)
+   │      └── camavel_socialite (optional OAuth 2.0 + S256 PKCE)
+   ├── camavel_inertia_melange (optional Melange + React bindings)
    └── camavel (Config, Secret, Validation, Env, Application, Shutdown, Dev, argon2_preload)
           ├── camavel_test (Test_client, Env_mock, Db_harness, Query_counter)
           └── camavel_cli (camavel executable, Dev_supervisor, generators, skills:check)
 ```
 
-Optional drivers such as `drivers/s3` (`camavel_driver_s3`) live in an isolated workspace overlay (`dune-workspace.s3`) and do not enter the default dependency closure.
+The two official add-ons are optional leaves. `camavel_socialite` builds on `camavel_http`, and `camavel_inertia_melange` builds on `camavel_shared`. Neither is required by the core `camavel` package.
+
+Five production drivers (`camavel_driver_s3`, `camavel_driver_smtp`, `camavel_driver_redis`, `camavel_driver_oauth`, and `camavel_driver_tls`) live in isolated workspace overlays under `drivers/` and do not enter the default dependency closure. See [Camavel ecosystem](/v0.1/concepts/ecosystem) for the full tier model and [Package isolation and licensing](/v0.1/concepts/packages-and-drivers) for the overlay boundaries.
 
 ## Dual-mode `camavel.shared` and `starter/shared/`
 

@@ -53,8 +53,8 @@ const LAYER_GROUPS = [
   },
   {
     id: 'optional',
-    title: 'Optional First-Party Packages',
-    subtitle: 'Opt-in MIT opam packages built on Camavel core primitives without bloating default applications.',
+    title: 'Official OAuth Add-on',
+    subtitle: 'Opt-in MIT opam package for OAuth 2.0, S256 PKCE, and OIDC social login without bloating default applications.',
     packages: ['camavel_socialite'],
   },
   {
@@ -847,7 +847,7 @@ ${headerHtml}
   <section class="fw-api-hero">
     <p class="fw-stage">Unified odoc API Reference &#183; ${packagesByName.size} packages &#183; ${htmlFileCount} HTML pages</p>
     <h1>Camavel OCaml and Melange API Reference</h1>
-    <p>Complete hyperlinked module signatures generated directly from public <code>.mli</code> interfaces and package <code>index.mld</code> pages across all core MIT packages and isolated S3, SMTP, Redis, and OAuth production drivers.</p>
+    <p>Complete hyperlinked module signatures generated directly from public <code>.mli</code> interfaces and package <code>index.mld</code> pages across all core MIT packages and isolated S3, SMTP, Redis, OAuth, and TLS production drivers.</p>
   </section>
   ${sectionHtml}
 </main>

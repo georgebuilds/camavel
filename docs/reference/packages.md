@@ -1,6 +1,6 @@
 ---
 title: Package map
-description: "Live workspace inventory of Camavel's eleven root MIT packages (including optional camavel_socialite and camavel_inertia_melange) and five isolated production driver overlays (S3, SMTP, Redis, OAuth, and TLS), generated directly from dune-project and .mli interfaces."
+description: "Live workspace inventory of Camavel's eleven official MIT packages (nine core plus the camavel_socialite and camavel_inertia_melange add-ons) and five isolated production driver overlays (S3, SMTP, Redis, OAuth, and TLS), generated directly from dune-project and .mli interfaces."
 ---
 
 <script setup lang="ts">
@@ -10,7 +10,7 @@ import { data as workspace } from '../.vitepress/workspace.data'
 
 # Package map
 
-This page is generated at build time from root `dune-project`, `drivers/s3/dune-project`, `drivers/smtp/dune-project`, `drivers/redis/dune-project`, `drivers/oauth/dune-project`, `drivers/tls/dune-project`, `camavel.opam.locked`, and public `.mli` interfaces under `packages/` and `drivers/`. Browse the full hyperlinked signatures in the <a :href="withBase('/api/index.html')" target="_self">Unified OCaml and Melange API Reference</a>.
+This page is generated at build time from root `dune-project`, `drivers/s3/dune-project`, `drivers/smtp/dune-project`, `drivers/redis/dune-project`, `drivers/oauth/dune-project`, `drivers/tls/dune-project`, `camavel.opam.locked`, and public `.mli` interfaces under `packages/` and `drivers/`. The Camavel ecosystem has nine core packages and two official add-ons in the root workspace, plus five production drivers in isolated overlays: sixteen MIT packages in the Camavel release train. Companion libraries are not part of this workspace; see [Camavel ecosystem](/concepts/ecosystem) for the tier model and naming rules. Browse the full hyperlinked signatures in the <a :href="withBase('/api/index.html')" target="_self">Unified OCaml and Melange API Reference</a>.
 
 ## Workspace packages
 
@@ -54,7 +54,7 @@ The default workspace targets Dune language `{{ workspace.duneLang }}` under the
 
 ## Opam release dry-run and public packaging verification
 
-Before tagging a release or opening an `ocaml/opam-repository` pull request, dry-run all sixteen MIT packages across the six standalone release archives (`camavel-<ver>.tar.gz`, `camavel_driver_s3-<ver>.tar.gz`, `camavel_driver_smtp-<ver>.tar.gz`, `camavel_driver_redis-<ver>.tar.gz`, `camavel_driver_oauth-<ver>.tar.gz`, and `camavel_driver_tls-<ver>.tar.gz`):
+Before tagging a release or opening an `ocaml/opam-repository` pull request, dry-run all sixteen MIT packages (eleven official packages plus five production drivers) across the six standalone release archives (`camavel-<ver>.tar.gz`, `camavel_driver_s3-<ver>.tar.gz`, `camavel_driver_smtp-<ver>.tar.gz`, `camavel_driver_redis-<ver>.tar.gz`, `camavel_driver_oauth-<ver>.tar.gz`, and `camavel_driver_tls-<ver>.tar.gz`):
 
 ```bash
 python3 scripts/verify-opam-release.py --selftest --json

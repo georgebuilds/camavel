@@ -103,7 +103,7 @@ const link = (path: string) => withBase(path)
       <li class="fw-metric"><strong>~610 ms</strong><span>Median warm edit-to-200 reload across controller, view, and model changes</span></li>
       <li class="fw-metric"><strong>80.9 ms</strong><span>Median warm <code>Camavel_html</code> view compile time with zero PPX overhead</span></li>
       <li class="fw-metric"><strong>0 leaks</strong><span>Pool cancellation leaks across 3 consecutive 1,000-cancellation PostgreSQL runs</span></li>
-      <li class="fw-metric"><strong>0 Cloud SDKs</strong><span>In the default MIT lockfile; optional drivers stay isolated in <code>dune-workspace.s3</code></span></li>
+      <li class="fw-metric"><strong>0 Cloud SDKs</strong><span>In the default MIT lockfile; production drivers stay isolated in their own Dune workspaces</span></li>
     </ul>
   </section>
 
@@ -130,7 +130,8 @@ const link = (path: string) => withBase(path)
           <li><a :href="link('/v0.1/concepts/routing-and-contracts.html')">Routing and dual-mode contracts</a></li>
           <li><a :href="link('/v0.1/concepts/models-and-queries.html')">Models, queries, and db:check</a></li>
           <li><a :href="link('/v0.1/concepts/frontend-paths.html')">Inertia v3 and Camavel_html parity</a></li>
-          <li><a :href="link('/v0.1/concepts/packages-and-drivers.html')">Packages and driver isolation</a></li>
+          <li><a :href="link('/v0.1/concepts/ecosystem.html')">Camavel ecosystem: core, add-ons, drivers, and companions</a></li>
+          <li><a :href="link('/v0.1/concepts/packages-and-drivers.html')">Package isolation and licensing</a></li>
         </ul>
       </article>
       <article>

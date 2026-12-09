@@ -945,11 +945,38 @@ let test_tls_pem_ec_ed25519_and_other_keys () =
   in
   check_code "ok" (verify other_cert other_key)
 
+let test_ipv6_origin_normalization () =
+  let base = base_valid_env ~public_dir:"public" in
+  let pairs =
+    override_env base
+      [
+        ("APP_URL", "https://[2001:db8::1]:8443");
+        ("ALLOWED_ORIGINS", "https://[2001:db8::1]:8443");
+      ]
+  in
+  match Camavel.Config.decode (Camavel.Config.Source.of_assoc pairs) with
+  | Error issues ->
+      Alcotest.fail
+        ("Expected valid IPv6 configuration: "
+        ^ Camavel.Config.Boot_error.to_human_string issues)
+  | Ok cfg ->
+      Alcotest.(check string)
+        "APP_URL keeps IPv6 brackets" "https://[2001:db8::1]:8443" cfg.app_url;
+      Alcotest.(check bool)
+        "ALLOWED_ORIGINS keeps IPv6 brackets" true
+        (List.mem "https://[2001:db8::1]:8443" cfg.allowed_origins);
+      Alcotest.(check (option string))
+        "CSRF origin normalization keeps IPv6 brackets"
+        (Some "https://[2001:db8::1]:8443")
+        (Camavel_http.Csrf.normalize_origin "https://[2001:db8::1]:8443")
+
 let () =
   Alcotest.run "test_config_check"
     [
       ( "Config_check",
         [
+          Alcotest.test_case "IPv6 origin normalization" `Quick
+            test_ipv6_origin_normalization;
           Alcotest.test_case "valid production config and secret redaction"
             `Quick test_valid_production_and_secret_redaction;
           Alcotest.test_case "deterministic failure matrix across all 6 checks"

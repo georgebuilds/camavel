@@ -574,6 +574,9 @@ let test_csrf_verification_and_responses () =
     Camavel_http.Csrf.token session |> Camavel_http.Csrf.token_to_string
   in
   let allowed = [ "https://app.example.com"; "http://127.0.0.1:8000" ] in
+  Alcotest.(check (option string))
+    "IPv6 origin keeps brackets" (Some "https://[2001:db8::1]:8443")
+    (Camavel_http.Csrf.normalize_origin "https://[2001:db8::1]:8443");
   (* Safe methods permitted without token *)
   List.iter
     (fun meth ->

@@ -1,0 +1,9 @@
+{
+  "title": "Camavel Sanctum: personal access tokens",
+  "project": ".",
+  "css": [
+    "starter/resources/css/app.css"
+  ],
+  "tailwind": false,
+  "fonts": null
+}

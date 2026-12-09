@@ -176,7 +176,7 @@ function parseDuneProjectPackages(projectText, defaultPlan, workspaceKind, works
     const synopsis = match[2]
     const pkgPath = pathForPkg(name)
     const modules = discoverMliModules(pkgPath)
-    const isOfficialAddon = name === 'camavel_socialite' || name === 'camavel_inertia_melange'
+    const isOfficialAddon = name === 'camavel_socialite' || name === 'camavel_sanctum' || name === 'camavel_inertia_melange'
     packages.push({
       name,
       path: pkgPath,

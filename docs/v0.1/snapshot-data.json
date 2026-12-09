@@ -623,6 +623,27 @@
         "executables": []
       },
       {
+        "name": "camavel_sanctum",
+        "path": "packages/camavel_sanctum",
+        "version": "0.1.1",
+        "license": "MIT",
+        "synopsis": "Sanctum-style personal access tokens with abilities, expiry, and audit for Camavel",
+        "defaultPlan": false,
+        "workspaceKind": "default",
+        "workspaceLabel": "Official add-on (root workspace)",
+        "apiHref": "/api/camavel_sanctum/index.html",
+        "modules": [
+          "Camavel_sanctum"
+        ],
+        "moduleLinks": [
+          {
+            "name": "Camavel_sanctum",
+            "apiHref": "/api/camavel_sanctum/Camavel_sanctum/index.html"
+          }
+        ],
+        "executables": []
+      },
+      {
         "name": "camavel",
         "path": "packages/camavel",
         "version": "0.1.1",

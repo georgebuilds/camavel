@@ -1,11 +1,11 @@
 ---
 title: Packages and extensions
-description: "Install and compose the Camavel ecosystem: eleven official packages, five isolated production drivers, separately released companion libraries, closure records on Camavel.Env.t, and license auditing."
+description: "Install and compose the Camavel ecosystem: twelve official packages, five isolated production drivers, separately released companion libraries, closure records on Camavel.Env.t, and license auditing."
 ---
 
 # Packages and extensions
 
-Camavel splits its framework into nine core MIT packages, two official add-ons, and five isolated production drivers. Together they form the sixteen MIT packages in the Camavel repository. Companion libraries such as the `wei` Ethereum family are released separately and are not Camavel packages. See [Camavel ecosystem](/concepts/ecosystem) for the tier model, naming rules, and membership table.
+Camavel splits its framework into nine core MIT packages, three official add-ons, and five isolated production drivers. Together they form the seventeen MIT packages in the Camavel repository. Companion libraries such as the `wei` Ethereum family are released separately and are not Camavel packages. See [Camavel ecosystem](/concepts/ecosystem) for the tier model, naming rules, and membership table.
 
 ## Default install and the nine core packages
 
@@ -23,17 +23,19 @@ Camavel splits its framework into nine core MIT packages, two official add-ons, 
 
 Every public library module under `packages/camavel*/` declares an explicit `.mli` interface enforced by `-w +70 -warn-error +70`. See [Package map](/reference/packages) for the live module inventory.
 
-## Official add-ons (`camavel_socialite`, `camavel_inertia_melange`)
+## Official add-ons (`camavel_socialite`, `camavel_sanctum`, `camavel_inertia_melange`)
 
-The root workspace also publishes two opt-in MIT opam packages. They are official packages, but they are never bundled into core `camavel`:
+The root workspace also publishes three opt-in MIT opam packages. They are official packages, but they are never bundled into core `camavel`:
 
 - `camavel_socialite` (`packages/camavel_socialite/`): Optional OAuth 2.0 Authorization Code + RFC 7636 S256 PKCE client built directly on `Camavel_http.Client` and `Camavel_http.Session` with Google OIDC, GitHub OAuth, and custom provider descriptors. Applications that do not use OAuth do not depend on `camavel_socialite`. See [OAuth 2.0 and OIDC social login](/guide/oauth-social-login).
+- `camavel_sanctum` (`packages/camavel_sanctum/`): Optional Sanctum-style personal access tokens with hashed 256-bit bearer secrets, strict `Authorization` parsing, registered fail-closed abilities, required expiry, dual-dialect storage, and an audit trail. Applications that do not expose a token API do not depend on `camavel_sanctum`. See [Personal access tokens](/guide/sanctum-tokens).
 - `camavel_inertia_melange` (`packages/camavel_inertia_melange/`): Optional Melange browser contract interpreter and `@inertiajs/react` v3 bindings for teams compiling OCaml/MLX frontend components. Applications that do not compile a Melange frontend do not depend on it.
 
 Add an add-on explicitly to your application's `dune-project` and `dune` `(libraries ...)` stanza:
 
 ```bash
 opam install camavel_socialite
+opam install camavel_sanctum
 opam install camavel_inertia_melange
 ```
 
@@ -89,7 +91,7 @@ let attach_audit_hook (app : Camavel.Application.t) =
 
 `scripts/audit-licenses.py` inspects both opam dependency closures and `dune describe external-lib-deps` across seven modes (`minimum`, `s3-overlay`, `smtp-overlay`, `redis-overlay`, `oauth-overlay`, `tls-overlay`, and `drivers-overlay`):
 
-- **Runtime closure:** Rejects copyleft runtime libraries without linking exceptions, as well as `dream`, `lwt`, OpenSSL (`ssl`, `eio-ssl`), every isolated driver package, and `camavel_socialite` in the default plan.
+- **Runtime closure:** Rejects copyleft runtime libraries without linking exceptions, as well as `dream`, `lwt`, OpenSSL (`ssl`, `eio-ssl`), every isolated driver package, `camavel_socialite`, and `camavel_sanctum` in the default plan.
 - **Overlay closures:** Verifies each driver independently in both live switch and `.opam.locked` modes, including the pure-OCaml TLS closure, while blocking copyleft drift.
 - **Build and dev closure:** Audits build/dev tools such as `melange`, `ocamlformat`, and `utop` explicitly and proves they do not leak into server executables.
 

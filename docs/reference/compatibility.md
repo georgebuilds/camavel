@@ -116,7 +116,7 @@ Every library compilation unit across all {{ workspace.packages.length }} packag
 
 ### Optional driver workspace isolation
 
-The eleven official packages live in root `dune-project` and do not link cloud SDKs, SMTP clients, OpenSSL, Dream, or Lwt. Five production drivers live behind isolated Dune workspaces:
+The twelve official packages live in root `dune-project` and do not link cloud SDKs, SMTP clients, OpenSSL, Dream, or Lwt. Five production drivers live behind isolated Dune workspaces:
 
 - `drivers/s3/camavel_driver_s3.opam` (`dune-workspace.s3` and `dune-workspace.drivers`): pure-OCaml AWS SigV4 S3, Cloudflare R2, and MinIO storage driver.
 - `drivers/smtp/camavel_driver_smtp.opam` (`dune-workspace.drivers`): isolated RFC 5321/5322 SMTP and Postmark/Resend HTTPS mail driver.

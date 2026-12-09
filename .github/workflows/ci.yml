@@ -22,7 +22,10 @@ jobs:
   build-and-audit:
     name: Build, test, and license audit (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # A cold macOS runner compiles the full locked opam switch before it builds
+    # and tests the workspace, which can exceed 20 minutes. Keep headroom for
+    # cache misses without extending the fast cached path.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:

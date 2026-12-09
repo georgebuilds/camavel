@@ -1,0 +1,11 @@
+(tests
+ (names test_token test_bearer)
+ (package camavel_sanctum)
+ (libraries
+  camavel_sanctum
+  camavel_http
+  mirage-crypto-rng.unix
+  eio
+  eio_main
+  alcotest
+  qcheck-core))

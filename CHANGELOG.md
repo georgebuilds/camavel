@@ -22,6 +22,7 @@ Camavel follows pre-1.0 Semantic Versioning across all twelve published opam pac
 
 ### Added
 
+- `camavel_sanctum` scaffolding with `Token` generation, checksums, SHA-256 hashing, the redacted `Plain.t` type, and strict `Bearer` header parsing.
 - `Camavel.Mail.Outbox.claim_for_send` and `default_claim_stale_after_s` expose the timestamped outbox claim and its safe default stale timeout for operators and deterministic boundary tests.
 - `Camavel_http.Webhook_sig` for Stripe-style `t=<timestamp>,v1=<hex-hmac-sha256>` headers, HMAC-SHA256 verification over the timestamp and raw body with one or more signatures, constant-time `Eqaf.equal` comparison, configurable timestamp tolerance, typed `400`/`401` error variants, and a `sign` helper for fixtures.
 - `Camavel_http.Signed_url` for HKDF-HMAC-SHA256 temporary URLs over method, path, sorted query parameters, and expiry, with constant-time `Eqaf.equal` verification for local-disk storage and email links.

@@ -241,7 +241,7 @@
         {
           "module": "Camavel_db.Jobs",
           "mliPath": "packages/camavel_db/jobs.mli",
-          "normalizedSha256": "f4ddc6423f24b2cc19c697061ea90eba06eeedf32dc83b465f950853aa8896cb",
+          "normalizedSha256": "ad29b28ca14af7bc31b0fa357678e8098427ef33adee46ed8783959a839d495f",
           "declarations": [
             "type backoff = | Fixed of float | Exponential of { base_s : float; max_s : float; jitter : bool }",
             "type upcaster = Yojson.Safe.t -> (Yojson.Safe.t, string) result",
@@ -267,7 +267,7 @@
             "val reschedule_retry : Pool.t -> job_id:int64 -> worker_id:string -> delay_s:float -> bool",
             "val release_lease : Pool.t -> job_id:int64 -> worker_id:string -> decrement_attempt:bool -> bool",
             "val archive_failed : Pool.t -> job_id:int64 -> worker_id:string -> last_error:string -> int64 option",
-            "val fail_or_retry : Pool.t -> record:job_record -> backoff:backoff -> error_msg:string -> [ `Retried of Ptime.t | `Dead_lettered ]",
+            "val fail_or_retry : Pool.t -> record:job_record -> backoff:backoff -> error_msg:string -> [ `Retried of Ptime.t | `Dead_lettered | `Lease_lost ]",
             "val run_job : Pool.t -> 'a spec -> job_record -> (unit, string) result",
             "val run_record : Pool.t -> Registry.t -> job_record -> (unit, string) result",
             "type enqueue_event = { job_id : int64; queue : string; job_name : string; payload_version : int; trace_context : Trace_context.t option; }",
@@ -1294,13 +1294,14 @@
         {
           "module": "Camavel_http.Realtime_channel",
           "mliPath": "packages/camavel_http/realtime_channel.mli",
-          "normalizedSha256": "753a3a08f8df78bd1c406d1de693eb22c64b9fdd9607aa89208c5ae98d3ee185",
+          "normalizedSha256": "773492160f83774b0fd5eba1d0e1a130f2304f8c1d12642349b3b9acfca98ca0",
           "declarations": [
             "type auth_decision = [ `Allow | `Deny of string ]",
             "type authorizer = principal:Session.Principal.t -> channel:string -> request:Request.t -> auth_decision",
             "type name = private string",
             "val validate_name : string -> (name, string) result",
             "val name_to_string : name -> string",
+            "val is_valid_event_name : string -> bool",
             "type 'a t = { name : name; event_name : string; contract : 'a Camavel_shared.Contract.t; }",
             "val make : name:string -> event_name:string -> contract:'a Camavel_shared.Contract.t -> ('a t, string) result",
             "type event = { id : string; channel : string; event_name : string; data_json : Yojson.Safe.t; published_at_s : float; }",

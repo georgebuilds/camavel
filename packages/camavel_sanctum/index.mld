@@ -1,0 +1,21 @@
+{0 camavel_sanctum: Sanctum-style personal access tokens for Camavel}
+
+[camavel_sanctum] is an official optional MIT package providing personal access
+tokens for applications that expose an API to scripts, agents, or native
+clients. A token is a hashed row with registered abilities, a required expiry,
+and an audit trail. It is opt-in: applications that do not need bearer tokens
+do not depend on it.
+
+The package keeps [Camavel_http.Session.Principal.t] and every handler signature
+unchanged. A bearer token authenticates through the router's existing
+[load_principal] seam, and abilities travel in a typed request attribute.
+
+{1 Status}
+
+The first release in this repository scaffolds the package, its opam metadata,
+and its documentation. Token generation, strict bearer parsing, storage, and
+the core authentication amendments follow in later pull requests.
+
+{1 Core entry points}
+
+{!modules: Camavel_sanctum}

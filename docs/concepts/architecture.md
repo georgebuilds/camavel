@@ -5,7 +5,7 @@ description: "Acyclic core package graph, optional official add-ons, dual-mode c
 
 # Architecture and package layers
 
-Camavel enforces a strict downward dependency graph across nine core MIT opam packages so low-level libraries remain reusable, fast to rebuild, and compatible with both native OCaml and Melange. Two official add-ons sit at optional leaves of the graph, and five production drivers live entirely outside it.
+Camavel enforces a strict downward dependency graph across nine core MIT opam packages so low-level libraries remain reusable, fast to rebuild, and compatible with both native OCaml and Melange. Three official add-ons sit at optional leaves of the graph, and five production drivers live entirely outside it.
 
 ## Package dependency layers
 
@@ -19,11 +19,12 @@ camavel_shared (Stdlib only; modes: standard + melange)
    │      └── camavel_socialite (optional OAuth 2.0 + S256 PKCE)
    ├── camavel_inertia_melange (optional Melange + React bindings)
    └── camavel (Config, Secret, Validation, Env, Application, Shutdown, Dev, argon2_preload)
+          ├── camavel_sanctum (optional bearer tokens, abilities, expiry, audit)
           ├── camavel_test (Test_client, Env_mock, Db_harness, Query_counter)
           └── camavel_cli (camavel executable, Dev_supervisor, generators, skills:check)
 ```
 
-The two official add-ons are optional leaves. `camavel_socialite` builds on `camavel_http`, and `camavel_inertia_melange` builds on `camavel_shared`. Neither is required by the core `camavel` package.
+The three official add-ons are optional leaves. `camavel_socialite` builds on `camavel_http`, `camavel_sanctum` builds on `camavel` and the HTTP/database/migration packages, and `camavel_inertia_melange` builds on `camavel_shared`. None is required by the core `camavel` package.
 
 Five production drivers (`camavel_driver_s3`, `camavel_driver_smtp`, `camavel_driver_redis`, `camavel_driver_oauth`, and `camavel_driver_tls`) live in isolated workspace overlays under `drivers/` and do not enter the default dependency closure. See [Camavel ecosystem](/concepts/ecosystem) for the full tier model and [Package isolation and licensing](/concepts/packages-and-drivers) for the overlay boundaries.
 

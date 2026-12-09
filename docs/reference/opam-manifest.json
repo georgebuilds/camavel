@@ -2037,6 +2037,21 @@
       ]
     },
     {
+      "name": "camavel_sanctum",
+      "version": "0.1.1",
+      "license": "MIT",
+      "workspace": "default",
+      "opamPath": "camavel_sanctum.opam",
+      "modules": [
+        {
+          "module": "Camavel_sanctum",
+          "mliPath": "packages/camavel_sanctum/camavel_sanctum.mli",
+          "normalizedSha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+          "declarations": []
+        }
+      ]
+    },
+    {
       "name": "camavel",
       "version": "0.1.1",
       "license": "MIT",

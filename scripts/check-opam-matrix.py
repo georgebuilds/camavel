@@ -83,6 +83,7 @@ FORBIDDEN_MELANGE_DEPS: Set[str] = {
     "camavel_html",
     "camavel_inertia",
     "camavel_socialite",
+    "camavel_sanctum",
     "camavel_test",
     "camavel_cli",
     "camavel_driver_s3",
@@ -1163,6 +1164,18 @@ def check_dag(repo: Path, pkgs: List[PackageInfo]) -> Dict[str, Any]:
                         pkg.name,
                         rel_opam,
                         f"{pkg.name} must not depend on optional package camavel_socialite",
+                    )
+                )
+
+            # Boundary 2c: core packages must not pull optional camavel_sanctum into default apps
+            if pkg.name in {"camavel", "camavel_test", "camavel_cli"} and dep.name == "camavel_sanctum":
+                findings.append(
+                    Finding(
+                        "dag",
+                        "core_depends_on_optional_sanctum",
+                        pkg.name,
+                        rel_opam,
+                        f"{pkg.name} must not depend on optional package camavel_sanctum",
                     )
                 )
 

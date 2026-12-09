@@ -9,12 +9,12 @@ The [Camavel ecosystem](/concepts/ecosystem) separates core framework packages, 
 
 ## 1. Zero cloud SDKs, `Dream`, `Lwt`, or OpenSSL in the default runtime
 
-The root workspace (`dune-project` and `camavel.opam.locked`) contains the eleven official packages under `packages/`: nine core framework packages and two official add-ons. An application's default dependency set starts from the core packages. The add-ons are opt-in and do not enter the runtime closure unless the application asks for them.
+The root workspace (`dune-project` and `camavel.opam.locked`) contains the twelve official packages under `packages/`: nine core framework packages and three official add-ons. An application's default dependency set starts from the core packages. The add-ons are opt-in and do not enter the runtime closure unless the application asks for them.
 
 - Concurrency runs strictly on `Eio` (`eio 1.6`). `Lwt` appears only as a `{with-dev-setup}` transitive dependency of `utop` and is strictly forbidden from the linked server closure.
 - HTTP runs on `cohttp-eio`, never `Dream`.
 - Cryptography uses pure-OCaml `mirage-crypto`, `kdf`, `digestif`, `eqaf`, and native `argon2` without OpenSSL (`ssl` or `eio-ssl`). TLS termination is handled at Caddy or nginx by default.
-- `camavel_socialite` adds OAuth 2.0 and OIDC only to applications that depend on it. `camavel_inertia_melange` adds Melange and React bindings only to applications that compile that frontend.
+- `camavel_socialite` adds OAuth 2.0 and OIDC only to applications that depend on it. `camavel_sanctum` adds bearer personal access tokens only to applications that depend on it. `camavel_inertia_melange` adds Melange and React bindings only to applications that compile that frontend.
 
 ## 2. Isolated production driver overlays
 
@@ -36,7 +36,7 @@ Building the default workspace with `dune build @all` or scaffolding a project w
 
 `scripts/audit-licenses.py` enforces these boundaries across seven audit modes (`minimum`, `s3-overlay`, `smtp-overlay`, `redis-overlay`, `oauth-overlay`, `tls-overlay`, and `drivers-overlay`):
 
-- **Runtime closure (`minimum`):** Verifies SPDX license compatibility across every runtime library linked into `camavel_cli` and `starter/bin/main.exe` and rejects forbidden runtime libraries (`lwt`, `dream`, `ssl`, `colombe`, `mrmime`, `dune-rpc`, and `csexp` inside the server executable). It also rejects every isolated driver package and `camavel_socialite` from the default plan.
+- **Runtime closure (`minimum`):** Verifies SPDX license compatibility across every runtime library linked into `camavel_cli` and `starter/bin/main.exe` and rejects forbidden runtime libraries (`lwt`, `dream`, `ssl`, `colombe`, `mrmime`, `dune-rpc`, and `csexp` inside the server executable). It also rejects every isolated driver package, `camavel_socialite`, and `camavel_sanctum` from the default plan.
 - **Overlay closures:** Verifies `s3-overlay`, `smtp-overlay`, `redis-overlay`, `oauth-overlay`, `tls-overlay`, and `drivers-overlay` independently in both live switch and `.opam.locked` modes while blocking copyleft drift. OpenSSL bindings remain forbidden even in the TLS overlay.
 - **Build and dev closure:** Audits non-linked tools (`melange`, `menhir`, `ocamlformat`, `utop`, `ocaml-lsp-server`) explicitly so they do not drift silently into production server binaries.
 

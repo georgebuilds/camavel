@@ -31,6 +31,7 @@ CORE_PACKAGES = [
     "camavel_inertia",
     "camavel_inertia_melange",
     "camavel_socialite",
+    "camavel_sanctum",
     "camavel",
     "camavel_test",
     "camavel_cli",
@@ -999,6 +1000,7 @@ def verify_unpacked_builds(
         "camavel_inertia_melange",
         "camavel_socialite",
         "camavel",
+        "camavel_sanctum",
         "camavel_test",
         "camavel_cli",
     ]

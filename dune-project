@@ -188,6 +188,32 @@
   (odoc (and :with-doc (>= 3.0.0)))))
 
 (package
+ (name camavel_sanctum)
+ (synopsis "Sanctum-style personal access tokens with abilities, expiry, and audit for Camavel")
+ (description "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (optional Sanctum-style personal access tokens: hashed bearer credentials, registered fail-closed abilities, required expiry, dual-dialect storage, and an audit trail).")
+ (tags ("web" "http" "eio" "auth" "api" "tokens"))
+ (depends
+  (ocaml (>= 5.5.0))
+  dune
+  (camavel (= :version))
+  (camavel_shared (= :version))
+  (camavel_db (= :version))
+  (camavel_migrations (= :version))
+  (camavel_http (= :version))
+  (caqti (>= 3.1.0))
+  (eio (>= 1.6))
+  (digestif (>= 1.2.0))
+  (eqaf (>= 0.9))
+  (base64 (>= 3.5.0))
+  (mirage-crypto-rng (>= 2.0.0))
+  (ptime (>= 1.2.0))
+  (yojson (>= 2.2.0))
+  (eio_main (and :with-test (>= 1.6)))
+  (alcotest (and :with-test (>= 1.8.0)))
+  (qcheck-core (and :with-test (>= 0.27)))
+  (odoc (and :with-doc (>= 3.0.0)))))
+
+(package
  (name camavel)
  (synopsis "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml")
  (description "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml.")

@@ -108,6 +108,7 @@ const guides: DefaultTheme.SidebarItem = {
     { text: 'Typed mail and local capture', link: '/guide/mail-and-capture' },
     { text: 'Redis and Valkey driver', link: '/guide/redis-and-valkey' },
     { text: 'OAuth 2.0 and OIDC social login', link: '/guide/oauth-social-login' },
+    { text: 'Personal access tokens', link: '/guide/sanctum-tokens' },
     { text: 'Realtime channels (SSE and WebSockets)', link: '/guide/realtime-channels' },
     { text: 'Durable step workflows', link: '/guide/workflows' },
     { text: 'Deployment and operations', link: '/guide/deployment-and-operations' },

@@ -53,9 +53,9 @@ const LAYER_GROUPS = [
   },
   {
     id: 'optional',
-    title: 'Official OAuth Add-on',
-    subtitle: 'Opt-in MIT opam package for OAuth 2.0, S256 PKCE, and OIDC social login without bloating default applications.',
-    packages: ['camavel_socialite'],
+    title: 'Official Add-on Packages',
+    subtitle: 'Opt-in MIT opam packages for OAuth 2.0 / OIDC social login and Sanctum-style personal access tokens without bloating default applications.',
+    packages: ['camavel_socialite', 'camavel_sanctum'],
   },
   {
     id: 'drivers',

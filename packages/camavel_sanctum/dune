@@ -1,0 +1,24 @@
+(library
+ (name camavel_sanctum)
+ (public_name camavel_sanctum)
+ (modes byte native)
+ (instrumentation
+  (backend bisect_ppx_ng))
+ (libraries
+  camavel
+  camavel_shared
+  camavel_db
+  camavel_migrations
+  camavel_http
+  eio
+  caqti
+  digestif.c
+  eqaf
+  base64
+  mirage-crypto-rng
+  ptime
+  yojson))
+
+(documentation
+ (package camavel_sanctum)
+ (mld_files index))

@@ -96,7 +96,7 @@ const SECTIONS = [
         rel: 'concepts/ecosystem.md',
         title: 'Camavel ecosystem',
         description:
-          'Four-tier Camavel ecosystem: nine core packages, two official add-ons, five isolated production drivers, separately released wei companion libraries, naming rules, install lines, and package counts.',
+          'Four-tier Camavel ecosystem: nine core packages, three official add-ons, five isolated production drivers, separately released wei companion libraries, naming rules, install lines, and package counts.',
       },
       {
         rel: 'concepts/routing-and-contracts.md',
@@ -155,7 +155,7 @@ const SECTIONS = [
         rel: 'guide/packages-and-extensions.md',
         title: 'Packages and extensions',
         description:
-          'Install and compose eleven official packages, five isolated production drivers, separately released companion libraries, closure-record composition on Camavel.Env.t, and scripts/audit-licenses.py.',
+          'Install and compose twelve official packages, five isolated production drivers, separately released companion libraries, closure-record composition on Camavel.Env.t, and scripts/audit-licenses.py.',
       },
       {
         rel: 'guide/configuration-and-lifecycle.md',
@@ -243,6 +243,12 @@ const SECTIONS = [
           'Optional camavel_socialite opam package (OAuth 2.0 + S256 PKCE, session-bound CSRF state, Google OIDC, GitHub, and custom providers over Camavel_http.Client with Client.Fake testability) plus isolated camavel_driver_oauth MIT overlay for pure-OCaml JWKS RS256/ES256/EdDSA verification and oauth_identities linking.',
       },
       {
+        rel: 'guide/sanctum-tokens.md',
+        title: 'Personal access tokens (camavel_sanctum)',
+        description:
+          'Optional camavel_sanctum opam package for Sanctum-style personal access tokens: hashed 256-bit bearer secrets, strict Authorization parsing, registered fail-closed abilities, required expiry, dual-dialect storage, and an audit trail.',
+      },
+      {
         rel: 'guide/realtime-channels.md',
         title: 'Realtime channels (SSE and WebSockets)',
         description:
@@ -322,7 +328,7 @@ const SECTIONS = [
         rel: 'reference/packages.md',
         title: 'Package map',
         description:
-          'Live inventory of nine core packages, two official add-ons, five isolated production drivers, locked opam count, and public .mli interfaces.',
+          'Live inventory of nine core packages, three official add-ons, five isolated production drivers, locked opam count, and public .mli interfaces.',
       },
       {
         rel: 'reference/inertia-compatibility.md',
@@ -440,7 +446,7 @@ function parseDuneProjectPackages(projectText, defaultPlan, workspaceLabel, path
     const name = match[1]
     const synopsis = match[2]
     const pkgPath = pathForPkg(name)
-    const isOfficialAddon = name === 'camavel_socialite' || name === 'camavel_inertia_melange'
+    const isOfficialAddon = name === 'camavel_socialite' || name === 'camavel_sanctum' || name === 'camavel_inertia_melange'
     packages.push({
       name,
       path: pkgPath,
@@ -741,7 +747,7 @@ export function generateLlmsFiles({ outDir, siteUrl }) {
   const indexLines = [
     '# Camavel',
     '',
-    `> An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (pre-1.0 beta; pinned OCaml ${ctx.pins.ocaml}, Dune ${ctx.pins.dune}, Eio ${ctx.pins.eio}, Caqti ${ctx.pins.caqti}, Melange ${ctx.pins.melange}, PostgreSQL ${ctx.pins.postgres}, Node ${ctx.pins.node}, Inertia ${ctx.pins.inertia}). Features zero-Docker SQLite 3 WAL dev with PostgreSQL ${ctx.pins.postgres} parity, direct-style Eio handlers over explicit Camavel.Env.t capabilities, access-indexed GADT routes, dual-mode camavel_shared contracts for Yojson, TypeScript, and Melange, cancellation-safe single-connection Camavel_db.Tx.t transactions, SQL-first migrations with drift checks, Inertia v3 + Vue 3 alongside Melange + reason-react and zero-PPX Camavel_html + HTMX, and a port-holding camavel dev hot-reload supervisor. The Camavel ecosystem has nine core packages, two official add-ons, five isolated production drivers, and separately released companion libraries. Camavel is an independent open-source project and is not affiliated with or endorsed by Laravel.`,
+    `> An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (pre-1.0 beta; pinned OCaml ${ctx.pins.ocaml}, Dune ${ctx.pins.dune}, Eio ${ctx.pins.eio}, Caqti ${ctx.pins.caqti}, Melange ${ctx.pins.melange}, PostgreSQL ${ctx.pins.postgres}, Node ${ctx.pins.node}, Inertia ${ctx.pins.inertia}). Features zero-Docker SQLite 3 WAL dev with PostgreSQL ${ctx.pins.postgres} parity, direct-style Eio handlers over explicit Camavel.Env.t capabilities, access-indexed GADT routes, dual-mode camavel_shared contracts for Yojson, TypeScript, and Melange, cancellation-safe single-connection Camavel_db.Tx.t transactions, SQL-first migrations with drift checks, Inertia v3 + Vue 3 alongside Melange + reason-react and zero-PPX Camavel_html + HTMX, and a port-holding camavel dev hot-reload supervisor. The Camavel ecosystem has nine core packages, three official add-ons, five isolated production drivers, and separately released companion libraries. Camavel is an independent open-source project and is not affiliated with or endorsed by Laravel.`,
     '',
     `For the complete concatenated documentation in reading order, read [llms-full.txt](${llmsFullUrl}).`,
     '',

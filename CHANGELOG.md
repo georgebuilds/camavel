@@ -11,6 +11,7 @@ Camavel follows pre-1.0 Semantic Versioning across all twelve published opam pac
 - Expanded the zero-Docker, PostgreSQL integration, CLI scaffold, and documentation coverage runs so Codecov measures the database, migration, workflow, HTTP, storage, mail, realtime, and CLI suites together, and added focused tests for previously weak modules.
 - `camavel dev` now strips a worker response `Content-Length` header after de-chunking, matching RFC 9112 framing rules instead of forwarding a conflicting length to the browser.
 - `Camavel_db.Jobs.fail_or_retry` now fences retries and dead-letters on `leased_by` so a stale worker cannot mutate a job reassigned to another worker, and returns a new `Lease_lost` result when the record is no longer leased by that worker.
+- `Camavel.Mail.Outbox` claim markers now carry a timestamp and claims at or past a configurable timeout are reclaimed, with `job_spec` and `register` accepting `?claim_stale_after_s` and a 900 second default. Delivery is at-least-once across the reclaim window, so a crash after the provider accepts a message and before `mark_sent` can deliver it twice; `mark_failed` clears the marker for a controlled retry.
 
 ### Fixed
 
@@ -21,6 +22,7 @@ Camavel follows pre-1.0 Semantic Versioning across all twelve published opam pac
 
 ### Added
 
+- `Camavel.Mail.Outbox.claim_for_send` and `default_claim_stale_after_s` expose the timestamped outbox claim and its safe default stale timeout for operators and deterministic boundary tests.
 - `Camavel_http.Webhook_sig` for Stripe-style `t=<timestamp>,v1=<hex-hmac-sha256>` headers, HMAC-SHA256 verification over the timestamp and raw body with one or more signatures, constant-time `Eqaf.equal` comparison, configurable timestamp tolerance, typed `400`/`401` error variants, and a `sign` helper for fixtures.
 - `Camavel_http.Signed_url` for HKDF-HMAC-SHA256 temporary URLs over method, path, sorted query parameters, and expiry, with constant-time `Eqaf.equal` verification for local-disk storage and email links.
 - `Camavel.Auth.Email_verification` for signed verification links, persistent resend throttling, idempotent `mark_email_verified_tx` updates on SQLite and PostgreSQL, and immediate session principal refresh.

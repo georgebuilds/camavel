@@ -2478,7 +2478,7 @@
         {
           "module": "Camavel.Mail",
           "mliPath": "packages/camavel/mail.mli",
-          "normalizedSha256": "761d435c680394cc6397e606e51bcbb0780a45d47be1ffd5fe1b510233d46b91",
+          "normalizedSha256": "54271a8affe44ba7f0ec46be54de29b173509f7cdbc6eb43bf85955c1ae2244d",
           "declarations": [
             "type address = { name : string option; email : string }",
             "type message = { from_ : address; to_ : address list; cc : address list; bcc : address list; reply_to : address option; subject : string; html_body : string option; text_body : string; headers : (string * string) list; idempotency_key : string option; }",
@@ -2587,15 +2587,17 @@
         {
           "module": "Camavel.Mail_outbox",
           "mliPath": "packages/camavel/mail_outbox.mli",
-          "normalizedSha256": "82ed43e09082d9695ab02f7601537d336bff1a0550a6c1b6a75749fb73b48230",
+          "normalizedSha256": "16bcd7bafde861b882b00dd0fa51cc876d4612a9d365554237f25b4087a48499",
           "declarations": [
             "type status = Queued | Sent | Failed",
             "type audit_row = { id : int64; job_id : Mail_mailable.Job_id.t; mailable_name : string; queue : string; payload_version : int; idempotency_key : string option; recipient_to : string; subject : string; status : status; driver : string option; provider_message_id : string option; last_error : string option; queued_at : string; sent_at : string option; }",
+            "val default_claim_stale_after_s : float",
+            "val claim_for_send : ?now_s:float -> ?stale_after_s:float -> Camavel_db.Pool.t -> job_id:Mail_mailable.Job_id.t -> bool",
             "val queue_checked : ?app_key:Secret.t -> ?available_at:Ptime.t -> Camavel_db.Tx.t -> 'a Mail_mailable.Mailable.t -> 'a -> (Mail_mailable.Job_id.t, Mail_mailable.error) result",
             "val queue : ?app_key:Secret.t -> Camavel_db.Tx.t -> 'a Mail_mailable.Mailable.t -> 'a -> Mail_mailable.Job_id.t",
             "val queue_later : ?app_key:Secret.t -> available_at:Ptime.t -> Camavel_db.Tx.t -> 'a Mail_mailable.Mailable.t -> 'a -> Mail_mailable.Job_id.t",
-            "val job_spec : config:Config.t -> mail:Mail_mailable.t -> 'a Mail_mailable.Mailable.t -> 'a Camavel_db.Jobs.spec",
-            "val register : Camavel_db.Jobs.Registry.t -> config:Config.t -> mail:Mail_mailable.t -> 'a Mail_mailable.Mailable.t -> unit",
+            "val job_spec : config:Config.t -> mail:Mail_mailable.t -> ?claim_stale_after_s:float -> 'a Mail_mailable.Mailable.t -> 'a Camavel_db.Jobs.spec",
+            "val register : Camavel_db.Jobs.Registry.t -> config:Config.t -> mail:Mail_mailable.t -> ?claim_stale_after_s:float -> 'a Mail_mailable.Mailable.t -> unit",
             "val find_by_job_id : Camavel_db.Pool.t -> Mail_mailable.Job_id.t -> audit_row option",
             "val list_recent : Camavel_db.Pool.t -> ?limit:int -> unit -> audit_row list",
             "val ensure_registered : unit -> unit"

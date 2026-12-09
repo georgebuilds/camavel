@@ -224,17 +224,35 @@ module Outbox : sig
     sent_at : string option;
   }
 
+  val default_claim_stale_after_s : float
+
+  val claim_for_send :
+    ?now_s:float ->
+    ?stale_after_s:float ->
+    Camavel_db.Pool.t ->
+    job_id:Job_id.t ->
+    bool
+  (** Claims an outbox row for delivery and reclaims a timestamped claim older
+      than [stale_after_s]. [now_s] exists for deterministic tests. *)
+
   val job_spec :
-    config:Config.t -> mail:t -> 'a Mailable.t -> 'a Camavel_db.Jobs.spec
+    config:Config.t ->
+    mail:t ->
+    ?claim_stale_after_s:float ->
+    'a Mailable.t ->
+    'a Camavel_db.Jobs.spec
   (** Builds a [Camavel_db.Jobs.spec] with
       [name = "camavel.mail:" ^ mailable.name] whose handler checks
       [mail_outbox_audit] idempotency, renders and sends via [mail.send] outside
-      any open [Tx.t], and updates [mail_outbox_audit]. *)
+      any open [Tx.t], and updates [mail_outbox_audit]. Claims older than
+      [claim_stale_after_s] are reclaimed, so delivery is at-least-once across a
+      crash after the provider send and before [mark_sent]. *)
 
   val register :
     Camavel_db.Jobs.Registry.t ->
     config:Config.t ->
     mail:t ->
+    ?claim_stale_after_s:float ->
     'a Mailable.t ->
     unit
 

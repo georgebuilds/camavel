@@ -1224,6 +1224,74 @@ let run_outbox_hardening dialect pool =
       "only 1 audit row persisted after Repeatable_read duplicate" 1L
       (Camavel_db.Query.On_pool.find pool rr_audit_req "rr@acme-editorial.test"))
 
+let run_outbox_claim_reclaim _dialect pool =
+  let config = Camavel.Config.make_test () in
+  let fake_h = Mail.Fake.make () in
+  let fake = Mail.Fake.service fake_h in
+  let mailable = Starter_app.Mail.Welcome_mail.mailable in
+  let enqueue suffix =
+    let payload : Starter_app.Mail.Welcome_mail.payload =
+      {
+        user_id =
+          Result.get_ok
+            (Ids.User_id.of_string
+               (Printf.sprintf "019398d1-4a10-7000-8000-%012d" suffix));
+        recipient_email = Printf.sprintf "reclaim-%d@acme-editorial.test" suffix;
+        display_name = None;
+      }
+    in
+    let job_id =
+      Result.get_ok
+        (Camavel_db.Tx.transaction pool (fun tx ->
+             Ok (Mail.queue tx mailable payload)))
+    in
+    (job_id, payload)
+  in
+  let claim ~now_s ~stale_after_s job_id =
+    Mail.Outbox.claim_for_send ~now_s ~stale_after_s pool ~job_id
+  in
+  let t0 = 1_700_000_000.0 in
+
+  (* A live claim is not stolen before the configured timeout. *)
+  let live_jid, _ = enqueue 101 in
+  Alcotest.(check bool)
+    "first claim succeeds" true
+    (claim ~now_s:t0 ~stale_after_s:60.0 live_jid);
+  Alcotest.(check bool)
+    "live claim is not stolen" false
+    (claim ~now_s:(t0 +. 59.999) ~stale_after_s:60.0 live_jid);
+
+  (* The timeout boundary is inclusive and deterministic. *)
+  let boundary_jid, _ = enqueue 102 in
+  Alcotest.(check bool)
+    "boundary row claimed" true
+    (claim ~now_s:t0 ~stale_after_s:60.0 boundary_jid);
+  Alcotest.(check bool)
+    "claim just before timeout is live" false
+    (claim ~now_s:(t0 +. 59.999) ~stale_after_s:60.0 boundary_jid);
+  Alcotest.(check bool)
+    "claim at the timeout is reclaimed" true
+    (claim ~now_s:(t0 +. 60.0) ~stale_after_s:60.0 boundary_jid);
+  Alcotest.(check bool)
+    "reclaimed marker is live again" false
+    (claim ~now_s:(t0 +. 60.001) ~stale_after_s:60.0 boundary_jid);
+
+  (* A stale claim is reclaimed and then delivered by the outbox worker. *)
+  let stale_jid, stale_payload = enqueue 103 in
+  let now_s = Unix.gettimeofday () in
+  Alcotest.(check bool)
+    "stale claim seeded" true
+    (claim ~now_s:(now_s -. 120.0) ~stale_after_s:60.0 stale_jid);
+  let spec =
+    Mail.Outbox.job_spec ~config ~mail:fake ~claim_stale_after_s:60.0 mailable
+  in
+  Result.get_ok (spec.handler pool stale_payload);
+  Mail_assert.assert_sent_count 1 fake_h;
+  let stale_row = Option.get (Mail.Outbox.find_by_job_id pool stale_jid) in
+  Alcotest.(check bool)
+    "stale claim delivered" true
+    (stale_row.status = Mail.Outbox.Sent)
+
 let () =
   Alcotest.run "test_mail_outbox_and_inspector"
     [
@@ -1275,4 +1343,9 @@ let () =
           "eager render_text check, sealed sensitive outbox, exact job_id \
            correlation, and Repeatable_read idempotency"
           run_outbox_hardening );
+      ( "Outbox_claim_reclaim_dual_db",
+        Db_harness.dual_dialect_cases ~migrations_dir
+          "stale claim reclaim, live claim protection, timeout boundary, and \
+           delivery after reclaim"
+          run_outbox_claim_reclaim );
     ]

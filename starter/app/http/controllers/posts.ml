@@ -79,13 +79,17 @@ let make_version_conflict ~post_id ~expected_version ~actual_version ~latest :
         exp_i32 act_i32;
   }
 
-let index (ctx : Context.t) _principal () req =
+let visible_posts (ctx : Context.t) (principal : Http.Session.Principal.t) =
+  Models.Publishing.list_posts_by_team ~limit:ctx.posts_per_page ctx.env.db
+    ctx.default_team_slug
+  |> List.filter (fun post ->
+      Camavel.Gate.is_allowed
+        (Policies.Post_policy.view ~principal:(Some principal)
+           ~active_team:ctx.default_team_slug post))
+
+let index (ctx : Context.t) principal () req =
   let session = Context.session_exn req in
-  let posts =
-    Models.Publishing.list_posts_by_team ~limit:ctx.posts_per_page ctx.env.db
-      ctx.default_team_slug
-    |> List.map Domain.Posts.to_dto
-  in
+  let posts = visible_posts ctx principal |> List.map Domain.Posts.to_dto in
   let total_count =
     match Starter_shared.Ids.Int32_count.of_int (List.length posts) with
     | Ok c -> c
@@ -267,11 +271,7 @@ let make_index_vm (ctx : Context.t) ~principal ~session ?(title_value = "")
     ?(slug_value = "") ?(subtitle_value = "") ?(body_value = "")
     ?(publish_now = false) ?(errors = Fe.empty) ?flash_success ?flash_error () :
     Views.Posts_html.index_vm =
-  let posts =
-    Models.Publishing.list_posts_by_team ~limit:ctx.posts_per_page ctx.env.db
-      ctx.default_team_slug
-    |> List.map Domain.Posts.to_dto
-  in
+  let posts = visible_posts ctx principal |> List.map Domain.Posts.to_dto in
   {
     posts;
     principal;
@@ -516,12 +516,7 @@ let html_update (ctx : Context.t) principal post_id req =
 let index_api (ctx : Context.t) principal () req =
   maybe_dev_work ctx req;
   let posts =
-    Models.Publishing.list_posts_by_team ~limit:ctx.posts_per_page ctx.env.db
-      ctx.default_team_slug
-    |> List.filter (fun post ->
-        Camavel.Gate.is_allowed
-          (Policies.Post_policy.view ~principal:(Some principal)
-             ~active_team:ctx.default_team_slug post))
+    visible_posts ctx principal
     |> List.map (fun post ->
         Http.Contract_yojson.encode Posts_contract.post_dto
           (Domain.Posts.to_dto post))

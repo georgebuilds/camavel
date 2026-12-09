@@ -137,6 +137,15 @@ let claim_for_send_req =
           IN ('queued', 'failed') AND (driver IS NULL OR driver NOT LIKE \
           'claiming:%') RETURNING job_id")
 
+let reclaim_for_send_req =
+  Camavel_db.Query_registry.register ~dialects:`Both
+    ~name:"Camavel.Mail.Outbox.reclaim_for_send"
+    ~module_path:"packages/camavel/mail_outbox.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t3 string int64 string) ->? Caqti_type.int64)
+      @@ "UPDATE mail_outbox_audit SET driver = ? WHERE job_id = ? AND driver \
+          = ? AND status IN ('queued', 'failed') RETURNING job_id")
+
 let list_recent_pg_req =
   Camavel_db.Query_registry.register ~dialects:`Postgres_only
     ~name:"Camavel.Mail.Outbox.list_recent_pg"
@@ -442,19 +451,64 @@ let find_by_idem pool key =
   in
   Option.map decode_audit_row row_opt
 
+let default_claim_stale_after_s = 900.0
 let claim_counter = Atomic.make 0
 
-let fresh_claim_driver () =
-  let n = Atomic.fetch_and_add claim_counter 1 + 1 in
-  Printf.sprintf "claiming:%d:%d" (Unix.getpid ()) n
+let validate_claim_stale_after_s stale_after_s =
+  if (not (Float.is_finite stale_after_s)) || stale_after_s <= 0.0 then
+    invalid_arg
+      "Camavel.Mail.Outbox.claim_for_send: stale_after_s must be finite and \
+       positive"
 
-let claim_for_send pool ~(job_id : Mail_mailable.Job_id.t) =
+let fresh_claim_driver ~now_s =
+  if (not (Float.is_finite now_s)) || now_s < 0.0 then
+    invalid_arg
+      "Camavel.Mail.Outbox.claim_for_send: now_s must be finite and \
+       non-negative";
+  let n = Atomic.fetch_and_add claim_counter 1 + 1 in
+  let claimed_at_ms = Int64.of_float (Float.floor (now_s *. 1000.0)) in
+  Printf.sprintf "claiming:%Ld:%d:%d" claimed_at_ms (Unix.getpid ()) n
+
+let claim_marker_timestamp marker =
+  if not (String.starts_with ~prefix:"claiming:" marker) then None
+  else
+    match String.split_on_char ':' marker with
+    | [ "claiming"; claimed_at_ms; _pid; _seq ] -> (
+        match Int64.of_string_opt claimed_at_ms with
+        | Some ms -> Some (Int64.to_float ms /. 1000.0)
+        | None -> None)
+    | _ -> None
+
+let is_stale_claim ~now_s ~stale_after_s marker =
+  match claim_marker_timestamp marker with
+  | Some claimed_at_s ->
+      Float.compare now_s (claimed_at_s +. stale_after_s) >= 0
+  | None -> false
+
+let claim_for_send ?(now_s = Unix.gettimeofday ())
+    ?(stale_after_s = default_claim_stale_after_s) pool
+    ~(job_id : Mail_mailable.Job_id.t) =
+  validate_claim_stale_after_s stale_after_s;
   let raw_id = Mail_mailable.Job_id.to_int64 job_id in
-  let marker = fresh_claim_driver () in
-  Option.is_some
-    (Camavel_db.Query.On_pool.find_opt
-       ~name:"Camavel.Mail.Outbox.claim_for_send" pool claim_for_send_req
-       (marker, raw_id))
+  let marker = fresh_claim_driver ~now_s in
+  match
+    Camavel_db.Query.On_pool.find_opt ~name:"Camavel.Mail.Outbox.claim_for_send"
+      pool claim_for_send_req (marker, raw_id)
+  with
+  | Some _ -> true
+  | None -> (
+      match find_by_job_id pool job_id with
+      | Some row when row.status = Queued || row.status = Failed -> (
+          match row.driver with
+          | Some old_marker when is_stale_claim ~now_s ~stale_after_s old_marker
+            ->
+              Option.is_some
+                (Camavel_db.Query.On_pool.find_opt
+                   ~name:"Camavel.Mail.Outbox.reclaim_for_send" pool
+                   reclaim_for_send_req
+                   (marker, raw_id, old_marker))
+          | _ -> false)
+      | _ -> false)
 
 let list_recent pool ?(limit = 50) () =
   let lim = Int64.of_int (max 1 (min 500 limit)) in
@@ -470,6 +524,12 @@ let list_recent pool ?(limit = 50) () =
   in
   List.map decode_audit_row rows
 
+(* Delivery guarantee: the claim marker is written before the external send.
+   A claim at or past the configured stale timeout may be reclaimed by another
+   worker, so a crash after the provider accepts the message but before
+   [mark_sent] can deliver the message twice. This is the accepted
+   at-least-once tradeoff; [mark_failed] clears the claim for a controlled
+   retry. *)
 let mark_sent pool ~(job_id : Mail_mailable.Job_id.t) ~driver ~message_id
     ~sent_at_s =
   let raw_id = Mail_mailable.Job_id.to_int64 job_id in
@@ -489,6 +549,9 @@ let mark_sent pool ~(job_id : Mail_mailable.Job_id.t) ~driver ~message_id
         pool mark_sent_sqlite_req
         (driver, message_id, sent_iso, raw_id)
 
+(* Marks the audit row failed and replaces the claim marker with the delivery
+   driver, allowing the next attempt to claim the row immediately instead of
+   waiting for the stale timeout. *)
 let mark_failed pool ~(job_id : Mail_mailable.Job_id.t) ~driver ~error_msg =
   let raw_id = Mail_mailable.Job_id.to_int64 job_id in
   Camavel_db.Query.On_pool.exec ~name:"Camavel.Mail.Outbox.mark_failed" pool
@@ -496,7 +559,9 @@ let mark_failed pool ~(job_id : Mail_mailable.Job_id.t) ~driver ~error_msg =
     (driver, error_msg, raw_id)
 
 let job_spec ~(config : Config.t) ~(mail : Mail_mailable.t)
+    ?(claim_stale_after_s = default_claim_stale_after_s)
     (m : 'a Mail_mailable.Mailable.t) : 'a Camavel_db.Jobs.spec =
+  validate_claim_stale_after_s claim_stale_after_s;
   let all_keys = [ config.app_key ] in
   let handler pool payload =
     if Camavel_db.Tx.is_active_in_fiber () then
@@ -527,7 +592,10 @@ let job_spec ~(config : Config.t) ~(mail : Mail_mailable.t)
                 match audit_opt with
                 | None -> Ok true
                 | Some row -> (
-                    if claim_for_send pool ~job_id:row.job_id then Ok true
+                    if
+                      claim_for_send ~stale_after_s:claim_stale_after_s pool
+                        ~job_id:row.job_id
+                    then Ok true
                     else
                       match find_by_job_id pool row.job_id with
                       | Some fresh when fresh.status = Sent -> Ok false
@@ -605,8 +673,9 @@ let job_spec ~(config : Config.t) ~(mail : Mail_mailable.t)
   let base = enqueue_only_spec ~app_key:config.app_key m in
   { base with decode_json = decode_envelope_json ~keys:all_keys m; handler }
 
-let register registry ~config ~mail m =
-  Camavel_db.Jobs.Registry.register registry (job_spec ~config ~mail m)
+let register registry ~config ~mail ?claim_stale_after_s m =
+  Camavel_db.Jobs.Registry.register registry
+    (job_spec ~config ~mail ?claim_stale_after_s m)
 
 let ensure_registered () =
   ignore
@@ -617,6 +686,7 @@ let ensure_registered () =
       find_by_idem_pg_req,
       find_by_idem_sqlite_req,
       claim_for_send_req,
+      reclaim_for_send_req,
       list_recent_pg_req,
       list_recent_sqlite_req,
       mark_sent_pg_req,

@@ -361,23 +361,58 @@ let test_jobs_retry_dead_letter_and_queue_validation dialect pool =
        ~backoff:(Camavel_db.Jobs.Fixed 0.0) ~error_msg:"transient"
    with
   | `Retried _ -> ()
-  | `Dead_lettered -> Alcotest.fail "Expected retry on attempt 1 of 2");
+  | `Dead_lettered | `Lease_lost ->
+      Alcotest.fail "Expected retry on attempt 1 of 2");
   let rec_r2 =
     Option.get
       (Camavel_db.Jobs.claim_next pool ~worker_id:"w1" ~queues:[ "default" ]
          ~lease_s:30.0)
   in
   Alcotest.(check int) "retry-me attempt 2" 2 rec_r2.attempts;
-  match
-    Camavel_db.Jobs.fail_or_retry pool ~record:rec_r2
-      ~backoff:(Camavel_db.Jobs.Fixed 0.0) ~error_msg:"permanent"
-  with
+  (match
+     Camavel_db.Jobs.fail_or_retry pool ~record:rec_r2
+       ~backoff:(Camavel_db.Jobs.Fixed 0.0) ~error_msg:"permanent"
+   with
   | `Dead_lettered ->
       Alcotest.(check int64)
         "2 total rows in failed_jobs" 2L
         (Camavel_db.Query.On_pool.find ~name:"cnt.fj2" pool
            count_failed_jobs_req ())
-  | `Retried _ -> Alcotest.fail "Expected dead-letter on final attempt"
+  | `Retried _ | `Lease_lost ->
+      Alcotest.fail "Expected dead-letter on final attempt");
+
+  (* 4. A stale worker must not mutate a job reassigned to another worker *)
+  let stale_spec = { test_job_spec with name = "test.stale-lease" } in
+  let jid_stale =
+    Result.get_ok
+      (Camavel_db.Tx.transaction pool (fun tx ->
+           Ok (Camavel_db.Jobs.enqueue tx stale_spec "stale-payload")))
+  in
+  let stale_r1 =
+    Option.get
+      (Camavel_db.Jobs.claim_next pool ~worker_id:"stale-worker"
+         ~queues:[ "default" ] ~lease_s:30.0)
+  in
+  Alcotest.(check int64) "stale job claimed" jid_stale stale_r1.id;
+  Alcotest.(check bool)
+    "stale worker released its lease" true
+    (Camavel_db.Jobs.release_lease pool ~job_id:stale_r1.id
+       ~worker_id:"stale-worker" ~decrement_attempt:false);
+  let fresh_r =
+    Option.get
+      (Camavel_db.Jobs.claim_next pool ~worker_id:"fresh-worker"
+         ~queues:[ "default" ] ~lease_s:30.0)
+  in
+  (match
+     Camavel_db.Jobs.fail_or_retry pool ~record:stale_r1
+       ~backoff:(Camavel_db.Jobs.Fixed 0.0) ~error_msg:"stale failure"
+   with
+  | `Lease_lost -> ()
+  | `Retried _ | `Dead_lettered ->
+      Alcotest.fail "Expected lease-lost for a reassigned job");
+  Alcotest.(check bool)
+    "fresh worker still owns the reassigned job" true
+    (Camavel_db.Jobs.complete pool ~job_id:fresh_r.id ~worker_id:"fresh-worker")
 
 let () =
   let mdir = migrations_dir () in

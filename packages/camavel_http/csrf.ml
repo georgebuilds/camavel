@@ -49,7 +49,14 @@ let extract_origin ~allow_path raw =
     match (Uri.scheme u, Uri.host u) with
     | Some scheme, Some host ->
         let sch = String.lowercase_ascii scheme in
-        let h = String.lowercase_ascii host in
+        let h =
+          let lowered = String.lowercase_ascii host in
+          if
+            String.contains lowered ':'
+            && not (String.starts_with ~prefix:"[" lowered)
+          then "[" ^ lowered ^ "]"
+          else lowered
+        in
         if
           (sch <> "http" && sch <> "https")
           || h = ""

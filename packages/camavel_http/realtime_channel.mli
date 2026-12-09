@@ -18,6 +18,9 @@ val validate_name : string -> (name, string) result
 
 val name_to_string : name -> string
 
+val is_valid_event_name : string -> bool
+(** Accepts 1..128 bytes without ASCII control characters. *)
+
 type 'a t = {
   name : name;
   event_name : string;

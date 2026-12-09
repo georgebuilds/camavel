@@ -124,6 +124,8 @@ let next_event_id t ~now_s =
 let publish_raw t ~clock ~channel ~event_name ?id data_json =
   match Realtime_channel.validate_name channel with
   | Error _ as err -> err
+  | Ok _ when not (Realtime_channel.is_valid_event_name event_name) ->
+      Error "event_name must be 1..128 bytes without ASCII control characters"
   | Ok valid_name -> (
       let ch_str = Realtime_channel.name_to_string valid_name in
       let now_s = Eio.Time.now clock in

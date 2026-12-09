@@ -356,6 +356,12 @@ let has_invalid_url_chars s =
   in
   loop 0
 
+let host_for_url host =
+  let h = String.lowercase_ascii host in
+  if String.contains h ':' && not (String.starts_with ~prefix:"[" h) then
+    "[" ^ h ^ "]"
+  else h
+
 let parse_http_url ~key ~require_origin_only raw =
   let trimmed = String.trim raw in
   if trimmed = "" || has_invalid_url_chars trimmed then
@@ -392,7 +398,7 @@ let parse_http_url ~key ~require_origin_only raw =
               | Some 443 when sch_l = "https" -> ""
               | Some p -> Printf.sprintf ":%d" p
             in
-            let host_l = String.lowercase_ascii host in
+            let host_l = host_for_url host in
             if require_origin_only then
               Printf.sprintf "%s://%s%s" sch_l host_l port_part
             else
@@ -413,7 +419,7 @@ let origin_of_url url =
   match (Uri.scheme u, Uri.host u) with
   | Some sch, Some host ->
       let sch_l = String.lowercase_ascii sch in
-      let host_l = String.lowercase_ascii host in
+      let host_l = host_for_url host in
       let port_part =
         match Uri.port u with
         | None -> ""
@@ -430,7 +436,8 @@ let is_local_http_url url =
   | Some sch, Some host ->
       let sch_l = String.lowercase_ascii sch in
       let host_l = String.lowercase_ascii host in
-      sch_l = "http" && (host_l = "localhost" || host_l = "127.0.0.1")
+      sch_l = "http"
+      && (host_l = "localhost" || host_l = "127.0.0.1" || host_l = "::1")
   | _ -> false
 
 let dedup_preserve xs =

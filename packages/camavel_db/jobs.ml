@@ -795,44 +795,21 @@ let archive_failed pool ~job_id ~worker_id ~last_error =
   match res with Ok opt -> opt | Error () -> None
 
 let fail_or_retry pool ~(record : job_record) ~backoff ~error_msg =
-  if record.attempts >= record.max_attempts then (
-    ignore
-      (Tx.transaction ~sqlite_mode:`Immediate pool (fun tx ->
-           (match Tx.dialect tx with
-           | Dialect.Postgres ->
-               Query.exec ~name:"Camavel_db.Jobs.insert_failed_pg" tx
-                 insert_failed_pg_req
-                 ( record.id,
-                   record.queue,
-                   record.job_name,
-                   Int32.of_int record.payload_version,
-                   record.payload_json,
-                   error_msg )
-           | Dialect.Sqlite ->
-               Query.exec ~name:"Camavel_db.Jobs.insert_failed_sqlite" tx
-                 insert_failed_sqlite_req
-                 ( record.id,
-                   record.queue,
-                   record.job_name,
-                   Int32.of_int record.payload_version,
-                   record.payload_json,
-                   error_msg ));
-           Query.exec ~name:"Camavel_db.Jobs.delete_job" tx delete_job_req
-             record.id;
-           Ok ()));
-    `Dead_lettered)
-  else
-    let delay_s = compute_backoff_s backoff ~attempt:record.attempts in
-    let next_at = add_seconds (Ptime_clock.now ()) delay_s in
-    (match Pool.dialect pool with
-    | Dialect.Postgres ->
-        Query.On_pool.exec ~name:"Camavel_db.Jobs.reschedule_pg" pool
-          reschedule_pg_req (next_at, record.id)
-    | Dialect.Sqlite ->
-        Query.On_pool.exec ~name:"Camavel_db.Jobs.reschedule_sqlite" pool
-          reschedule_sqlite_req
-          (rfc3339_ms next_at, record.id));
-    `Retried next_at
+  match record.leased_by with
+  | None -> `Lease_lost
+  | Some worker_id ->
+      if record.attempts >= record.max_attempts then
+        match
+          archive_failed pool ~job_id:record.id ~worker_id ~last_error:error_msg
+        with
+        | Some _ -> `Dead_lettered
+        | None -> `Lease_lost
+      else
+        let delay_s = compute_backoff_s backoff ~attempt:record.attempts in
+        let next_at = add_seconds (Ptime_clock.now ()) delay_s in
+        if reschedule_retry pool ~job_id:record.id ~worker_id ~delay_s then
+          `Retried next_at
+        else `Lease_lost
 
 let run_job pool (spec : 'a spec) (record : job_record) =
   match

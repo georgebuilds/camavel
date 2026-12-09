@@ -778,6 +778,27 @@ let test_hub_router_auth_and_typed_contracts () =
           | Error _ -> Alcotest.fail "failed to decode typed contract payload");
           Eio.Flow.close sock))
 
+let test_publish_raw_rejects_invalid_event_name () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  let hub =
+    Realtime.Hub.create
+      ~authorizer:(fun ~principal:_ ~channel:_ ~request:_ -> `Allow)
+      ()
+  in
+  (match
+     Realtime.Hub.publish_raw hub ~clock ~channel:"posts:42"
+       ~event_name:"bad\nname" (`Assoc [])
+   with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "publish_raw accepted a control character");
+  match
+    Realtime.Hub.publish_raw hub ~clock ~channel:"posts:42"
+      ~event_name:"post.updated" (`Assoc [])
+  with
+  | Ok _ -> ()
+  | Error msg -> Alcotest.fail ("publish_raw rejected a valid event: " ^ msg)
+
 let test_channel_event_and_broker_units () =
   let open Realtime in
   List.iter
@@ -1171,6 +1192,8 @@ let () =
         [
           Alcotest.test_case "hub router auth isolation and typed contracts"
             `Quick test_hub_router_auth_and_typed_contracts;
+          Alcotest.test_case "publish_raw rejects invalid event names" `Quick
+            test_publish_raw_rejects_invalid_event_name;
           Alcotest.test_case "channel, event, and broker units" `Quick
             test_channel_event_and_broker_units;
           Alcotest.test_case "handshake and SSE error responses" `Quick

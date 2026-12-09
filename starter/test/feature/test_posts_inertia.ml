@@ -344,6 +344,22 @@ let test_inertia_crud_and_api _dialect pool =
     Yojson.Safe.Util.(
       Yojson.Safe.from_string r_teammate_list.body
       |> member "total_count" |> to_int);
+  let r_teammate_inertia =
+    Client.get_route_inertia other_client Web_paths.posts_index ()
+  in
+  Client.assert_status 200 r_teammate_inertia;
+  let teammate_index =
+    Client.assert_inertia_component "Posts/Index" r_teammate_inertia
+  in
+  let teammate_titles =
+    Yojson.Safe.Util.(
+      member "posts" teammate_index.props
+      |> to_list
+      |> List.map (fun post -> member "title" post |> to_string))
+  in
+  Alcotest.(check bool)
+    "Inertia index hides other author's draft from teammate" false
+    (List.mem "Author Draft" teammate_titles);
 
   (* 15. POSTS_PER_PAGE limits GET /posts and GET /api/posts *)
   ignore

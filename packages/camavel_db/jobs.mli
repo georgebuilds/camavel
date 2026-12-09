@@ -170,10 +170,12 @@ val fail_or_retry :
   record:job_record ->
   backoff:backoff ->
   error_msg:string ->
-  [ `Retried of Ptime.t | `Dead_lettered ]
+  [ `Retried of Ptime.t | `Dead_lettered | `Lease_lost ]
 (** Re-schedules [record] with backoff when
     [record.attempts < record.max_attempts], or atomically moves it into
-    [failed_jobs] when exhausted. *)
+    [failed_jobs] when exhausted. Returns [`Lease_lost] without changing the job
+    when the record has no leased_by owner or another worker has since claimed
+    it. *)
 
 val run_job : Pool.t -> 'a spec -> job_record -> (unit, string) result
 (** Decodes [record.payload_json] (applying any upcasters) and runs

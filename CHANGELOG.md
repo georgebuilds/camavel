@@ -10,11 +10,14 @@ Camavel follows pre-1.0 Semantic Versioning across all twelve published opam pac
 
 - Expanded the zero-Docker, PostgreSQL integration, CLI scaffold, and documentation coverage runs so Codecov measures the database, migration, workflow, HTTP, storage, mail, realtime, and CLI suites together, and added focused tests for previously weak modules.
 - `camavel dev` now strips a worker response `Content-Length` header after de-chunking, matching RFC 9112 framing rules instead of forwarding a conflicting length to the browser.
+- `Camavel_db.Jobs.fail_or_retry` now fences retries and dead-letters on `leased_by` so a stale worker cannot mutate a job reassigned to another worker, and returns a new `Lease_lost` result when the record is no longer leased by that worker.
 
 ### Fixed
 
 - `Camavel_http.Server` now omits response bodies for `HEAD` requests while preserving the matching `Content-Length` header.
 - `camavel schedule:run` and `camavel schedule:work` now return a clean `config_error` for an unsupported `--database-url` scheme instead of raising an uncaught `Invalid_argument`.
+- The Redis driver releases connections and pool slots when a command fiber is cancelled, and the starter post indexes apply `Post_policy.view` before listing posts so drafts stay author-only.
+- `Camavel.Config` and `Camavel_http.Csrf` preserve brackets for IPv6 origins in `APP_URL`, `ALLOWED_ORIGINS`, and browser `Origin` headers, and `Camavel_http.Realtime.Hub.publish_raw` rejects event names the SSE encoder cannot represent.
 
 ### Added
 

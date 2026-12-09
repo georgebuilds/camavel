@@ -55,7 +55,7 @@ Pass `--db postgres` to `camavel new` when you want a PostgreSQL 16 scaffold fro
 | `packages/camavel_inertia` | Inertia v3 server wire adapter and Vite manifest/dev-origin resolver |
 | `packages/camavel_inertia_melange` | Melange Inertia v3 `@inertiajs/react` bindings and zero-codegen `Js.Json.t` contract codecs |
 | `packages/camavel_socialite` | Optional OAuth 2.0 + S256 PKCE social login with Google OIDC and GitHub presets |
-| `packages/camavel_sanctum` | Optional Sanctum-style personal access tokens with hashed bearer credentials, strict header parsing, registered abilities, expiry, and audit |
+| `packages/camavel_sanctum` | Optional Sanctum-style personal access tokens with hashed bearer credentials, strict header parsing, registered abilities, expiry, dual-dialect storage, and audit |
 | `packages/camavel` | Core runtime (`Config`, `Secret`, `Validation`, `Form_request`, `Auth`, `Gate`, `Env`, `Mail`, `Storage`, `Cache`, `Schedule`, `Telemetry`, `Application`, `Shutdown`, `Dev`, `Version`) |
 | `packages/camavel_test` | In-process `Test_client`, deterministic `Env_mock`, SQLite 3 and PostgreSQL 16 `Db_harness`, `Auth_harness`, `Mail_assertions`, and `Query_counter` |
 | `packages/camavel_cli` | `camavel` CLI (`new`, `doctor`, `dev`, `tinker`, `migrate*`, `db:check`, `queue:*`, `schedule:*`, `route:list`, `contract:generate`, `skills:check`, `config:check`, `healthcheck`, `make:*`) |

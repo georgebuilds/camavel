@@ -635,6 +635,7 @@
         "modules": [
           "Bearer",
           "Camavel_sanctum",
+          "Store",
           "Token"
         ],
         "moduleLinks": [
@@ -645,6 +646,10 @@
           {
             "name": "Camavel_sanctum",
             "apiHref": "/api/camavel_sanctum/Camavel_sanctum/index.html"
+          },
+          {
+            "name": "Store",
+            "apiHref": "/api/camavel_sanctum/Camavel_sanctum/Store/index.html"
           },
           {
             "name": "Token",

@@ -251,6 +251,15 @@ let handle_client t sock =
                   (match (cmd, args) with
                   | "PING", [] -> send_val (Resp3.Simple_string "PONG")
                   | "PING", [ msg ] -> send_val (Resp3.Bulk_string msg)
+                  | "SLEEP", [ ms_s ] -> (
+                      match int_of_string_opt ms_s with
+                      | Some ms when ms >= 0 ->
+                          Eio.Time.sleep t.clock (float_of_int ms /. 1000.0);
+                          send_val (Resp3.Simple_string "OK")
+                      | _ ->
+                          send_val
+                            (Resp3.Simple_error
+                               { code = "ERR"; message = "invalid SLEEP ms" }))
                   | "SELECT", [ idx_s ] -> (
                       match int_of_string_opt idx_s with
                       | Some i when i >= 0 && i <= 15 ->

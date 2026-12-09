@@ -269,10 +269,17 @@ let acquire t =
       with
       | Ok c -> Ok c
       | Error _ as err ->
-          Eio.Mutex.use_rw ~protect:true t.mu (fun () ->
-              t.total <- max 0 (t.total - 1);
-              Eio.Condition.broadcast t.cond);
-          err)
+          Eio.Cancel.protect (fun () ->
+              Eio.Mutex.use_rw ~protect:true t.mu (fun () ->
+                  t.total <- max 0 (t.total - 1);
+                  Eio.Condition.broadcast t.cond));
+          err
+      | exception exn ->
+          Eio.Cancel.protect (fun () ->
+              Eio.Mutex.use_rw ~protect:true t.mu (fun () ->
+                  t.total <- max 0 (t.total - 1);
+                  Eio.Condition.broadcast t.cond));
+          raise exn)
 
 let release_ok t conn =
   let must_close =
@@ -310,7 +317,10 @@ let command t args =
           Ok v
       | Error _ as err ->
           release_broken t conn;
-          err)
+          err
+      | exception (Eio.Cancel.Cancelled _ as exn) ->
+          Eio.Cancel.protect (fun () -> release_broken t conn);
+          raise exn)
 
 let ping t =
   match command t [ "PING" ] with

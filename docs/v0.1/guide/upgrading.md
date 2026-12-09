@@ -1,6 +1,6 @@
 ---
 title: Upgrading and dependency pins
-description: "Step-by-step checklists for upgrading Camavel apps across 0.1.x and 0.2.0 releases, maintaining three-way .opam.locked parity, executing lockstep OCaml + Melange compiler upgrades, and cutting annotated release tags."
+description: "Step-by-step checklists for upgrading Camavel apps across 0.1.x and 0.2.0 releases, maintaining six-way .opam.locked parity, executing lockstep OCaml + Melange compiler upgrades, and cutting annotated release tags."
 ---
 
 <script setup lang="ts">
@@ -10,7 +10,7 @@ const pins = snapshotData.pins
 
 # Upgrading and dependency pins
 
-This guide covers routine application upgrades, three-way opam lockfile parity maintenance, lockstep OCaml + Melange minor compiler upgrades, post-upgrade database and contract verification, and cutting annotated release tags.
+This guide covers routine application upgrades, six-way opam lockfile parity maintenance, lockstep OCaml + Melange minor compiler upgrades, post-upgrade database and contract verification, and cutting annotated release tags.
 
 For the exact tested version matrix and support tiers, see [Compatibility and upgrade policy](/v0.1/reference/compatibility).
 
@@ -59,19 +59,22 @@ opam exec -- dune runtest
 camavel doctor --json
 ```
 
-## 2. Refreshing switch lockfiles while preserving three-way parity
+## 2. Refreshing switch lockfiles while preserving six-way parity
 
-The Camavel monorepo maintains three switch lockfiles:
+The Camavel monorepo maintains six switch lockfiles:
 
 - `camavel.opam.locked` (`{{ pins.defaultLockedCount }}` locked packages)
 - `drivers/s3/camavel_driver_s3.opam.locked` (`{{ pins.s3LockedCount }}` locked packages)
 - `drivers/smtp/camavel_driver_smtp.opam.locked` (`{{ pins.smtpLockedCount }}` locked packages)
+- `drivers/redis/camavel_driver_redis.opam.locked` (`{{ pins.redisLockedCount }}` locked packages)
+- `drivers/oauth/camavel_driver_oauth.opam.locked` (`{{ pins.oauthLockedCount }}` locked packages)
+- `drivers/tls/camavel_driver_tls.opam.locked` (`{{ pins.tlsLockedCount }}` locked packages)
 
-Every shared transitive package across all three lockfiles must resolve to the exact same version so enabling `dune-workspace.s3` or `dune-workspace.drivers` does not downgrade or recompile core libraries.
+Every shared transitive package across all six lockfiles must resolve to the exact same version so enabling `dune-workspace.s3`, `dune-workspace.tls`, or `dune-workspace.drivers` does not downgrade or recompile core libraries.
 
 ### Refresh workflow
 
-1. Update bounds in `dune-project`, `drivers/s3/dune-project`, and `drivers/smtp/dune-project`, then promote all twelve `.opam` files:
+1. Update bounds in root `dune-project` and all five `drivers/*/dune-project` files, then promote all sixteen `.opam` files:
 
 ```bash
 opam exec -- dune build --profile=ci @install --auto-promote
@@ -80,21 +83,22 @@ OCAMLPATH="$PWD/_build/install/default/lib" opam exec -- \
 ```
 
 2. Lock from a clean switch containing the exact intended versions. When locking root `camavel.opam.locked` from a developer switch that includes `utop`, keep `lwt`, `lwt_react`, `lambda-term`, `react`, `zed`, `melange`, `mlx`, `reason-react`, `reason-react-ppx`, `ocaml-lsp-server`, `ocamlformat`, and `utop` scoped to `& with-dev-setup` so production runtime closures stay free of Lwt and dev tools.
-3. Verify lockfile bounds, three-way parity, and two-tier SPDX license audits:
+3. Verify lockfile bounds, six-way parity, and runtime, overlay, and dev/build SPDX license audits:
 
 ```bash
 python3 scripts/check-opam-matrix.py --only sync,lint,bounds,lockfiles --json
 python3 scripts/audit-licenses.py --mode minimum --lockfile camavel.opam.locked --json
 python3 scripts/audit-licenses.py --mode s3-overlay --lockfile drivers/s3/camavel_driver_s3.opam.locked --json
 python3 scripts/audit-licenses.py --mode smtp-overlay --lockfile drivers/smtp/camavel_driver_smtp.opam.locked --json
+python3 scripts/audit-licenses.py --mode drivers-overlay --package camavel_driver_s3,camavel_driver_smtp,camavel_driver_redis,camavel_driver_oauth,camavel_driver_tls --dune-dir drivers --workspace dune-workspace.drivers --json
 ```
 
 ### Recovering from a shared-version mismatch
 
-If `scripts/check-opam-matrix.py --only lockfiles` reports a `lockfile_parity_mismatch` between `camavel.opam.locked` and either driver lockfile:
+If `scripts/check-opam-matrix.py --only lockfiles` reports a `lockfile_parity_mismatch` between `camavel.opam.locked` and any driver lockfile:
 
 1. Inspect the two reported versions (for example `cohttp-eio=6.3.0` vs `6.3.1`).
-2. Align all three lockfiles inside the same opam switch (`opam switch export` / `opam lock`) rather than locking driver overlays from a different switch timestamp.
+2. Align all six lockfiles inside the same opam switch (`opam switch export` / `opam lock`) rather than locking driver overlays from a different switch timestamp.
 3. Re-run `python3 scripts/check-opam-matrix.py --only lockfiles,installability --json` until `sharedLockParityMismatches` is `0`.
 
 ## 3. Executing a lockstep OCaml and Melange minor compiler upgrade
@@ -112,9 +116,9 @@ eval "$(opam env --root="$PROBE_OPAMROOT" --switch=camavel-probe --set-switch)"
 
 2. **Verify the six-package lockstep alignment gate:** Attempt a single co-installable solve for `melange` (target compiler suffix), `ppxlib`, `ocaml-lsp-server`, `ocamlformat`, `eio`, and `caqti-eio`. If any of the six packages is missing or caps the target compiler, stop and hold the current OCaml `5.5.x` pin.
 3. **Update repository pins atomically** once all six solve cleanly on both macOS `arm64` and Linux `x86_64`:
-   - Update `ocaml` and tool bounds in `dune-project`, `drivers/s3/dune-project`, `drivers/smtp/dune-project`, and `packages/camavel_cli/cmd_new.ml`.
+   - Update `ocaml` and tool bounds in root `dune-project`, all five `drivers/*/dune-project` files, and `packages/camavel_cli/cmd_new.ml`.
    - Update `packages/camavel/version.ml` (`ocaml_target`), `packages/camavel_cli/cmd_doctor.ml`, `.ocamlformat`, `Dockerfile`, and `.github/workflows/ci.yml`.
-   - Regenerate all twelve `.opam` files and refresh all three `.opam.locked` files.
+   - Regenerate all sixteen `.opam` files and refresh all six `.opam.locked` files.
    - Run the complete verification suite (`dune build --profile=ci @all @melange @check @fmt`, `dune runtest`, driver overlays, `scripts/check-opam-matrix.py --json`, `scripts/audit-licenses.py`, and VitePress docs build + `verify:dist` + `verify:snippets`).
 
 ## 4. Verifying SQL migrations, `db:check`, TypeScript contracts, and Melange bundles
@@ -146,8 +150,8 @@ If `camavel contract:generate --check --json` exits `4`, regenerate the TypeScri
 
 `dune subst` invokes `git describe --always --dirty --abbrev=7`, which substitutes `%%VERSION_NUM%%` cleanly **only** on annotated Git tags. Lightweight tags (`git tag v0.1.0`) produce a 7-character commit hash instead of a SemVer string.
 
-1. Align `(version X.Y.Z)` across `dune-project`, `drivers/s3/dune-project`, `drivers/smtp/dune-project`, and `fallback_version` in `packages/camavel/version.ml`.
-2. Regenerate all twelve `.opam` files (`dune build @install --auto-promote` across default and `dune-workspace.drivers`).
+1. Align `(version X.Y.Z)` across root `dune-project`, all five `drivers/*/dune-project` files, and `fallback_version` in `packages/camavel/version.ml`.
+2. Regenerate all sixteen `.opam` files (`dune build @install --auto-promote` across the default workspace and `dune-workspace.drivers`).
 3. Update `CHANGELOG.md` with the release date and user-facing changes.
 4. Refresh the public `.mli` baseline when public interfaces intentionally expand or change across a minor release:
 

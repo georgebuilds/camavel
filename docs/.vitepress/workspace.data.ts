@@ -165,16 +165,20 @@ function parseDuneProjectPackages(
     const pkgPath = pathForPkg(name)
     const executables = name === 'camavel_cli' ? ['camavel'] : []
     const modules = discoverMliModules(pkgPath)
-    const isOptionalRootPkg = name === 'camavel_socialite'
+    const isOfficialAddon = name === 'camavel_socialite' || name === 'camavel_inertia_melange'
     packages.push({
       name,
       path: pkgPath,
       version,
       license,
       synopsis,
-      defaultPlan: isOptionalRootPkg ? false : defaultPlan,
+      defaultPlan: isOfficialAddon ? false : defaultPlan,
       workspaceKind,
-      workspaceLabel: isOptionalRootPkg ? 'Optional MIT (root workspace)' : workspaceLabel,
+      workspaceLabel: isOfficialAddon
+        ? 'Official add-on (root workspace)'
+        : defaultPlan
+          ? 'Core (default workspace)'
+          : workspaceLabel,
       apiHref: `/api/${name}/index.html`,
       modules,
       moduleLinks: modules.map((mod) => ({
@@ -259,9 +263,9 @@ export function loadWorkspaceData(): WorkspaceData {
     packages.push(...tlsParsed.packages)
   }
 
-  if (packages.length < 15) {
+  if (packages.length < 16) {
     throw new Error(
-      `Expected 10 default packages + 5 optional driver overlay packages, found ${packages.length}`,
+      `Expected 11 official packages + 5 production driver overlay packages, found ${packages.length}`,
     )
   }
 

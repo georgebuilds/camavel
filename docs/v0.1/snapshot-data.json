@@ -42,7 +42,7 @@
         "synopsis": "Dual-mode Stdlib-only shared contracts, patches, and GADT routes for Camavel",
         "defaultPlan": true,
         "workspaceKind": "default",
-        "workspaceLabel": "Default MIT",
+        "workspaceLabel": "Core (default workspace)",
         "apiHref": "/api/camavel_shared/index.html",
         "modules": [
           "Camavel_shared",
@@ -88,7 +88,7 @@
         "synopsis": "Cancellation-safe Eio database pool, transactions, and PostgreSQL/SQLite helpers for Camavel",
         "defaultPlan": true,
         "workspaceKind": "default",
-        "workspaceLabel": "Default MIT",
+        "workspaceLabel": "Core (default workspace)",
         "apiHref": "/api/camavel_db/index.html",
         "modules": [
           "Camavel_db",
@@ -194,7 +194,7 @@
         "synopsis": "Zero-PPX server HTML5 and HTMX combinators for Camavel",
         "defaultPlan": true,
         "workspaceKind": "default",
-        "workspaceLabel": "Default MIT",
+        "workspaceLabel": "Core (default workspace)",
         "apiHref": "/api/camavel_html/index.html",
         "modules": [
           "Camavel_html",
@@ -235,7 +235,7 @@
         "synopsis": "SQL migration runner, advisory locking, and live schema-drift verifier for Camavel",
         "defaultPlan": true,
         "workspaceKind": "default",
-        "workspaceLabel": "Default MIT",
+        "workspaceLabel": "Core (default workspace)",
         "apiHref": "/api/camavel_migrations/index.html",
         "modules": [
           "Camavel_migrations",
@@ -286,7 +286,7 @@
         "synopsis": "Cohttp-eio HTTP/1.1 engine, GADT router, sessions, CSRF, and TypeScript codegen for Camavel",
         "defaultPlan": true,
         "workspaceKind": "default",
-        "workspaceLabel": "Default MIT",
+        "workspaceLabel": "Core (default workspace)",
         "apiHref": "/api/camavel_http/index.html",
         "modules": [
           "Accept_language",
@@ -487,7 +487,7 @@
         "synopsis": "Inertia v3 server wire protocol and Vite manifest resolver for Camavel",
         "defaultPlan": true,
         "workspaceKind": "default",
-        "workspaceLabel": "Default MIT",
+        "workspaceLabel": "Core (default workspace)",
         "apiHref": "/api/camavel_inertia/index.html",
         "modules": [
           "Camavel_inertia",
@@ -531,9 +531,9 @@
         "version": "0.1.1",
         "license": "MIT",
         "synopsis": "Melange Inertia v3 React bindings and Js.Json contract interpreter for Camavel",
-        "defaultPlan": true,
+        "defaultPlan": false,
         "workspaceKind": "default",
-        "workspaceLabel": "Default MIT",
+        "workspaceLabel": "Official add-on (root workspace)",
         "apiHref": "/api/camavel_inertia_melange/index.html",
         "modules": [
           "Camavel_inertia_melange",
@@ -589,7 +589,7 @@
         "synopsis": "Optional OAuth 2.0, S256 PKCE, and social login providers for Camavel",
         "defaultPlan": false,
         "workspaceKind": "default",
-        "workspaceLabel": "Optional MIT (root workspace)",
+        "workspaceLabel": "Official add-on (root workspace)",
         "apiHref": "/api/camavel_socialite/index.html",
         "modules": [
           "Camavel_socialite",
@@ -630,7 +630,7 @@
         "synopsis": "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml",
         "defaultPlan": true,
         "workspaceKind": "default",
-        "workspaceLabel": "Default MIT",
+        "workspaceLabel": "Core (default workspace)",
         "apiHref": "/api/camavel/index.html",
         "modules": [
           "Application",
@@ -861,7 +861,7 @@
         "synopsis": "In-process HTTP client, Eio mocks, SQLite/PostgreSQL harnesses, and query counters for Camavel",
         "defaultPlan": true,
         "workspaceKind": "default",
-        "workspaceLabel": "Default MIT",
+        "workspaceLabel": "Core (default workspace)",
         "apiHref": "/api/camavel_test/index.html",
         "modules": [
           "Auth_harness",
@@ -922,7 +922,7 @@
         "synopsis": "Command-line tool, JSON spine, project scaffolder, and hot-reload dev supervisor for Camavel",
         "defaultPlan": true,
         "workspaceKind": "default",
-        "workspaceLabel": "Default MIT",
+        "workspaceLabel": "Core (default workspace)",
         "apiHref": "/api/camavel_cli/index.html",
         "modules": [
           "App_introspect",

@@ -1,34 +1,48 @@
 ---
-title: Packages and optional drivers
-description: "Why Camavel isolates cloud SDKs outside the default MIT lockfile, audits Tier 1 vs. Tier 2 dependencies, and wires drivers through plain closure records."
+title: Package isolation and licensing
+description: "How Camavel keeps cloud SDKs, Dream, Lwt, and OpenSSL out of the default MIT runtime, isolates five production drivers in their own Dune workspaces, and audits each boundary separately."
 ---
 
-# Packages and optional drivers
+# Package isolation and licensing
 
-Full-stack web frameworks frequently accumulate heavy transitive dependency trees: OpenSSL bindings, AWS SDK codegen suites, multiple async runtimes, and conflicting licenses. Camavel keeps the default build lean and MIT-compatible through three deliberate constraints.
+The [Camavel ecosystem](/concepts/ecosystem) separates core framework packages, official add-ons, production drivers, and companion libraries. This page explains the dependency and license boundaries that keep those tiers independent.
 
-## 1. Zero cloud SDKs, `Dream`, `Lwt`, or OpenSSL in default runtime
+## 1. Zero cloud SDKs, `Dream`, `Lwt`, or OpenSSL in the default runtime
 
-The default workspace (`dune-project` and `camavel.opam.locked`) contains only the nine core `camavel*` packages and `starter/`:
+The root workspace (`dune-project` and `camavel.opam.locked`) contains the eleven official packages under `packages/`: nine core framework packages and two official add-ons. An application's default dependency set starts from the core packages. The add-ons are opt-in and do not enter the runtime closure unless the application asks for them.
 
-- Concurrency runs strictly on `Eio` (`eio 1.6`). `Lwt` appears only as a `{with-dev-setup}` transitive dependency of `utop` and is strictly forbidden from Tier 1 linked server closures.
+- Concurrency runs strictly on `Eio` (`eio 1.6`). `Lwt` appears only as a `{with-dev-setup}` transitive dependency of `utop` and is strictly forbidden from the linked server closure.
 - HTTP runs on `cohttp-eio`, never `Dream`.
-- Cryptography uses pure-OCaml `mirage-crypto`, `kdf`, `digestif`, `eqaf`, and native `argon2` without OpenSSL (`ssl` / `eio-ssl`). TLS termination is handled at Caddy or nginx by default.
+- Cryptography uses pure-OCaml `mirage-crypto`, `kdf`, `digestif`, `eqaf`, and native `argon2` without OpenSSL (`ssl` or `eio-ssl`). TLS termination is handled at Caddy or nginx by default.
+- `camavel_socialite` adds OAuth 2.0 and OIDC only to applications that depend on it. `camavel_inertia_melange` adds Melange and React bindings only to applications that compile that frontend.
 
-## 2. Isolated optional driver overlays (`dune-workspace.s3` and `dune-workspace.drivers`)
+## 2. Isolated production driver overlays
 
-Optional production storage and mail adapters live under `drivers/` in separate directories with their own `dune-project` and lockfiles, excluded from the default build via `(dirs :standard \ drivers)`:
+Five optional production adapters live under `drivers/` in separate directories with their own `dune-project` and lockfiles, excluded from the default build via `(dirs :standard \ drivers)`:
 
 - `drivers/s3/` provides `camavel_driver_s3`, a pure-OCaml AWS SigV4 S3, Cloudflare R2, and MinIO storage driver over `cohttp-eio`, `mirage-crypto`, `digestif`, `eqaf`, `ptime`, and `uri`, wired through `Camavel.Storage.Driver`.
-- `drivers/smtp/` provides `camavel_driver_smtp`, an RFC 5321/5322 `STARTTLS` and implicit-TLS SMTP client with MIME dot-stuffing plus a Postmark and Resend HTTPS JSON transactional mail adapter, wired through `Camavel.Mail.Driver`.
-- Building the default workspace with `dune build @all` or scaffolding a project with `camavel new` does not compile or link `camavel_driver_s3` or `camavel_driver_smtp`.
+- `drivers/smtp/` provides `camavel_driver_smtp`, an RFC 5321/5322 STARTTLS and implicit-TLS SMTP client with MIME dot-stuffing plus a Postmark and Resend HTTPS JSON transactional mail adapter, wired through `Camavel.Mail.Driver`.
+- `drivers/redis/` provides `camavel_driver_redis`, a pure-OCaml Eio RESP3 client pool for cache, sessions, sliding-window rate limits, realtime pub/sub, and worker wakeups.
+- `drivers/oauth/` provides `camavel_driver_oauth`, a pure-OCaml OAuth 2.0 PKCE and OIDC driver with JWKS signature verification and takeover-safe account linking.
+- `drivers/tls/` provides `camavel_driver_tls`, a pure-OCaml OCaml-TLS HTTPS listener and client overlay with SNI, certificate hot-reload, and X.509 preflight checks.
+
+Building the default workspace with `dune build @all` or scaffolding a project with `camavel new` does not compile or link any driver. Each driver keeps its own `.opam.locked` file, and the S3 and TLS overlays also have dedicated workspace files:
+
 - Building the S3 overlay alone uses `OCAMLPATH="$PWD/_build/install/default/lib" dune build --profile ci --workspace dune-workspace.s3 --root drivers/s3 @all @install @runtest @check`.
-- Building both production drivers together uses `OCAMLPATH="$PWD/_build/install/default/lib" dune build --profile ci --workspace dune-workspace.drivers --root drivers @all @install @runtest @check`.
+- Building the TLS overlay alone uses `OCAMLPATH="$PWD/_build/install/default/lib" dune build --profile ci --workspace dune-workspace.tls --root drivers/tls @all @install @runtest @check`.
+- Building all five production drivers together uses `OCAMLPATH="$PWD/_build/install/default/lib" dune build --profile ci --workspace dune-workspace.drivers --root drivers @all @install @runtest @check`.
 
-## 3. Automated two-tier license verification
+## 3. Automated license verification
 
-`scripts/audit-licenses.py` enforces these boundaries across four audit modes (`minimum`, `s3-overlay`, `smtp-overlay`, and `drivers-overlay`):
+`scripts/audit-licenses.py` enforces these boundaries across seven audit modes (`minimum`, `s3-overlay`, `smtp-overlay`, `redis-overlay`, `oauth-overlay`, `tls-overlay`, and `drivers-overlay`):
 
-- **Tier 1 (runtime closure):** Verifies SPDX license compatibility across every runtime library linked into `camavel_cli` and `starter/bin/main.exe` and rejects forbidden runtime libraries (`lwt`, `dream`, `ssl`, `camavel_driver_s3`, `camavel_driver_smtp`, `colombe`, `mrmime`, `dune-rpc`, and `csexp` inside the server executable) in `minimum` mode.
-- **Overlay closures:** Verifies `s3-overlay`, `smtp-overlay`, and `drivers-overlay` independently in both live switch and `.opam.locked` modes while blocking copyleft drift.
-- **Tier 2 (dev/build tools):** Audits non-linked tools (`melange`, `menhir`, `ocamlformat`, `utop`, `ocaml-lsp-server`) explicitly so they do not drift silently into production server binaries.
+- **Runtime closure (`minimum`):** Verifies SPDX license compatibility across every runtime library linked into `camavel_cli` and `starter/bin/main.exe` and rejects forbidden runtime libraries (`lwt`, `dream`, `ssl`, `colombe`, `mrmime`, `dune-rpc`, and `csexp` inside the server executable). It also rejects every isolated driver package and `camavel_socialite` from the default plan.
+- **Overlay closures:** Verifies `s3-overlay`, `smtp-overlay`, `redis-overlay`, `oauth-overlay`, `tls-overlay`, and `drivers-overlay` independently in both live switch and `.opam.locked` modes while blocking copyleft drift. OpenSSL bindings remain forbidden even in the TLS overlay.
+- **Build and dev closure:** Audits non-linked tools (`melange`, `menhir`, `ocamlformat`, `utop`, `ocaml-lsp-server`) explicitly so they do not drift silently into production server binaries.
+
+Run the selftest and the default runtime audit with:
+
+```bash
+python3 scripts/audit-licenses.py --selftest
+python3 scripts/audit-licenses.py --mode minimum --package camavel_cli --dune-dir . --json
+```

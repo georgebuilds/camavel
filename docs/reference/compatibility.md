@@ -26,7 +26,7 @@ Camavel pins and tests a single co-installable OCaml 5, Dune, Melange, database,
 | Editor, formatter & docs | `ocaml-lsp-server {{ pins.ocamlLsp }}`, `ocamlformat {{ pins.ocamlformat }}`, `utop {{ pins.utop }}`, `odoc` | `odoc >= 3.0.0` (editor tools pinned in `camavel.opam.locked`, omitted from published `.opam` files) | Tier 1 (Dev / Docs) · `.ocamlformat`, `camavel.opam.locked` |
 | Database engines | PostgreSQL `{{ pins.postgres }}`, SQLite `{{ pins.sqliteEngineMin }}+` | PostgreSQL `>= 16.0`, SQLite `>= 3.35.0` | Tier 1 (CI) · PostgreSQL `{{ pins.postgres }}` canonical; SQLite `{{ pins.sqliteEngineMin }}+` required for `UPDATE ... RETURNING` |
 | Node.js & frontends | Node `{{ pins.node }}` LTS, `@inertiajs/vue3 {{ pins.inertiaVue }}` (`{{ pins.inertia }}`), `@inertiajs/react 3.x` | Node `>= 22.0.0` | Tier 1 (CI) · `starter/package-lock.json`, `starter-melange/package-lock.json` |
-| Switch lockfiles | `{{ pins.defaultLockedCount }}` default, `{{ pins.s3LockedCount }}` S3 overlay, `{{ pins.smtpLockedCount }}` SMTP overlay | Exact 3-way shared version parity (`0` mismatches) | Tier 1 (CI) · Verified by `scripts/check-opam-matrix.py` |
+| Switch lockfiles | `{{ pins.defaultLockedCount }}` default, `{{ pins.s3LockedCount }}` S3, `{{ pins.smtpLockedCount }}` SMTP, `{{ pins.redisLockedCount }}` Redis, `{{ pins.oauthLockedCount }}` OAuth, `{{ pins.tlsLockedCount }}` TLS | Exact 6-way shared version parity (`0` mismatches) | Tier 1 (CI) · Verified by `scripts/check-opam-matrix.py` |
 
 ## Platform support tiers
 
@@ -34,7 +34,7 @@ Camavel pins and tests a single co-installable OCaml 5, Dune, Melange, database,
 
 Every pull request and `main` build executes the full OCaml, Melange, contract, frontend, driver overlay, and opam matrix verification pipeline on:
 
-- **Ubuntu `24.04` (`x86_64`)**: default workspace build, tests, PostgreSQL `{{ pins.postgres }}` integration, isolated S3 and SMTP driver overlays, VitePress docs, and `scripts/check-opam-matrix.py`.
+- **Ubuntu `24.04` (`x86_64`)**: default workspace build, tests, PostgreSQL `{{ pins.postgres }}` integration, all five isolated production driver overlays, VitePress docs, and `scripts/check-opam-matrix.py`.
 - **macOS `15` (`arm64`)**: default workspace build, Melange dual-mode compilation, license audit, and `scripts/check-opam-matrix.py`.
 - **`debian:bookworm-slim` containers**: stripped native `ocamlopt` production runtime image built by the repository `Dockerfile` and verified under non-root UID `10001`.
 
@@ -116,10 +116,13 @@ Every library compilation unit across all {{ workspace.packages.length }} packag
 
 ### Optional driver workspace isolation
 
-The ten default packages live in root `dune-project` and do not link cloud SDKs, SMTP clients, OpenSSL, Dream, or Lwt. Optional production drivers live behind isolated Dune workspaces:
+The eleven official packages live in root `dune-project` and do not link cloud SDKs, SMTP clients, OpenSSL, Dream, or Lwt. Five production drivers live behind isolated Dune workspaces:
 
 - `drivers/s3/camavel_driver_s3.opam` (`dune-workspace.s3` and `dune-workspace.drivers`): pure-OCaml AWS SigV4 S3, Cloudflare R2, and MinIO storage driver.
 - `drivers/smtp/camavel_driver_smtp.opam` (`dune-workspace.drivers`): isolated RFC 5321/5322 SMTP and Postmark/Resend HTTPS mail driver.
+- `drivers/redis/camavel_driver_redis.opam` (`dune-workspace.drivers`): pure-OCaml RESP3 Redis 7+ and Valkey 8+ cache, session, rate-limit, pub/sub, and worker wakeup driver.
+- `drivers/oauth/camavel_driver_oauth.opam` (`dune-workspace.drivers`): pure-OCaml OAuth 2.0 PKCE, OIDC, JWKS verification, and account-linking driver.
+- `drivers/tls/camavel_driver_tls.opam` (`dune-workspace.tls` and `dune-workspace.drivers`): pure-OCaml TLS 1.2 and TLS 1.3 HTTPS listener and client driver.
 
 ### Automated matrix verification
 
@@ -130,7 +133,7 @@ python3 scripts/check-opam-matrix.py --selftest
 python3 scripts/check-opam-matrix.py --json
 ```
 
-`scripts/check-opam-matrix.py` enforces eight checks: deterministic `dune-project` to `.opam` sync, `opam lint --strict --warnings=@1..99` with unified metadata, Governance Policy 5 lower bounds with `{= version}` sibling lockstep constraints and Dune library completeness, three-way `.opam.locked` interval satisfaction and zero shared-package skew, acyclic 12-package DAG with Melange isolation and zero server PPX, `.mli` API surface parity against `docs/reference/opam-manifest.json`, ephemeral annotated-tag `dune subst` watermark substitution, and read-only `OPAMREADONLY=1 opam install --deps-only --dry-run` solver verification across core, S3, and SMTP overlays.
+`scripts/check-opam-matrix.py` enforces eight checks: deterministic `dune-project` to `.opam` sync, `opam lint --strict --warnings=@1..99` with unified metadata, Governance Policy 5 lower bounds with `{= version}` sibling lockstep constraints and Dune library completeness, six-way `.opam.locked` interval satisfaction and zero shared-package skew, acyclic 16-package DAG with Melange isolation and zero server PPX, `.mli` API surface parity against `docs/reference/opam-manifest.json`, ephemeral annotated-tag `dune subst` watermark substitution, and read-only `OPAMREADONLY=1 opam install --deps-only --dry-run` solver verification across core and all five driver overlays.
 
 ### Pre-tag versus post-tag `camavel new` workflows
 

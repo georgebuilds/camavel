@@ -1,15 +1,15 @@
 ---
 title: Packages and extensions
-description: "Nine-package MIT workspace architecture, optional isolated S3 overlay in dune-workspace.s3, closure records on Camavel.Env.t, and two-tier license auditing."
+description: "Install and compose the Camavel ecosystem: eleven official packages, five isolated production drivers, separately released companion libraries, closure records on Camavel.Env.t, and license auditing."
 ---
 
 # Packages and extensions
 
-Camavel splits its framework into nine small, acyclic MIT packages in the default workspace plus an isolated optional overlay for cloud drivers so your default build plan stays fast, permissive, and free of vendor SDK bloat.
+Camavel splits its framework into nine core MIT packages, two official add-ons, and five isolated production drivers. Together they form the sixteen MIT packages in the Camavel repository. Companion libraries such as the `wei` Ethereum family are released separately and are not Camavel packages. See [Camavel ecosystem](/concepts/ecosystem) for the tier model, naming rules, and membership table.
 
-## Default nine-package MIT workspace
+## Default install and the nine core packages
 
-Root `dune-project` publishes nine coordinated packages under `packages/`:
+`camavel new` scaffolds an application against the core packages, and `opam install camavel` is the minimal manual start. Root `dune-project` publishes the nine core packages under `packages/`:
 
 1. `camavel_shared`: Pure `Stdlib`-only shared contracts, branded IDs, 3-state `Patch.t`, and access-indexed GADT routes compiled under `(modes :standard melange)`.
 2. `camavel_db`: Framework-owned Eio database pool, opaque `Tx.t`, `pg_bytecode_shim`, scopes, pagination, `Batch_loader`, transactional `Jobs`, and `db:check`.
@@ -23,22 +23,55 @@ Root `dune-project` publishes nine coordinated packages under `packages/`:
 
 Every public library module under `packages/camavel*/` declares an explicit `.mli` interface enforced by `-w +70 -warn-error +70`. See [Package map](/reference/packages) for the live module inventory.
 
-## Official optional packages (`camavel_socialite`, `camavel_inertia_melange`)
+## Official add-ons (`camavel_socialite`, `camavel_inertia_melange`)
 
-In addition to the default server packages above, the root workspace publishes opt-in MIT opam packages that are never bundled into core `camavel`:
+The root workspace also publishes two opt-in MIT opam packages. They are official packages, but they are never bundled into core `camavel`:
 
 - `camavel_socialite` (`packages/camavel_socialite/`): Optional OAuth 2.0 Authorization Code + RFC 7636 S256 PKCE client built directly on `Camavel_http.Client` and `Camavel_http.Session` with Google OIDC, GitHub OAuth, and custom provider descriptors. Applications that do not use OAuth do not depend on `camavel_socialite`. See [OAuth 2.0 and OIDC social login](/guide/oauth-social-login).
-- `camavel_inertia_melange` (`packages/camavel_inertia_melange/`): Optional Melange browser contract interpreter and `@inertiajs/react` v3 bindings for teams compiling OCaml/MLX frontend components.
+- `camavel_inertia_melange` (`packages/camavel_inertia_melange/`): Optional Melange browser contract interpreter and `@inertiajs/react` v3 bindings for teams compiling OCaml/MLX frontend components. Applications that do not compile a Melange frontend do not depend on it.
 
-## Optional driver overlay (`camavel_driver_s3` in `dune-workspace.s3`)
-
-Cloud drivers live outside the default workspace. `drivers/s3/` defines `camavel_driver_s3`, a pure-OCaml AWS SigV4 implementation over `cohttp-eio`, `mirage-crypto`, `digestif`, `ptime`, and `uri` that does not require OpenSSL or `Lwt`.
-
-Build and test the optional S3 overlay in isolation:
+Add an add-on explicitly to your application's `dune-project` and `dune` `(libraries ...)` stanza:
 
 ```bash
-dune build --workspace dune-workspace.s3 @all @runtest
+opam install camavel_socialite
+opam install camavel_inertia_melange
 ```
+
+## Production drivers in isolated overlays
+
+The five production drivers live outside the default workspace under `drivers/`, each with its own `dune-project` and `.opam.locked` file:
+
+| Driver | Capability | Workspace |
+| --- | --- | --- |
+| `camavel_driver_s3` | AWS SigV4 S3, Cloudflare R2, and MinIO storage | `dune-workspace.s3` or `dune-workspace.drivers` |
+| `camavel_driver_smtp` | RFC 5321/5322 SMTP and Postmark/Resend HTTPS mail | `dune-workspace.drivers` |
+| `camavel_driver_redis` | RESP3 Redis 7+ and Valkey 8+ cache, sessions, rate limits, pub/sub, and worker wakeup | `dune-workspace.drivers` |
+| `camavel_driver_oauth` | OAuth 2.0 PKCE, OIDC discovery, JWKS verification, and account linking | `dune-workspace.drivers` |
+| `camavel_driver_tls` | Pure-OCaml TLS 1.2 and TLS 1.3 HTTPS listener and client | `dune-workspace.tls` or `dune-workspace.drivers` |
+
+Build one overlay in isolation or build all five together:
+
+```bash
+OCAMLPATH="$PWD/_build/install/default/lib" \
+  dune build --profile ci --workspace dune-workspace.s3 --root drivers/s3 @all @install @runtest @check
+
+OCAMLPATH="$PWD/_build/install/default/lib" \
+  dune build --profile ci --workspace dune-workspace.drivers --root drivers @all @install @runtest @check
+```
+
+None of these drivers enter the default `camavel` dependency closure. Install one only when the deployment needs its capability:
+
+```bash
+opam install camavel_driver_s3
+opam install camavel_driver_smtp
+opam install camavel_driver_redis
+opam install camavel_driver_oauth
+opam install camavel_driver_tls
+```
+
+## Companion libraries outside the Camavel release train
+
+The `wei` family is a set of Ethereum libraries in the separate `georgebuilds/lantern-wei` repository. It is not a Camavel package, not a Camavel dependency, and not shipped inside the Camavel workspace. Today `wei` implements the M1 primitives, while `wei_eio`, `wei_ppx`, and the planned `wei_camavel` overlay are placeholders. Nothing in the family is published on opam yet. Use it only for Ethereum domain work, and follow its own release and support policy. See [Camavel ecosystem](/concepts/ecosystem) for the current state and install lines.
 
 ## Composing extensions via closure records
 
@@ -52,15 +85,16 @@ let attach_audit_hook (app : Camavel.Application.t) =
     app
 ```
 
-## Two-tier MIT license and dependency audit
+## License and dependency audit
 
-`scripts/audit-licenses.py` inspects both opam dependency closures and `dune describe external-lib-deps`:
+`scripts/audit-licenses.py` inspects both opam dependency closures and `dune describe external-lib-deps` across seven modes (`minimum`, `s3-overlay`, `smtp-overlay`, `redis-overlay`, `oauth-overlay`, `tls-overlay`, and `drivers-overlay`):
 
-- **Tier 1 (runtime linked closure):** Rejects copyleft runtime libraries without linking exceptions, as well as `dream`, `lwt`, OpenSSL (`ssl`, `eio-ssl`), and `camavel_driver_s3` in the default workspace.
-- **Tier 2 (build and dev tools):** Audits build/dev tools such as `melange`, `ocamlformat`, and `utop` explicitly and proves they do not leak into server executables.
+- **Runtime closure:** Rejects copyleft runtime libraries without linking exceptions, as well as `dream`, `lwt`, OpenSSL (`ssl`, `eio-ssl`), every isolated driver package, and `camavel_socialite` in the default plan.
+- **Overlay closures:** Verifies each driver independently in both live switch and `.opam.locked` modes, including the pure-OCaml TLS closure, while blocking copyleft drift.
+- **Build and dev closure:** Audits build/dev tools such as `melange`, `ocamlformat`, and `utop` explicitly and proves they do not leak into server executables.
 
 ```bash
 python3 scripts/audit-licenses.py --selftest
 python3 scripts/audit-licenses.py --mode minimum --package camavel_cli --dune-dir . --json
-python3 scripts/audit-licenses.py --mode s3-overlay --package camavel_driver_s3 --dune-dir drivers/s3 --workspace dune-workspace.s3 --json
+python3 scripts/audit-licenses.py --mode drivers-overlay --package camavel_driver_s3,camavel_driver_smtp,camavel_driver_redis,camavel_driver_oauth,camavel_driver_tls --dune-dir drivers --workspace dune-workspace.drivers --json
 ```

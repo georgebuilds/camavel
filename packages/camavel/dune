@@ -31,6 +31,7 @@
   ptime
   ptime.clock.os
   yojson
+  re
   logs))
 
 (documentation

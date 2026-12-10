@@ -655,6 +655,227 @@ let test_password_cost_plaintext_and_phc_validation () =
       "$argon2id$v=19$m=19456,t=2,p=1";
     ]
 
+let exec_sql pool sql =
+  Db.Pool.with_connection pool (fun conn ->
+      match Db.Pool.Internal.exec_oneshot conn sql with
+      | Ok () -> ()
+      | Error err -> failwith (Caqti_error.show err))
+
+let count_hook_audit pool =
+  let req =
+    Caqti_request.Infix.(
+      (Caqti_type.unit ->! Caqti_type.int64)
+      @@ "SELECT COUNT(*) FROM reset_hook_audit")
+  in
+  Db.Query.On_pool.find ~name:"test.count_hook_audit" pool req ()
+
+let insert_hook_audit_req =
+  Caqti_request.Infix.(
+    (Caqti_type.string ->. Caqti_type.unit)
+    @@ "INSERT INTO reset_hook_audit (user_id) VALUES (?)")
+
+let with_auth_env pool f =
+  Eio_main.run @@ fun stdenv ->
+  Eio.Switch.run @@ fun sw ->
+  let mock_clock = Eio_mock.Clock.make () in
+  Eio_mock.Clock.set_time mock_clock 1_700_000_000.0;
+  let clock = (mock_clock :> float Eio.Time.clock_ty Eio.Resource.t) in
+  let cfg = Camavel.Config.make_test ~session_driver:Store.Database () in
+  let executor_pool =
+    Eio.Executor_pool.create ~sw ~domain_count:2 stdenv#domain_mgr
+  in
+  let sessions = Store.database ~pool () in
+  let env =
+    Camavel.Env.make ~config:cfg ~clock ~fs:stdenv#fs
+      ~net:(stdenv#net :> [ `Generic ] Eio.Net.ty Eio.Resource.t)
+      ~executor_pool ~db:pool ~sessions ()
+  in
+  f env sessions clock
+
+let run_authenticate_without_session _dialect pool =
+  with_auth_env pool (fun env sessions clock ->
+      let auth =
+        Auth.create ~env ~repo:(make_repo ()) ~password_cost:fast_cost ()
+      in
+      let uid =
+        Result.get_ok
+          (Camavel_shared.Id.User_id.of_string
+             "01950000-0000-7000-8000-000000000601")
+      in
+      let session = sessions.load_or_create ~clock ~cookie_value:None in
+      (match
+         Auth.register auth ~session ~client_ip:"127.0.0.1"
+           ~new_user_id:(fun () -> uid)
+           ~email:"auth-check@example.com" ~password:"authenticate-passphrase"
+           ~password_confirmation:"authenticate-passphrase"
+       with
+      | Ok _ -> ()
+      | Error _ -> Alcotest.fail "registration failed");
+      let probe = sessions.load_or_create ~clock ~cookie_value:None in
+      Alcotest.(check bool)
+        "probe starts anonymous" true
+        (Option.is_none (Session.principal probe));
+      (match
+         Auth.authenticate auth ~client_ip:"127.0.0.1"
+           ~email:"auth-check@example.com" ~password:"authenticate-passphrase"
+       with
+      | Ok acct ->
+          Alcotest.(check string)
+            "returns the account email" "auth-check@example.com" acct.email
+      | Error _ -> Alcotest.fail "authenticate rejected a valid password");
+      Alcotest.(check bool)
+        "authenticate does not touch the session" true
+        (Option.is_none (Session.principal probe));
+      (match
+         Auth.authenticate auth ~client_ip:"127.0.0.1"
+           ~email:"auth-check@example.com" ~password:"wrong-passphrase"
+       with
+      | Error `Invalid_credentials -> ()
+      | _ -> Alcotest.fail "wrong password was accepted");
+      match
+        Auth.login auth ~session:probe ~client_ip:"127.0.0.1"
+          ~email:"auth-check@example.com" ~password:"authenticate-passphrase"
+          ~remember_me:false
+      with
+      | Ok principal ->
+          Alcotest.(check bool)
+            "login still binds the principal" true
+            (Option.is_some (Session.principal probe));
+          Alcotest.(check string)
+            "principal email" "auth-check@example.com" principal.email
+      | Error _ -> Alcotest.fail "login rejected a valid password")
+
+let run_reset_hook_atomic _dialect pool =
+  with_auth_env pool (fun env sessions clock ->
+      exec_sql pool "CREATE TABLE reset_hook_audit (user_id TEXT NOT NULL)";
+      let repo = make_repo () in
+      let hook tx ~user_id =
+        Db.Query.exec ~name:"test.reset_hook_audit" tx insert_hook_audit_req
+          (Camavel_shared.Id.User_id.to_string user_id)
+      in
+      let auth =
+        Auth.create ~env ~repo ~password_cost:fast_cost ~on_password_reset:hook
+          ()
+      in
+      let uid1 =
+        Result.get_ok
+          (Camavel_shared.Id.User_id.of_string
+             "01950000-0000-7000-8000-000000000602")
+      in
+      let s1 = sessions.load_or_create ~clock ~cookie_value:None in
+      (match
+         Auth.register auth ~session:s1 ~client_ip:"127.0.0.1"
+           ~new_user_id:(fun () -> uid1)
+           ~email:"hook-one@example.com" ~password:"hook-one-passphrase"
+           ~password_confirmation:"hook-one-passphrase"
+       with
+      | Ok _ -> ()
+      | Error _ -> Alcotest.fail "registration failed");
+      let s2 = sessions.load_or_create ~clock ~cookie_value:None in
+      (match
+         Auth.login auth ~session:s2 ~client_ip:"127.0.0.1"
+           ~email:"hook-one@example.com" ~password:"hook-one-passphrase"
+           ~remember_me:false
+       with
+      | Ok _ -> ()
+      | Error _ -> Alcotest.fail "login failed");
+      let ck1 = Result.get_ok (sessions.persist ~clock s1) in
+      ignore (Result.get_ok (sessions.persist ~clock s2));
+      let issued =
+        match
+          Auth.request_password_reset auth ~client_ip:"127.0.0.1"
+            ~email:"hook-one@example.com"
+        with
+        | Ok (Some issued) -> issued
+        | _ -> Alcotest.fail "reset token missing"
+      in
+      let raw = Reset.expose_for_url issued.raw_token in
+      let reset_session =
+        sessions.load_or_create ~clock ~cookie_value:(Some ck1)
+      in
+      (match
+         Auth.reset_password auth ~session:reset_session ~client_ip:"127.0.0.1"
+           ~raw_token:raw ~password:"hook-one-new-passphrase"
+           ~password_confirmation:"hook-one-new-passphrase"
+       with
+      | Ok () -> ()
+      | Error _ -> Alcotest.fail "reset failed");
+      Alcotest.(check int64) "hook committed once" 1L (count_hook_audit pool);
+      Alcotest.(check int64)
+        "sessions revoked" 0L
+        (count_user_sessions pool (Camavel_shared.Id.User_id.to_string uid1));
+
+      let uid2 =
+        Result.get_ok
+          (Camavel_shared.Id.User_id.of_string
+             "01950000-0000-7000-8000-000000000603")
+      in
+      let failing_auth =
+        Auth.create ~env ~repo ~password_cost:fast_cost
+          ~on_password_reset:(fun _tx ~user_id:_ -> failwith "hook exploded")
+          ()
+      in
+      let s3 = sessions.load_or_create ~clock ~cookie_value:None in
+      (match
+         Auth.register failing_auth ~session:s3 ~client_ip:"127.0.0.2"
+           ~new_user_id:(fun () -> uid2)
+           ~email:"hook-two@example.com" ~password:"hook-two-passphrase"
+           ~password_confirmation:"hook-two-passphrase"
+       with
+      | Ok _ -> ()
+      | Error _ -> Alcotest.fail "second registration failed");
+      let s4 = sessions.load_or_create ~clock ~cookie_value:None in
+      (match
+         Auth.login failing_auth ~session:s4 ~client_ip:"127.0.0.2"
+           ~email:"hook-two@example.com" ~password:"hook-two-passphrase"
+           ~remember_me:false
+       with
+      | Ok _ -> ()
+      | Error _ -> Alcotest.fail "second login failed");
+      let ck2 = Result.get_ok (sessions.persist ~clock s3) in
+      ignore (Result.get_ok (sessions.persist ~clock s4));
+      let issued2 =
+        match
+          Auth.request_password_reset failing_auth ~client_ip:"127.0.0.2"
+            ~email:"hook-two@example.com"
+        with
+        | Ok (Some issued) -> issued
+        | _ -> Alcotest.fail "second reset token missing"
+      in
+      let raw2 = Reset.expose_for_url issued2.raw_token in
+      let s5 = sessions.load_or_create ~clock ~cookie_value:(Some ck2) in
+      let raised =
+        match
+          Auth.reset_password failing_auth ~session:s5 ~client_ip:"127.0.0.2"
+            ~raw_token:raw2 ~password:"hook-two-new-passphrase"
+            ~password_confirmation:"hook-two-new-passphrase"
+        with
+        | _ -> false
+        | exception Failure msg -> String.equal msg "hook exploded"
+        | exception _ -> false
+      in
+      Alcotest.(check bool) "failing hook propagates" true raised;
+      Alcotest.(check int64)
+        "session revocation rolled back" 2L
+        (count_user_sessions pool (Camavel_shared.Id.User_id.to_string uid2));
+      (match
+         Auth.login failing_auth
+           ~session:(sessions.load_or_create ~clock ~cookie_value:None)
+           ~client_ip:"127.0.0.2" ~email:"hook-two@example.com"
+           ~password:"hook-two-passphrase" ~remember_me:false
+       with
+      | Ok _ -> ()
+      | Error _ -> Alcotest.fail "old password changed despite rollback");
+      let retry_session = sessions.load_or_create ~clock ~cookie_value:None in
+      match
+        Auth.reset_password auth ~session:retry_session ~client_ip:"127.0.0.2"
+          ~raw_token:raw2 ~password:"hook-two-new-passphrase"
+          ~password_confirmation:"hook-two-new-passphrase"
+      with
+      | Ok () -> ()
+      | Error _ ->
+          Alcotest.fail "reset token was consumed by the rolled-back attempt")
+
 let () =
   let mdir = migrations_dir () in
   Alcotest.run "test_auth_flows"
@@ -668,6 +889,14 @@ let () =
         Camavel_test.Db_harness.dual_dialect_cases ~migrations_dir:mdir
           "legacy_verifier fallback and immediate transparent Argon2id upgrade"
           run_legacy_password_upgrade );
+      ( "Authenticate",
+        Camavel_test.Db_harness.dual_dialect_cases ~migrations_dir:mdir
+          "Auth.authenticate verifies credentials without touching a session"
+          run_authenticate_without_session );
+      ( "Reset_hook",
+        Camavel_test.Db_harness.dual_dialect_cases ~migrations_dir:mdir
+          "reset hook commits and rolls back with session revocation"
+          run_reset_hook_atomic );
       ( "Password_validation",
         [
           Alcotest.test_case

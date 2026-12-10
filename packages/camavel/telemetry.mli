@@ -65,6 +65,14 @@ module Redactor : sig
 
   val with_extra_secrets : t -> (string * Secret.t) list -> t
 
+  val add_pattern : t -> string -> t
+  (** Registers one Perl-compatible regular expression whose matches are
+      replaced with ["<REDACTED>"] in free text, headers, and JSON strings.
+      Raises [Invalid_argument] when the pattern does not compile. *)
+
+  val with_patterns : t -> string list -> t
+  (** Registers several patterns in order. *)
+
   val is_sensitive_key : string -> bool
   (** Returns [true] case-insensitively for ["authorization"],
       ["proxy-authorization"], ["cookie"], ["set-cookie"], ["x-csrf-token"],

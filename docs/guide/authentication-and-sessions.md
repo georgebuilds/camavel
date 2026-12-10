@@ -72,7 +72,20 @@ On every privilege transition, `Camavel.Auth` calls `Session.regenerate ~rotate_
 - `Reset_token.issue_tx` marks any prior unconsumed tokens for the user as consumed, draws 32 CSPRNG bytes encoded as a 43-character unpadded URL-safe Base64 `raw_token`, stores only `Reset_token.token_hash_sha256 raw_token` (`64` hex characters), and sets a default 60-minute expiry (`default_ttl_s = 3_600`).
 - `Camavel.Auth.request_password_reset` runs a constant-shape dummy digest step when an email address is unknown and returns `Ok None` so the controller displays an identical confirmation message without revealing whether the account exists.
 - `Reset_token.verify_and_consume_tx` runs an explicit `Eqaf.equal` digest check and executes an atomic conditional `UPDATE password_reset_tokens SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND expires_at > ?`.
-- `Camavel.Auth.reset_password` hashes the replacement password on `env.executor_pool` before opening the database transaction, then atomically consumes the token, updates `users.password_hash`, calls `Session_store.revoke_user_sessions_tx` to sign out all other devices, and rotates the caller's session and CSRF secret.
+- `Camavel.Auth.reset_password` hashes the replacement password on `env.executor_pool` before opening the database transaction, then atomically consumes the token, updates `users.password_hash`, calls `Session_store.revoke_user_sessions_tx` to sign out all other devices, runs the optional reset hook, and rotates the caller's session and CSRF secret.
+
+## Credential checks without a session
+
+`Camavel.Auth.authenticate` is the credential check extracted from `Auth.login`. It normalizes the email, enforces the same per-IP, per-account, and global per-account throttle buckets, verifies the password with dummy-hash timing parity, clears the per-account bucket on success, and transparently rehashes legacy hashes. It returns the verified `Auth.account_record` and does not read or mutate a session. `Auth.login` calls it and then performs the session regeneration and principal binding, so the two paths cannot drift apart. The password exchange route planned for the token package reuses this function.
+
+The optional `?on_password_reset` callback on `Camavel.Auth.create` runs inside the transaction that consumes the reset token, updates the password hash, and revokes the user's sessions. If the callback raises, the whole reset rolls back. Applications that own bearer tokens pass a callback that revokes them here, so a password reset and token revocation commit or roll back together.
+
+```ocaml
+let auth =
+  Camavel.Auth.create ~env ~repo
+    ~on_password_reset:(fun tx ~user_id:_ -> ignore tx)
+    ()
+```
 
 ## Signed email verification (`Camavel.Auth.Email_verification`)
 

@@ -14,3 +14,4 @@
 
 module Token = Token
 module Bearer = Bearer
+module Store = Store

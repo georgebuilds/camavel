@@ -15,7 +15,7 @@ description: "Sanctum-style personal access tokens for Camavel: hashed bearer cr
 The package is opt-in. Applications that do not accept bearer credentials do not depend on it, and the core `camavel` runtime does not pull it in.
 
 ::: warning Phase 1 scaffold
-This package is being delivered in phases. The first phase publishes the package, its opam metadata, and the documentation plumbing. Token generation, checksums, SHA-256 hashing, and strict `Authorization` parsing are implemented. Dual-dialect storage, the authenticating middleware, abilities, and the operator commands arrive in the pull requests that follow. The API signatures below are the intended shape and are confirmed as each module lands.
+This package is being delivered in phases. The first phase publishes the package, its opam metadata, and the documentation plumbing. Token generation, checksums, SHA-256 hashing, strict `Authorization` parsing, dual-dialect storage for `personal_access_tokens` and `personal_access_token_events`, and the first migration are implemented. The authenticating middleware, abilities, and the operator commands arrive in the pull requests that follow. The API signatures below are the intended shape and are confirmed as each module lands.
 :::
 
 ## Installation
@@ -76,6 +76,24 @@ A request without a bearer header, or with another scheme, takes the cookie path
 | `Camavel_sanctum.Credential` | The typed request attribute carrying the token id, owner principal, abilities, and expiry. |
 | `Camavel_sanctum.Middleware` | The authenticating middleware and the session-only management scope. |
 | `Camavel_sanctum.Ability` | The ability registry, wildcard grammar, matching, and enforcement middleware. |
+
+## Storage outline
+
+Two tables are added by the package's own migration source, in a PostgreSQL and a SQLite variant:
+
+- `personal_access_tokens` stores the owner, a public 12-character `lookup_id`, the SHA-256 `token_hash`, the ability array, the origin, the creation and expiry times, the last-used time, and the revocation state. `ON DELETE CASCADE` removes a user's tokens.
+- `personal_access_token_events` stores creation, first use, revocation, rotation, and refusal events. Events outlive pruned token rows and keep their `lookup_id`, so an operator can reconstruct a token's history from the database alone.
+
+The full secret is never stored. Only the hash is written, and the plain text is returned once, to the caller that created the token.
+
+The package embeds the SQL and registers its migration source under the `camavel_sanctum` namespace:
+
+```ocaml check
+let migration_source ~directory =
+  Camavel_sanctum.Store.Migration.source ~directory
+```
+
+Every query is registered for both dialects through `Camavel_db.Query_registry`, and the tests run every case with `Camavel_test.Db_harness.dual_dialect_cases`. The schema rejects a short hash, an expiry that is not after creation, and a revocation timestamp without a reason, and the indexes cover lookup, owner listing, active counts, wallet unlinking, last-used writes, and pruning.
 
 ## Related pages
 

@@ -211,6 +211,7 @@
   (eio_main (and :with-test (>= 1.6)))
   (alcotest (and :with-test (>= 1.8.0)))
   (qcheck-core (and :with-test (>= 0.27)))
+  (camavel_test (and :with-test (= :version)))
   (odoc (and :with-doc (>= 3.0.0)))))
 
 (package

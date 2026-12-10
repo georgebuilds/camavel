@@ -1,11 +1,19 @@
 (tests
- (names test_token test_bearer)
+ (names test_token test_bearer test_store)
  (package camavel_sanctum)
  (libraries
   camavel_sanctum
   camavel_http
-  mirage-crypto-rng.unix
+  camavel_db
+  camavel_test
+  camavel_shared
+  caqti
+  caqti-eio
   eio
   eio_main
+  unix
+  mirage-crypto-rng.unix
+  ptime
+  yojson
   alcotest
   qcheck-core))

@@ -31,6 +31,7 @@ depends: [
   "eio_main" {with-test & >= "1.6"}
   "alcotest" {with-test & >= "1.8.0"}
   "qcheck-core" {with-test & >= "0.27"}
+  "camavel_test" {with-test & = version}
   "odoc" {with-doc & >= "3.0.0"}
 ]
 build: [

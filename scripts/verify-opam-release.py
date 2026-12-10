@@ -837,7 +837,7 @@ def verify_unpacked_builds(
     version: str,
     scratch_dir: pathlib.Path,
 ) -> tuple[dict[str, bool], list[dict[str, str]]]:
-    """Build, test (no PG/no Node), and strict-odoc all 12 packages one-by-one in topological order."""
+    """Build, test (no PG/no Node), and strict-odoc core packages one-by-one in topological order."""
     results: dict[str, bool] = {pkg: False for pkg in EXPECTED_ALL_PACKAGES}
     errors: list[dict[str, str]] = []
 
@@ -1000,8 +1000,8 @@ def verify_unpacked_builds(
         "camavel_inertia_melange",
         "camavel_socialite",
         "camavel",
-        "camavel_sanctum",
         "camavel_test",
+        "camavel_sanctum",
         "camavel_cli",
     ]
     for pkg in core_topo:

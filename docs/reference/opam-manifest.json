@@ -1549,7 +1549,7 @@
         {
           "module": "Camavel_http.Session_store",
           "mliPath": "packages/camavel_http/session_store.mli",
-          "normalizedSha256": "b51a59a772080094d49f1da37243c721692f5ebadc78744693afc179f18a2e49",
+          "normalizedSha256": "3b552e3624b1fee659fad90fcdef8a27987b19a6690e7280735c4c9ddc803ca1",
           "declarations": [
             "type driver_kind = Cookie_aead | Database | In_memory",
             "val driver_kind_to_string : driver_kind -> string",
@@ -2044,6 +2044,18 @@
       "opamPath": "camavel_sanctum.opam",
       "modules": [
         {
+          "module": "Camavel_sanctum.Ability",
+          "mliPath": "packages/camavel_sanctum/ability.mli",
+          "normalizedSha256": "68bc1fc5ec0a59be77cff55a08ca66778dfe8ff1676389928b3cb35dc027c42f",
+          "declarations": [
+            "type requirement = | All of string list | Any of string list",
+            "val names : requirement -> string list",
+            "val satisfies : abilities:string list -> requirement -> bool",
+            "val pp_requirement : Format.formatter -> requirement -> unit",
+            "val requirement_to_string : requirement -> string"
+          ]
+        },
+        {
           "module": "Camavel_sanctum.Bearer",
           "mliPath": "packages/camavel_sanctum/bearer.mli",
           "normalizedSha256": "cbfb0001d81b4d7ae4c3e7c8f6cfbac44edadae6fc2e4a6ecb6e13eb9094da3b",
@@ -2060,11 +2072,54 @@
         {
           "module": "Camavel_sanctum",
           "mliPath": "packages/camavel_sanctum/camavel_sanctum.mli",
-          "normalizedSha256": "c3f2d38cbd173d1bff3d7179da76980be4b7eced127281dda3cff184ae16cc12",
+          "normalizedSha256": "9f8322aabbc08b1b2d6ae369eb40c269207f5ee0179ddfc14c4d11a0dd4594f1",
           "declarations": [
             "module Token = Token",
             "module Bearer = Bearer",
-            "module Store = Store"
+            "module Store = Store",
+            "module Ability = Ability",
+            "module Credential = Credential",
+            "module Middleware = Middleware",
+            "module Rate = Rate",
+            "type 'env guarded = 'env Middleware.guarded",
+            "val requires : Ability.requirement -> 'env Camavel_http.Router.entry -> 'env guarded",
+            "val token_scope : ?prefix:string -> ?middleware:Camavel_http.Middleware.t list -> authenticate:Camavel_http.Middleware.t -> 'env guarded list -> 'env Camavel_http.Router.entry"
+          ]
+        },
+        {
+          "module": "Camavel_sanctum.Credential",
+          "mliPath": "packages/camavel_sanctum/credential.mli",
+          "normalizedSha256": "f4961905e9641f084eeee106b4af1f69242106d7c2eb14967a9aaacb53af484d",
+          "declarations": [
+            "type t = { token_id : string; lookup_id : string; principal : Camavel_http.Session.Principal.t; abilities : string list; expires_at : Ptime.t; }",
+            "val equal : t -> t -> bool",
+            "val pp : Format.formatter -> t -> unit",
+            "val get : Camavel_http.Request.t -> t option",
+            "val principal : Camavel_http.Request.t -> Camavel_http.Session.Principal.t option",
+            "val abilities : Camavel_http.Request.t -> string list option",
+            "val lookup_id : Camavel_http.Request.t -> string option",
+            "val key : t Camavel_http.Request.Attr.key",
+            "val attach : Camavel_http.Request.t -> t -> Camavel_http.Request.t"
+          ]
+        },
+        {
+          "module": "Camavel_sanctum.Middleware",
+          "mliPath": "packages/camavel_sanctum/middleware.mli",
+          "normalizedSha256": "1c5a3a209484e8c4b8e68091cd60378ff740cec661e4b99d3031a72dc03ca617",
+          "declarations": [
+            "val authenticate : ?prefix:string -> pool:Camavel_db.Pool.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> principal_of_user_id: (Camavel_shared.Ids.User_id.t -> Camavel_http.Session.Principal.t option) -> unit -> Camavel_http.Middleware.t",
+            "val bearer_request : Camavel_http.Request.t -> bool",
+            "type 'env guarded",
+            "val requires : Ability.requirement -> 'env Camavel_http.Router.entry -> 'env guarded",
+            "val token_scope : ?prefix:string -> ?middleware:Camavel_http.Middleware.t list -> authenticate:Camavel_http.Middleware.t -> 'env guarded list -> 'env Camavel_http.Router.entry"
+          ]
+        },
+        {
+          "module": "Camavel_sanctum.Rate",
+          "mliPath": "packages/camavel_sanctum/rate.mli",
+          "normalizedSha256": "10bdb9a8d444da0faae56502252d9224b567933128da80c1a95d82a485389857",
+          "declarations": [
+            "val key_by : ?proxies:Camavel_http.Trusted_proxy.t -> unit -> Camavel_http.Rate_limit.key_extractor"
           ]
         },
         {
@@ -2097,6 +2152,16 @@
             "val insert_event : Camavel_db.Tx.t -> ?token_id:string -> ?user_id:Camavel_shared.Ids.User_id.t -> ?lookup_id:string -> event:event_kind -> actor:string -> ?detail:Yojson.Safe.t -> ?ip:string -> occurred_at:Ptime.t -> unit -> int64",
             "val list_events_for_token : Camavel_db.Pool.t -> token_id:string -> limit:int -> event list",
             "val ensure_registered : unit -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_sanctum.Testing.Camavel_sanctum_testing",
+          "mliPath": "packages/camavel_sanctum/testing/camavel_sanctum_testing.mli",
+          "normalizedSha256": "bf3239c65cebf3e18fb93b410f4d794eedc37c0e130800018ad38501c40fd918",
+          "declarations": [
+            "type issued = { token : Camavel_sanctum.Store.token; plain : string; }",
+            "val authorization_header : issued -> string * string",
+            "val issue : clock:float Eio.Time.clock_ty Eio.Resource.t -> pool:Camavel_db.Pool.t -> user_id:Camavel_shared.Ids.User_id.t -> ?name:string -> ?abilities:string list -> ?origin:Camavel_sanctum.Store.origin -> ?origin_ref:string -> ?created_at:Ptime.t -> ?expires_at:Ptime.t -> unit -> issued"
           ]
         },
         {

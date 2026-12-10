@@ -7,3 +7,9 @@ Keep the affected pages in `docs/` up to date in the same change whenever you ch
 - Build API docs with `ODOC_WARN_ERROR=true dune build @install @doc` and `OCAMLPATH="$PWD/_build/install/default/lib" ODOC_WARN_ERROR=true dune build --workspace "$PWD/dune-workspace.drivers" --root drivers @doc`, then stage them into gitignored `docs/public/api/` with `npm --prefix docs run sync:odoc` (also run automatically by `npm --prefix docs run build`).
 - Manage frozen minor-version prose snapshots with `npm --prefix docs run snapshot -- --version v0.1` and verify snapshot integrity in CI with `npm --prefix docs run snapshot -- --version v0.1 --check --json`.
 - Typecheck all documented code fences across server OCaml (`ocaml check`, `ocaml check compile-fail`), TypeScript and Vue 3 (`ts check`, `typescript check`, `vue check`), and Melange/React (`ocaml melange-check`, `mlx check`) using `npm --prefix docs run verify:snippets -- --json`, and verify line-accurate failure reporting with `node docs/scripts/selftest-doc-tooling.mjs --json`.
+
+## Sanctum API tokens
+
+`packages/camavel_sanctum` is an optional add-on, so do not add it to `camavel`, `camavel_test`, or `camavel_cli` dependencies. Token routes must be declared through `Camavel_sanctum.Middleware.requires` and mounted with `Camavel_sanctum.Middleware.token_scope`; a bare `Router.entry` must not typecheck there. The starter's `0009_create_personal_access_tokens*` migration files are a copy of `Store.Migration.postgres_sql` and `sqlite_sql`, and `starter/test/feature/test_sanctum_auth.ml` fails if the copy drifts.
+
+Run package and starter token tests on SQLite 3 and PostgreSQL 16 with `TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/postgres opam exec -- dune runtest packages/camavel_sanctum starter/test/feature --force`, and keep the compile-fail proof in `starter/test/security/route_policy_compile_fail.t` passing when `requires` or `token_scope` changes.

@@ -1,0 +1,5 @@
+(library
+ (name camavel_sanctum_testing)
+ (public_name camavel_sanctum.testing)
+ (modes byte native)
+ (libraries camavel camavel_sanctum camavel_shared camavel_db eio ptime))

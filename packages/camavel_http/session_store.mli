@@ -124,10 +124,16 @@ module Middleware : sig
     clock:float Eio.Time.clock_ty Eio.Resource.t ->
     secure_cookies:bool ->
     ?policy:ttl_policy ->
+    ?skip_persist:(Request.t -> bool) ->
     Middleware.t
   (** Loads or creates [Session.t] from [store], attaches [session_key] to
       [Request.t], runs the downstream handler, persists [Session.t], and emits
       [Session.clear_cookie_header] when invalidated without flash or errors or
       [Session.cookie_header] with [Max-Age] matching the active standard or
-      [remember_me] TTL window plus [Csrf.xsrf_cookie_header]. *)
+      [remember_me] TTL window plus [Csrf.xsrf_cookie_header].
+
+      When [skip_persist req] is [true] the session is still loaded and
+      attached, but the store is not written and no session or CSRF cookie is
+      emitted for that request. Bearer-token routes use this so a cookie that is
+      presented alongside a bearer credential is never refreshed. *)
 end

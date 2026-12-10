@@ -230,11 +230,7 @@ let make_handler ?inertia_assets ?entry_key ?(react_refresh = false)
     }
   in
   let ttl_policy = Camavel.Config.session_ttl_policy env.config in
-  let load_principal req =
-    match Http_lib.Request.attr Http.Context.session_key req with
-    | Some session -> Http_lib.Session.principal session
-    | None -> None
-  in
+  let load_principal = Routes.Api.load_principal in
   let on_unauthenticated group req =
     match group with
     | Route.Group.Api ->
@@ -309,21 +305,23 @@ let make_handler ?inertia_assets ?entry_key ?(react_refresh = false)
       | Error err -> Http_lib.Csrf.error_response req err
   in
   let api_csrf_mw next req =
-    let session = Http.Context.session_exn req in
-    if
-      (not (Route.Method.is_state_changing (Http_lib.Request.meth req)))
-      || Option.is_none (Http_lib.Session.principal session)
-    then next req
+    if Routes.Api.has_credential req then next req
     else
-      let policy =
-        Http_lib.Router.csrf_policy_for_request Routes.Api.bindings req
-      in
-      match
-        Http_lib.Csrf.verify ~allowed_origins:env.config.allowed_origins
-          ~session ~policy req
-      with
-      | Ok () -> next req
-      | Error err -> Http_lib.Csrf.error_response req err
+      let session = Http.Context.session_exn req in
+      if
+        (not (Route.Method.is_state_changing (Http_lib.Request.meth req)))
+        || Option.is_none (Http_lib.Session.principal session)
+      then next req
+      else
+        let policy =
+          Http_lib.Router.csrf_policy_for_request Routes.Api.bindings req
+        in
+        match
+          Http_lib.Csrf.verify ~allowed_origins:env.config.allowed_origins
+            ~session ~policy req
+        with
+        | Ok () -> next req
+        | Error err -> Http_lib.Csrf.error_response req err
   in
   let inertia_version_mw next req =
     match Inertia.check_version inertia req with
@@ -353,10 +351,8 @@ let make_handler ?inertia_assets ?entry_key ?(react_refresh = false)
       Http_lib.Router.scope
         ~middleware:[ web_rate_limit_mw; web_csrf_mw; inertia_version_mw ]
         Routes.Web.bindings;
-      Http_lib.Router.scope
-        ~middleware:[ api_rate_limit_mw; api_csrf_mw ]
-        Routes.Api.bindings;
     ]
+    @ Routes.Api.entries ~env ~rate:api_rate_limit_mw ~csrf:api_csrf_mw
     @ Routes.Web.dev_entries ~config:env.config ~fs:env.fs
         ~load_session:Http.Context.session_exn ()
   in
@@ -415,7 +411,7 @@ let make_handler ?inertia_assets ?entry_key ?(react_refresh = false)
   let sessioned_handler =
     Http_lib.Session_store.Middleware.wrap ~store:env.sessions ~clock:env.clock
       ~secure_cookies:env.config.secure_cookies ~policy:ttl_policy
-      form_and_router_handler
+      ~skip_persist:Routes.Api.skip_session_persist form_and_router_handler
   in
   let health_cfg =
     Camavel.Health.default_config ~service_name:env.config.app_name

@@ -22,6 +22,8 @@ Camavel follows pre-1.0 Semantic Versioning across all twelve published opam pac
 
 ### Added
 
+- `Camavel_sanctum.Credential`, `Middleware.authenticate`, `Middleware.requires`, `Middleware.token_scope`, `Camavel_sanctum.requires`, `Camavel_sanctum.token_scope`, and `Camavel_sanctum.Rate.key_by` authenticate a strict bearer token through the router's `load_principal` seam, attach the owner principal, enforce exact ability requirements, and key `/api` rate limits by public lookup id. `camavel_sanctum.testing` issues real token rows for feature suites.
+- `Camavel_http.Session_store.Middleware.wrap` accepts `?skip_persist` so a bearer request can leave a presented session cookie untouched: the session is loaded but no store write or `Set-Cookie` header follows.
 - `Camavel.Auth.authenticate` extracts the session-free credential check from `Auth.login`, and `Auth.create` accepts an atomic `on_password_reset` hook that runs inside the reset transaction.
 - `Camavel.Telemetry.Redactor.add_pattern` and `with_patterns` register regular expressions whose matches are replaced in free text, exception messages, headers, and JSON strings.
 - `camavel_sanctum` scaffolding with `Token` generation, checksums, SHA-256 hashing, the redacted `Plain.t` type, strict `Bearer` header parsing, and dual-dialect `Store` queries plus the first `personal_access_tokens` and `personal_access_token_events` migration.

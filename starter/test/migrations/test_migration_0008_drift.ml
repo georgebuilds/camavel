@@ -290,7 +290,7 @@ let () =
       ( "Migration_0008_drift_and_db_check",
         [
           Alcotest.test_case
-            "0001..0008 PG 16 + SQLite 3 parity and db:check for cache, rate \
+            "0001..0009 PG 16 + SQLite 3 parity and db:check for cache, rate \
              limit, and scheduler queries"
             `Quick test_migration_0008_drift_and_db_check;
         ] );

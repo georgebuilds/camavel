@@ -541,12 +541,12 @@ module Middleware = struct
            attribute is missing"
 
   let wrap ~(store : Session.Store.t) ~clock ~secure_cookies
-      ?(policy = default_ttl_policy) next req =
+      ?(policy = default_ttl_policy) ?(skip_persist = fun _ -> false) next req =
     let cookie_value = Request.cookie req store.cookie_name in
     let session = store.load_or_create ~clock ~cookie_value in
     let req_with_session = Request.with_attr session_key session req in
     let resp = next req_with_session in
-    if not (Session.needs_persist session) then resp
+    if skip_persist req || not (Session.needs_persist session) then resp
     else
       let omit = should_omit_persist session in
       let is_secure = secure_cookies || Trusted_proxy.is_https req in

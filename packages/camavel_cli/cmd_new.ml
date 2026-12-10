@@ -410,6 +410,8 @@ let rewrite_minimal_entry ~rel_path contents =
   let c =
     if String.equal rel_path "app/application.ml" then
       rewrite_minimal_application c
+    else if String.equal rel_path "app/dune" then
+      replace_all c ~pattern:"  camavel_sanctum\n" ~replacement:""
     else c
   in
   let c =

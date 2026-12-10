@@ -618,6 +618,70 @@ let run_clean_anon_and_remember_matrix _dialect pool =
         (Option.is_none (Session.principal s_30d)))
     backends
 
+let run_skip_persist _dialect pool =
+  let session_activity () =
+    let req =
+      match Db.Pool.dialect pool with
+      | Db.Dialect.Postgres ->
+          Caqti_request.Infix.(
+            (Caqti_type.unit ->* Caqti_type.(t2 string string))
+            @@ "SELECT id, last_active_at::text FROM sessions")
+      | Db.Dialect.Sqlite ->
+          Caqti_request.Infix.(
+            (Caqti_type.unit ->* Caqti_type.(t2 string string))
+            @@ "SELECT id, last_active_at FROM sessions")
+    in
+    Db.Query.On_pool.collect_list ~name:"test.session_activity" pool req ()
+  in
+  let mock_clock = Eio_mock.Clock.make () in
+  let t0 = 1_700_900_000.0 in
+  Eio_mock.Clock.set_time mock_clock t0;
+  let clock = (mock_clock :> float Eio.Time.clock_ty Eio.Resource.t) in
+  let uid_s = "01950000-0000-7000-8000-000000000505" in
+  let uid = Result.get_ok (Camavel_shared.Id.User_id.of_string uid_s) in
+  insert_user pool ~id:uid_s ~email:"skip@example.com" ~verified_at:None;
+  let principal : Session.Principal.t =
+    { user_id = uid; email = "skip@example.com"; email_verified_at = None }
+  in
+  let store = Store.database ~pool () in
+  let session = store.load_or_create ~clock ~cookie_value:None in
+  Session.set_principal session (Some principal);
+  let cookie = Result.get_ok (store.persist ~clock session) in
+  let before = list_session_rows pool in
+  let activity_before = session_activity () in
+  let run ?(skip = false) () =
+    let req =
+      Http.Request.make_test
+        ~headers:[ ("Cookie", "camavel_session=" ^ cookie) ]
+        GET "/api/posts"
+    in
+    Store.Middleware.wrap ~store ~clock ~secure_cookies:false
+      ~skip_persist:(fun _ -> skip)
+      (fun _req -> Http.Response.text Http.Status.ok "ok")
+      req
+  in
+  Eio_mock.Clock.set_time mock_clock (t0 +. 60.0);
+  let skipped = run ~skip:true () in
+  Alcotest.(check int)
+    "skip_persist emits no Set-Cookie" 0
+    (List.length
+       (Http.Headers.get_all (Http.Response.headers skipped) "Set-Cookie"));
+  Alcotest.(check (list (pair string string)))
+    "skip_persist leaves the stored session untouched" before
+    (list_session_rows pool);
+  Alcotest.(check (list (pair string string)))
+    "skip_persist leaves last_active_at untouched" activity_before
+    (session_activity ());
+  Eio_mock.Clock.set_time mock_clock (t0 +. 120.0);
+  let persisted = run () in
+  Alcotest.(check bool)
+    "without skip_persist the cookie is refreshed" true
+    (Option.is_some
+       (parse_cookie_from_response ~name:"camavel_session" persisted));
+  Alcotest.(check bool)
+    "without skip_persist last_active_at changes" true
+    (activity_before <> session_activity ())
+
 let () =
   Alcotest.run "test_session_store_db"
     [
@@ -648,5 +712,12 @@ let () =
               with_sqlite_0001 run_clean_anon_and_remember_matrix);
           Alcotest.test_case "postgres 16" `Quick (fun () ->
               with_postgres_0001 run_clean_anon_and_remember_matrix);
+        ] );
+      ( "Skip_persist",
+        [
+          Alcotest.test_case "sqlite3 WAL" `Quick (fun () ->
+              with_sqlite_0001 run_skip_persist);
+          Alcotest.test_case "postgres 16" `Quick (fun () ->
+              with_postgres_0001 run_skip_persist);
         ] );
     ]

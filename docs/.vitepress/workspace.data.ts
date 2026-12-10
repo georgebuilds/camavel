@@ -125,7 +125,7 @@ function discoverMliModules(dir: string): string[] {
 
   const scan = (current: string, prefix: string) => {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
-      if (entry.name === 'test' || entry.name === 'bin' || entry.name === 'gen' || entry.name === '_build') {
+      if (entry.name === 'test' || entry.name === 'testing' || entry.name === 'bin' || entry.name === 'gen' || entry.name === '_build') {
         continue
       }
       const next = join(current, entry.name)

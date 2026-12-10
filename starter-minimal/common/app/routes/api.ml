@@ -22,3 +22,12 @@ let default_rate_limits ~proxies =
     Camavel_http.Rate_limit.Rule.per_minute ~name:"starter.api" ~limit:120
       ~key_by:(Camavel_http.Rate_limit.Key_by.user_or_ip ~proxies ());
   ]
+
+let load_principal req =
+  match Camavel_http.Request.attr Http.Context.session_key req with
+  | Some session -> Camavel_http.Session.principal session
+  | None -> None
+
+let has_credential _req = false
+let skip_session_persist _req = false
+let entries ~env:_ ~rate ~csrf = [ R.scope ~middleware:[ rate; csrf ] bindings ]

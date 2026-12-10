@@ -1,6 +1,7 @@
 (* MIT License. JSON API route bindings for starter Posts. *)
 
 module R = Camavel_http.Router
+module S = Camavel_sanctum
 module A = Starter_shared.Api_paths
 module C = Http.Controllers.Posts
 module Att = Http.Controllers.Post_attachments
@@ -15,30 +16,97 @@ let health_config (ctx : Http.Context.t) =
     ~readyz_timeout_s:ctx.env.config.readyz_timeout_s
     ?metrics_bearer_token:ctx.env.config.metrics_bearer_token ()
 
-let bindings =
+(* One declaration per route keeps the mounted metadata order identical to
+   [Starter_shared.Api_paths.all_meta]. [Token] routes are split out below: they
+   run inside [Camavel_sanctum.token_scope], the rest keep cookie CSRF. *)
+type binding =
+  | Cookie of Http.Context.t R.entry
+  | Token of S.Ability.requirement * Http.Context.t R.entry
+
+let routes =
   [
-    R.authenticated A.api_posts_index C.index_api;
-    R.authenticated A.api_posts_show C.show_api;
-    R.authenticated ~max_body_bytes:max_api_body_bytes A.api_posts_update
-      C.update_api;
-    R.verified ~max_body_bytes:max_api_body_bytes A.api_posts_publish
-      C.publish_api;
-    R.authenticated A.api_post_attachments_index Att.index_api;
-    R.authenticated ~max_body_bytes:max_attachment_body_bytes
-      A.api_post_attachments_store Att.store_api;
-    R.authenticated A.api_post_attachments_download Att.download;
-    R.authenticated A.api_post_attachments_delete Att.delete_api;
-    R.public A.healthz (fun (ctx : Http.Context.t) () req ->
-        Camavel.Health.healthz_response ~telemetry:ctx.env.telemetry
-          ~config:(health_config ctx) req);
-    R.public A.readyz (fun (ctx : Http.Context.t) () req ->
-        Camavel.Health.readyz_response ~pool:ctx.env.db
-          ?shutdown:ctx.env.shutdown ~telemetry:ctx.env.telemetry
-          ~config:(health_config ctx) req);
+    Token
+      ( S.Ability.All [ "posts:read" ],
+        R.authenticated A.api_posts_index C.index_api );
+    Token
+      ( S.Ability.All [ "posts:read" ],
+        R.authenticated A.api_posts_show C.show_api );
+    Token
+      ( S.Ability.All [ "posts:write" ],
+        R.authenticated ~max_body_bytes:max_api_body_bytes A.api_posts_update
+          C.update_api );
+    Token
+      ( S.Ability.All [ "posts:publish" ],
+        R.verified ~max_body_bytes:max_api_body_bytes A.api_posts_publish
+          C.publish_api );
+    Cookie (R.authenticated A.api_post_attachments_index Att.index_api);
+    Cookie
+      (R.authenticated ~max_body_bytes:max_attachment_body_bytes
+         A.api_post_attachments_store Att.store_api);
+    Cookie (R.authenticated A.api_post_attachments_download Att.download);
+    Cookie (R.authenticated A.api_post_attachments_delete Att.delete_api);
+    Cookie
+      (R.public A.healthz (fun (ctx : Http.Context.t) () req ->
+           Camavel.Health.healthz_response ~telemetry:ctx.env.telemetry
+             ~config:(health_config ctx) req));
+    Cookie
+      (R.public A.readyz (fun (ctx : Http.Context.t) () req ->
+           Camavel.Health.readyz_response ~pool:ctx.env.db
+             ?shutdown:ctx.env.shutdown ~telemetry:ctx.env.telemetry
+             ~config:(health_config ctx) req));
   ]
+
+let entry = function Cookie entry -> entry | Token (_, entry) -> entry
+let bindings = List.map entry routes
+
+let cookie_bindings =
+  List.filter_map
+    (function Cookie entry -> Some entry | Token _ -> None)
+    routes
+
+let token_entries =
+  List.filter_map
+    (function
+      | Token (requirement, entry) ->
+          Some (S.Middleware.requires requirement entry)
+      | Cookie _ -> None)
+    routes
 
 let default_rate_limits ~proxies =
   [
     Camavel_http.Rate_limit.Rule.per_minute ~name:"starter.api" ~limit:120
-      ~key_by:(Camavel_http.Rate_limit.Key_by.user_or_ip ~proxies ());
+      ~key_by:(S.Rate.key_by ~proxies ());
+  ]
+
+let load_principal req =
+  match S.Credential.principal req with
+  | Some principal -> Some principal
+  | None -> (
+      match Camavel_http.Request.attr Http.Context.session_key req with
+      | Some session -> Camavel_http.Session.principal session
+      | None -> None)
+
+let has_credential req = Option.is_some (S.Credential.get req)
+let skip_session_persist = S.Middleware.bearer_request
+
+let authenticate ~(env : Camavel.Env.t) =
+  let principal_of_user_id (user_id : Camavel_shared.Ids.User_id.t) =
+    match Models.Accounts.find_by_id env.db user_id with
+    | None -> None
+    | Some user ->
+        Some
+          {
+            Camavel_http.Session.Principal.user_id = user.id;
+            email = user.email;
+            email_verified_at = user.email_verified_at;
+          }
+  in
+  S.Middleware.authenticate ~pool:env.db ~clock:env.clock ~principal_of_user_id
+    ()
+
+let entries ~env ~rate ~csrf =
+  [
+    R.scope ~middleware:[ rate; csrf ] cookie_bindings;
+    S.Middleware.token_scope ~authenticate:(authenticate ~env)
+      ~middleware:[ rate; csrf ] token_entries;
   ]

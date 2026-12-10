@@ -4,7 +4,7 @@ CLI verification for camavel workflow:list, workflow:inspect, workflow:retry, an
   $ export OCAML_COLOR=never
   $ unset DATABASE_URL
 
-1. Migrate a fresh SQLite 3 database with 0001..0008 + opt-in 0010_create_workflows and verify workflow:list starts empty:
+1. Migrate a fresh SQLite 3 database with 0001..0009 + opt-in 0010_create_workflows and verify workflow:list starts empty:
 
   $ mkdir -p app_migs
   $ cp starter_migrations/* app_migs/

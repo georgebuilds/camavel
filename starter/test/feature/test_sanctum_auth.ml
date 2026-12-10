@@ -1,0 +1,468 @@
+(* MIT License. Feature tests for camavel_sanctum bearer authentication, cookie
+   isolation, CSRF bypass, ability enforcement, and starter wiring. *)
+
+module Http = Camavel_http
+module Client = Camavel_test.Test_client
+module Auth_harness = Camavel_test.Auth_harness
+module Sanctum = Camavel_sanctum
+module Testing = Camavel_sanctum_testing
+module Ids = Starter_shared.Ids
+
+let migrations_dir () =
+  let candidates =
+    [
+      "starter/database/migrations";
+      "../../database/migrations";
+      "../database/migrations";
+    ]
+  in
+  match List.find_opt Sys.file_exists candidates with
+  | Some dir -> dir
+  | None -> failwith "Could not locate starter/database/migrations"
+
+let read_file path =
+  let channel = open_in_bin path in
+  Fun.protect
+    ~finally:(fun () -> close_in channel)
+    (fun () -> really_input_string channel (in_channel_length channel))
+
+let test_migration_copy_matches_package () =
+  let dir = migrations_dir () in
+  Alcotest.(check string)
+    "starter 0009 PostgreSQL migration matches the package SQL"
+    Sanctum.Store.Migration.postgres_sql
+    (read_file (Filename.concat dir "0009_create_personal_access_tokens.sql"));
+  Alcotest.(check string)
+    "starter 0009 SQLite migration matches the package SQL"
+    Sanctum.Store.Migration.sqlite_sql
+    (read_file
+       (Filename.concat dir "0009_create_personal_access_tokens.sqlite.sql"))
+
+let count_jobs pool =
+  let req =
+    Caqti_request.Infix.(
+      (Caqti_type.unit ->! Caqti_type.int64) @@ "SELECT COUNT(*) FROM jobs")
+  in
+  Camavel_db.Query.On_pool.find ~name:"test.count_jobs" pool req ()
+
+let make_env ~sw ~stdenv ~clock ~pool () =
+  let cfg =
+    Camavel.Config.make_test ~asset_version:"test-v1"
+      ~session_driver:Http.Session_store.Database ()
+  in
+  let executor_pool =
+    Eio.Executor_pool.create ~sw ~domain_count:1 stdenv#domain_mgr
+  in
+  let sessions = Http.Session_store.database ~pool () in
+  Camavel.Env.make ~config:cfg ~clock ~fs:stdenv#fs
+    ~net:(stdenv#net :> [ `Generic ] Eio.Net.ty Eio.Resource.t)
+    ~executor_pool ~db:pool ~sessions ()
+
+let make_handler env =
+  Starter_app.Application.make_handler
+    ~inertia_assets:(Camavel_inertia.Vite.test_stub ~asset_version:"test-v1" ())
+    ~password_cost:Auth_harness.fast_password_cost env
+
+let header_opt headers name =
+  let target = String.lowercase_ascii name in
+  List.find_map
+    (fun (k, v) ->
+      if String.equal (String.lowercase_ascii k) target then Some v else None)
+    headers
+
+let contains_substring ~haystack ~needle =
+  let hlen = String.length haystack and nlen = String.length needle in
+  let rec loop i =
+    if nlen = 0 then true
+    else if i + nlen > hlen then false
+    else if String.sub haystack i nlen = needle then true
+    else loop (i + 1)
+  in
+  loop 0
+
+let set_cookie_headers (resp : Client.test_response) =
+  List.filter_map
+    (fun (name, value) ->
+      if String.equal (String.lowercase_ascii name) "set-cookie" then Some value
+      else None)
+    resp.headers
+
+let body_json (resp : Client.test_response) = Yojson.Safe.from_string resp.body
+
+let json_string json key =
+  Yojson.Safe.Util.member key json |> Yojson.Safe.Util.to_string
+
+let exec_sql pool sql =
+  Camavel_db.Pool.with_connection pool (fun conn ->
+      match Camavel_db.Pool.Internal.exec_oneshot conn sql with
+      | Ok () -> ()
+      | Error err ->
+          Alcotest.failf "SQL failed: %s (%s)" sql (Caqti_error.show err))
+
+let list_sessions pool =
+  let req =
+    match Camavel_db.Pool.dialect pool with
+    | Camavel_db.Dialect.Postgres ->
+        Caqti_request.Infix.(
+          (Caqti_type.unit ->* Caqti_type.(t2 string string))
+          @@ "SELECT id, payload::text FROM sessions")
+    | Camavel_db.Dialect.Sqlite ->
+        Caqti_request.Infix.(
+          (Caqti_type.unit ->* Caqti_type.(t2 string string))
+          @@ "SELECT id, payload FROM sessions")
+  in
+  Camavel_db.Query.On_pool.collect_list ~name:"test.sanctum.list_sessions" pool
+    req ()
+
+let ptime_of_float value =
+  match Ptime.of_float_s value with Some value -> value | None -> assert false
+
+let add_days value days =
+  match Ptime.add_span value (Ptime.Span.of_int_s (days * 86_400)) with
+  | Some value -> value
+  | None -> assert false
+
+let issue ~clock ~pool ~user_id ?abilities ?created_at ?expires_at () =
+  Testing.issue ~clock ~pool ~user_id ?abilities ?created_at ?expires_at ()
+
+let bearer issued = [ Testing.authorization_header issued ]
+
+let run_authentication_matrix _dialect pool =
+  Eio_main.run @@ fun stdenv ->
+  Eio.Switch.run @@ fun sw ->
+  let mock_clock = Eio_mock.Clock.make () in
+  let now_s = 1_700_100_000.0 in
+  Eio_mock.Clock.set_time mock_clock now_s;
+  let clock = (mock_clock :> float Eio.Time.clock_ty Eio.Resource.t) in
+  let env = make_env ~sw ~stdenv ~clock ~pool () in
+  Starter_test_support.Factories.reset_sequences ();
+  let handler = make_handler env in
+  let user =
+    Starter_test_support.Factories.User_factory.create ~verified:true
+      ~email:"sanctum-reader@example.test" pool
+  in
+  let post =
+    Starter_test_support.Factories.Post_factory.create ~author_id:user.id
+      ~slug:"sanctum-visible" ~title:"Sanctum visible post" ~status:`Draft
+      ~body:"Visible only to its owner." pool
+  in
+  let post_path = "/api/posts/" ^ Ids.Post_id.to_string post.id in
+  let issued = issue ~clock ~pool ~user_id:user.id () in
+  let client = Client.make ~sw handler in
+
+  (* Cookie request without a token still behaves as today. *)
+  let anonymous = Client.get client "/api/posts" in
+  Client.assert_status 401 anonymous;
+  Alcotest.(check string)
+    "anonymous API answer" "unauthenticated"
+    (json_string (body_json anonymous) "error");
+
+  (* A live token authenticates as its owner over a real handler. *)
+  let with_token = Client.get client ~headers:(bearer issued) "/api/posts" in
+  Client.assert_status 200 with_token;
+  Alcotest.(check int)
+    "no Set-Cookie on a bearer response" 0
+    (List.length (set_cookie_headers with_token));
+  Alcotest.(check bool)
+    "owner's draft is visible" true
+    (contains_substring ~haystack:with_token.body ~needle:"Sanctum visible post");
+
+  (* Missing, malformed, unknown, wrong-secret, expired, and revoked tokens all
+     answer the same 401 with an RFC 6750 challenge. *)
+  let assert_invalid label response =
+    Client.assert_status 401 response;
+    let header =
+      Option.value (header_opt response.headers "WWW-Authenticate") ~default:""
+    in
+    Alcotest.(check bool)
+      (label ^ " names invalid_token")
+      true
+      (String.length header > 0
+      && contains_substring ~haystack:header ~needle:"invalid_token");
+    Alcotest.(check string)
+      (label ^ " body error") "invalid_token"
+      (json_string (body_json response) "error")
+  in
+  let malformed =
+    Client.get client
+      ~headers:[ ("Authorization", "Bearer not-a-token") ]
+      "/api/posts"
+  in
+  assert_invalid "malformed" malformed;
+  let repeated =
+    Client.get client
+      ~headers:
+        [
+          ("Authorization", "Bearer " ^ issued.plain);
+          ("Authorization", "Bearer " ^ issued.plain);
+        ]
+      "/api/posts"
+  in
+  assert_invalid "repeated header" repeated;
+  let unknown_token = Sanctum.Token.generate () in
+  let unknown =
+    Client.get client
+      ~headers:
+        [
+          ( "Authorization",
+            "Bearer "
+            ^ Sanctum.Token.Plain.reveal (Sanctum.Token.plain unknown_token) );
+        ]
+      "/api/posts"
+  in
+  assert_invalid "unknown handle" unknown;
+  let wrong_hash = Sanctum.Token.hash (Sanctum.Token.generate ()) in
+  exec_sql pool
+    (Printf.sprintf
+       "UPDATE personal_access_tokens SET token_hash = '%s' WHERE lookup_id = \
+        '%s'"
+       wrong_hash issued.token.lookup_id);
+  let wrong_secret = Client.get client ~headers:(bearer issued) "/api/posts" in
+  assert_invalid "wrong secret" wrong_secret;
+  (* Restore the hash so the rest of the test can use the token. *)
+  exec_sql pool
+    (Printf.sprintf
+       "UPDATE personal_access_tokens SET token_hash = '%s' WHERE lookup_id = \
+        '%s'"
+       issued.token.token_hash issued.token.lookup_id);
+
+  let expired =
+    issue ~clock ~pool ~user_id:user.id
+      ~created_at:(add_days (ptime_of_float now_s) (-10))
+      ~expires_at:(add_days (ptime_of_float now_s) (-1))
+      ()
+  in
+  let expired_response =
+    Client.get client ~headers:(bearer expired) "/api/posts"
+  in
+  assert_invalid "expired" expired_response;
+  let revoked = issue ~clock ~pool ~user_id:user.id () in
+  (match
+     Camavel_db.Tx.transaction pool (fun tx ->
+         Ok
+           (Sanctum.Store.revoke tx ~now:(ptime_of_float now_s)
+              ~id:revoked.token.id ~reason:Sanctum.Store.Operator))
+   with
+  | Ok true -> ()
+  | Ok false -> Alcotest.fail "revoke did not update the row"
+  | Error () -> Alcotest.fail "revoke transaction failed");
+  let revoked_response =
+    Client.get client ~headers:(bearer revoked) "/api/posts"
+  in
+  assert_invalid "revoked" revoked_response;
+
+  let same_body =
+    malformed.body = unknown.body
+    && malformed.body = wrong_secret.body
+    && malformed.body = expired_response.body
+    && malformed.body = revoked_response.body
+  in
+  Alcotest.(check bool)
+    "every invalid-token cause has the same body" true same_body;
+
+  (* Ability enforcement: read token on a write route, write token on a read. *)
+  let read_only = issue ~clock ~pool ~user_id:user.id () in
+  let forbidden =
+    Client.request client ~headers:(bearer read_only) ~with_csrf:false
+      Camavel_shared.Route.Method.PATCH post_path ~body:"{}"
+  in
+  Client.assert_status 403 forbidden;
+  Alcotest.(check string)
+    "ability refusal error" "insufficient_scope"
+    (json_string (body_json forbidden) "error");
+  let challenge =
+    Option.value (header_opt forbidden.headers "WWW-Authenticate") ~default:""
+  in
+  Alcotest.(check bool)
+    "ability refusal names scope" true
+    (String.length challenge > 0
+    && contains_substring ~haystack:challenge ~needle:"insufficient_scope"
+    && contains_substring ~haystack:challenge ~needle:"posts:write");
+
+  (* A session passes every ability check. *)
+  let principal : Http.Session.Principal.t =
+    {
+      user_id = user.id;
+      email = user.email;
+      email_verified_at = user.email_verified_at;
+    }
+  in
+  let cookie_client =
+    Client.make ~sw handler
+    |> Auth_harness.acting_as ~store:env.sessions ~clock principal
+  in
+  Client.assert_status 200 (Client.get cookie_client "/api/posts");
+
+  (* An unverified owner cannot reach a verified token route. *)
+  let unverified_user =
+    Starter_test_support.Factories.User_factory.create ~verified:false
+      ~email:"sanctum-unverified@example.test" pool
+  in
+  let unverified_post =
+    Starter_test_support.Factories.Post_factory.create
+      ~author_id:unverified_user.id ~slug:"sanctum-unverified"
+      ~title:"Sanctum unverified post" ~status:`Draft ~body:"Body." pool
+  in
+  let unverified_token =
+    issue ~clock ~pool ~user_id:unverified_user.id
+      ~abilities:[ "posts:publish" ] ()
+  in
+  let unverified_publish =
+    Client.request client ~headers:(bearer unverified_token) ~with_csrf:false
+      Camavel_shared.Route.Method.POST
+      ("/api/posts/" ^ Ids.Post_id.to_string unverified_post.id ^ "/publish")
+      ~body:""
+  in
+  Client.assert_status 403 unverified_publish;
+  Alcotest.(check string)
+    "unverified token route answer" "email_unverified"
+    (json_string (body_json unverified_publish) "error");
+
+  (* Outside every token scope a bearer header is ignored: 401, not token data. *)
+  let outside =
+    Client.get client ~headers:(bearer issued)
+      ("/api/posts/" ^ Ids.Post_id.to_string post.id ^ "/attachments")
+  in
+  Client.assert_status 401 outside;
+  Alcotest.(check string)
+    "outside scope is unauthenticated" "unauthenticated"
+    (json_string (body_json outside) "error");
+
+  Alcotest.(check int)
+    "no jobs were created by the matrix" 0
+    (Int64.to_int (count_jobs pool))
+
+let run_cookie_isolation_and_csrf _dialect pool =
+  Eio_main.run @@ fun stdenv ->
+  Eio.Switch.run @@ fun sw ->
+  let mock_clock = Eio_mock.Clock.make () in
+  let now_s = 1_700_200_000.0 in
+  Eio_mock.Clock.set_time mock_clock now_s;
+  let clock = (mock_clock :> float Eio.Time.clock_ty Eio.Resource.t) in
+  let env = make_env ~sw ~stdenv ~clock ~pool () in
+  Starter_test_support.Factories.reset_sequences ();
+  let handler = make_handler env in
+  let cookie_user =
+    Starter_test_support.Factories.User_factory.create ~verified:true
+      ~email:"sanctum-cookie@example.test" pool
+  in
+  let token_user =
+    Starter_test_support.Factories.User_factory.create ~verified:true
+      ~email:"sanctum-token@example.test" pool
+  in
+  let cookie_post =
+    Starter_test_support.Factories.Post_factory.create ~author_id:cookie_user.id
+      ~slug:"sanctum-cookie-draft" ~title:"Cookie owner draft" ~status:`Draft
+      ~body:"Cookie body." pool
+  in
+  let token_post =
+    Starter_test_support.Factories.Post_factory.create ~author_id:token_user.id
+      ~slug:"sanctum-token-draft" ~title:"Token owner draft" ~status:`Draft
+      ~body:"Token body." pool
+  in
+  let token_post_path = "/api/posts/" ^ Ids.Post_id.to_string token_post.id in
+  let cookie_principal : Http.Session.Principal.t =
+    {
+      user_id = cookie_user.id;
+      email = cookie_user.email;
+      email_verified_at = cookie_user.email_verified_at;
+    }
+  in
+  let issued =
+    issue ~clock ~pool ~user_id:token_user.id
+      ~abilities:[ "posts:read"; "posts:publish" ]
+      ()
+  in
+  let client =
+    Client.make ~sw handler
+    |> Auth_harness.acting_as ~store:env.sessions ~clock cookie_principal
+  in
+  let sessions_before = list_sessions pool in
+  Alcotest.(check int) "cookie session exists" 1 (List.length sessions_before);
+
+  (* A bearer credential wins over a presented cookie, and the cookie is not
+     refreshed: no Set-Cookie and no session write. *)
+  let mixed = Client.get client ~headers:(bearer issued) "/api/posts" in
+  Client.assert_status 200 mixed;
+  Alcotest.(check int)
+    "mixed bearer/cookie response has no Set-Cookie" 0
+    (List.length (set_cookie_headers mixed));
+  let mixed_body = mixed.body in
+  Alcotest.(check bool)
+    "token owner's draft is visible" true
+    (contains_substring ~haystack:mixed_body ~needle:"Token owner draft");
+  Alcotest.(check bool)
+    "cookie owner's draft is not visible" false
+    (contains_substring ~haystack:mixed_body ~needle:"Cookie owner draft");
+  Alcotest.(check (list (pair string string)))
+    "stale cookie session is untouched" sessions_before (list_sessions pool);
+
+  (* A failed bearer request does not fall back to the valid cookie. *)
+  let failed =
+    Client.get client
+      ~headers:[ ("Authorization", "Bearer definitely-not-a-token") ]
+      "/api/posts"
+  in
+  Client.assert_status 401 failed;
+  Alcotest.(check string)
+    "failed bearer is invalid_token, not cookie data" "invalid_token"
+    (json_string (body_json failed) "error");
+  Alcotest.(check (list (pair string string)))
+    "failed bearer leaves the cookie session untouched" sessions_before
+    (list_sessions pool);
+
+  (* A bearer POST succeeds without CSRF even with the stale cookie present. *)
+  let published =
+    Client.request client ~headers:(bearer issued) ~with_csrf:false
+      Camavel_shared.Route.Method.POST
+      (token_post_path ^ "/publish")
+      ~body:""
+  in
+  Client.assert_status 200 published;
+  Alcotest.(check int)
+    "bearer POST has no Set-Cookie" 0
+    (List.length (set_cookie_headers published));
+
+  (* A cookie POST without CSRF still fails. *)
+  let cookie_patch =
+    Client.request client ~with_csrf:false Camavel_shared.Route.Method.PATCH
+      ("/api/posts/" ^ Ids.Post_id.to_string cookie_post.id)
+      ~body:{|{"title":"Changed by cookie"}|}
+  in
+  Client.assert_status 419 cookie_patch;
+
+  (* Tear-down: when the cookie's session row is gone, a bearer request works
+     and does not recreate or clear a session cookie. *)
+  ignore
+    (Camavel_http.Session_store.revoke_user_sessions pool
+       ~user_id:cookie_user.id);
+  Alcotest.(check int)
+    "session row removed" 0
+    (List.length (list_sessions pool));
+  let after_teardown =
+    Client.get client ~headers:(bearer issued) "/api/posts"
+  in
+  Client.assert_status 200 after_teardown;
+  Alcotest.(check int)
+    "torn-down session emits no Set-Cookie" 0
+    (List.length (set_cookie_headers after_teardown));
+  Alcotest.(check int)
+    "torn-down session is not recreated" 0
+    (List.length (list_sessions pool))
+
+let () =
+  let mdir = migrations_dir () in
+  Alcotest.run "test_sanctum_auth"
+    [
+      ( "migration_copy",
+        [
+          Alcotest.test_case "0009 matches the package SQL" `Quick
+            test_migration_copy_matches_package;
+        ] );
+      ( "Authentication_and_abilities",
+        Camavel_test.Db_harness.dual_dialect_cases ~migrations_dir:mdir
+          "token authentication matrix" run_authentication_matrix );
+      ( "Cookie_isolation_and_csrf",
+        Camavel_test.Db_harness.dual_dialect_cases ~migrations_dir:mdir
+          "bearer cookies and CSRF" run_cookie_isolation_and_csrf );
+    ]

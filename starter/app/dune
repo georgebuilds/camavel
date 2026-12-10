@@ -11,6 +11,7 @@
   camavel_http
   camavel_html
   camavel_inertia
+  camavel_sanctum
   caqti
   caqti.classic
   eio

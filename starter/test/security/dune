@@ -33,4 +33,5 @@
   (package camavel_http)
   (package camavel_migrations)
   (package camavel_html)
-  (package camavel_inertia)))
+  (package camavel_inertia)
+  (package camavel_sanctum)))

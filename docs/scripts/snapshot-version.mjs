@@ -139,6 +139,7 @@ function discoverMliModules(dir) {
     for (const entry of entries) {
       if (
         entry.name === 'test' ||
+        entry.name === 'testing' ||
         entry.name === 'bin' ||
         entry.name === 'gen' ||
         entry.name === '_build'

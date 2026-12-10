@@ -44,6 +44,10 @@ Negative compile-fail proofs for access-indexed GADT routes, Verified_principal.
   >  (name bad_db_url_contract)
   >  (modules bad_db_url_contract)
   >  (libraries camavel_db camavel_shared))
+  > (executable
+  >  (name bad_token_scope)
+  >  (modules bad_token_scope)
+  >  (libraries camavel_http camavel_sanctum starter_shared))
   > EOF
 
   $ printf '%s\n' 'let _entry = Camavel_http.Router.public Starter_shared.Web_paths.posts_edit (fun () _id _req -> Camavel_http.Response.empty Camavel_http.Status.ok)' > bad_auth_on_public.ml
@@ -52,6 +56,7 @@ Negative compile-fail proofs for access-indexed GADT routes, Verified_principal.
   $ printf '%s\n' 'let _forged (p : Camavel_http.Session.Principal.t) : Camavel_http.Session.Verified_principal.t = p' > bad_forged_verified.ml
   $ printf '%s\n' 'let (_ : Camavel.Secret.t Camavel_shared.Contract.t) = Camavel_shared.Contract.string' > bad_secret_contract.ml
   $ printf '%s\n' 'let (_ : Camavel_db.Database_url.t Camavel_shared.Contract.t) = Camavel_shared.Contract.string' > bad_db_url_contract.ml
+  $ printf '%s\n' 'let _scope = Camavel_sanctum.Middleware.token_scope ~authenticate:(fun handler req -> handler req) [ Camavel_http.Router.authenticated Starter_shared.Api_paths.api_posts_index (fun () _principal () _req -> Camavel_http.Response.empty Camavel_http.Status.ok) ]' > bad_token_scope.ml
 
   $ dune build policies/starter_policies.cma && echo "policies_lib_ok"
   policies_lib_ok
@@ -87,3 +92,9 @@ Negative compile-fail proofs for access-indexed GADT routes, Verified_principal.
   $ dune build bad_db_url_contract.exe > bad_db_url_contract.out 2>&1; echo "db_url_contract_rc=$?"; tr '\n' ' ' < bad_db_url_contract.out | sed 's/  */ /g' | grep -Eo "Type string is not compatible with type Camavel_db\.Database_url\.t"
   db_url_contract_rc=1
   Type string is not compatible with type Camavel_db.Database_url.t
+
+5. Entering a token scope without declaring an ability fails compilation:
+
+  $ dune build bad_token_scope.exe > bad_token_scope.out 2>&1; echo "token_scope_rc=$?"; tr '\n' ' ' < bad_token_scope.out | sed 's/  */ /g' | grep -Eo "Camavel_sanctum\.Middleware\.guarded"
+  token_scope_rc=1
+  Camavel_sanctum.Middleware.guarded

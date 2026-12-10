@@ -633,12 +633,20 @@
         "workspaceLabel": "Official add-on (root workspace)",
         "apiHref": "/api/camavel_sanctum/index.html",
         "modules": [
+          "Ability",
           "Bearer",
           "Camavel_sanctum",
+          "Credential",
+          "Middleware",
+          "Rate",
           "Store",
           "Token"
         ],
         "moduleLinks": [
+          {
+            "name": "Ability",
+            "apiHref": "/api/camavel_sanctum/Camavel_sanctum/Ability/index.html"
+          },
           {
             "name": "Bearer",
             "apiHref": "/api/camavel_sanctum/Camavel_sanctum/Bearer/index.html"
@@ -646,6 +654,18 @@
           {
             "name": "Camavel_sanctum",
             "apiHref": "/api/camavel_sanctum/Camavel_sanctum/index.html"
+          },
+          {
+            "name": "Credential",
+            "apiHref": "/api/camavel_sanctum/Camavel_sanctum/Credential/index.html"
+          },
+          {
+            "name": "Middleware",
+            "apiHref": "/api/camavel_sanctum/Camavel_sanctum/Middleware/index.html"
+          },
+          {
+            "name": "Rate",
+            "apiHref": "/api/camavel_sanctum/Camavel_sanctum/Rate/index.html"
           },
           {
             "name": "Store",

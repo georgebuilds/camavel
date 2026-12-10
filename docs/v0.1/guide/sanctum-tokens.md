@@ -14,8 +14,8 @@ description: "Sanctum-style personal access tokens for Camavel: hashed bearer cr
 
 The package is opt-in. Applications that do not accept bearer credentials do not depend on it, and the core `camavel` runtime does not pull it in.
 
-::: warning Phase 1 scaffold
-This package is being delivered in phases. The first phase publishes the package, its opam metadata, and the documentation plumbing. Token generation, checksums, SHA-256 hashing, strict `Authorization` parsing, dual-dialect storage for `personal_access_tokens` and `personal_access_token_events`, and the first migration are implemented. The authenticating middleware, abilities, and the operator commands arrive in the pull requests that follow. The API signatures below are the intended shape and are confirmed as each module lands.
+::: warning Phase 2 authentication
+Token generation, strict `Authorization` parsing, dual-dialect storage, the first migration, the authenticating middleware, exact ability requirements, and the fail-closed token scope are implemented. The ability registry, the operator commands (`camavel token:*`), the management API, and the settings page arrive in the pull requests that follow. Ability names match exactly in this release; `posts:*` and `*` are not yet wildcards.
 :::
 
 ## Installation
@@ -28,6 +28,12 @@ opam install camavel_sanctum
 
 Then add `camavel_sanctum` to the `(libraries ...)` stanza of the server library that handles API routes. The package depends on `camavel`, `camavel_shared`, `camavel_db`, `camavel_migrations`, and `camavel_http` at the same version, so it always matches the core it was tested with.
 
+Feature suites that need to mint a token add the test-only sublibrary:
+
+```
+(libraries camavel_sanctum.testing)
+```
+
 ## Token format
 
 A token is one string with four parts:
@@ -37,7 +43,7 @@ A token is one string with four parts:
 | Prefix | `cmv_pat_` by default, configurable at startup | Lets a secret scanner and a person recognize a Camavel token. |
 | Lookup id | 12 base62 characters | The public handle. It finds the row through a unique index and is safe to log. |
 | Secret | 43 base62 characters, about 256 bits | The credential. Only its SHA-256 hex digest is stored. |
-| Checksum | 6 base62 characters of a CRC-32 over the lookup id and secret | Rejects a mistyped or truncated token without a database query. It is not a security control. |
+| Checksum | 6 base62 characters of a CRC-32 over the lookup id and secret | Rejects a mistyped or truncated token without a query. It is not a security control. |
 
 The default token is 69 bytes. Parsing rejects a wrong prefix, a wrong length, non-base62 characters, and a bad checksum before any query, and refuses input longer than 256 bytes.
 
@@ -66,16 +72,100 @@ let presented_token req =
 
 A request without a bearer header, or with another scheme, takes the cookie path. A malformed or repeated bearer header is refused and does not fall back to the cookie.
 
-## Intended pieces
+## Wire token authentication
+
+Three wiring points in the application handler are enough. First, `load_principal` reads the credential before the session, so a token request reaches every `Router.authenticated` and `Router.verified` handler as its owner:
+
+```ocaml check
+let load_principal req =
+  match Camavel_sanctum.Credential.principal req with
+  | Some principal -> Some principal
+  | None -> (
+      match
+        Camavel_http.Request.attr Camavel_http.Session_store.Middleware.session_key
+          req
+      with
+      | Some session -> Camavel_http.Session.principal session
+      | None -> None)
+```
+
+The authenticating middleware needs the database pool, a clock, and a function that resolves an owner id to the current principal. The package does not assume a users table shape, so an application passes its own account repository:
+
+```ocaml check
+let authenticate ~pool ~clock ~principal_of_user_id =
+  Camavel_sanctum.Middleware.authenticate ~pool ~clock ~principal_of_user_id ()
+```
+
+Second, API CSRF skips a request that carries a credential, because a bearer header cannot be attached by a forged form and a cross-origin script request with a custom header needs a preflight Camavel does not answer:
+
+```ocaml check
+let api_csrf_mw ~verify ~next req =
+  if Option.is_some (Camavel_sanctum.Credential.get req) then next req
+  else verify req
+
+let _skip_credential_request = api_csrf_mw
+```
+
+Third, the API rate limit keys a token request by its public lookup id and falls back to the existing user-or-IP key for a cookie request:
+
+```ocaml check
+let api_rate_limits ~proxies =
+  [
+    Camavel_http.Rate_limit.Rule.per_minute ~name:"starter.api" ~limit:120
+      ~key_by:(Camavel_sanctum.Rate.key_by ~proxies ());
+  ]
+```
+
+## Fail-closed token scopes
+
+`requires` attaches an ability requirement to one route, and `token_scope` accepts only guarded routes. A bare `Router.entry` does not typecheck, so a route cannot enter a token scope without declaring what a token must hold:
+
+```ocaml check
+let token_routes ~authenticate =
+  Camavel_sanctum.Middleware.token_scope ~authenticate
+    [
+      Camavel_sanctum.Middleware.requires
+        (Camavel_sanctum.Ability.All [ "posts:read" ])
+        (Camavel_http.Router.authenticated
+           Starter_shared.Api_paths.api_posts_index
+           (fun () _principal () _req ->
+             Camavel_http.Response.empty Camavel_http.Status.ok));
+    ]
+```
+
+`token_scope` runs authentication first, then any `~middleware` you pass (a rate limiter and CSRF policy see the credential), then the ability check. A session request carries no credential and passes the ability check unchanged. A token without a required ability gets `403 insufficient_scope` with a `WWW-Authenticate` challenge; a missing, malformed, unknown, expired, revoked, or wrong-secret token gets the same `401 invalid_token` answer and never falls back to a presented cookie.
+
+`Credential.get` is `None` for a cookie request, so a handler can tell how the request authenticated. `Credential.principal` returns the owner, `Credential.lookup_id` returns the public handle, and `Credential.abilities` returns the token's exact names.
+
+## Cookie and CSRF behavior
+
+A bearer request does not refresh a session cookie that a client happens to send with it. Pass `~skip_persist:Camavel_sanctum.Middleware.bearer_request` to `Camavel_http.Session_store.Middleware.wrap`: the session is still loaded if a handler asks for it, but the store is not written and no `Set-Cookie` header is emitted for a request that carries a bearer header. A bearer response therefore never mints or extends a session, and a stale cookie does not keep one alive.
+
+The token routes themselves are not token scopes. Management routes later in this series require a session, keep `Csrf.Enforce`, and cannot be reached with a token.
+
+## Test helper
+
+`Camavel_sanctum.testing` issues a real database row for a feature suite and returns the one-time plain string:
+
+```ocaml check
+let issue_token ~clock ~pool ~user_id =
+  Camavel_sanctum_testing.issue ~clock ~pool ~user_id
+    ~abilities:[ "posts:read" ] ()
+```
+
+The helper uses the same `Token`, `Store.insert`, and migration as production code. `authorization_header issued` returns the `("Authorization", "Bearer ...")` pair for a test client.
+
+## The pieces
 
 | Module | Purpose |
 | --- | --- |
 | `Camavel_sanctum.Token` | Generate, parse, checksum, and hash tokens. `Token.Plain.t` is abstract and prints as `<REDACTED>`. |
 | `Camavel_sanctum.Bearer` | Strict `Authorization` header parsing: one header, any letter case for the scheme, and a bounded length. |
 | `Camavel_sanctum.Store` | Dual-dialect queries for `personal_access_tokens` and `personal_access_token_events`, registered in `Camavel_db.Query_registry`. |
+| `Camavel_sanctum.Ability` | Requirement shapes and exact-name matching. |
 | `Camavel_sanctum.Credential` | The typed request attribute carrying the token id, owner principal, abilities, and expiry. |
-| `Camavel_sanctum.Middleware` | The authenticating middleware and the session-only management scope. |
-| `Camavel_sanctum.Ability` | The ability registry, wildcard grammar, matching, and enforcement middleware. |
+| `Camavel_sanctum.Middleware` | The authenticating middleware, `requires`, and the fail-closed `token_scope`. |
+| `Camavel_sanctum.Rate` | The per-token rate-limit key extractor. |
 
 ## Storage outline
 
@@ -92,6 +182,8 @@ The package embeds the SQL and registers its migration source under the `camavel
 let migration_source ~directory =
   Camavel_sanctum.Store.Migration.source ~directory
 ```
+
+The starter ships the same pair as `0009_create_personal_access_tokens.sql` and `.sqlite.sql` for its single-directory migration runner, and a feature test asserts the copy matches the embedded SQL exactly.
 
 Every query is registered for both dialects through `Camavel_db.Query_registry`, and the tests run every case with `Camavel_test.Db_harness.dual_dialect_cases`. The schema rejects a short hash, an expiry that is not after creation, and a revocation timestamp without a reason, and the indexes cover lookup, owner listing, active counts, wallet unlinking, last-used writes, and pruning.
 

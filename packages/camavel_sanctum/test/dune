@@ -1,5 +1,5 @@
 (tests
- (names test_token test_bearer test_store)
+ (names test_token test_bearer test_store test_ability test_credential)
  (package camavel_sanctum)
  (libraries
   camavel_sanctum

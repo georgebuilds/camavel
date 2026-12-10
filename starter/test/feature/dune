@@ -159,6 +159,32 @@
   alcotest))
 
 (test
+ (name test_sanctum_auth)
+ (modules test_sanctum_auth)
+ (deps
+  (source_tree ../../database/migrations))
+ (libraries
+  starter_app
+  starter_shared
+  starter_test_support
+  camavel
+  camavel_shared
+  camavel_db
+  camavel_http
+  camavel_html
+  camavel_inertia
+  camavel_sanctum
+  camavel_sanctum.testing
+  camavel_test
+  caqti
+  eio
+  eio_main
+  eio.mock
+  ptime
+  yojson
+  alcotest))
+
+(test
  (name test_route_auth_and_security)
  (modules test_route_auth_and_security)
  (deps

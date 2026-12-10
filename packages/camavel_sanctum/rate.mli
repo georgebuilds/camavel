@@ -7,7 +7,7 @@ val key_by :
 (** Keys a request that carries an authenticated credential by its public lookup
     id ([token:<lookup_id>]), so one token has its own budget and two clients
     behind one address do not share one. A cookie or unauthenticated request
-    falls back to {!val:Camavel_http.Rate_limit.Key_by.user_or_ip}, preserving
+    falls back to [Camavel_http.Rate_limit.Key_by.user_or_ip], preserving
     today's behaviour.
 
     The extractor must run after the authenticating middleware: inside

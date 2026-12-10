@@ -18,7 +18,7 @@ val authenticate :
   Camavel_http.Middleware.t
 (** Builds the middleware that turns one well-formed, live bearer token into a
     {!module:Camavel_sanctum.Credential} attribute and attaches the token
-    owner's {!module:Camavel_http.Session.Principal}. A request without a bearer
+    owner's [Camavel_http.Session.Principal.t]. A request without a bearer
     header passes through unchanged. A malformed, repeated, unknown, expired,
     revoked, or wrong-secret token receives the same [401 invalid_token] answer,
     without a database query when the token does not parse, and never falls back

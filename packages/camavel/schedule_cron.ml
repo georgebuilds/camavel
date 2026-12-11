@@ -479,10 +479,8 @@ module Cron = struct
                   match range_res with
                   | Error _ as e -> e
                   | Ok (lo, hi) ->
-                      let v = ref lo in
-                      while !v <= hi do
-                        bits.(normalize !v) <- true;
-                        v := !v + step
+                      for v = lo to hi do
+                        if (v - lo) mod step = 0 then bits.(normalize v) <- true
                       done;
                       parse_parts rest))
       in

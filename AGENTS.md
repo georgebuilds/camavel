@@ -2,6 +2,8 @@
 
 Keep the affected pages in `docs/` up to date in the same change whenever you change documented setup, toolchain pins, runnable commands, or user-facing behavior. From the repository root, install the docs dependencies with `npm --prefix docs ci` and verify with `npm --prefix docs run build && npm --prefix docs run verify:dist`.
 
+Update affected concepts in the [Camavel Knowledge Bundle](docs/knowledge/index.md) and validate them with `knp --root docs/knowledge validate --strict --check-links-from AGENTS.md`.
+
 ## Unified `odoc` API reference, minor-version snapshots, and compiled snippets
 
 - Build API docs with `ODOC_WARN_ERROR=true dune build @install @doc` and `OCAMLPATH="$PWD/_build/install/default/lib" ODOC_WARN_ERROR=true dune build --workspace "$PWD/dune-workspace.drivers" --root drivers @doc`, then stage them into gitignored `docs/public/api/` with `npm --prefix docs run sync:odoc` (also run automatically by `npm --prefix docs run build`).

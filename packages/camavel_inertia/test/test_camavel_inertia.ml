@@ -767,6 +767,36 @@ let test_ssr_transport_and_sanitizer () =
        (Inertia.Ssr.sanitize_ssr_body ~app_id:"app"
           "<section id=\"app\">Hi</section>"))
 
+let test_ssr_cancelled_probe_releases_slot () =
+  Eio_main.run @@ fun stdenv ->
+  let clock = stdenv#clock in
+  let mode = ref `Fail in
+  let entered, entered_resolver = Eio.Promise.create () in
+  let cfg =
+    Inertia.Ssr.make_with_dispatcher ~clock ~failure_threshold:1 ~cooldown_ms:1
+      (fun _ ->
+        match !mode with
+        | `Fail -> Ok (503, "")
+        | `Block ->
+            Eio.Promise.resolve entered_resolver ();
+            Eio.Fiber.await_cancel ()
+        | `Recover ->
+            Ok (200, "{\"head\":[],\"body\":\"<div id=\\\"app\\\"></div>\"}"))
+  in
+  let render () =
+    Inertia.Ssr.render cfg ~app_id:"app" ~component:"Home" ~url:"/" `Null
+  in
+  ignore (render ());
+  Eio.Time.sleep clock 0.01;
+  mode := `Block;
+  Eio.Fiber.first
+    (fun () -> ignore (render ()))
+    (fun () -> Eio.Promise.await entered);
+  mode := `Recover;
+  match render () with
+  | Inertia.Ssr.Rendered _ -> ()
+  | _ -> Alcotest.fail "Expected another probe after cancellation"
+
 let test_ssr_timeout_cap_and_circuit_breaker () =
   Eio_main.run @@ fun stdenv ->
   let clock = stdenv#clock in
@@ -1725,6 +1755,8 @@ let () =
           Alcotest.test_case
             "bounded timeout, size cap, and atomic circuit breaker transitions"
             `Quick test_ssr_timeout_cap_and_circuit_breaker;
+          Alcotest.test_case "cancelled probe releases the slot" `Quick
+            test_ssr_cancelled_probe_releases_slot;
           Alcotest.test_case
             "live Eio loopback TCP (chunked) and Unix socket round-trips" `Quick
             test_ssr_live_tcp_and_unix_wrapped;

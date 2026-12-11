@@ -31,7 +31,7 @@ type outcome =
 type cb_internal =
   | Cb_closed of { failures : int }
   | Cb_open of { open_until : float }
-  | Cb_half_open of { probe_in_flight : bool; open_until : float }
+  | Cb_half_open of { open_until : float }
 
 type dispatch_mode =
   | Network of {
@@ -508,18 +508,14 @@ let rec try_acquire_cb cfg =
   let now = Eio.Time.now cfg.clock in
   let cur = Atomic.get cfg.cb in
   match cur with
-  | Cb_closed _ -> true
+  | Cb_closed _ -> `Ready
   | Cb_open { open_until } ->
-      if now < open_until then false
+      if now < open_until then `Blocked
       else
-        let next = Cb_half_open { probe_in_flight = true; open_until } in
-        if Atomic.compare_and_set cfg.cb cur next then true
+        let probe = Cb_half_open { open_until } in
+        if Atomic.compare_and_set cfg.cb cur probe then `Probe (cur, probe)
         else try_acquire_cb cfg
-  | Cb_half_open { probe_in_flight = false; open_until } ->
-      let next = Cb_half_open { probe_in_flight = true; open_until } in
-      if Atomic.compare_and_set cfg.cb cur next then true
-      else try_acquire_cb cfg
-  | Cb_half_open { probe_in_flight = true; _ } -> false
+  | Cb_half_open _ -> `Blocked
 
 let record_success cfg = Atomic.set cfg.cb (Cb_closed { failures = 0 })
 
@@ -614,51 +610,60 @@ let emit_fallback cfg ~component ~url ~duration_ms reason =
   Option.iter (fun cb -> cb ev) cfg.on_fallback;
   Fallback ev
 
+let render_acquired cfg ~app_id ~component ~url page_json =
+  let started = Eio.Time.now cfg.clock in
+  let timeout_s = float_of_int cfg.timeout_ms /. 1000.0 in
+  let call_res =
+    match
+      Eio.Time.with_timeout cfg.clock timeout_s (fun () ->
+          match cfg.mode with
+          | Network { send_http; render_path } ->
+              let payload = Yojson.Safe.to_string page_json in
+              Ok
+                (send_http ~meth:"POST" ~path:render_path ~body:(Some payload)
+                   ~max_bytes:cfg.max_response_bytes)
+          | Custom_dispatcher fn -> (
+              match fn page_json with
+              | Ok (status, body) ->
+                  if String.length body > cfg.max_response_bytes then
+                    Ok
+                      (Error
+                         (Response_too_large
+                            { max_bytes = cfg.max_response_bytes }))
+                  else Ok (Ok (status, body))
+              | Error msg -> Ok (Error (Transport_error msg))))
+    with
+    | Error `Timeout -> Error (Timeout { timeout_ms = cfg.timeout_ms })
+    | Ok (Error reason) -> Error reason
+    | Ok (Ok (status, body)) ->
+        if status <> 200 then Error (Http_status status)
+        else parse_ssr_payload ~app_id body
+  in
+  let duration_ms = (Eio.Time.now cfg.clock -. started) *. 1000.0 in
+  match call_res with
+  | Ok payload ->
+      record_success cfg;
+      Rendered payload
+  | Error reason ->
+      record_failure cfg;
+      emit_fallback cfg ~component ~url ~duration_ms reason
+
 let render cfg ~app_id ~component ~url page_json =
   if
     List.exists
       (fun pfx -> String.length pfx > 0 && String.starts_with ~prefix:pfx url)
       cfg.exclude_prefixes
   then Skipped
-  else if not (try_acquire_cb cfg) then
-    emit_fallback cfg ~component ~url ~duration_ms:0.0 Circuit_open
   else
-    let started = Eio.Time.now cfg.clock in
-    let timeout_s = float_of_int cfg.timeout_ms /. 1000.0 in
-    let call_res =
-      match
-        Eio.Time.with_timeout cfg.clock timeout_s (fun () ->
-            match cfg.mode with
-            | Network { send_http; render_path } ->
-                let payload = Yojson.Safe.to_string page_json in
-                Ok
-                  (send_http ~meth:"POST" ~path:render_path ~body:(Some payload)
-                     ~max_bytes:cfg.max_response_bytes)
-            | Custom_dispatcher fn -> (
-                match fn page_json with
-                | Ok (status, body) ->
-                    if String.length body > cfg.max_response_bytes then
-                      Ok
-                        (Error
-                           (Response_too_large
-                              { max_bytes = cfg.max_response_bytes }))
-                    else Ok (Ok (status, body))
-                | Error msg -> Ok (Error (Transport_error msg))))
-      with
-      | Error `Timeout -> Error (Timeout { timeout_ms = cfg.timeout_ms })
-      | Ok (Error reason) -> Error reason
-      | Ok (Ok (status, body)) ->
-          if status <> 200 then Error (Http_status status)
-          else parse_ssr_payload ~app_id body
-    in
-    let duration_ms = (Eio.Time.now cfg.clock -. started) *. 1000.0 in
-    match call_res with
-    | Ok payload ->
-        record_success cfg;
-        Rendered payload
-    | Error reason ->
-        record_failure cfg;
-        emit_fallback cfg ~component ~url ~duration_ms reason
+    match try_acquire_cb cfg with
+    | `Blocked ->
+        emit_fallback cfg ~component ~url ~duration_ms:0.0 Circuit_open
+    | `Ready -> render_acquired cfg ~app_id ~component ~url page_json
+    | `Probe (previous, probe) ->
+        Fun.protect
+          ~finally:(fun () ->
+            ignore (Atomic.compare_and_set cfg.cb probe previous))
+          (fun () -> render_acquired cfg ~app_id ~component ~url page_json)
 
 let health_check cfg =
   let timeout_s = float_of_int cfg.timeout_ms /. 1000.0 in

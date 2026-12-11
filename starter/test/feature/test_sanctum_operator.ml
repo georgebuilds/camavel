@@ -355,8 +355,9 @@ let run_e2e ~sw ~stdenv ~pool ~database_url =
   let expire =
     Caqti_request.Infix.(
       (Caqti_type.string ->. Caqti_type.unit)
-      @@ "UPDATE personal_access_tokens SET expires_at = \
-          '2000-01-01T00:00:00Z' WHERE lookup_id = ?")
+      @@ "UPDATE personal_access_tokens SET created_at = \
+          '2000-01-01T00:00:00Z', expires_at = '2000-01-02T00:00:00Z' WHERE \
+          lookup_id = ?")
   in
   Camavel_db.Query.On_pool.exec ~name:"test.sanctum.expire_token" pool expire
     second_lookup;

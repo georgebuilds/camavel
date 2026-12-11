@@ -87,7 +87,20 @@ let load_principal req =
       | None -> None)
 
 let has_credential req = Option.is_some (S.Credential.get req)
-let skip_session_persist = S.Middleware.bearer_request
+
+let skip_persist_key : bool ref Camavel_http.Request.Attr.key =
+  Camavel_http.Request.Attr.create_key ~name:"starter.api.skip_session_persist"
+    ()
+
+(* The session wrapper checks the original request after dispatch. Share the
+   flag with the matched scope through request copies, including method overrides. *)
+let track_session_persistence next req =
+  next (Camavel_http.Request.with_attr skip_persist_key (ref false) req)
+
+let skip_session_persist req =
+  match Camavel_http.Request.attr skip_persist_key req with
+  | Some skip -> !skip
+  | None -> false
 
 let authenticate ~(env : Camavel.Env.t) =
   let principal_of_user_id (user_id : Camavel_shared.Ids.User_id.t) =
@@ -101,8 +114,15 @@ let authenticate ~(env : Camavel.Env.t) =
             email_verified_at = user.email_verified_at;
           }
   in
-  S.Middleware.authenticate ~pool:env.db ~clock:env.clock ~principal_of_user_id
-    ()
+  let authenticate =
+    S.Middleware.authenticate ~pool:env.db ~clock:env.clock
+      ~principal_of_user_id ()
+  in
+  fun next req ->
+    (match Camavel_http.Request.attr skip_persist_key req with
+    | Some skip -> skip := S.Middleware.bearer_request req
+    | None -> ());
+    authenticate next req
 
 let entries ~env ~rate ~csrf =
   [

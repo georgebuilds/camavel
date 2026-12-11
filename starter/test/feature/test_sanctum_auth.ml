@@ -104,12 +104,12 @@ let list_sessions pool =
     match Camavel_db.Pool.dialect pool with
     | Camavel_db.Dialect.Postgres ->
         Caqti_request.Infix.(
-          (Caqti_type.unit ->* Caqti_type.(t2 string string))
-          @@ "SELECT id, payload::text FROM sessions")
+          (Caqti_type.unit ->* Caqti_type.(t3 string string string))
+          @@ "SELECT id, payload::text, last_active_at::text FROM sessions")
     | Camavel_db.Dialect.Sqlite ->
         Caqti_request.Infix.(
-          (Caqti_type.unit ->* Caqti_type.(t2 string string))
-          @@ "SELECT id, payload FROM sessions")
+          (Caqti_type.unit ->* Caqti_type.(t3 string string string))
+          @@ "SELECT id, payload, CAST(last_active_at AS TEXT) FROM sessions")
   in
   Camavel_db.Query.On_pool.collect_list ~name:"test.sanctum.list_sessions" pool
     req ()
@@ -394,7 +394,7 @@ let run_cookie_isolation_and_csrf _dialect pool =
   Alcotest.(check bool)
     "cookie owner's draft is not visible" false
     (contains_substring ~haystack:mixed_body ~needle:"Cookie owner draft");
-  Alcotest.(check (list (pair string string)))
+  Alcotest.(check (list (triple string string string)))
     "stale cookie session is untouched" sessions_before (list_sessions pool);
 
   (* A failed bearer request does not fall back to the valid cookie. *)
@@ -407,7 +407,7 @@ let run_cookie_isolation_and_csrf _dialect pool =
   Alcotest.(check string)
     "failed bearer is invalid_token, not cookie data" "invalid_token"
     (json_string (body_json failed) "error");
-  Alcotest.(check (list (pair string string)))
+  Alcotest.(check (list (triple string string string)))
     "failed bearer leaves the cookie session untouched" sessions_before
     (list_sessions pool);
 
@@ -450,6 +450,76 @@ let run_cookie_isolation_and_csrf _dialect pool =
     "torn-down session is not recreated" 0
     (List.length (list_sessions pool))
 
+let run_session_persistence _dialect pool =
+  Eio_main.run @@ fun stdenv ->
+  Eio.Switch.run @@ fun sw ->
+  let mock_clock = Eio_mock.Clock.make () in
+  let now_s = 1_700_300_000.0 in
+  Eio_mock.Clock.set_time mock_clock now_s;
+  let clock = (mock_clock :> float Eio.Time.clock_ty Eio.Resource.t) in
+  let env = make_env ~sw ~stdenv ~clock ~pool () in
+  let client = Client.make ~sw (make_handler env) in
+  let password = "strong-passphrase-123" in
+  let password_hash =
+    Camavel.Auth.Password.hash ~pool:env.executor_pool
+      ~cost:Auth_harness.fast_password_cost password
+    |> Result.get_ok |> Camavel.Auth.Password.to_phc_string
+  in
+  let user =
+    Starter_test_support.Factories.User_factory.create ~password_hash pool
+  in
+  let issued =
+    issue ~clock ~pool ~user_id:user.id ~abilities:[ "posts:read" ] ()
+  in
+  let session_cookie () = Client.cookie client "camavel_session" in
+  let session_ids () = List.map (fun (id, _, _) -> id) (list_sessions pool) in
+
+  let guest = Client.get client "/posts/create" in
+  Client.assert_status 302 guest;
+  Client.assert_header "Location" "/login" guest;
+  ignore (Client.follow_redirect client ~as_inertia:true guest);
+  let guest_cookie = Option.get (session_cookie ()) in
+  let guest_ids = session_ids () in
+  Alcotest.(check int)
+    "browser persists guest session" 1 (List.length guest_ids);
+  let login =
+    Client.post_inertia client "/login"
+      (`Assoc [ ("email", `String user.email); ("password", `String password) ])
+  in
+  Client.assert_status 302 login;
+  Client.assert_header "Location" "/posts/create" login;
+  let logged_in_cookie = Option.get (session_cookie ()) in
+  Alcotest.(check bool)
+    "login rotates session cookie" true
+    (guest_cookie <> logged_in_cookie);
+  let active_ids = session_ids () in
+  Alcotest.(check int) "one authenticated session" 1 (List.length active_ids);
+  Alcotest.(check bool)
+    "login replaces guest session row" true (guest_ids <> active_ids);
+  Client.assert_status 200 (Client.get client "/posts");
+
+  let sessions_before = list_sessions pool in
+  Eio_mock.Clock.set_time mock_clock (now_s +. 60.);
+  let api_response = Client.get client ~headers:(bearer issued) "/api/posts" in
+  Client.assert_status 200 api_response;
+  Alcotest.(check (list string))
+    "bearer response sets no cookies" []
+    (set_cookie_headers api_response);
+  Alcotest.(check (list (triple string string string)))
+    "bearer request leaves session payload and activity unchanged"
+    sessions_before (list_sessions pool);
+
+  let logout = Client.post_inertia client "/logout" (`Assoc []) in
+  Client.assert_status 302 logout;
+  Client.assert_header "Location" "/login" logout;
+  Alcotest.(check (option string))
+    "logout clears session cookie" None (session_cookie ());
+  Alcotest.(check (list string))
+    "logout removes session row" [] (session_ids ());
+  let logged_out = Client.get client "/posts" in
+  Client.assert_status 302 logged_out;
+  Client.assert_header "Location" "/login" logged_out
+
 let () =
   let mdir = migrations_dir () in
   Alcotest.run "test_sanctum_auth"
@@ -465,4 +535,8 @@ let () =
       ( "Cookie_isolation_and_csrf",
         Camavel_test.Db_harness.dual_dialect_cases ~migrations_dir:mdir
           "bearer cookies and CSRF" run_cookie_isolation_and_csrf );
+      ( "Session_persistence",
+        Camavel_test.Db_harness.dual_dialect_cases ~migrations_dir:mdir
+          "browser session lifecycle and authorized bearer request"
+          run_session_persistence );
     ]

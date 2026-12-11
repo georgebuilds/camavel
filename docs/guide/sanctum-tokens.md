@@ -152,7 +152,7 @@ let token_routes ~authenticate =
 
 ## Cookie and CSRF behavior
 
-A bearer request does not refresh a session cookie that a client happens to send with it. Pass `~skip_persist:Camavel_sanctum.Middleware.bearer_request` to `Camavel_http.Session_store.Middleware.wrap`: the session is still loaded if a handler asks for it, but the store is not written and no `Set-Cookie` header is emitted for a request that carries a bearer header. A bearer response therefore never mints or extends a session, and a stale cookie does not keep one alive.
+In the starter, a matched token-enabled API route records whether the request carries a bearer header before authenticating it. `Camavel_http.Session_store.Middleware.wrap` reads that request-local flag through `~skip_persist` after dispatch. The session is available during the request, and the session middleware skips the store write and cookie updates when the flag is set. Browser routes and cookie-authenticated API requests follow their usual session lifecycle, including login rotation and logout.
 
 The token routes themselves are not token scopes. Management routes later in this series require a session, keep `Csrf.Enforce`, and cannot be reached with a token.
 

@@ -412,6 +412,7 @@ let make_handler ?inertia_assets ?entry_key ?(react_refresh = false)
     Http_lib.Session_store.Middleware.wrap ~store:env.sessions ~clock:env.clock
       ~secure_cookies:env.config.secure_cookies ~policy:ttl_policy
       ~skip_persist:Routes.Api.skip_session_persist form_and_router_handler
+    |> Routes.Api.track_session_persistence
   in
   let health_cfg =
     Camavel.Health.default_config ~service_name:env.config.app_name

@@ -379,12 +379,13 @@ def audit_naming_license_hygiene(
         )
 
     public_exes = discover_public_executables(src_dir)
-    if public_exes != ["camavel"]:
+    expected_exes = ["camavel", "camavel-sanctum"]
+    if public_exes != expected_exes:
         naming_violations += 1
         errors.append(
             {
                 "code": "cli_binary_violation",
-                "message": f"Expected sole public executable ['camavel'], found {public_exes!r}",
+                "message": f"Expected public executables {expected_exes!r}, found {public_exes!r}",
             }
         )
 
@@ -1343,9 +1344,10 @@ def stage_selftest_fixture(src_repo: pathlib.Path, dst_repo: pathlib.Path) -> No
             shutil.copy2(opam, dst_repo / opam.name)
     for tmpl in src_repo.glob("*.opam.template"):
         shutil.copy2(tmpl, dst_repo / tmpl.name)
-    # Copy CLI dune file (for public_name audit) and version.ml (for dune subst check)
+    # Copy CLI stanzas for the public_name audit and version.ml for dune subst.
     for rel in (
         "packages/camavel_cli/bin/dune",
+        "packages/camavel_sanctum/bin/dune",
         "packages/camavel/version.ml",
         "drivers/s3/dune-project",
         "drivers/s3/camavel_driver_s3.opam",

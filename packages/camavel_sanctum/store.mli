@@ -96,6 +96,13 @@ val find_by_lookup_id : Camavel_db.Pool.t -> string -> token option
 val list_for_user :
   Camavel_db.Pool.t -> Camavel_shared.Ids.User_id.t -> token list
 
+val list_all : Camavel_db.Pool.t -> token list
+(** Every token row, newest first. *)
+
+val find_user_email_by_id :
+  Camavel_db.Pool.t -> Camavel_shared.Ids.User_id.t -> string option
+(** Resolves the current owner email for a token. *)
+
 val revoke :
   Camavel_db.Tx.t ->
   now:Ptime.t ->

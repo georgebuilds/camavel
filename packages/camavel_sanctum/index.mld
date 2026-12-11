@@ -15,8 +15,8 @@ unchanged. A bearer token authenticates through the router's existing
 The package, its opam metadata, and its documentation are in place. Token
 generation, checksums, SHA-256 hashing, strict bearer header parsing, and the
 dual-dialect token and event store support bearer authentication with exact
-abilities. The package installs [camavel-sanctum] with [token:create] and
-[token:revoke] for operators.
+abilities. The package installs [camavel-sanctum] with [token:create],
+[token:list], [token:show], and [token:revoke] for operators.
 
 {1 Core entry points}
 

@@ -780,6 +780,59 @@ let list_for_user pool user_id =
       list_for_user_sqlite_req uid
     |> List.filter_map record_of_row
 
+let list_all_pg_req =
+  Camavel_db.Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel_sanctum.Store.list_all_pg"
+    ~module_path:"packages/camavel_sanctum/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.unit ->* row_type_pg)
+      @@ "SELECT " ^ select_columns_pg
+      ^ " FROM personal_access_tokens ORDER BY created_at DESC, lookup_id")
+
+let list_all_sqlite_req =
+  Camavel_db.Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Camavel_sanctum.Store.list_all_sqlite"
+    ~module_path:"packages/camavel_sanctum/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.unit ->* row_type_sqlite)
+      @@ "SELECT " ^ select_columns
+      ^ " FROM personal_access_tokens ORDER BY created_at DESC, lookup_id")
+
+let list_all pool =
+  if is_pg_pool pool then
+    Camavel_db.Query.On_pool.collect_list ~name:"sanctum.list_all" pool
+      list_all_pg_req ()
+    |> List.filter_map record_of_row_pg
+  else
+    Camavel_db.Query.On_pool.collect_list ~name:"sanctum.list_all" pool
+      list_all_sqlite_req ()
+    |> List.filter_map record_of_row
+
+let find_user_email_pg_req =
+  Camavel_db.Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel_sanctum.Store.find_user_email_pg"
+    ~module_path:"packages/camavel_sanctum/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.string ->? Caqti_type.string)
+      @@ "SELECT email FROM users WHERE id = ?::text::uuid")
+
+let find_user_email_sqlite_req =
+  Camavel_db.Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Camavel_sanctum.Store.find_user_email_sqlite"
+    ~module_path:"packages/camavel_sanctum/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.string ->? Caqti_type.string)
+      @@ "SELECT email FROM users WHERE id = ?")
+
+let find_user_email_by_id pool user_id =
+  let uid = Camavel_shared.Ids.User_id.to_string user_id in
+  if is_pg_pool pool then
+    Camavel_db.Query.On_pool.find_opt ~name:"sanctum.find_user_email" pool
+      find_user_email_pg_req uid
+  else
+    Camavel_db.Query.On_pool.find_opt ~name:"sanctum.find_user_email" pool
+      find_user_email_sqlite_req uid
+
 let insert tx ~id ~user_id ~name ~lookup_id ~token_hash ~abilities ~origin
     ?origin_ref ~created_at ~expires_at ?last_used_ip ?last_used_user_agent () =
   let uid = Camavel_shared.Ids.User_id.to_string user_id in

@@ -79,7 +79,7 @@ let test_schedule_list_and_run_cli_json () =
   let reg = Starter_app.Console.Schedule_kernel.build () in
   let code_l, env_l, _ =
     Camavel_cli.Cmd_schedule.run_list_in_process ~registry:reg
-      ~default_tz:Camavel.Schedule.Timezone.utc ~now_raw:"2026-12-06T12:00:00Z"
+      ~default_tz:Camavel.Schedule.Timezone.utc ~now_raw:"2026-12-06T00:00:00Z"
       ()
   in
   Alcotest.(check int)
@@ -94,7 +94,7 @@ let test_schedule_list_and_run_cli_json () =
       [
         "schedule:list";
         "--now";
-        "2026-12-06T12:00:00Z";
+        "2026-12-06T00:00:00Z";
         "--app-bin";
         app_bin;
         "--json";
@@ -114,8 +114,8 @@ let test_schedule_list_and_run_cli_json () =
     (member "command" j_list |> to_string);
   let tasks = member "data" j_list |> member "tasks" |> to_list in
   Alcotest.(check bool)
-    "starter registers >= 4 tasks" true
-    (List.length tasks >= 4);
+    "starter registers >= 5 tasks" true
+    (List.length tasks >= 5);
   let names = List.map (fun t -> member "name" t |> to_string) tasks in
   List.iter
     (fun expected ->
@@ -125,9 +125,10 @@ let test_schedule_list_and_run_cli_json () =
       "framework.rate_limits.prune_expired";
       "framework.sessions.prune_expired";
       "framework.auth_throttles.prune_expired";
+      "framework.sanctum.prune_tokens";
     ];
 
-  (* 3. Subprocess camavel schedule:run --now 2026-12-06T12:00:00Z --json against fresh SQLite *)
+  (* 3. Subprocess camavel schedule:run --now 2026-12-06T00:00:00Z --json against fresh SQLite *)
   let db_path =
     Filename.concat
       (Filename.get_temp_dir_name ())
@@ -160,7 +161,7 @@ let test_schedule_list_and_run_cli_json () =
           [
             "schedule:run";
             "--now";
-            "2026-12-06T12:00:00Z";
+            "2026-12-06T00:00:00Z";
             "--database-url";
             db_url;
             "--app-bin";
@@ -177,19 +178,19 @@ let test_schedule_list_and_run_cli_json () =
         "schedule:run #1 ok=true" true
         (member "ok" j_r1 |> to_bool);
       Alcotest.(check int)
-        "schedule:run #1 executedCount=4" 4
+        "schedule:run #1 executedCount=5" 5
         (member "data" j_r1 |> member "executedCount" |> to_int);
       Alcotest.(check int)
         "schedule:run #1 failedCount=0" 0
         (member "data" j_r1 |> member "failedCount" |> to_int);
 
-      (* Second invocation on same UTC minute skips all 4 overlapping tasks *)
+      (* Second invocation on same UTC minute skips all 5 overlapping tasks *)
       let rc_run2, out_run2, err_run2 =
         run_cmd camavel_bin
           [
             "schedule:run";
             "--now";
-            "2026-12-06T12:00:35Z";
+            "2026-12-06T00:00:35Z";
             "--database-url";
             db_url;
             "--app-bin";
@@ -203,7 +204,7 @@ let test_schedule_list_and_run_cli_json () =
         "schedule:run #2 executedCount=0" 0
         (member "data" j_r2 |> member "executedCount" |> to_int);
       Alcotest.(check int)
-        "schedule:run #2 skippedOverlappingCount=4" 4
+        "schedule:run #2 skippedOverlappingCount=5" 5
         (member "data" j_r2 |> member "skippedOverlappingCount" |> to_int))
 
 let test_schedule_work_sigterm_wakeup_and_drain () =

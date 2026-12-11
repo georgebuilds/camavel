@@ -267,35 +267,63 @@ let test_prune_and_events () =
           ~expires_at:(add_days now (-5)) pool
       in
       let revoked = insert_token pool in
-      let () =
-        tx pool (fun tx ->
-            Camavel_sanctum.Store.revoke tx ~now:(add_days now (-5))
-              ~id:revoked.id ~reason:Camavel_sanctum.Store.Operator)
-        |> ignore
+      let cutoff = add_days now (-1) in
+      let boundary_expiry =
+        insert_token ~created_at:(add_days now (-10)) ~expires_at:cutoff pool
       in
-      let deleted =
+      let boundary_revocation = insert_token pool in
+      let old_event, boundary_event =
         tx pool (fun tx ->
-            Camavel_sanctum.Store.prune tx ~now ~retention_days:1)
+            let open Camavel_sanctum.Store in
+            ignore
+              (revoke tx ~now:(add_days now (-5)) ~id:revoked.id
+                 ~reason:Operator);
+            ignore
+              (revoke tx ~now:cutoff ~id:boundary_revocation.id ~reason:Operator);
+            let event occurred_at =
+              insert_event tx ~token_id:expired.id ~lookup_id:expired.lookup_id
+                ~user_id ~event:Created ~actor:"cli:tester" ~occurred_at ()
+            in
+            let old = event (add_days now (-40)) in
+            (old, event (add_days now (-30))))
       in
-      Alcotest.(check int) "two pruned" 2 deleted;
-      Alcotest.(check bool)
-        "expired row gone" true
-        (Option.is_none (Camavel_sanctum.Store.find_by_id pool expired.id));
-      Alcotest.(check bool)
-        "revoked row gone" true
-        (Option.is_none (Camavel_sanctum.Store.find_by_id pool revoked.id));
-      let event_id =
-        tx pool (fun tx ->
-            Camavel_sanctum.Store.insert_event tx ~user_id
-              ~event:Camavel_sanctum.Store.Created ~actor:"cli:tester"
-              ~occurred_at:(add_days now (-40)) ())
+      let run ~dry_run expected_tokens expected_events =
+        match
+          Camavel_sanctum.Prune.run ~pool ~now ~retention_days:1
+            ~event_retention_days:30 ~dry_run ()
+        with
+        | Error _ -> Alcotest.fail "expected prune report"
+        | Ok report ->
+            Alcotest.(check int) "prunable tokens" expected_tokens report.tokens;
+            Alcotest.(check int) "prunable events" expected_events report.events
       in
-      Alcotest.(check bool) "event inserted" true (event_id > 0L);
-      let pruned_events =
-        tx pool (fun tx ->
-            Camavel_sanctum.Store.prune_events tx ~now ~retention_days:30)
+      let check_exists expected (token : Camavel_sanctum.Store.token) =
+        Alcotest.(check bool)
+          "token exists" expected
+          (Option.is_some
+             (Camavel_sanctum.Store.find_by_id pool
+                token.Camavel_sanctum.Store.id))
       in
-      Alcotest.(check int) "old event pruned" 1 pruned_events)
+      let check_events expected =
+        let events =
+          Camavel_sanctum.Store.list_events_for_token pool ~token_id:expired.id
+            ~limit:10
+        in
+        Alcotest.(check (list int64))
+          "events retained" expected
+          (List.map
+             (fun (event : Camavel_sanctum.Store.event) -> event.id)
+             events)
+      in
+      run ~dry_run:true 2 1;
+      List.iter (check_exists true)
+        [ expired; revoked; boundary_expiry; boundary_revocation ];
+      check_events [ boundary_event; old_event ];
+      run ~dry_run:false 2 1;
+      List.iter (check_exists false) [ expired; revoked ];
+      List.iter (check_exists true) [ boundary_expiry; boundary_revocation ];
+      check_events [ boundary_event ];
+      run ~dry_run:false 0 0)
 
 let test_events () =
   Db_harness.dual_dialect_cases ~migrations_dir "store events"

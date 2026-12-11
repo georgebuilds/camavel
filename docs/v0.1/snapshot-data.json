@@ -638,6 +638,7 @@
           "Camavel_sanctum",
           "Credential",
           "Middleware",
+          "Prune",
           "Rate",
           "Store",
           "Token"
@@ -662,6 +663,10 @@
           {
             "name": "Middleware",
             "apiHref": "/api/camavel_sanctum/Camavel_sanctum/Middleware/index.html"
+          },
+          {
+            "name": "Prune",
+            "apiHref": "/api/camavel_sanctum/Camavel_sanctum/Prune/index.html"
           },
           {
             "name": "Rate",

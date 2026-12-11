@@ -16,7 +16,8 @@ The package, its opam metadata, and its documentation are in place. Token
 generation, checksums, SHA-256 hashing, strict bearer header parsing, and the
 dual-dialect token and event store support bearer authentication with exact
 abilities. The package installs [camavel-sanctum] with [token:create],
-[token:list], [token:show], and [token:revoke] for operators.
+[token:list], [token:show], [token:revoke], [token:revoke-user], and
+[token:prune] for operators.
 
 {1 Core entry points}
 
@@ -31,3 +32,4 @@ abilities. The package installs [camavel-sanctum] with [token:create],
   a repeated header, an empty value, and tokens longer than 256 bytes.
 - {!Camavel_sanctum.Store}: dual-dialect queries and the embedded
   [personal_access_tokens] and [personal_access_token_events] migration.
+- {!Camavel_sanctum.Prune}: retention policy for token rows and audit events.

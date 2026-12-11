@@ -382,7 +382,160 @@ let run_e2e ~sw ~stdenv ~pool ~database_url =
   Alcotest.(check bool)
     "plain revocation excludes secret" false
     (contains ~haystack:revoke_stdout ~needle:stdout
-    || contains ~haystack:revoke_stderr ~needle:stdout)
+    || contains ~haystack:revoke_stderr ~needle:stdout);
+
+  let module Store = Camavel_sanctum.Store in
+  let previously_revoked = Store.find_by_lookup_id pool lookup_id in
+  let create_for email =
+    let code, stdout, _ =
+      run_cli ~database_url
+        [
+          "token:create";
+          "--user";
+          email;
+          "--name";
+          "bulk fixture";
+          "--ability";
+          "posts:read";
+          "--json";
+        ]
+    in
+    Alcotest.(check int) "bulk fixture creation" 0 code;
+    json_string (json_member (parse_stdout stdout) "data") "lookupId"
+  in
+  let active_lookup = create_for user.email in
+  let expired_lookup = create_for user.email in
+  let unrelated_lookup = create_for other.email in
+  Camavel_db.Query.On_pool.exec ~name:"test.sanctum.expire_token" pool expire
+    expired_lookup;
+  let unrelated = Store.find_by_lookup_id pool unrelated_lookup in
+  let revoke_user = [ "--user"; user.email; "--reason"; plain ] in
+  let bulk = read_json "token:revoke-user" revoke_user in
+  let int_field data key = json_member data key |> Yojson.Safe.Util.to_int in
+  Alcotest.(check int) "two unrevoked tokens changed" 2 (int_field bulk "count");
+  Alcotest.(check (list string))
+    "bulk reports only changed public handles"
+    (List.sort String.compare [ active_lookup; expired_lookup ])
+    (json_member bulk "lookupIds"
+    |> Yojson.Safe.Util.to_list
+    |> List.map Yojson.Safe.Util.to_string);
+  let repeated = read_json "token:revoke-user" revoke_user in
+  Alcotest.(check int) "repeat changes no tokens" 0 (int_field repeated "count");
+  Alcotest.(check string)
+    "human idempotent result" "Revoked 0 token(s)."
+    (read_command ("token:revoke-user" :: revoke_user));
+  Alcotest.(check bool)
+    "previous revocation metadata is preserved" true
+    (previously_revoked = Store.find_by_lookup_id pool lookup_id);
+  check_show "revoked" [ "created"; "revoked" ];
+  Alcotest.(check bool)
+    "other account token is unchanged" true
+    (unrelated = Store.find_by_lookup_id pool unrelated_lookup);
+  let token_id lookup =
+    match Store.find_by_lookup_id pool lookup with
+    | Some row -> row.id
+    | None -> Alcotest.fail "expected a stored token row"
+  in
+  let expired_id = token_id expired_lookup in
+  List.iter
+    (fun lookup ->
+      let events =
+        Store.list_events_for_token pool ~token_id:(token_id lookup) ~limit:10
+      in
+      match
+        List.filter (fun (event : Store.event) -> event.event = Revoked) events
+      with
+      | [ event ] ->
+          Alcotest.(check string)
+            "bulk event actor" "cli:sanctum-e2e" event.actor;
+          Alcotest.(check bool)
+            "bulk event links its owner and token" true
+            (event.user_id = Some user.id && event.lookup_id = Some lookup)
+      | _ -> Alcotest.fail "expected exactly one bulk revoke event")
+    [ active_lookup; expired_lookup ];
+  let age_event =
+    Caqti_request.Infix.(
+      (Caqti_type.string ->. Caqti_type.unit)
+      @@ "UPDATE personal_access_token_events SET occurred_at = \
+          '2000-01-02T00:00:00.000000Z' WHERE lookup_id = ? AND event = \
+          'created'")
+  in
+  Camavel_db.Query.On_pool.exec ~name:"test.sanctum.age_event" pool age_event
+    expired_lookup;
+  let prune_flags =
+    [ "--retention-days"; "1"; "--event-retention-days"; "2" ]
+  in
+  let check_prune ~dry_run ~tokens ~events data =
+    Alcotest.(check bool) "dry-run marker" dry_run (json_bool data "dryRun");
+    Alcotest.(check int) "prunable token count" tokens (int_field data "tokens");
+    Alcotest.(check int) "prunable event count" events (int_field data "events");
+    Alcotest.(check int)
+      "token retention setting" 1
+      (int_field data "retentionDays");
+    Alcotest.(check int)
+      "event retention setting" 2
+      (int_field data "eventRetentionDays")
+  in
+  let dry_args = "--dry-run" :: prune_flags in
+  check_prune ~dry_run:true ~tokens:2 ~events:1
+    (read_json "token:prune" dry_args);
+  Alcotest.(check bool)
+    "human dry run reports counts" true
+    (String.starts_with ~prefix:"Would prune 2 token row(s) and 1 event row(s)"
+       (read_command ("token:prune" :: dry_args)));
+  Alcotest.(check int) "dry run left all token rows" 5 (count_rows pool);
+  Alcotest.(check int)
+    "dry run left old event" 2
+    (List.length
+       (Store.list_events_for_token pool ~token_id:expired_id ~limit:10));
+  check_prune ~dry_run:false ~tokens:2 ~events:1
+    (read_json "token:prune" prune_flags);
+  check_prune ~dry_run:false ~tokens:0 ~events:0
+    (read_json "token:prune" prune_flags);
+  Alcotest.(check int) "prune left three recent token rows" 3 (count_rows pool);
+  Alcotest.(check bool)
+    "other account remains active" true
+    (unrelated = Store.find_by_lookup_id pool unrelated_lookup);
+  (match Store.list_events_for_token pool ~token_id:expired_id ~limit:10 with
+  | [ event ] ->
+      Alcotest.(check bool)
+        "recent revoke event outlives pruned token" true
+        (event.event = Revoked && event.lookup_id = Some expired_lookup)
+  | _ -> Alcotest.fail "expected the recent audit event to survive pruning");
+  List.iter
+    (fun (status, error_code, message, args) ->
+      let check args =
+        let code, out, err = run_cli ~database_url args in
+        check_redacted out err;
+        Alcotest.(check int) "failed command exit" status code;
+        Alcotest.(check string) "safe stderr diagnostic" message err;
+        out
+      in
+      Alcotest.(check string) "human error has empty stdout" "" (check args);
+      let envelope = check (args @ [ "--json" ]) |> parse_stdout in
+      match json_member envelope "errors" |> Yojson.Safe.Util.to_list with
+      | [ error ] ->
+          Alcotest.(check string)
+            "structured error code" error_code (json_string error "code")
+      | _ -> Alcotest.fail "expected one structured diagnostic")
+    [
+      ( 1,
+        "user_not_found",
+        "No user with that email address.",
+        [ "token:revoke-user"; "--user"; plain ] );
+      ( 2,
+        "invalid_argument",
+        "retention days must be positive and give a supported cutoff",
+        [ "token:prune"; "--retention-days"; "0" ] );
+      ( 2,
+        "invalid_argument",
+        "event retention days must be positive and give a supported cutoff",
+        [ "token:prune"; "--event-retention-days"; string_of_int max_int ] );
+      ( 2,
+        "invalid_argument",
+        "Invalid command or arguments. See --help.",
+        [ "token:prune"; "--retention-days"; plain ] );
+    ]
 
 let run_fixture pool uri =
   Harness.run_eio @@ fun stdenv ->

@@ -29,6 +29,24 @@ val authenticate :
     package guessing a users table shape. [prefix] defaults to
     {!val:Camavel_sanctum.Token.default_prefix}. *)
 
+val authenticate_with_failure_limit :
+  ?prefix:string ->
+  pool:Camavel_db.Pool.t ->
+  app_key:Camavel.Secret.t ->
+  clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  find_token:(string -> Store.token option) ->
+  principal_of_user_id:
+    (Camavel_shared.Ids.User_id.t -> Camavel_http.Session.Principal.t option) ->
+  unit ->
+  Camavel_http.Middleware.t
+(** Authenticates with the [auth_rate_buckets] table and the default
+    {!val:Rate.failure_rule}. Install after trusted-proxy middleware and use
+    [Store.find_by_lookup_id pool] as [find_token] for standard token storage.
+    Exhausted clients receive [429 rate_limited] with [Retry-After] before
+    [find_token] runs. Failed bearer authentication charges the bucket.
+    Successful authentication and requests without bearer credentials leave it
+    unchanged. Concurrent attempts admitted before exhaustion may finish. *)
+
 val bearer_request : Camavel_http.Request.t -> bool
 (** [true] when the request carries a bearer [Authorization] header, including a
     malformed or repeated one. Used to leave a cookie that accompanies a bearer

@@ -22,6 +22,7 @@ Camavel follows pre-1.0 Semantic Versioning across all twelve published opam pac
 
 ### Added
 
+- `Camavel_sanctum.Middleware.authenticate_with_failure_limit` uses `Rate.failure_rule` to check a per-client bearer failure budget before token lookup on the starter's token-enabled routes. The budget allows 20 failures per five minutes and returns `429` with `Retry-After` once exhausted.
 - The optional `camavel_sanctum` package installs `camavel-sanctum` with `token:create` and `token:revoke` for personal access token operators.
 
 - `Camavel_sanctum.Credential`, `Middleware.authenticate`, `Middleware.requires`, `Middleware.token_scope`, `Camavel_sanctum.requires`, `Camavel_sanctum.token_scope`, and `Camavel_sanctum.Rate.key_by` authenticate a strict bearer token through the router's `load_principal` seam, attach the owner principal, enforce exact ability requirements, and key `/api` rate limits by public lookup id. `camavel_sanctum.testing` issues real token rows for feature suites.

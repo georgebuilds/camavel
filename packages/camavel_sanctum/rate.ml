@@ -6,3 +6,6 @@ let key_by ?proxies () =
       match Credential.get req with
       | Some credential -> `Key ("token:" ^ credential.lookup_id)
       | None -> fallback req)
+
+let failure_rule : Camavel.Auth.Throttle.rule =
+  { scope = "sanctum:bearer:ip"; max_attempts = 20; window_s = 300 }

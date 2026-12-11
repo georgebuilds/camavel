@@ -105,9 +105,13 @@ let load_principal req =
 The authenticating middleware needs the database pool, a clock, and a function that resolves an owner id to the current principal. The package does not assume a users table shape, so an application passes its own account repository:
 
 ```ocaml check
-let authenticate ~pool ~clock ~principal_of_user_id =
-  Camavel_sanctum.Middleware.authenticate ~pool ~clock ~principal_of_user_id ()
+let authenticate ~pool ~app_key ~clock ~principal_of_user_id =
+  Camavel_sanctum.Middleware.authenticate_with_failure_limit ~pool ~app_key
+    ~clock ~find_token:(Camavel_sanctum.Store.find_by_lookup_id pool)
+    ~principal_of_user_id ()
 ```
+
+On matched token-enabled routes, the starter checks a client address's bearer failure budget before looking up a token. It uses the address resolved by trusted-proxy middleware and the existing SQL-backed `auth_rate_buckets` table. Twenty failed authentications in a five-minute window exhaust the budget. Further bearer attempts from that address receive JSON `429 rate_limited` with `Retry-After` until the window expires. Successful authentication leaves the failure count in place, and cookie-only requests bypass this budget. Attempts already admitted when the bucket fills can finish. Applications using this middleware need the auth throttle table and must mount it after trusted-proxy resolution.
 
 Second, API CSRF skips a request that carries a credential, because a bearer header cannot be attached by a forged form and a cross-origin script request with a custom header needs a preflight Camavel does not answer:
 
@@ -146,7 +150,7 @@ let token_routes ~authenticate =
     ]
 ```
 
-`token_scope` runs authentication first, then any `~middleware` you pass (a rate limiter and CSRF policy see the credential), then the ability check. A session request carries no credential and passes the ability check unchanged. A token without a required ability gets `403 insufficient_scope` with a `WWW-Authenticate` challenge; a missing, malformed, unknown, expired, revoked, or wrong-secret token gets the same `401 invalid_token` answer and never falls back to a presented cookie.
+`token_scope` runs authentication first, then any `~middleware` you pass (a rate limiter and CSRF policy see the credential), then the ability check. A session request carries no credential and passes the ability check unchanged. A token without a required ability gets `403 insufficient_scope` with a `WWW-Authenticate` challenge; within the failure budget, a malformed, unknown, expired, revoked, or wrong-secret token gets the same `401 invalid_token` answer and never falls back to a presented cookie.
 
 `Credential.get` is `None` for a cookie request, so a handler can tell how the request authenticated. `Credential.principal` returns the owner, `Credential.lookup_id` returns the public handle, and `Credential.abilities` returns the token's exact names.
 

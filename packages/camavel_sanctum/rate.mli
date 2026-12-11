@@ -13,3 +13,7 @@ val key_by :
     The extractor must run after the authenticating middleware: inside
     {!val:Camavel_sanctum.Middleware.token_scope}, pass the rate limiter in
     [?middleware], which executes after authentication. *)
+
+val failure_rule : Camavel.Auth.Throttle.rule
+(** Default bearer authentication budget of 20 failures per client address in a
+    five-minute fixed window. *)

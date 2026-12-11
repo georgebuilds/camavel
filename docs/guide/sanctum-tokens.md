@@ -15,7 +15,7 @@ description: "Sanctum-style personal access tokens for Camavel: hashed bearer cr
 The package is opt-in. Applications that do not accept bearer credentials do not depend on it, and the core `camavel` runtime does not pull it in.
 
 ::: warning Phase 2 authentication
-Token generation, strict `Authorization` parsing, dual-dialect storage, the first migration, the authenticating middleware, exact ability requirements, and the fail-closed token scope are implemented. The installed `camavel-sanctum` command creates, lists, shows, and revokes tokens. The ability registry, management API, and settings page are planned separately. Ability names match exactly in this release; `posts:*` and `*` are not yet wildcards.
+Token generation, strict `Authorization` parsing, dual-dialect storage, the first migration, the authenticating middleware, exact ability requirements, and the fail-closed token scope are implemented. The installed `camavel-sanctum` command creates, lists, shows, revokes, and prunes tokens. The ability registry, management API, and settings page are planned separately. Ability names match exactly in this release; `posts:*` and `*` are not yet wildcards.
 :::
 
 ## Installation
@@ -43,6 +43,8 @@ camavel-sanctum token:create --user operator@example.com --name "Deploy reader" 
 camavel-sanctum token:list --user operator@example.com --include-revoked
 camavel-sanctum token:show "$LOOKUP_ID" --json
 camavel-sanctum token:revoke "$LOOKUP_ID" --reason "Retired deploy reader"
+camavel-sanctum token:revoke-user --user operator@example.com --reason "Account credential rotation"
+camavel-sanctum token:prune --dry-run --retention-days 30 --event-retention-days 365 --json
 ```
 
 Use an existing user email and repeat `--ability` for each exact ability the routes require. The default lifetime is 90 days, with a maximum of 365 days. Durations accept `s`, `m`, `h`, `d`, and `w`.
@@ -52,6 +54,12 @@ Creation prints the bearer token once on stdout. With `--json`, capture `data.to
 `token:list` shows active and expired tokens across all owners, newest first. Use `--user EMAIL` to filter by owner and `--include-revoked` to include revoked rows. JSON returns the count and token metadata in `data.count` and `data.tokens`.
 
 `token:show LOOKUP_ID` shows one token, including revoked or expired tokens, and up to 50 recent audit events. Use its public 12-character lookup id. JSON returns `data.token` and `data.events`. Event output includes the event type, actor, and time. Event details and IP addresses are omitted. Stored metadata with credential-shaped strings is redacted.
+
+`token:revoke-user --user EMAIL` revokes every unrevoked token for the account, including expired tokens. The optional `--reason` is stored in each changed token’s audit event. The changes and their events commit together. A repeat succeeds with zero changes. An unknown account returns a nonzero exit status. JSON reports `data.count` and the changed public handles in `data.lookupIds`.
+
+`token:prune` deletes token rows whose expiry or revocation timestamp is strictly older than the token cutoff. It separately deletes audit events whose timestamp is strictly older than the audit cutoff. Each cutoff is the current time minus its retention period. The default periods are 30 days for tokens and 365 days for events. Use positive whole days with `--retention-days` and `--event-retention-days` to override them. Use `--dry-run` to preview counts, then omit it to apply the policy. Human and JSON reports include both cutoffs and row counts. Retained audit events keep their public lookup id when the token row is removed.
+
+The full starter registers `framework.sanctum.prune_tokens` with the application scheduler at midnight in the scheduler’s timezone (UTC by default). With the scheduler running, it applies the same policy using `SANCTUM_RETENTION_DAYS` and `SANCTUM_EVENT_RETENTION_DAYS` from the scheduler process environment. The minimal starter templates do not register this task.
 
 ## Token format
 

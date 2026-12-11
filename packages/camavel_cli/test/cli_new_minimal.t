@@ -47,6 +47,9 @@ Tests for camavel new --minimal clean framework scaffold and localized home:
   > assert "shared_props_resolver ~env" in app
   > assert "default_lang:default_lang_resolver" in app
   > assert "Accept-Language" in app
+  > schedule = (root / "app/console/schedule_kernel.ml").read_text(encoding="utf-8")
+  > assert "framework.sessions.prune_expired" in schedule
+  > assert "framework.sanctum.prune_tokens" not in schedule
   > dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
   > assert "COPY --chown=root:root lang /srv/camavel/lang" in dockerfile
   > print("minimal_clean_layout_ok")

@@ -2,6 +2,7 @@
 
 module Store = Camavel_sanctum.Store
 module Token = Camavel_sanctum.Token
+module Prune = Camavel_sanctum.Prune
 
 type response = {
   status : int;
@@ -295,6 +296,12 @@ let not_found ~command =
   command_error ~command ~status:1 ~code:"token_not_found"
     "No token with that lookup id."
 
+let revoke_detail reason =
+  `Assoc
+    [
+      ("reason", match reason with Some text -> `String text | None -> `Null);
+    ]
+
 let revoke_action db_url_opt lookup_id reason_text =
   let command = "token:revoke" in
   if not (valid_lookup_id lookup_id) then
@@ -307,15 +314,7 @@ let revoke_action db_url_opt lookup_id reason_text =
           match Store.find_by_lookup_id pool lookup_id with
           | None -> not_found ~command
           | Some row -> (
-              let detail =
-                `Assoc
-                  [
-                    ( "reason",
-                      match reason_text with
-                      | Some reason -> `String reason
-                      | None -> `Null );
-                  ]
-              in
+              let detail = revoke_detail reason_text in
               match
                 Camavel_db.Tx.transaction pool (fun tx ->
                     let changed =
@@ -348,6 +347,71 @@ let revoke_action db_url_opt lookup_id reason_text =
         in
         try with_pool database_url run
         with _ -> runtime_error ~command "Token revocation failed.")
+
+let revoke_user_action db_url_opt email reason_text =
+  let command = "token:revoke-user" in
+  match resolve_database_url ~command db_url_opt with
+  | Error result -> result
+  | Ok database_url -> (
+      let run ~pool ~now ~clock:_ =
+        match find_user_id_by_email pool email with
+        | None ->
+            command_error ~command ~status:1 ~code:"user_not_found"
+              "No user with that email address."
+        | Some user_id -> (
+            let actor = actor () in
+            let detail = revoke_detail reason_text in
+            match
+              Camavel_db.Tx.transaction pool (fun tx ->
+                  Ok
+                    (Store.revoke_all_for_user tx ~now ~user_id
+                       ~reason:Store.Operator ~actor ~detail ()))
+            with
+            | Error () | (exception Camavel_db.Error.Db_error _) ->
+                command_error ~command ~status:4 ~code:"transaction_failed"
+                  "Could not revoke the account's tokens."
+            | Ok rows ->
+                let lookup_ids =
+                  List.map snd rows |> List.sort String.compare
+                in
+                let count = List.length lookup_ids in
+                let data =
+                  `Assoc
+                    [
+                      ("count", `Int count);
+                      ( "lookupIds",
+                        `List (List.map (fun id -> `String id) lookup_ids) );
+                    ]
+                in
+                let lines =
+                  Printf.sprintf "Revoked %d token(s)." count
+                  :: List.map (fun id -> "  " ^ id) lookup_ids
+                in
+                success ~command ~data ~output:(String.concat "\n" lines))
+      in
+      try with_pool database_url run
+      with _ -> runtime_error ~command "Account token revocation failed.")
+
+let prune_action db_url_opt dry_run retention_days event_retention_days =
+  let command = "token:prune" in
+  match resolve_database_url ~command db_url_opt with
+  | Error result -> result
+  | Ok database_url -> (
+      let run ~pool ~now ~clock:_ =
+        match
+          Prune.run ~pool ~now ~retention_days ~event_retention_days ~dry_run ()
+        with
+        | Error (`Invalid_retention message) -> invalid_usage ~command message
+        | Error `Transaction_failed ->
+            command_error ~command ~status:4 ~code:"transaction_failed"
+              "Could not prune tokens and audit events."
+        | Ok report ->
+            success ~command
+              ~data:(Prune.report_to_yojson report)
+              ~output:(Format.asprintf "%a" Prune.pp_report report)
+      in
+      try with_pool database_url run
+      with _ -> runtime_error ~command "Token pruning failed.")
 
 let state ~now (row : Store.token) =
   match row.revoked_at with
@@ -615,13 +679,54 @@ let show_cmd =
       const (fun json db lookup -> (json, show_action db lookup))
       $ json_flag $ database_url_arg $ lookup_arg)
 
+let revoke_user_cmd =
+  Cmdliner.Cmd.v
+    (Cmdliner.Cmd.info "token:revoke-user"
+       ~doc:"Revoke all unrevoked tokens for one account.")
+    Cmdliner.Term.(
+      const (fun json db user reason ->
+          (json, revoke_user_action db user reason))
+      $ json_flag $ database_url_arg $ user_arg $ reason_arg)
+
+let prune_cmd =
+  let dry_run =
+    Cmdliner.Arg.(
+      value & flag
+      & info [ "dry-run" ] ~doc:"Count eligible rows without deleting them.")
+  in
+  let retention_days =
+    Cmdliner.Arg.(
+      value
+      & opt int Prune.default_retention_days
+      & info [ "retention-days" ] ~docv:"DAYS"
+          ~doc:"Token retention in days (default 30).")
+  in
+  let event_retention_days =
+    Cmdliner.Arg.(
+      value
+      & opt int Prune.default_event_retention_days
+      & info [ "event-retention-days" ] ~docv:"DAYS"
+          ~doc:"Audit event retention in days (default 365).")
+  in
+  Cmdliner.Cmd.v
+    (Cmdliner.Cmd.info "token:prune"
+       ~doc:
+         "Delete token rows and audit events older than their retention \
+          cutoffs.")
+    Cmdliner.Term.(
+      const (fun json db dry_run retention_days event_retention_days ->
+          (json, prune_action db dry_run retention_days event_retention_days))
+      $ json_flag $ database_url_arg $ dry_run $ retention_days
+      $ event_retention_days)
+
 let run ~argv =
   let info =
     Cmdliner.Cmd.info "camavel-sanctum" ~version:Camavel.Version.current
       ~doc:"Manage Camavel personal access tokens."
   in
   let cmd =
-    Cmdliner.Cmd.group info [ create_cmd; list_cmd; show_cmd; revoke_cmd ]
+    Cmdliner.Cmd.group info
+      [ create_cmd; list_cmd; show_cmd; revoke_cmd; revoke_user_cmd; prune_cmd ]
   in
   let diagnostics = Format.make_formatter (fun _ _ _ -> ()) (fun () -> ()) in
   (* Cmdliner diagnostics can quote raw arguments, including a pasted token. *)

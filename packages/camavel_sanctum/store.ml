@@ -517,9 +517,9 @@ let revoke_by_origin_ref_sqlite_req =
           WHERE user_id = ? AND origin_ref = ? AND revoked_at IS NULL \
           RETURNING id")
 
-let revoke_for_password_reset_pg_req =
+let revoke_all_for_user_pg_req =
   Camavel_db.Query_registry.register ~dialects:`Postgres_only
-    ~name:"Camavel_sanctum.Store.revoke_for_password_reset_pg"
+    ~name:"Camavel_sanctum.Store.revoke_all_for_user_pg"
     ~module_path:"packages/camavel_sanctum/store.ml"
     Caqti_request.Infix.(
       (Caqti_type.(t3 ptime string string) ->* Caqti_type.(t2 string string))
@@ -527,9 +527,9 @@ let revoke_for_password_reset_pg_req =
           revoked_reason = ? WHERE user_id = ?::text::uuid AND revoked_at IS \
           NULL RETURNING id::text, lookup_id")
 
-let revoke_for_password_reset_sqlite_req =
+let revoke_all_for_user_sqlite_req =
   Camavel_db.Query_registry.register ~dialects:`Sqlite_only
-    ~name:"Camavel_sanctum.Store.revoke_for_password_reset_sqlite"
+    ~name:"Camavel_sanctum.Store.revoke_all_for_user_sqlite"
     ~module_path:"packages/camavel_sanctum/store.ml"
     Caqti_request.Infix.(
       (Caqti_type.(t3 string string string) ->* Caqti_type.(t2 string string))
@@ -579,15 +579,22 @@ let active_count_sqlite_req =
       @@ "SELECT COUNT(*) FROM personal_access_tokens WHERE user_id = ? AND \
           revoked_at IS NULL AND expires_at > ?")
 
+let token_prune_predicate cutoff =
+  " FROM personal_access_tokens WHERE expires_at < " ^ cutoff
+  ^ " OR (revoked_at IS NOT NULL AND revoked_at < " ^ cutoff ^ ")"
+
+let event_prune_predicate cutoff =
+  " FROM personal_access_token_events WHERE occurred_at < " ^ cutoff
+
 let prune_pg_req =
   Camavel_db.Query_registry.register ~dialects:`Postgres_only
     ~name:"Camavel_sanctum.Store.prune_pg"
     ~module_path:"packages/camavel_sanctum/store.ml"
     Caqti_request.Infix.(
       (Caqti_type.(t2 ptime ptime) ->* Caqti_type.string)
-      @@ "DELETE FROM personal_access_tokens WHERE expires_at < ?::timestamptz \
-          OR (revoked_at IS NOT NULL AND revoked_at < ?::timestamptz) \
-          RETURNING id::text")
+      @@ "DELETE"
+      ^ token_prune_predicate "?::timestamptz"
+      ^ " RETURNING id::text")
 
 let prune_sqlite_req =
   Camavel_db.Query_registry.register ~dialects:`Sqlite_only
@@ -595,8 +602,7 @@ let prune_sqlite_req =
     ~module_path:"packages/camavel_sanctum/store.ml"
     Caqti_request.Infix.(
       (Caqti_type.(t2 string string) ->* Caqti_type.string)
-      @@ "DELETE FROM personal_access_tokens WHERE expires_at < ? OR \
-          (revoked_at IS NOT NULL AND revoked_at < ?) RETURNING id")
+      @@ "DELETE" ^ token_prune_predicate "?" ^ " RETURNING id")
 
 let prune_events_pg_req =
   Camavel_db.Query_registry.register ~dialects:`Postgres_only
@@ -604,8 +610,9 @@ let prune_events_pg_req =
     ~module_path:"packages/camavel_sanctum/store.ml"
     Caqti_request.Infix.(
       (Caqti_type.ptime ->* Caqti_type.int64)
-      @@ "DELETE FROM personal_access_token_events WHERE occurred_at < \
-          ?::timestamptz RETURNING id")
+      @@ "DELETE"
+      ^ event_prune_predicate "?::timestamptz"
+      ^ " RETURNING id")
 
 let prune_events_sqlite_req =
   Camavel_db.Query_registry.register ~dialects:`Sqlite_only
@@ -613,8 +620,7 @@ let prune_events_sqlite_req =
     ~module_path:"packages/camavel_sanctum/store.ml"
     Caqti_request.Infix.(
       (Caqti_type.string ->* Caqti_type.int64)
-      @@ "DELETE FROM personal_access_token_events WHERE occurred_at < ? \
-          RETURNING id")
+      @@ "DELETE" ^ event_prune_predicate "?" ^ " RETURNING id")
 
 let insert_event_pg_req =
   Camavel_db.Query_registry.register ~dialects:`Postgres_only
@@ -920,8 +926,20 @@ let active_count pool ~now user_id =
   in
   Int64.to_int count
 
+let retention_cutoff ~now ~retention_days =
+  if retention_days > max_int / 86_400 || retention_days < 0 then None
+  else
+    let now = Ptime.truncate ~frac_s:6 now in
+    Ptime.sub_span now (Ptime.Span.of_int_s (retention_days * 86_400))
+
+let prune_cutoff now retention_days =
+  match retention_cutoff ~now ~retention_days with
+  | Some cutoff -> cutoff
+  | None ->
+      invalid_arg "Sanctum retention cutoff is outside the supported range"
+
 let prune tx ~now ~retention_days =
-  let cutoff = sub_seconds now (retention_days * 86_400) in
+  let cutoff = prune_cutoff now retention_days in
   let deleted =
     if is_pg_tx tx then
       Camavel_db.Query.collect_list ~name:"sanctum.prune" tx prune_pg_req
@@ -933,7 +951,7 @@ let prune tx ~now ~retention_days =
   List.length deleted
 
 let prune_events tx ~now ~retention_days =
-  let cutoff = sub_seconds now (retention_days * 86_400) in
+  let cutoff = prune_cutoff now retention_days in
   let deleted =
     if is_pg_tx tx then
       Camavel_db.Query.collect_list ~name:"sanctum.prune_events" tx
@@ -943,6 +961,45 @@ let prune_events tx ~now ~retention_days =
         prune_events_sqlite_req (rfc3339 cutoff)
   in
   List.length deleted
+
+let prune_counts_sql cutoff =
+  "SELECT (SELECT COUNT(*)"
+  ^ token_prune_predicate cutoff
+  ^ "), (SELECT COUNT(*)"
+  ^ event_prune_predicate cutoff
+  ^ ")"
+
+let count_prunable_pg_req =
+  Camavel_db.Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel_sanctum.Store.count_prunable_pg"
+    ~module_path:"packages/camavel_sanctum/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t3 ptime ptime ptime) ->! Caqti_type.(t2 int64 int64))
+      @@ prune_counts_sql "?::timestamptz")
+
+let count_prunable_sqlite_req =
+  Camavel_db.Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Camavel_sanctum.Store.count_prunable_sqlite"
+    ~module_path:"packages/camavel_sanctum/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t3 string string string) ->! Caqti_type.(t2 int64 int64))
+      @@ prune_counts_sql "?")
+
+let count_prunable pool ~now ~retention_days ~event_retention_days =
+  let token_cutoff = prune_cutoff now retention_days in
+  let event_cutoff = prune_cutoff now event_retention_days in
+  let tokens, events =
+    if is_pg_pool pool then
+      Camavel_db.Query.On_pool.find ~name:"sanctum.count_prunable" pool
+        count_prunable_pg_req
+        (token_cutoff, token_cutoff, event_cutoff)
+    else
+      let token_cutoff = rfc3339 token_cutoff in
+      Camavel_db.Query.On_pool.find ~name:"sanctum.count_prunable" pool
+        count_prunable_sqlite_req
+        (token_cutoff, token_cutoff, rfc3339 event_cutoff)
+  in
+  (Int64.to_int tokens, Int64.to_int events)
 
 let insert_event tx ?token_id ?user_id ?lookup_id ~event ~actor ?detail ?ip
     ~occurred_at () =
@@ -960,25 +1017,33 @@ let insert_event tx ?token_id ?user_id ?lookup_id ~event ~actor ?detail ?ip
       ( (token_id, uid, lookup_id, event, actor),
         (detail, ip, rfc3339 occurred_at) )
 
-let revoke_for_password_reset tx ~now ~user_id =
+let revoke_all_for_user tx ~now ~user_id ~reason ~actor ?detail () =
   let uid = Camavel_shared.Ids.User_id.to_string user_id in
-  let reason = revocation_reason_to_string Password_reset in
+  let reason = revocation_reason_to_string reason in
   let updated =
     if is_pg_tx tx then
-      Camavel_db.Query.collect_list ~name:"sanctum.revoke_for_password_reset" tx
-        revoke_for_password_reset_pg_req (now, reason, uid)
+      Camavel_db.Query.collect_list ~name:"sanctum.revoke_all_for_user" tx
+        revoke_all_for_user_pg_req (now, reason, uid)
     else
-      Camavel_db.Query.collect_list ~name:"sanctum.revoke_for_password_reset" tx
-        revoke_for_password_reset_sqlite_req
+      Camavel_db.Query.collect_list ~name:"sanctum.revoke_all_for_user" tx
+        revoke_all_for_user_sqlite_req
         (rfc3339 now, reason, uid)
   in
-  let detail = `Assoc [ ("reason", `String reason) ] in
   List.iter
     (fun (token_id, lookup_id) ->
       ignore
-        (insert_event tx ~token_id ~user_id ~lookup_id ~event:Revoked
-           ~actor:"system:password_reset" ~detail ~occurred_at:now ()))
-    updated
+        (insert_event tx ~token_id ~user_id ~lookup_id ~event:Revoked ~actor
+           ?detail ~occurred_at:now ()))
+    updated;
+  updated
+
+let revoke_for_password_reset tx ~now ~user_id =
+  let detail =
+    `Assoc [ ("reason", `String (revocation_reason_to_string Password_reset)) ]
+  in
+  ignore
+    (revoke_all_for_user tx ~now ~user_id ~reason:Password_reset
+       ~actor:"system:password_reset" ~detail ())
 
 let list_events_for_token pool ~token_id ~limit =
   if is_pg_pool pool then

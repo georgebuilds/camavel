@@ -117,6 +117,18 @@ val revoke_by_origin_ref :
   origin_ref:string ->
   int
 
+val revoke_all_for_user :
+  Camavel_db.Tx.t ->
+  now:Ptime.t ->
+  user_id:Camavel_shared.Ids.User_id.t ->
+  reason:revocation_reason ->
+  actor:string ->
+  ?detail:Yojson.Safe.t ->
+  unit ->
+  (string * string) list
+(** Revokes the owner’s unrevoked tokens and inserts one event per changed row
+    in the same transaction. Returns the changed [(id, lookup_id)] pairs. *)
+
 val revoke_for_password_reset :
   Camavel_db.Tx.t -> now:Ptime.t -> user_id:Camavel_shared.Ids.User_id.t -> unit
 (** Revokes the user's unrevoked tokens with reason [Password_reset] and writes
@@ -137,6 +149,18 @@ val touch_last_used :
 
 val active_count :
   Camavel_db.Pool.t -> now:Ptime.t -> Camavel_shared.Ids.User_id.t -> int
+
+val retention_cutoff : now:Ptime.t -> retention_days:int -> Ptime.t option
+(** Subtracts whole days, returning [None] for a negative duration or a cutoff
+    outside the supported range. *)
+
+val count_prunable :
+  Camavel_db.Pool.t ->
+  now:Ptime.t ->
+  retention_days:int ->
+  event_retention_days:int ->
+  int * int
+(** Counts eligible [(tokens, events)] in one database snapshot. *)
 
 val prune : Camavel_db.Tx.t -> now:Ptime.t -> retention_days:int -> int
 val prune_events : Camavel_db.Tx.t -> now:Ptime.t -> retention_days:int -> int

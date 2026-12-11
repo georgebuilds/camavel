@@ -3,6 +3,7 @@
 module Token = Token
 module Bearer = Bearer
 module Store = Store
+module Prune = Prune
 module Ability = Ability
 module Credential = Credential
 module Middleware = Middleware

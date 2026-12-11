@@ -9,14 +9,15 @@
     {!module:Store} owns the dual-dialect token and event tables.
     {!module:Credential} and {!module:Middleware} authenticate a bearer request
     through the router's existing [load_principal] seam. {!module:Ability}
-    matches declared requirements exactly; the registry, wildcard grammar, and
-    operator commands follow in later pull requests. *)
+    matches declared requirements exactly. {!module:Prune} manages retention for
+    token rows and audit events. *)
 
 (** {1 Modules} *)
 
 module Token = Token
 module Bearer = Bearer
 module Store = Store
+module Prune = Prune
 module Ability = Ability
 module Credential = Credential
 module Middleware = Middleware

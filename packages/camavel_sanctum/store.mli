@@ -110,6 +110,12 @@ val revoke_by_origin_ref :
   origin_ref:string ->
   int
 
+val revoke_for_password_reset :
+  Camavel_db.Tx.t -> now:Ptime.t -> user_id:Camavel_shared.Ids.User_id.t -> unit
+(** Revokes the user's unrevoked tokens with reason [Password_reset] and writes
+    one [Revoked] audit event for each changed token in the supplied
+    transaction. *)
+
 val touch_last_used :
   Camavel_db.Tx.t ->
   now:Ptime.t ->

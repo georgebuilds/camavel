@@ -187,6 +187,8 @@ Two tables are added by the package's own migration source, in a PostgreSQL and 
 - `personal_access_tokens` stores the owner, a public 12-character `lookup_id`, the SHA-256 `token_hash`, the ability array, the origin, the creation and expiry times, the last-used time, and the revocation state. `ON DELETE CASCADE` removes a user's tokens.
 - `personal_access_token_events` stores creation, first use, revocation, rotation, and refusal events. Events outlive pruned token rows and keep their `lookup_id`, so an operator can reconstruct a token's history from the database alone.
 
+A password reset in the full starter revokes all of the account’s unrevoked Sanctum tokens with reason `password_reset` and records one `revoked` audit event per changed token. The password update, browser session revocation, token revocations, and audit events commit together.
+
 The full secret is never stored. Only the hash is written, and the plain text is returned once, to the caller that created the token.
 
 The package embeds the SQL and registers its migration source under the `camavel_sanctum` namespace:

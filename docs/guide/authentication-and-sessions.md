@@ -78,7 +78,7 @@ On every privilege transition, `Camavel.Auth` calls `Session.regenerate ~rotate_
 
 `Camavel.Auth.authenticate` is the credential check extracted from `Auth.login`. It normalizes the email, enforces the same per-IP, per-account, and global per-account throttle buckets, verifies the password with dummy-hash timing parity, clears the per-account bucket on success, and transparently rehashes legacy hashes. It returns the verified `Auth.account_record` and does not read or mutate a session. `Auth.login` calls it and then performs the session regeneration and principal binding, so the two paths cannot drift apart. The password exchange route planned for the token package reuses this function.
 
-The optional `?on_password_reset` callback on `Camavel.Auth.create` runs inside the transaction that consumes the reset token, updates the password hash, and revokes the user's sessions. If the callback raises, the whole reset rolls back. Applications that own bearer tokens pass a callback that revokes them here, so a password reset and token revocation commit or roll back together.
+The optional `?on_password_reset` callback on `Camavel.Auth.create` runs inside the transaction that consumes the reset token, updates the password hash, and revokes the user's sessions. If the callback raises, the whole reset rolls back. Applications that own bearer tokens pass a callback that revokes them here, so a password reset and token revocation commit or roll back together. The full starter uses this callback to revoke the account’s outstanding Sanctum tokens and record their audit events.
 
 ```ocaml
 let auth =

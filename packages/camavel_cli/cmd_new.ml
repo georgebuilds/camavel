@@ -347,6 +347,15 @@ let shared_props_resolver ~(env : Camavel.Env.t) req session =
         | None -> sessioned_handler req)
 |}
   in
+  let sanctum_reset_hook =
+    {|      ~on_password_reset:(fun tx ~user_id ->
+        let now =
+          Option.value ~default:Ptime.epoch
+            (Ptime.of_float_s (Eio.Time.now env.clock))
+        in
+        Camavel_sanctum.Store.revoke_for_password_reset tx ~now ~user_id)
+|}
+  in
   contents
   |> replace_all ~pattern:shared_props_before ~replacement:shared_props_after
   |> replace_all
@@ -355,6 +364,11 @@ let shared_props_resolver ~(env : Camavel.Env.t) req session =
           ?password_cost"
        ~replacement:"    ?password_cost"
   |> replace_all ~pattern:team_block ~replacement:""
+  |> replace_all
+       ~pattern:
+         ("      ?password_cost ?throttle_policy\n" ^ sanctum_reset_hook
+        ^ "      ()")
+       ~replacement:"      ?password_cost ?throttle_policy ()"
   |> replace_all
        ~pattern:
          "      default_team_slug = team_slug;\n\

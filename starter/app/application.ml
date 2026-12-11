@@ -212,7 +212,14 @@ let make_handler ?inertia_assets ?entry_key ?(react_refresh = false)
   in
   let auth =
     Camavel.Auth.create ~env ~repo:Models.Accounts.auth_repository
-      ?password_cost ?throttle_policy ()
+      ?password_cost ?throttle_policy
+      ~on_password_reset:(fun tx ~user_id ->
+        let now =
+          Option.value ~default:Ptime.epoch
+            (Ptime.of_float_s (Eio.Time.now env.clock))
+        in
+        Camavel_sanctum.Store.revoke_for_password_reset tx ~now ~user_id)
+      ()
   in
   let notify_password_reset =
     match notify_password_reset with

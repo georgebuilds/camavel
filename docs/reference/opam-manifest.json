@@ -2105,9 +2105,10 @@
         {
           "module": "Camavel_sanctum.Middleware",
           "mliPath": "packages/camavel_sanctum/middleware.mli",
-          "normalizedSha256": "1c5a3a209484e8c4b8e68091cd60378ff740cec661e4b99d3031a72dc03ca617",
+          "normalizedSha256": "d81fead76305f67ab3dcd9675270701c4d712c62c2ab903cdc24d0cb79a59be9",
           "declarations": [
             "val authenticate : ?prefix:string -> pool:Camavel_db.Pool.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> principal_of_user_id: (Camavel_shared.Ids.User_id.t -> Camavel_http.Session.Principal.t option) -> unit -> Camavel_http.Middleware.t",
+            "val authenticate_with_failure_limit : ?prefix:string -> pool:Camavel_db.Pool.t -> app_key:Camavel.Secret.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> find_token:(string -> Store.token option) -> principal_of_user_id: (Camavel_shared.Ids.User_id.t -> Camavel_http.Session.Principal.t option) -> unit -> Camavel_http.Middleware.t",
             "val bearer_request : Camavel_http.Request.t -> bool",
             "type 'env guarded",
             "val requires : Ability.requirement -> 'env Camavel_http.Router.entry -> 'env guarded",
@@ -2117,9 +2118,10 @@
         {
           "module": "Camavel_sanctum.Rate",
           "mliPath": "packages/camavel_sanctum/rate.mli",
-          "normalizedSha256": "10bdb9a8d444da0faae56502252d9224b567933128da80c1a95d82a485389857",
+          "normalizedSha256": "5065cce7aa2179c3938e1f32ccea2ad8f2d85dc0a14eaaa5590c5dfa287db4ef",
           "declarations": [
-            "val key_by : ?proxies:Camavel_http.Trusted_proxy.t -> unit -> Camavel_http.Rate_limit.key_extractor"
+            "val key_by : ?proxies:Camavel_http.Trusted_proxy.t -> unit -> Camavel_http.Rate_limit.key_extractor",
+            "val failure_rule : Camavel.Auth.Throttle.rule"
           ]
         },
         {

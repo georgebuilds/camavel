@@ -1,6 +1,6 @@
 opam-version: "2.0"
 name: "camavel_driver_smtp"
-version: "0.1.1"
+version: "0.2.0"
 synopsis:
   "Optional isolated RFC 5321/5322 SMTP and HTTP transactional mail driver for Camavel"
 description:
@@ -25,7 +25,7 @@ depends: [
   "base-unix" {= "base"}
   "base64" {= "3.5.2"}
   "bigstringaf" {= "0.10.0"}
-  "camavel" {= "0.1.1"}
+  "camavel" {= "0.2.0"}
   "cmdliner" {= "2.1.2"}
   "cohttp" {= "6.3.0"}
   "cohttp-eio" {= "6.3.0"}

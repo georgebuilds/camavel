@@ -1,6 +1,6 @@
 opam-version: "2.0"
 name: "camavel_driver_redis"
-version: "0.1.1"
+version: "0.2.0"
 synopsis:
   "Optional isolated pure-OCaml Eio RESP3 Redis and Valkey driver for Camavel"
 description:
@@ -22,10 +22,10 @@ depends: [
   "base-nnp" {= "base"}
   "base-threads" {= "base"}
   "base-unix" {= "base"}
-  "camavel" {= "0.1.1"}
-  "camavel_db" {= "0.1.1"}
-  "camavel_http" {= "0.1.1"}
-  "camavel_shared" {= "0.1.1"}
+  "camavel" {= "0.2.0"}
+  "camavel_db" {= "0.2.0"}
+  "camavel_http" {= "0.2.0"}
+  "camavel_shared" {= "0.2.0"}
   "caqti" {= "3.1.0" & with-test}
   "cmdliner" {= "2.1.2"}
   "compiler-cloning" {= "enabled"}

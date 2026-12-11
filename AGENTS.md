@@ -7,7 +7,7 @@ Update affected concepts in the [Camavel Knowledge Bundle](docs/knowledge/index.
 ## Unified `odoc` API reference, minor-version snapshots, and compiled snippets
 
 - Build API docs with `ODOC_WARN_ERROR=true dune build @install @doc` and `OCAMLPATH="$PWD/_build/install/default/lib" ODOC_WARN_ERROR=true dune build --workspace "$PWD/dune-workspace.drivers" --root drivers @doc`, then stage them into gitignored `docs/public/api/` with `npm --prefix docs run sync:odoc` (also run automatically by `npm --prefix docs run build`).
-- Manage frozen minor-version prose snapshots with `npm --prefix docs run snapshot -- --version v0.1` and verify snapshot integrity in CI with `npm --prefix docs run snapshot -- --version v0.1 --check --json`.
+- Manage frozen minor-version prose snapshots with `npm --prefix docs run snapshot -- --version v0.2` and verify snapshot integrity in CI with `npm --prefix docs run snapshot -- --version v0.2 --check --json`.
 - Typecheck all documented code fences across server OCaml (`ocaml check`, `ocaml check compile-fail`), TypeScript and Vue 3 (`ts check`, `typescript check`, `vue check`), and Melange/React (`ocaml melange-check`, `mlx check`) using `npm --prefix docs run verify:snippets -- --json`, and verify line-accurate failure reporting with `node docs/scripts/selftest-doc-tooling.mjs --json`.
 
 ## Sanctum API tokens

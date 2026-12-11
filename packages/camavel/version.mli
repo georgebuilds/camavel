@@ -4,13 +4,13 @@
 (** {1 API} *)
 
 val current : string
-(** Canonical SemVer string (["0.1.1"] in working-tree builds when
+(** Canonical SemVer string (["0.2.0"] in working-tree builds when
     ["%%VERSION_NUM%%"] has not been substituted, or the stripped tag version
     after [dune subst] runs on an annotated release tag). *)
 
 val release_tag : string
 (** Annotated Git tag corresponding to [current] (["v" ^ current], e.g.
-    ["v0.1.1"]). *)
+    ["v0.2.0"]). *)
 
 val vcs_commit_id : string option
 (** [None] in working-tree builds; [Some sha] after [dune subst] substitutes

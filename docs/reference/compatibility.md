@@ -16,7 +16,7 @@ Camavel pins and tests a single co-installable OCaml 5, Dune, Melange, database,
 
 | Component | Pinned CI / lock version | Declared opam / CLI bound | Support tier and authoritative source |
 | --- | --- | --- | --- |
-| Framework release | `{{ pins.releaseVersion }}` (tag `{{ pins.releaseTag }}`) | `= version` (internal) / `>= 0.1.0 & < 0.2.0` (apps) | Tier 1 (CI) · `dune-project`, `drivers/*/dune-project`, `CHANGELOG.md` |
+| Framework release | `{{ pins.releaseVersion }}` (tag `{{ pins.releaseTag }}`) | `= version` (internal) / `>= 0.2.0 & < 0.3.0` (apps) | Tier 1 (CI) · `dune-project`, `drivers/*/dune-project`, `CHANGELOG.md` |
 | OCaml compiler | `{{ pins.ocaml }}` (`ocaml-base-compiler`) | `>= 5.5.0` (`>= 5.5.0 & < 5.6.0` on `camavel_inertia_melange`) | Tier 1 (CI) · `camavel.opam.locked`, `.github/workflows/ci.yml`, `Dockerfile` |
 | Dune & `dune-rpc` | `{{ pins.dune }}` (`(lang dune {{ pins.duneLang }})`) | `>= 3.25` (`camavel doctor`: `3.25.x`) | Tier 1 (CI) · `dune-project`, `camavel.opam.locked` |
 | Melange & React | `melange {{ pins.melange }}`, `reason-react {{ pins.reasonReact }}` | `>= 7.0.1-55`, `>= 0.17.0` (`depopts: ["melange"]` on `camavel_shared` and `camavel`) | Tier 1 (CI) · `camavel_inertia_melange.opam`, `camavel.opam.locked` |
@@ -137,7 +137,7 @@ python3 scripts/check-opam-matrix.py --json
 
 ### Pre-tag versus post-tag `camavel new` workflows
 
-`camavel new` scaffolds `(generate_opam_files true)`, bounded `>= 0.1.0 & < 0.2.0` framework dependencies, and an `opam lint`-clean `<app>.opam` manifest in both default Vue 3 and `--melange` modes:
+`camavel new` scaffolds `(generate_opam_files true)`, bounded `>= 0.2.0 & < 0.3.0` framework dependencies, and an `opam lint`-clean `<app>.opam` manifest in both default Vue 3 and `--melange` modes:
 
 - **Before opam-repository publication (local monorepo development):** Pass `--framework-path /path/to/camavel` so `camavel new` symlinks `vendor/camavel` and builds directly against the local checkout.
 - **After cutting an annotated Git release tag (`{{ pins.releaseTag }}`) or opam-repository release:** Omit `--framework-path` and install the framework packages from opam or a Git tag pin:

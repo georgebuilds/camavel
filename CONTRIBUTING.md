@@ -58,7 +58,7 @@ dune runtest packages/camavel_inertia packages/camavel_inertia_melange
 node scripts/verify-inertia-fixtures.mjs --selftest --json
 node scripts/verify-inertia-fixtures.mjs --json
 python3 scripts/verify-opam-release.py --selftest --json
-python3 scripts/verify-opam-release.py --version 0.1.0 --out-dir /tmp/camavel-opam-dryrun --lint-warnings=+all --json
+python3 scripts/verify-opam-release.py --version 0.2.0 --out-dir /tmp/camavel-opam-dryrun --lint-warnings=+all --json
 python3 scripts/audit-licenses.py --mode minimum --package camavel_cli --dune-dir . --json
 OCAMLPATH="$PWD/_build/install/default/lib" dune build --profile ci --workspace "$PWD/dune-workspace.s3" --root drivers/s3 @all @install @runtest @check @fmt
 OCAMLPATH="$PWD/_build/install/default/lib" dune build --profile ci --workspace "$PWD/dune-workspace.drivers" --root drivers @all @install @runtest @check @fmt
@@ -67,7 +67,7 @@ ODOC_WARN_ERROR=true dune build @install @doc
 OCAMLPATH="$PWD/_build/install/default/lib" ODOC_WARN_ERROR=true dune build --workspace "$PWD/dune-workspace.drivers" --root drivers @doc
 npm --prefix docs ci
 npm --prefix docs run sync:odoc -- --json
-npm --prefix docs run snapshot -- --version v0.1 --check --json
+npm --prefix docs run snapshot -- --version v0.2 --check --json
 DOCS_ORIGIN=https://georgebuilds.github.io npm --prefix docs run build && npm --prefix docs run verify:dist
 node docs/scripts/selftest-doc-tooling.mjs --json
 npm --prefix docs run verify:snippets -- --json
@@ -76,13 +76,13 @@ npm --prefix docs run verify:snippets -- --json
 ## Documentation snapshots and compiled snippet fences
 
 - Run `npm --prefix docs run sync:odoc` after `ODOC_WARN_ERROR=true dune build @doc` to stage themed `odoc` HTML pages and `manifest.json` into gitignored `docs/public/api/`.
-- Freeze or refresh minor-version prose snapshots under `docs/v0.1/` with `npm --prefix docs run snapshot -- --version v0.1`, and check for drift with `npm --prefix docs run snapshot -- --version v0.1 --check --json`.
+- Freeze minor-version prose snapshots under `docs/v0.2/` with `npm --prefix docs run snapshot -- --version v0.2`, and check for drift with `npm --prefix docs run snapshot -- --version v0.2 --check --json`.
 - Tag verifiable code blocks in `docs/` with `ocaml check`, `ocaml check compile-fail`, `ts check`, `vue check`, `ocaml melange-check`, or `mlx check`. `npm --prefix docs run verify:snippets` compiles all three surfaces in isolated `$TMPDIR` workspaces without mutating `starter/` and reports exact 1-based Markdown file and line diagnostics.
 
 ## Opam packaging, lockfile parity, and `.mli` baseline workflow
 
-- Do not edit generated `*.opam` files by hand. Edit `dune-project`, `drivers/s3/dune-project`, or `drivers/smtp/dune-project`, then promote all twelve manifests with `dune build @install --auto-promote` (default workspace) and `OCAMLPATH="$PWD/_build/install/default/lib" dune build --workspace "$PWD/dune-workspace.drivers" --root drivers @install --auto-promote`.
-- Every external dependency across all twelve `.opam` manifests must declare explicit lower and upper SemVer bounds (or an exact pin for `ocamlformat`), and every internal `camavel*` dependency must use `(= :version)`.
+- Do not edit generated `*.opam` files by hand. Edit `dune-project`, `drivers/s3/dune-project`, or `drivers/smtp/dune-project`, then promote all seventeen manifests with `dune build @install --auto-promote` (default workspace) and `OCAMLPATH="$PWD/_build/install/default/lib" dune build --workspace "$PWD/dune-workspace.drivers" --root drivers @install --auto-promote`.
+- Every external dependency across all seventeen `.opam` manifests must declare explicit lower and upper SemVer bounds (or an exact pin for `ocamlformat`), and every internal `camavel*` dependency must use `(= :version)`.
 - Keep `camavel.opam.locked`, `drivers/s3/camavel_driver_s3.opam.locked`, and `drivers/smtp/camavel_driver_smtp.opam.locked` at exact version parity across every shared package (`scripts/check-opam-matrix.py --only lockfiles`).
 - When intentionally adding or changing public `.mli` declarations, refresh `docs/reference/opam-manifest.json` with `python3 scripts/check-opam-matrix.py --write-baseline` and record the change in `CHANGELOG.md`. See `docs/reference/compatibility.md` and `docs/guide/upgrading.md` for full upgrade policies.
 

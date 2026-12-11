@@ -166,3 +166,5 @@ git tag -a vX.Y.Z -m "Release vX.Y.Z"
 ```
 
 7. Verify `git describe --exact-match --tags` prints `vX.Y.Z` before pushing the tag or opening an opam-repository pull request.
+
+8. Generate the six release archives and seventeen opam entries from the verified annotated tag with `python3 scripts/verify-opam-release.py --from-tag --out-dir /tmp/camavel-opam-release --json`. This embeds the tagged commit in the core archive and validates the generated package entries against their archive checksums.

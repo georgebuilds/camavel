@@ -29,5 +29,6 @@ let load_principal req =
   | None -> None
 
 let has_credential _req = false
+let track_session_persistence next = next
 let skip_session_persist _req = false
 let entries ~env:_ ~rate ~csrf = [ R.scope ~middleware:[ rate; csrf ] bindings ]

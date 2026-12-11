@@ -520,6 +520,164 @@ let run_session_persistence _dialect pool =
   Client.assert_status 302 logged_out;
   Client.assert_header "Location" "/login" logged_out
 
+let run_password_reset dialect pool =
+  Eio_main.run @@ fun stdenv ->
+  Eio.Switch.run @@ fun sw ->
+  let mock_clock = Eio_mock.Clock.make () in
+  let now_s = 1_700_400_000.0 in
+  Eio_mock.Clock.set_time mock_clock now_s;
+  let clock = (mock_clock :> float Eio.Time.clock_ty Eio.Resource.t) in
+  let env = make_env ~sw ~stdenv ~clock ~pool () in
+  let create = Starter_test_support.Factories.User_factory.create in
+  let user = create ~verified:true pool in
+  let other = create ~verified:true pool in
+  let store = env.sessions in
+  let reset_url = ref None in
+  let handler =
+    Starter_app.Application.make_handler
+      ~inertia_assets:
+        (Camavel_inertia.Vite.test_stub ~asset_version:"test-v1" ())
+      ~password_cost:Auth_harness.fast_password_cost
+      ~notify_password_reset:(fun ~user_id:_ ~email:_ ~reset_url:url ->
+        reset_url := Some url)
+      env
+  in
+  let browser =
+    Client.make ~sw handler
+    |> Auth_harness.acting_as ~store ~clock
+         {
+           Http.Session.Principal.user_id = user.id;
+           email = user.email;
+           email_verified_at = user.email_verified_at;
+         }
+  in
+  let issue_for user_id = (issue ~clock ~pool ~user_id ()).token in
+  let active = [ issue_for user.id; issue_for user.id ] in
+  let existing = issue_for user.id in
+  let unrelated = issue_for other.id in
+  let module Store = Sanctum.Store in
+  let prior = ptime_of_float now_s in
+  let now = ptime_of_float (now_s +. 60.) in
+  Result.get_ok
+    (Camavel_db.Tx.transaction pool (fun tx ->
+         Alcotest.(check bool)
+           "fixture already revoked" true
+           (Store.revoke tx ~now:prior ~id:existing.id ~reason:Store.Operator);
+         Ok ()));
+  Eio_mock.Clock.set_time mock_clock (now_s +. 60.);
+  let check_row (token : Store.token) ~at ~reason =
+    let current = Option.get (Store.find_by_id pool token.id) in
+    Alcotest.(check (option string))
+      "stored revocation timestamp"
+      (Option.map Ptime.to_rfc3339 at)
+      (Option.map Ptime.to_rfc3339 current.revoked_at);
+    Alcotest.(check bool)
+      "stored revocation reason" true
+      (current.revoked_reason = reason)
+  in
+  let revocations (token : Store.token) =
+    Store.list_events_for_token pool ~token_id:token.id ~limit:10
+    |> List.filter (fun (event : Store.event) -> event.event = Store.Revoked)
+  in
+  let check_no_revocation token =
+    Alcotest.(check int)
+      "no reset audit event" 0
+      (List.length (revocations token))
+  in
+  let reset_client = Client.make ~sw handler in
+  ignore (Client.get_inertia reset_client "/forgot-password");
+  Client.post_inertia reset_client "/forgot-password"
+    (`Assoc [ ("email", `String user.email) ])
+  |> Client.assert_status 302;
+  let url = Uri.of_string (Option.get !reset_url) in
+  let token = Option.get (Uri.get_query_param url "token") in
+  ignore (Client.get_inertia reset_client (Uri.path_and_query url));
+  let new_password = "new-password-12345" in
+  let submit_reset () =
+    Client.post_inertia reset_client ~error_bag:"authReset" "/reset-password"
+      (`Assoc
+         [
+           ("token", `String token);
+           ("password", `String new_password);
+           ("password_confirmation", `String new_password);
+         ])
+  in
+
+  (* Force a real database error after the token rows have been updated. *)
+  (match dialect with
+  | Camavel_db.Dialect.Sqlite ->
+      exec_sql pool
+        "CREATE TRIGGER reject_reset_audit BEFORE INSERT ON \
+         personal_access_token_events WHEN NEW.event = 'revoked' BEGIN SELECT \
+         RAISE(ABORT, 'fixture audit failure'); END"
+  | Camavel_db.Dialect.Postgres ->
+      exec_sql pool
+        "ALTER TABLE personal_access_token_events ADD CONSTRAINT \
+         reject_reset_audit CHECK (event <> 'revoked')");
+  Client.assert_status 500 (submit_reset ());
+  let stored_user () =
+    Result.get_ok (Starter_app.Models.Accounts.find_by_id_or_fail pool user.id)
+  in
+  Alcotest.(check bool)
+    "password hash rolled back" true
+    ((stored_user ()).password_hash = user.password_hash);
+  Client.assert_status 200 (Client.get browser "/posts");
+  List.iter
+    (fun token ->
+      check_row token ~at:None ~reason:None;
+      check_no_revocation token)
+    active;
+
+  (match dialect with
+  | Camavel_db.Dialect.Sqlite -> exec_sql pool "DROP TRIGGER reject_reset_audit"
+  | Camavel_db.Dialect.Postgres ->
+      exec_sql pool
+        "ALTER TABLE personal_access_token_events DROP CONSTRAINT \
+         reject_reset_audit");
+  (* Retrying the same reset proves that consumption also rolled back. *)
+  let response = submit_reset () in
+  Client.assert_status 302 response;
+  Client.assert_header "Location" "/login" response;
+  Client.follow_redirect reset_client ~as_inertia:true response
+  |> Client.assert_inertia_flash ~key:"success"
+       ~expected:"Your password has been reset. Please sign in.";
+  let revoked_session = Client.get browser "/posts" in
+  Client.assert_status 302 revoked_session;
+  Client.assert_header "Location" "/login" revoked_session;
+  let login = Client.make ~sw handler in
+  ignore (Client.get_inertia login "/login");
+  let signed_in =
+    Client.post_inertia login "/login"
+      (`Assoc
+         [ ("email", `String user.email); ("password", `String new_password) ])
+  in
+  Client.assert_status 302 signed_in;
+  Client.assert_status 200 (Client.get login "/posts");
+  List.iter
+    (fun (token : Store.token) ->
+      check_row token ~at:(Some now) ~reason:(Some Store.Password_reset);
+      match revocations token with
+      | [ event ] ->
+          Alcotest.(check bool)
+            "audit identifies the changed token and its owner" true
+            (event.token_id = Some token.id
+            && event.user_id = Some user.id
+            && event.lookup_id = Some token.lookup_id);
+          Alcotest.(check string)
+            "audit actor" "system:password_reset" event.actor;
+          Alcotest.(check string)
+            "audit reason" "password_reset"
+            Yojson.Safe.Util.(event.detail |> member "reason" |> to_string);
+          Alcotest.(check bool)
+            "audit timestamp" true
+            (Ptime.equal event.occurred_at now)
+      | _ -> Alcotest.fail "expected exactly one revocation audit event")
+    active;
+  check_row existing ~at:(Some prior) ~reason:(Some Store.Operator);
+  check_no_revocation existing;
+  check_row unrelated ~at:None ~reason:None;
+  check_no_revocation unrelated
+
 let () =
   let mdir = migrations_dir () in
   Alcotest.run "test_sanctum_auth"
@@ -535,6 +693,10 @@ let () =
       ( "Cookie_isolation_and_csrf",
         Camavel_test.Db_harness.dual_dialect_cases ~migrations_dir:mdir
           "bearer cookies and CSRF" run_cookie_isolation_and_csrf );
+      ( "Password_reset",
+        Camavel_test.Db_harness.dual_dialect_cases ~migrations_dir:mdir
+          "atomic password, session, token and audit updates" run_password_reset
+      );
       ( "Session_persistence",
         Camavel_test.Db_harness.dual_dialect_cases ~migrations_dir:mdir
           "browser session lifecycle and authorized bearer request"

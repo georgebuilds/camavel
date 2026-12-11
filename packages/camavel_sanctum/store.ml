@@ -517,6 +517,25 @@ let revoke_by_origin_ref_sqlite_req =
           WHERE user_id = ? AND origin_ref = ? AND revoked_at IS NULL \
           RETURNING id")
 
+let revoke_for_password_reset_pg_req =
+  Camavel_db.Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel_sanctum.Store.revoke_for_password_reset_pg"
+    ~module_path:"packages/camavel_sanctum/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t3 ptime string string) ->* Caqti_type.(t2 string string))
+      @@ "UPDATE personal_access_tokens SET revoked_at = ?::timestamptz, \
+          revoked_reason = ? WHERE user_id = ?::text::uuid AND revoked_at IS \
+          NULL RETURNING id::text, lookup_id")
+
+let revoke_for_password_reset_sqlite_req =
+  Camavel_db.Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Camavel_sanctum.Store.revoke_for_password_reset_sqlite"
+    ~module_path:"packages/camavel_sanctum/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t3 string string string) ->* Caqti_type.(t2 string string))
+      @@ "UPDATE personal_access_tokens SET revoked_at = ?, revoked_reason = ? \
+          WHERE user_id = ? AND revoked_at IS NULL RETURNING id, lookup_id")
+
 let touch_last_used_pg_req =
   Camavel_db.Query_registry.register ~dialects:`Postgres_only
     ~name:"Camavel_sanctum.Store.touch_last_used_pg"
@@ -887,6 +906,26 @@ let insert_event tx ?token_id ?user_id ?lookup_id ~event ~actor ?detail ?ip
       insert_event_sqlite_req
       ( (token_id, uid, lookup_id, event, actor),
         (detail, ip, rfc3339 occurred_at) )
+
+let revoke_for_password_reset tx ~now ~user_id =
+  let uid = Camavel_shared.Ids.User_id.to_string user_id in
+  let reason = revocation_reason_to_string Password_reset in
+  let updated =
+    if is_pg_tx tx then
+      Camavel_db.Query.collect_list ~name:"sanctum.revoke_for_password_reset" tx
+        revoke_for_password_reset_pg_req (now, reason, uid)
+    else
+      Camavel_db.Query.collect_list ~name:"sanctum.revoke_for_password_reset" tx
+        revoke_for_password_reset_sqlite_req
+        (rfc3339 now, reason, uid)
+  in
+  let detail = `Assoc [ ("reason", `String reason) ] in
+  List.iter
+    (fun (token_id, lookup_id) ->
+      ignore
+        (insert_event tx ~token_id ~user_id ~lookup_id ~event:Revoked
+           ~actor:"system:password_reset" ~detail ~occurred_at:now ()))
+    updated
 
 let list_events_for_token pool ~token_id ~limit =
   if is_pg_pool pool then

@@ -356,3 +356,26 @@
   unix
   yojson
   alcotest))
+
+(test
+ (name test_sanctum_operator)
+ (modules test_sanctum_operator)
+ (deps
+  (source_tree ../../database/migrations))
+ (action
+  (run %{test} %{bin:camavel-sanctum}))
+ (libraries
+  starter_app
+  starter_test_support
+  camavel
+  camavel_db
+  camavel_http
+  camavel_inertia
+  camavel_sanctum
+  camavel_test
+  caqti
+  eio
+  uri
+  unix
+  yojson
+  alcotest))

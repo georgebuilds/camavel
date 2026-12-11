@@ -1,0 +1,16 @@
+(executable
+ (name main)
+ (public_name camavel-sanctum)
+ (package camavel_sanctum)
+ (libraries
+  camavel
+  camavel_sanctum
+  camavel_shared
+  camavel_db
+  cmdliner
+  eio
+  eio_main
+  mirage-crypto-rng.unix
+  ptime
+  unix
+  yojson))

@@ -112,6 +112,8 @@ camavel schedule:work --poll-interval-ms 1000 --drain-timeout 30.0
 
 `camavel schedule:work` evaluates each UTC minute slot at most once per process, stops starting new ticks immediately on `SIGTERM` via `Camavel.Shutdown`, and waits up to `--drain-timeout` for active tasks to settle before exiting with code `0`.
 
+A cron step starts at the first value in its range. A step larger than the range selects that first value only.
+
 ## Bundled agent skills verification (`camavel skills:check`)
 
 Starter projects ship six concise coding-agent skill manuals under `.agents/skills/` covering `env-and-tx`, `contracts-and-ts`, `migrations-and-schema`, `models-and-queries`, `routes-and-pages`, and `testing-and-cli`.

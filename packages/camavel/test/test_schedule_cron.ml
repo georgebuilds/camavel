@@ -125,6 +125,12 @@ let test_cron_parser_helpers_and_rules () =
             (String.length (Cron.parse_error_to_string err) > 0))
     bad_cases
 
+let test_large_cron_step () =
+  let cron = Cron.parse_exn (Printf.sprintf "1/%d 1 * * *" max_int) in
+  Alcotest.(check string)
+    "oversized step selects the first minute" "1 1 * * *"
+    (Cron.to_canonical_string cron)
+
 let test_cron_qcheck_500 () =
   let open QCheck2 in
   let field_gen ~min_v ~max_v =
@@ -279,6 +285,7 @@ let () =
           Alcotest.test_case
             "parser syntax, helpers, POSIX union, leap year, errors" `Quick
             test_cron_parser_helpers_and_rules;
+          Alcotest.test_case "large positive step" `Quick test_large_cron_step;
           Alcotest.test_case "500-case QCheck2 round-trip and next_due_after"
             `Quick test_cron_qcheck_500;
         ] );

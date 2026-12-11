@@ -2072,11 +2072,12 @@
         {
           "module": "Camavel_sanctum",
           "mliPath": "packages/camavel_sanctum/camavel_sanctum.mli",
-          "normalizedSha256": "9f8322aabbc08b1b2d6ae369eb40c269207f5ee0179ddfc14c4d11a0dd4594f1",
+          "normalizedSha256": "590b1815f34ce278a21293fcee87f71902e130f46d2771dc295276f228e4e87d",
           "declarations": [
             "module Token = Token",
             "module Bearer = Bearer",
             "module Store = Store",
+            "module Prune = Prune",
             "module Ability = Ability",
             "module Credential = Credential",
             "module Middleware = Middleware",
@@ -2116,6 +2117,21 @@
           ]
         },
         {
+          "module": "Camavel_sanctum.Prune",
+          "mliPath": "packages/camavel_sanctum/prune.mli",
+          "normalizedSha256": "7e0c8ef2a91a991323537e3a1d1bdc9ed921805cf803d786ca7b6c1f7405bd4f",
+          "declarations": [
+            "val default_retention_days : int",
+            "val default_event_retention_days : int",
+            "val retention_days_from_env : unit -> int",
+            "val event_retention_days_from_env : unit -> int",
+            "type report = { dry_run : bool; retention_days : int; event_retention_days : int; token_cutoff : Ptime.t; event_cutoff : Ptime.t; tokens : int; events : int; }",
+            "val report_to_yojson : report -> Yojson.Safe.t",
+            "val pp_report : Format.formatter -> report -> unit",
+            "val run : pool:Camavel_db.Pool.t -> now:Ptime.t -> ?retention_days:int -> ?event_retention_days:int -> dry_run:bool -> unit -> (report, [ `Invalid_retention of string | `Transaction_failed ]) result"
+          ]
+        },
+        {
           "module": "Camavel_sanctum.Rate",
           "mliPath": "packages/camavel_sanctum/rate.mli",
           "normalizedSha256": "5065cce7aa2179c3938e1f32ccea2ad8f2d85dc0a14eaaa5590c5dfa287db4ef",
@@ -2127,7 +2143,7 @@
         {
           "module": "Camavel_sanctum.Store",
           "mliPath": "packages/camavel_sanctum/store.mli",
-          "normalizedSha256": "ffcb72d3be8b965091f601145ba4d4d07f1a882e314eb29c4b213d323baf325f",
+          "normalizedSha256": "bde0ebba4206ab6094666e209cad04896c612ad26dff459eb9cde2cb6a84cbe9",
           "declarations": [
             "type origin = Settings | Cli | Password | Device",
             "val origin_to_string : origin -> string",
@@ -2149,9 +2165,12 @@
             "val find_user_email_by_id : Camavel_db.Pool.t -> Camavel_shared.Ids.User_id.t -> string option",
             "val revoke : Camavel_db.Tx.t -> now:Ptime.t -> id:string -> reason:revocation_reason -> bool",
             "val revoke_by_origin_ref : Camavel_db.Tx.t -> now:Ptime.t -> user_id:Camavel_shared.Ids.User_id.t -> origin_ref:string -> int",
+            "val revoke_all_for_user : Camavel_db.Tx.t -> now:Ptime.t -> user_id:Camavel_shared.Ids.User_id.t -> reason:revocation_reason -> actor:string -> ?detail:Yojson.Safe.t -> unit -> (string * string) list",
             "val revoke_for_password_reset : Camavel_db.Tx.t -> now:Ptime.t -> user_id:Camavel_shared.Ids.User_id.t -> unit",
             "val touch_last_used : Camavel_db.Tx.t -> now:Ptime.t -> window_s:int -> id:string -> ?ip:string -> ?user_agent:string -> unit -> bool",
             "val active_count : Camavel_db.Pool.t -> now:Ptime.t -> Camavel_shared.Ids.User_id.t -> int",
+            "val retention_cutoff : now:Ptime.t -> retention_days:int -> Ptime.t option",
+            "val count_prunable : Camavel_db.Pool.t -> now:Ptime.t -> retention_days:int -> event_retention_days:int -> int * int",
             "val prune : Camavel_db.Tx.t -> now:Ptime.t -> retention_days:int -> int",
             "val prune_events : Camavel_db.Tx.t -> now:Ptime.t -> retention_days:int -> int",
             "val insert_event : Camavel_db.Tx.t -> ?token_id:string -> ?user_id:Camavel_shared.Ids.User_id.t -> ?lookup_id:string -> event:event_kind -> actor:string -> ?detail:Yojson.Safe.t -> ?ip:string -> occurred_at:Ptime.t -> unit -> int64",

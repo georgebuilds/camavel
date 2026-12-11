@@ -678,6 +678,117 @@ let run_password_reset dialect pool =
   check_row unrelated ~at:None ~reason:None;
   check_no_revocation unrelated
 
+let run_failure_limit _dialect pool =
+  Eio_main.run @@ fun stdenv ->
+  Eio.Switch.run @@ fun sw ->
+  let mock_clock = Eio_mock.Clock.make () in
+  let now_s = 1_700_100_000.0 in
+  Eio_mock.Clock.set_time mock_clock now_s;
+  let clock = (mock_clock :> float Eio.Time.clock_ty Eio.Resource.t) in
+  let env = make_env ~sw ~stdenv ~clock ~pool () in
+  let user =
+    Starter_test_support.Factories.User_factory.create ~verified:true
+      ~email:"sanctum-budget@example.test" pool
+  in
+  let issued = issue ~clock ~pool ~user_id:user.id () in
+  let module Throttle = Camavel.Auth.Throttle in
+  let rule = Sanctum.Rate.failure_rule in
+  let subject = "198.51.100.10" in
+  let bucket_key =
+    Throttle.derive_bucket_key ~app_key:env.config.app_key ~scope:rule.scope
+      ~subject
+  in
+  let reset_at =
+    ptime_of_float (now_s +. float_of_int rule.window_s)
+    |> Ptime.to_rfc3339 ~tz_offset_s:0 ~frac_s:6
+  in
+  exec_sql pool
+    (Printf.sprintf
+       "INSERT INTO auth_rate_buckets (bucket_key, attempts, reset_at) VALUES \
+        ('%s', %d, '%s')"
+       bucket_key (rule.max_attempts - 1) reset_at);
+  let lookups = ref 0 in
+  let find_token lookup_id =
+    incr lookups;
+    Sanctum.Store.find_by_lookup_id pool lookup_id
+  in
+  let principal_of_user_id user_id =
+    Some
+      {
+        Http.Session.Principal.user_id;
+        email = user.email;
+        email_verified_at = user.email_verified_at;
+      }
+  in
+  let authenticate =
+    Sanctum.Middleware.authenticate_with_failure_limit ~pool
+      ~app_key:env.config.app_key ~clock ~find_token ~principal_of_user_id ()
+  in
+  let next req =
+    let status =
+      if Option.is_some (Sanctum.Credential.get req) then Http.Status.ok
+      else Http.Status.no_content
+    in
+    Http.Response.empty status
+  in
+  let call ~peer ~proxies headers =
+    Http.Request.make_test ~sw ~client_addr:peer ~headers Http.Method.GET
+      "/api/posts"
+    |> Http.Trusted_proxy.middleware proxies (authenticate next)
+  in
+  let trusted headers =
+    call ~peer:"127.0.0.1" ~proxies:Http.Trusted_proxy.loopback_only
+      (("X-Forwarded-For", subject) :: headers)
+  in
+  let check_status label expected (response : Http.Response.t) =
+    Alcotest.(check int) label expected response.status
+  in
+  check_status "success with one failure left" 200 (trusted (bearer issued));
+  check_status "last failure" 401 (trusted [ ("Authorization", "Bearer") ]);
+  Alcotest.(check int)
+    "only the valid attempt queried the token store" 1 !lookups;
+  lookups := 0;
+  let throttled = trusted (bearer issued) in
+  check_status "exhausted address" 429 throttled;
+  Alcotest.(check string)
+    "throttled error" "rate_limited"
+    (json_string
+       (Yojson.Safe.from_string (Http.Response.body_string throttled))
+       "error");
+  Alcotest.(check int) "no token lookup after exhaustion" 0 !lookups;
+  Alcotest.(check (option string))
+    "retry after"
+    (Some (string_of_int rule.window_s))
+    (Http.Headers.get throttled.headers "Retry-After");
+  Alcotest.(check (option string))
+    "private throttled response" (Some "no-store, private")
+    (Http.Headers.get throttled.headers "Cache-Control");
+  check_status "no bearer bypasses the exhausted bucket" 204 (trusted []);
+  check_status
+    "untrusted forwarding is ignored and another peer can authenticate" 200
+    (call ~peer:"198.51.100.11" ~proxies:Http.Trusted_proxy.loopback_only
+       (("X-Forwarded-For", subject) :: bearer issued));
+  let handler = make_handler env in
+  let dispatch path headers =
+    Http.Request.make_test ~sw ~client_addr:subject ~headers Http.Method.GET
+      path
+    |> handler
+  in
+  check_status "matched starter token route uses the same budget" 429
+    (dispatch "/api/posts" (bearer issued));
+  check_status "unmatched starter route bypasses the bucket" 404
+    (dispatch "/api/no-such-route" (bearer issued));
+  check_status "health route bypasses the bucket" 200
+    (dispatch "/healthz" (bearer issued));
+  Eio_mock.Clock.set_time mock_clock (now_s +. float_of_int rule.window_s);
+  check_status "bearer succeeds when the failure window expires" 200
+    (trusted (bearer issued));
+  let admitted = dispatch "/api/posts" (bearer issued) in
+  check_status "starter accepts bearer after the window expires" 200 admitted;
+  Alcotest.(check (option string))
+    "authenticated API quota" (Some "120")
+    (Http.Headers.get admitted.headers "X-RateLimit-Limit")
+
 let () =
   let mdir = migrations_dir () in
   Alcotest.run "test_sanctum_auth"
@@ -690,6 +801,9 @@ let () =
       ( "Authentication_and_abilities",
         Camavel_test.Db_harness.dual_dialect_cases ~migrations_dir:mdir
           "token authentication matrix" run_authentication_matrix );
+      ( "Prelookup_failure_limit",
+        Camavel_test.Db_harness.dual_dialect_cases ~migrations_dir:mdir
+          "exhausted client bypasses token lookup" run_failure_limit );
       ( "Cookie_isolation_and_csrf",
         Camavel_test.Db_harness.dual_dialect_cases ~migrations_dir:mdir
           "bearer cookies and CSRF" run_cookie_isolation_and_csrf );

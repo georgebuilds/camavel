@@ -115,7 +115,9 @@ let authenticate ~(env : Camavel.Env.t) =
           }
   in
   let authenticate =
-    S.Middleware.authenticate ~pool:env.db ~clock:env.clock
+    S.Middleware.authenticate_with_failure_limit ~pool:env.db
+      ~app_key:env.config.app_key ~clock:env.clock
+      ~find_token:(S.Store.find_by_lookup_id env.db)
       ~principal_of_user_id ()
   in
   fun next req ->

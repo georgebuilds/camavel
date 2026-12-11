@@ -30,7 +30,8 @@ val entries :
   csrf:Camavel_http.Middleware.t ->
   Http.Context.t Camavel_http.Router.entry list
 (** Runtime API middleware composition: cookie routes keep CSRF, token routes
-    authenticate first and rate limit by lookup id. *)
+    check the per-client failure budget before bearer authentication, then rate
+    limit authenticated tokens by lookup id. *)
 
 val default_rate_limits :
   proxies:Camavel_http.Trusted_proxy.t -> Camavel_http.Rate_limit.Rule.t list

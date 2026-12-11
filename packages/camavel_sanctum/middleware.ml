@@ -48,31 +48,77 @@ let credential_of_token token (row : Store.token) principal =
     expires_at = row.expires_at;
   }
 
-let authenticate ?(prefix = Token.default_prefix) ~pool ~clock
-    ~principal_of_user_id () next req =
+let resolve_credential ~prefix ~find_token ~principal_of_user_id ~now raw =
+  match Token.parse ~prefix raw with
+  | Error _ -> None
+  | Ok token -> (
+      match find_token (Token.lookup_id token) with
+      | None -> None
+      | Some (row : Store.token) ->
+          let expired =
+            Ptime.compare (now ()) row.expires_at >= 0
+            || Option.is_some row.revoked_at
+          in
+          if expired || not (Eqaf.equal row.token_hash (Token.hash token)) then
+            None
+          else
+            Option.map
+              (credential_of_token token row)
+              (principal_of_user_id row.user_id))
+
+let authenticate_bearer ~prefix ~clock ~find_token ~principal_of_user_id
+    ~with_attempt next req =
   match Bearer.of_request req with
   | Ok None -> next req
-  | Error _ -> invalid_token req
-  | Ok (Some raw) -> (
-      match Token.parse ~prefix raw with
-      | Error _ -> invalid_token req
-      | Ok token -> (
-          match Store.find_by_lookup_id pool (Token.lookup_id token) with
-          | None -> invalid_token req
-          | Some row -> (
-              let expired =
-                Ptime.compare (now clock) row.expires_at >= 0
-                || Option.is_some row.revoked_at
-              in
-              if expired || not (Eqaf.equal row.token_hash (Token.hash token))
-              then invalid_token req
-              else
-                match principal_of_user_id row.user_id with
-                | None -> invalid_token req
-                | Some principal ->
-                    next
-                      (Credential.attach req
-                         (credential_of_token token row principal)))))
+  | attempt -> (
+      let resolve () =
+        match attempt with
+        | Ok (Some raw) ->
+            resolve_credential ~prefix ~find_token ~principal_of_user_id
+              ~now:(fun () -> now clock)
+              raw
+        | Ok None | Error _ -> None
+      in
+      match with_attempt req resolve with
+      | Error response -> response
+      | Ok credential -> next (Credential.attach req credential))
+
+let authenticate ?(prefix = Token.default_prefix) ~pool ~clock
+    ~principal_of_user_id () =
+  authenticate_bearer ~prefix ~clock ~find_token:(Store.find_by_lookup_id pool)
+    ~principal_of_user_id ~with_attempt:(fun req resolve ->
+      match resolve () with
+      | Some credential -> Ok credential
+      | None -> Error (invalid_token req))
+
+let authenticate_with_failure_limit ?(prefix = Token.default_prefix) ~pool
+    ~app_key ~clock ~find_token ~principal_of_user_id () =
+  let module Throttle = Camavel.Auth.Throttle in
+  let throttled limit =
+    Camavel_http.Response.json Camavel_http.Status.too_many_requests
+      (`Assoc [ ("error", `String "rate_limited") ])
+    |> Throttle.with_retry_after_headers limit
+    |> with_no_store
+  in
+  let with_attempt req resolve =
+    let subject = Camavel_http.Trusted_proxy.client_ip req in
+    let rule = Rate.failure_rule in
+    match
+      Throttle.peek_many pool ~app_key ~now:(now clock) [ (rule, subject) ]
+    with
+    | Error (`Rate_limited limit) -> Error (throttled limit)
+    | Ok () -> (
+        match resolve () with
+        | Some credential -> Ok credential
+        | None -> (
+            match
+              Throttle.hit pool ~app_key ~now:(now clock) ~rule ~subject
+            with
+            | Ok _ -> Error (invalid_token req)
+            | Error (`Rate_limited limit) -> Error (throttled limit)))
+  in
+  authenticate_bearer ~prefix ~clock ~find_token ~principal_of_user_id
+    ~with_attempt
 
 let bearer_request req =
   match Bearer.of_request req with

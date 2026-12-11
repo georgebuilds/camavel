@@ -283,25 +283,29 @@ let create_action json db_url_opt user name abilities expires_in =
           try with_pool database_url run
           with _ -> runtime_error ~command "Token creation failed."))
 
+let is_base62 = function
+  | '0' .. '9' | 'A' .. 'Z' | 'a' .. 'z' -> true
+  | _ -> false
+
+let valid_lookup_id lookup_id =
+  String.length lookup_id = Token.lookup_id_length
+  && String.for_all is_base62 lookup_id
+
+let not_found ~command =
+  command_error ~command ~status:1 ~code:"token_not_found"
+    "No token with that lookup id."
+
 let revoke_action db_url_opt lookup_id reason_text =
   let command = "token:revoke" in
-  if
-    String.length lookup_id <> Token.lookup_id_length
-    || not
-         (String.for_all
-            (function
-              | '0' .. '9' | 'A' .. 'Z' | 'a' .. 'z' -> true | _ -> false)
-            lookup_id)
-  then invalid_usage ~command "Supply the public 12-character lookup id."
+  if not (valid_lookup_id lookup_id) then
+    invalid_usage ~command "Supply the public 12-character lookup id."
   else
     match resolve_database_url ~command db_url_opt with
     | Error result -> result
     | Ok database_url -> (
         let run ~pool ~now ~clock:_ =
           match Store.find_by_lookup_id pool lookup_id with
-          | None ->
-              command_error ~command ~status:1 ~code:"token_not_found"
-                "No token with that lookup id."
+          | None -> not_found ~command
           | Some row -> (
               let detail =
                 `Assoc
@@ -344,6 +348,189 @@ let revoke_action db_url_opt lookup_id reason_text =
         in
         try with_pool database_url run
         with _ -> runtime_error ~command "Token revocation failed.")
+
+let state ~now (row : Store.token) =
+  match row.revoked_at with
+  | Some _ -> "revoked"
+  | None ->
+      if Ptime.compare now row.expires_at >= 0 then "expired" else "active"
+
+(* Labels and other stored metadata can contain pasted credentials. A base62
+   run at least as long as a secret also covers the hex digest and token body. *)
+let redact_metadata text =
+  let rec contains_secret index run =
+    run >= Token.secret_length
+    || index < String.length text
+       && contains_secret (index + 1)
+            (if is_base62 text.[index] then run + 1 else 0)
+  in
+  if contains_secret 0 0 then "<REDACTED>" else text
+
+let metadata_json text = `String (redact_metadata text)
+let optional_json encode = function None -> `Null | Some value -> encode value
+let time_json time = `String (rfc3339 time)
+let user_id_string = Camavel_shared.Ids.User_id.to_string
+
+let token_metadata ~now ~owner_email (row : Store.token) =
+  `Assoc
+    [
+      ("lookupId", metadata_json row.lookup_id);
+      ("name", metadata_json row.name);
+      ("userId", metadata_json (user_id_string row.user_id));
+      ("ownerEmail", optional_json metadata_json owner_email);
+      ("abilities", `List (List.map metadata_json row.abilities));
+      ("origin", `String (Store.origin_to_string row.origin));
+      ("originRef", optional_json metadata_json row.origin_ref);
+      ("createdAt", time_json row.created_at);
+      ("expiresAt", time_json row.expires_at);
+      ("lastUsedAt", optional_json time_json row.last_used_at);
+      ("revokedAt", optional_json time_json row.revoked_at);
+      ( "revokedReason",
+        optional_json
+          (fun reason -> `String (Store.revocation_reason_to_string reason))
+          row.revoked_reason );
+      ("state", `String (state ~now row));
+    ]
+
+let event_metadata (event : Store.event) =
+  `Assoc
+    [
+      ("id", `String (Int64.to_string event.id));
+      ("event", `String (Store.event_kind_to_string event.event));
+      ("actor", metadata_json event.actor);
+      ("occurredAt", time_json event.occurred_at);
+    ]
+
+let owner_label ~owner_email (row : Store.token) =
+  Option.value owner_email ~default:(user_id_string row.user_id)
+
+let list_action db_url_opt user include_revoked =
+  let command = "token:list" in
+  match resolve_database_url ~command db_url_opt with
+  | Error result -> result
+  | Ok database_url -> (
+      let run ~pool ~now ~clock:_ =
+        let rows =
+          match user with
+          | None -> Some (Store.list_all pool)
+          | Some email ->
+              Option.map (Store.list_for_user pool)
+                (find_user_id_by_email pool email)
+        in
+        match rows with
+        | None ->
+            command_error ~command ~status:1 ~code:"user_not_found"
+              "No user with that email address."
+        | Some rows ->
+            let rows =
+              List.filter
+                (fun (row : Store.token) ->
+                  include_revoked || row.revoked_at = None)
+                rows
+            in
+            let owners = Hashtbl.create 16 in
+            let rows =
+              List.map
+                (fun (row : Store.token) ->
+                  let owner_email =
+                    match Hashtbl.find_opt owners row.user_id with
+                    | Some email -> email
+                    | None ->
+                        let email =
+                          Store.find_user_email_by_id pool row.user_id
+                        in
+                        Hashtbl.add owners row.user_id email;
+                        email
+                  in
+                  (row, owner_email))
+                rows
+            in
+            let tokens =
+              List.map
+                (fun (row, owner_email) -> token_metadata ~now ~owner_email row)
+                rows
+            in
+            let header =
+              "LOOKUP        OWNER                          \
+               NAME                  STATE      EXPIRES"
+            in
+            let lines =
+              List.map
+                (fun ((row : Store.token), owner_email) ->
+                  Printf.sprintf "%-13s %-30S %-21S %-10s %s"
+                    (String.escaped (redact_metadata row.lookup_id))
+                    (redact_metadata (owner_label ~owner_email row))
+                    (redact_metadata row.name) (state ~now row)
+                    (rfc3339 row.expires_at))
+                rows
+            in
+            success ~command
+              ~data:
+                (`Assoc
+                   [
+                     ("count", `Int (List.length rows)); ("tokens", `List tokens);
+                   ])
+              ~output:(String.concat "\n" (header :: lines))
+      in
+      try with_pool database_url run
+      with _ -> runtime_error ~command "Token listing failed.")
+
+let show_action db_url_opt lookup_id =
+  let command = "token:show" in
+  if not (valid_lookup_id lookup_id) then
+    invalid_usage ~command "Supply the public 12-character lookup id."
+  else
+    match resolve_database_url ~command db_url_opt with
+    | Error result -> result
+    | Ok database_url -> (
+        let run ~pool ~now ~clock:_ =
+          match Store.find_by_lookup_id pool lookup_id with
+          | None -> not_found ~command
+          | Some row ->
+              let owner_email = Store.find_user_email_by_id pool row.user_id in
+              let events =
+                Store.list_events_for_token pool ~token_id:row.id ~limit:50
+              in
+              let when_known time =
+                Option.fold ~none:"never" ~some:rfc3339 time
+              in
+              let lines =
+                [
+                  Printf.sprintf "lookup=%s name=%S owner=%S state=%s" lookup_id
+                    (redact_metadata row.name)
+                    (redact_metadata (owner_label ~owner_email row))
+                    (state ~now row);
+                  Printf.sprintf "abilities=%S origin=%s expires=%s"
+                    (String.concat ", "
+                       (List.map redact_metadata row.abilities))
+                    (Store.origin_to_string row.origin)
+                    (rfc3339 row.expires_at);
+                  Printf.sprintf "created=%s last_used=%s revoked=%s"
+                    (rfc3339 row.created_at)
+                    (when_known row.last_used_at)
+                    (when_known row.revoked_at);
+                ]
+              in
+              let event_lines =
+                List.map
+                  (fun (event : Store.event) ->
+                    Printf.sprintf "event=%s actor=%S at=%s"
+                      (Store.event_kind_to_string event.event)
+                      (redact_metadata event.actor)
+                      (rfc3339 event.occurred_at))
+                  events
+              in
+              success ~command
+                ~data:
+                  (`Assoc
+                     [
+                       ("token", token_metadata ~now ~owner_email row);
+                       ("events", `List (List.map event_metadata events));
+                     ])
+                ~output:(String.concat "\n" (lines @ event_lines))
+        in
+        try with_pool database_url run
+        with _ -> runtime_error ~command "Token lookup failed.")
 
 let user_arg =
   Cmdliner.Arg.(
@@ -402,12 +589,40 @@ let revoke_cmd =
           (json, revoke_action db lookup reason))
       $ json_flag $ database_url_arg $ lookup_arg $ reason_arg)
 
+let list_cmd =
+  let user =
+    Cmdliner.Arg.(
+      value
+      & opt (some string) None
+      & info [ "user" ] ~docv:"EMAIL" ~doc:"Filter by owner email.")
+  in
+  let include_revoked =
+    Cmdliner.Arg.(
+      value & flag & info [ "include-revoked" ] ~doc:"Include revoked tokens.")
+  in
+  Cmdliner.Cmd.v
+    (Cmdliner.Cmd.info "token:list" ~doc:"List personal access token metadata.")
+    Cmdliner.Term.(
+      const (fun json db user include_revoked ->
+          (json, list_action db user include_revoked))
+      $ json_flag $ database_url_arg $ user $ include_revoked)
+
+let show_cmd =
+  Cmdliner.Cmd.v
+    (Cmdliner.Cmd.info "token:show"
+       ~doc:"Show token metadata and recent audit events by public lookup id.")
+    Cmdliner.Term.(
+      const (fun json db lookup -> (json, show_action db lookup))
+      $ json_flag $ database_url_arg $ lookup_arg)
+
 let run ~argv =
   let info =
     Cmdliner.Cmd.info "camavel-sanctum" ~version:Camavel.Version.current
       ~doc:"Manage Camavel personal access tokens."
   in
-  let cmd = Cmdliner.Cmd.group info [ create_cmd; revoke_cmd ] in
+  let cmd =
+    Cmdliner.Cmd.group info [ create_cmd; list_cmd; show_cmd; revoke_cmd ]
+  in
   let diagnostics = Format.make_formatter (fun _ _ _ -> ()) (fun () -> ()) in
   (* Cmdliner diagnostics can quote raw arguments, including a pasted token. *)
   let print_result ~json result =

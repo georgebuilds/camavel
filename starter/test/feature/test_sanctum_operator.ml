@@ -1,5 +1,4 @@
-(* MIT License. End-to-end operator test: create a token with the CLI, call
-   /api/posts with it, revoke it, and observe 401. *)
+(* MIT License. Installed CLI and bearer authentication integration tests. *)
 
 module Http = Camavel_http
 module Client = Camavel_test.Test_client
@@ -161,6 +160,115 @@ let run_e2e ~sw ~stdenv ~pool ~database_url =
     (contains ~haystack:create_err ~needle:plain);
   Alcotest.(check int) "one stored token row" 1 (count_rows pool);
 
+  let digest =
+    match Camavel_sanctum.Token.parse plain with
+    | Ok token -> Camavel_sanctum.Token.hash token
+    | Error _ -> Alcotest.fail "CLI creation returned an invalid token"
+  in
+  let check_redacted stdout stderr =
+    List.iter
+      (fun output ->
+        Alcotest.(check bool)
+          "output excludes secret" false
+          (contains ~haystack:output ~needle:plain);
+        Alcotest.(check bool)
+          "output excludes digest" false
+          (contains ~haystack:output ~needle:digest))
+      [ stdout; stderr ]
+  in
+  let read_command args =
+    let code, stdout, stderr = run_cli ~database_url args in
+    check_redacted stdout stderr;
+    Alcotest.(check int) "read command exits successfully" 0 code;
+    Alcotest.(check string) "read command stderr" "" stderr;
+    stdout
+  in
+  let read_json command args =
+    let result =
+      read_command ((command :: args) @ [ "--json" ]) |> parse_stdout
+    in
+    Alcotest.(check bool) "read command ok" true (json_bool result "ok");
+    Alcotest.(check string)
+      "command in envelope" command
+      (json_string result "command");
+    Alcotest.(check int)
+      "schemaVersion" 1
+      (json_member result "schemaVersion" |> Yojson.Safe.Util.to_int);
+    json_member result "data"
+  in
+  let list args =
+    let data = read_json "token:list" args in
+    let tokens = json_member data "tokens" |> Yojson.Safe.Util.to_list in
+    Alcotest.(check int)
+      "count agrees with tokens" (List.length tokens)
+      (json_member data "count" |> Yojson.Safe.Util.to_int);
+    tokens
+  in
+  let check_token expected_state row =
+    Alcotest.(check string) "lookup id" lookup_id (json_string row "lookupId");
+    Alcotest.(check string)
+      "owner email" user.email
+      (json_string row "ownerEmail");
+    Alcotest.(check string)
+      "token state" expected_state (json_string row "state")
+  in
+  let check_list expected_state args =
+    match list args with
+    | [ row ] -> check_token expected_state row
+    | _ -> Alcotest.fail "expected one listed token"
+  in
+  let check_show expected_state expected_events =
+    let data = read_json "token:show" [ lookup_id ] in
+    check_token expected_state (json_member data "token");
+    let events = json_member data "events" |> Yojson.Safe.Util.to_list in
+    Alcotest.(check (list string))
+      "audit event kinds" expected_events
+      (List.map (fun event -> json_string event "event") events
+      |> List.sort String.compare)
+  in
+  check_list "active" [];
+  check_list "active" [ "--user"; user.email ];
+  let other =
+    Starter_test_support.Factories.User_factory.create ~verified:true
+      ~email:"other-operator@example.test" pool
+  in
+  Alcotest.(check int)
+    "other owner has no tokens" 0
+    (List.length (list [ "--user"; other.email ]));
+  check_show "active" [ "created" ];
+  let human_list = read_command [ "token:list" ] in
+  Alcotest.(check bool)
+    "human list includes lookup, owner, and state" true
+    (List.for_all
+       (fun needle -> contains ~haystack:human_list ~needle)
+       [ lookup_id; user.email; "active" ]);
+  let human_show = read_command [ "token:show"; lookup_id ] in
+  Alcotest.(check bool)
+    "human show includes ability and creation event" true
+    (List.for_all
+       (fun needle -> contains ~haystack:human_show ~needle)
+       [ "posts:read"; "event=created" ]);
+  List.iter
+    (fun (status, error_code, args) ->
+      let code, stdout, stderr = run_cli ~database_url (args @ [ "--json" ]) in
+      check_redacted stdout stderr;
+      Alcotest.(check int) "invalid read command exit status" status code;
+      let errors =
+        json_member (parse_stdout stdout) "errors" |> Yojson.Safe.Util.to_list
+      in
+      match errors with
+      | [ error ] ->
+          Alcotest.(check string)
+            "error code" error_code (json_string error "code")
+      | _ -> Alcotest.fail "expected one read error")
+    [
+      (2, "invalid_argument", [ "token:show"; plain ]);
+      (2, "invalid_argument", [ "token:show"; lookup_id; plain ]);
+      (1, "token_not_found", [ "token:show"; "000000000000" ]);
+      (1, "user_not_found", [ "token:list"; "--user"; plain ]);
+      (3, "invalid_database_url", [ "token:list"; "--database-url"; plain ]);
+    ];
+
   let authorized =
     Client.get client
       ~headers:[ ("Authorization", "Bearer " ^ plain) ]
@@ -179,21 +287,26 @@ let run_e2e ~sw ~stdenv ~pool ~database_url =
           authorized.headers));
 
   let revoke_code, revoke_out, revoke_err =
-    run_cli ~database_url [ "token:revoke"; lookup_id; "--json" ]
+    run_cli ~database_url
+      [ "token:revoke"; lookup_id; "--reason"; plain; "--json" ]
   in
   Alcotest.(check int) "token:revoke exit 0" 0 revoke_code;
   Alcotest.(check bool)
     "revoke ok" true
     (json_bool (parse_stdout revoke_out) "ok");
-  let check_redacted stdout stderr =
-    Alcotest.(check bool)
-      "stdout excludes secret" false
-      (contains ~haystack:stdout ~needle:plain);
-    Alcotest.(check bool)
-      "stderr excludes secret" false
-      (contains ~haystack:stderr ~needle:plain)
-  in
   check_redacted revoke_out revoke_err;
+  Alcotest.(check int)
+    "default list excludes revoked tokens" 0
+    (List.length (list []));
+  check_list "revoked" [ "--include-revoked" ];
+  check_list "revoked" [ "--include-revoked"; "--user"; user.email ];
+  check_show "revoked" [ "created"; "revoked" ];
+  let revoked_show = read_command [ "token:show"; lookup_id ] in
+  Alcotest.(check bool)
+    "human show includes revocation state and event" true
+    (List.for_all
+       (fun needle -> contains ~haystack:revoked_show ~needle)
+       [ "state=revoked"; "event=revoked" ]);
   List.iter
     (fun args ->
       let code, stdout, stderr = run_cli ~database_url args in
@@ -222,7 +335,7 @@ let run_e2e ~sw ~stdenv ~pool ~database_url =
         "--user";
         user.email;
         "--name";
-        "plain output";
+        digest;
         "--ability";
         "posts:read";
         "--expires-in";
@@ -238,9 +351,32 @@ let run_e2e ~sw ~stdenv ~pool ~database_url =
   Alcotest.(check bool)
     "plain creation stderr excludes secret" false
     (contains ~haystack:stderr ~needle:stdout);
+  let second_lookup = Camavel_sanctum.Token.lookup_id token in
+  let expire =
+    Caqti_request.Infix.(
+      (Caqti_type.string ->. Caqti_type.unit)
+      @@ "UPDATE personal_access_tokens SET created_at = \
+          '2000-01-01T00:00:00Z', expires_at = '2000-01-02T00:00:00Z' WHERE \
+          lookup_id = ?")
+  in
+  Camavel_db.Query.On_pool.exec ~name:"test.sanctum.expire_token" pool expire
+    second_lookup;
+  (match list [] with
+  | [ row ] ->
+      Alcotest.(check string)
+        "expired token remains listed" "expired" (json_string row "state");
+      Alcotest.(check string)
+        "credential-shaped label is redacted" "<REDACTED>"
+        (json_string row "name")
+  | _ -> Alcotest.fail "expected one expired token");
+  let second_show = read_command [ "token:show"; second_lookup ] in
+  Alcotest.(check bool)
+    "human show includes expired state and redacted label" true
+    (List.for_all
+       (fun needle -> contains ~haystack:second_show ~needle)
+       [ "state=expired"; "<REDACTED>" ]);
   let code, revoke_stdout, revoke_stderr =
-    run_cli ~database_url
-      [ "token:revoke"; Camavel_sanctum.Token.lookup_id token ]
+    run_cli ~database_url [ "token:revoke"; second_lookup ]
   in
   Alcotest.(check int) "plain revoke succeeds" 0 code;
   Alcotest.(check bool)

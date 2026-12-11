@@ -15,7 +15,7 @@ description: "Sanctum-style personal access tokens for Camavel: hashed bearer cr
 The package is opt-in. Applications that do not accept bearer credentials do not depend on it, and the core `camavel` runtime does not pull it in.
 
 ::: warning Phase 2 authentication
-Token generation, strict `Authorization` parsing, dual-dialect storage, the first migration, the authenticating middleware, exact ability requirements, and the fail-closed token scope are implemented. The installed `camavel-sanctum` command creates and revokes individual tokens. The ability registry, management API, and settings page are planned separately. Ability names match exactly in this release; `posts:*` and `*` are not yet wildcards.
+Token generation, strict `Authorization` parsing, dual-dialect storage, the first migration, the authenticating middleware, exact ability requirements, and the fail-closed token scope are implemented. The installed `camavel-sanctum` command creates, lists, shows, and revokes tokens. The ability registry, management API, and settings page are planned separately. Ability names match exactly in this release; `posts:*` and `*` are not yet wildcards.
 :::
 
 ## Installation
@@ -40,12 +40,18 @@ Installing `camavel_sanctum` puts `camavel-sanctum` on the opam switch’s path.
 
 ```bash
 camavel-sanctum token:create --user operator@example.com --name "Deploy reader" --ability posts:read --expires-in 30d --json
+camavel-sanctum token:list --user operator@example.com --include-revoked
+camavel-sanctum token:show "$LOOKUP_ID" --json
 camavel-sanctum token:revoke "$LOOKUP_ID" --reason "Retired deploy reader"
 ```
 
 Use an existing user email and repeat `--ability` for each exact ability the routes require. The default lifetime is 90 days, with a maximum of 365 days. Durations accept `s`, `m`, `h`, `d`, and `w`.
 
-Creation prints the bearer token once on stdout. With `--json`, capture `data.token` in a secret store and save `data.lookupId` for revocation. Without `--json`, stdout contains only the bearer token. The token format also carries the public lookup id as described below. Revocation takes that lookup id in place of the bearer credential. It records an audit event, optionally with a reason, and the token fails authentication on its next use. Revoking an unknown or already revoked lookup id returns a nonzero exit status. Both commands accept `--json` for a schema-versioned response.
+Creation prints the bearer token once on stdout. With `--json`, capture `data.token` in a secret store and save `data.lookupId` for inspection and revocation. Without `--json`, stdout contains only the bearer token. The token format also carries the public lookup id as described below. Revocation takes that lookup id in place of the bearer credential. It records an audit event, optionally with a reason, and the token fails authentication on its next use. Revoking an unknown or already revoked lookup id returns a nonzero exit status. All operator commands accept `--json` for a schema-versioned response.
+
+`token:list` shows active and expired tokens across all owners, newest first. Use `--user EMAIL` to filter by owner and `--include-revoked` to include revoked rows. JSON returns the count and token metadata in `data.count` and `data.tokens`.
+
+`token:show LOOKUP_ID` shows one token, including revoked or expired tokens, and up to 50 recent audit events. Use its public 12-character lookup id. JSON returns `data.token` and `data.events`. Event output includes the event type, actor, and time. Event details and IP addresses are omitted. Stored metadata with credential-shaped strings is redacted.
 
 ## Token format
 

@@ -507,6 +507,44 @@ def run_ephemeral_dune_subst(src_dir: pathlib.Path, version: str) -> tuple[bool,
     return True, commit_sha, ""
 
 
+def export_tagged_release(
+    repo: pathlib.Path, stage_src: pathlib.Path, version: str
+) -> tuple[bool, str | None, str]:
+    tag = f"v{version}"
+    ref = f"refs/tags/{tag}"
+    tag_type = run_cmd(["git", "cat-file", "-t", ref], cwd=repo)
+    if tag_type.returncode != 0 or tag_type.stdout.strip() != "tag":
+        return False, None, f"{tag} must be an annotated tag"
+
+    checkout = stage_src.parent / "tagged-checkout"
+    clone = run_cmd(
+        ["git", "clone", "--quiet", "--shared", "--no-checkout", str(repo), str(checkout)],
+        cwd=stage_src.parent,
+    )
+    if clone.returncode != 0:
+        return False, None, clone.stderr.strip()
+    switch = run_cmd(["git", "checkout", "--quiet", "--detach", ref], cwd=checkout)
+    if switch.returncode != 0:
+        return False, None, switch.stderr.strip()
+    sha = run_cmd(["git", "rev-parse", "HEAD"], cwd=checkout)
+    commit = sha.stdout.strip()
+    if sha.returncode != 0:
+        return False, None, sha.stderr.strip()
+    if default_version_from_dune_project(checkout) != version:
+        return False, commit, f"dune-project version does not match {tag}"
+    subst = run_cmd(["dune", "subst"], cwd=checkout)
+    if subst.returncode != 0:
+        return False, commit, subst.stderr.strip()
+    watermark = (checkout / "packages/camavel/version.ml").read_text("utf-8")
+    if f'"{commit}"' not in watermark or f'"{version}"' not in watermark:
+        return False, commit, "dune subst did not embed the tagged source and version"
+
+    # With the Git metadata gone, snapshot the substituted files.
+    shutil.rmtree(checkout / ".git")
+    export_clean_snapshot(checkout, stage_src)
+    return True, commit, ""
+
+
 CORE_ARCHIVE_EXCLUDED_TOP_DIRS = {
     "docs",
     "pilots",
@@ -1026,6 +1064,7 @@ def run_verification(
     lint_warnings: str,
     skip_build: bool,
     tamper_archive_after_write: str | None = None,
+    from_tag: bool = False,
 ) -> dict[str, Any]:
     repo = repo.resolve()
     release_tag = f"v{version}"
@@ -1077,6 +1116,7 @@ def run_verification(
     upstream_collisions = 0
     core_count = 0
     driver_count = 0
+    source_commit = None
 
     try:
         if not errors:
@@ -1085,7 +1125,10 @@ def run_verification(
             resolved_out.mkdir(parents=True, exist_ok=True)
 
             stage_src = scratch_dir / "worktree-src"
-            export_clean_snapshot(repo, stage_src)
+            if from_tag:
+                subst_ok, source_commit, subst_err = export_tagged_release(repo, stage_src, version)
+            else:
+                export_clean_snapshot(repo, stage_src)
 
             # Step 1: Naming, inventory, CLI binary, MIT license, and hygiene audit
             discovered, raw_audit, audit_errors = audit_naming_license_hygiene(stage_src)
@@ -1102,8 +1145,8 @@ def run_verification(
             core_count = sum(1 for k, _ in discovered.values() if k == "core")
             driver_count = sum(1 for k, _ in discovered.values() if k == "driver")
 
-            # Step 2: Ephemeral git init + annotated tag + dune subst
-            subst_ok, _commit_sha, subst_err = run_ephemeral_dune_subst(stage_src, version)
+            if not from_tag:
+                subst_ok, _, subst_err = run_ephemeral_dune_subst(stage_src, version)
             if not subst_ok:
                 errors.append(
                     {
@@ -1304,6 +1347,7 @@ def run_verification(
     return {
         "schemaVersion": 1,
         "tool": "verify-opam-release",
+        "sourceCommit": source_commit,
         "status": "ok" if not errors else "error",
         "version": version,
         "releaseTag": release_tag,
@@ -1590,6 +1634,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Release version to stage (default: version in root dune-project).",
     )
     parser.add_argument(
+        "--from-tag",
+        action="store_true",
+        help="Package the annotated v<version> tag with its actual source SHA.",
+    )
+    parser.add_argument(
         "--out-dir",
         type=pathlib.Path,
         default=None,
@@ -1648,6 +1697,7 @@ def main(argv: list[str] | None = None) -> int:
             upstream_index_url=args.upstream_index_url,
             lint_warnings=args.lint_warnings,
             skip_build=args.skip_build,
+            from_tag=args.from_tag,
         )
 
     if args.json:

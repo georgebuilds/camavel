@@ -635,19 +635,19 @@ let render_dune_project ~pkg_slug ~melange ~react =
       \ (depends\n\
       \  (ocaml (and (>= 5.5.0) (< 5.6.0)))\n\
       \  (dune (< 4.0))\n\
-      \  (camavel (and (>= 0.1.0) (< 0.2.0)))\n\
-      \  (camavel_shared (and (>= 0.1.0) (< 0.2.0)))\n\
-      \  (camavel_db (and (>= 0.1.0) (< 0.2.0)))\n\
-      \  (camavel_migrations (and (>= 0.1.0) (< 0.2.0)))\n\
-      \  (camavel_http (and (>= 0.1.0) (< 0.2.0)))\n\
-      \  (camavel_html (and (>= 0.1.0) (< 0.2.0)))\n\
-      \  (camavel_inertia (and (>= 0.1.0) (< 0.2.0)))\n\
-      \  (camavel_inertia_melange (and (>= 0.1.0) (< 0.2.0)))\n\
+      \  (camavel (and (>= 0.2.0) (< 0.3.0)))\n\
+      \  (camavel_shared (and (>= 0.2.0) (< 0.3.0)))\n\
+      \  (camavel_db (and (>= 0.2.0) (< 0.3.0)))\n\
+      \  (camavel_migrations (and (>= 0.2.0) (< 0.3.0)))\n\
+      \  (camavel_http (and (>= 0.2.0) (< 0.3.0)))\n\
+      \  (camavel_html (and (>= 0.2.0) (< 0.3.0)))\n\
+      \  (camavel_inertia (and (>= 0.2.0) (< 0.3.0)))\n\
+      \  (camavel_inertia_melange (and (>= 0.2.0) (< 0.3.0)))\n\
       \  (melange (and (>= 7.0.1-55) (< 7.1.0)))\n\
       \  (reason-react (and (>= 0.17.0) (< 0.18.0)))\n\
       \  (reason-react-ppx (and (>= 0.17.0) (< 0.18.0)))\n\
       \  (mlx (and (>= 0.12) (< 1.0)))\n\
-      \  (camavel_test (and :with-test (>= 0.1.0) (< 0.2.0)))\n\
+      \  (camavel_test (and :with-test (>= 0.2.0) (< 0.3.0)))\n\
       \  (odoc (and :with-doc (>= 2.4.0) (< 4.0.0)))))\n"
       pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug
   else if react then
@@ -671,14 +671,14 @@ let render_dune_project ~pkg_slug ~melange ~react =
       \ (depends\n\
       \  (ocaml (and (>= 5.5.0) (< 5.6.0)))\n\
       \  (dune (< 4.0))\n\
-      \  (camavel (and (>= 0.1.0) (< 0.2.0)))\n\
-      \  (camavel_shared (and (>= 0.1.0) (< 0.2.0)))\n\
-      \  (camavel_db (and (>= 0.1.0) (< 0.2.0)))\n\
-      \  (camavel_migrations (and (>= 0.1.0) (< 0.2.0)))\n\
-      \  (camavel_http (and (>= 0.1.0) (< 0.2.0)))\n\
-      \  (camavel_html (and (>= 0.1.0) (< 0.2.0)))\n\
-      \  (camavel_inertia (and (>= 0.1.0) (< 0.2.0)))\n\
-      \  (camavel_test (and :with-test (>= 0.1.0) (< 0.2.0)))\n\
+      \  (camavel (and (>= 0.2.0) (< 0.3.0)))\n\
+      \  (camavel_shared (and (>= 0.2.0) (< 0.3.0)))\n\
+      \  (camavel_db (and (>= 0.2.0) (< 0.3.0)))\n\
+      \  (camavel_migrations (and (>= 0.2.0) (< 0.3.0)))\n\
+      \  (camavel_http (and (>= 0.2.0) (< 0.3.0)))\n\
+      \  (camavel_html (and (>= 0.2.0) (< 0.3.0)))\n\
+      \  (camavel_inertia (and (>= 0.2.0) (< 0.3.0)))\n\
+      \  (camavel_test (and :with-test (>= 0.2.0) (< 0.3.0)))\n\
       \  (odoc (and :with-doc (>= 2.4.0) (< 4.0.0)))))\n"
       pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug
   else
@@ -703,14 +703,14 @@ let render_dune_project ~pkg_slug ~melange ~react =
       \ (depends\n\
       \  (ocaml (and (>= 5.5.0) (< 5.6.0)))\n\
       \  (dune (< 4.0))\n\
-      \  (camavel (and (>= 0.1.0) (< 0.2.0)))\n\
-      \  (camavel_shared (and (>= 0.1.0) (< 0.2.0)))\n\
-      \  (camavel_db (and (>= 0.1.0) (< 0.2.0)))\n\
-      \  (camavel_migrations (and (>= 0.1.0) (< 0.2.0)))\n\
-      \  (camavel_http (and (>= 0.1.0) (< 0.2.0)))\n\
-      \  (camavel_html (and (>= 0.1.0) (< 0.2.0)))\n\
-      \  (camavel_inertia (and (>= 0.1.0) (< 0.2.0)))\n\
-      \  (camavel_test (and :with-test (>= 0.1.0) (< 0.2.0)))\n\
+      \  (camavel (and (>= 0.2.0) (< 0.3.0)))\n\
+      \  (camavel_shared (and (>= 0.2.0) (< 0.3.0)))\n\
+      \  (camavel_db (and (>= 0.2.0) (< 0.3.0)))\n\
+      \  (camavel_migrations (and (>= 0.2.0) (< 0.3.0)))\n\
+      \  (camavel_http (and (>= 0.2.0) (< 0.3.0)))\n\
+      \  (camavel_html (and (>= 0.2.0) (< 0.3.0)))\n\
+      \  (camavel_inertia (and (>= 0.2.0) (< 0.3.0)))\n\
+      \  (camavel_test (and :with-test (>= 0.2.0) (< 0.3.0)))\n\
       \  (odoc (and :with-doc (>= 2.4.0) (< 4.0.0)))))\n"
       pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug
 
@@ -719,7 +719,7 @@ let render_opam_file ~pkg_slug ~melange ~react =
     if melange then
       ( "Camavel Melange + reason-react web application",
         "Melange + reason-react web application built with Camavel.",
-        "  \"camavel_inertia_melange\" {>= \"0.1.0\" & < \"0.2.0\"}\n\
+        "  \"camavel_inertia_melange\" {>= \"0.2.0\" & < \"0.3.0\"}\n\
         \  \"melange\" {>= \"7.0.1-55\" & < \"7.1.0\"}\n\
         \  \"reason-react\" {>= \"0.17.0\" & < \"0.18.0\"}\n\
         \  \"reason-react-ppx\" {>= \"0.17.0\" & < \"0.18.0\"}\n\
@@ -748,14 +748,14 @@ let render_opam_file ~pkg_slug ~melange ~react =
      depends: [\n\
     \  \"ocaml\" {>= \"5.5.0\" & < \"5.6.0\"}\n\
     \  \"dune\" {>= \"3.25\" & < \"4.0\"}\n\
-    \  \"camavel\" {>= \"0.1.0\" & < \"0.2.0\"}\n\
-    \  \"camavel_shared\" {>= \"0.1.0\" & < \"0.2.0\"}\n\
-    \  \"camavel_db\" {>= \"0.1.0\" & < \"0.2.0\"}\n\
-    \  \"camavel_migrations\" {>= \"0.1.0\" & < \"0.2.0\"}\n\
-    \  \"camavel_http\" {>= \"0.1.0\" & < \"0.2.0\"}\n\
-    \  \"camavel_html\" {>= \"0.1.0\" & < \"0.2.0\"}\n\
-    \  \"camavel_inertia\" {>= \"0.1.0\" & < \"0.2.0\"}\n\
-     %s  \"camavel_test\" {with-test & >= \"0.1.0\" & < \"0.2.0\"}\n\
+    \  \"camavel\" {>= \"0.2.0\" & < \"0.3.0\"}\n\
+    \  \"camavel_shared\" {>= \"0.2.0\" & < \"0.3.0\"}\n\
+    \  \"camavel_db\" {>= \"0.2.0\" & < \"0.3.0\"}\n\
+    \  \"camavel_migrations\" {>= \"0.2.0\" & < \"0.3.0\"}\n\
+    \  \"camavel_http\" {>= \"0.2.0\" & < \"0.3.0\"}\n\
+    \  \"camavel_html\" {>= \"0.2.0\" & < \"0.3.0\"}\n\
+    \  \"camavel_inertia\" {>= \"0.2.0\" & < \"0.3.0\"}\n\
+     %s  \"camavel_test\" {with-test & >= \"0.2.0\" & < \"0.3.0\"}\n\
     \  \"odoc\" {with-doc & >= \"2.4.0\" & < \"4.0.0\"}\n\
      ]\n\
      build: [\n\

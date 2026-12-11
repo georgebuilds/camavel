@@ -1,0 +1,1373 @@
+{
+  "schemaVersion": 1,
+  "version": "v0.2",
+  "pins": {
+    "ocaml": "5.5.2",
+    "dune": "3.25.0",
+    "duneLang": "3.25",
+    "eio": "1.6",
+    "caqti": "3.1.0",
+    "cohttpEio": "6.3.0",
+    "ocamlformat": "0.30.0",
+    "melange": "7.0.1-55",
+    "postgres": "16",
+    "node": "22",
+    "inertia": "v3",
+    "inertiaVue": "3.11.0",
+    "releaseVersion": "0.2.0",
+    "releaseTag": "v0.2.0",
+    "sqliteLocked": "5.4.2",
+    "sqliteEngineMin": "3.35.0",
+    "reasonReact": "0.17.0",
+    "ocamlLsp": "1.28.1",
+    "utop": "2.18.0",
+    "defaultLockedCount": 170,
+    "s3LockedCount": 66,
+    "smtpLockedCount": 67,
+    "redisLockedCount": 54,
+    "oauthLockedCount": 73,
+    "tlsLockedCount": 76
+  },
+  "workspace": {
+    "version": "0.2.0",
+    "license": "MIT",
+    "duneLang": "3.25",
+    "lockedPackageCount": 170,
+    "packages": [
+      {
+        "name": "camavel_shared",
+        "path": "packages/camavel_shared",
+        "version": "0.2.0",
+        "license": "MIT",
+        "synopsis": "Dual-mode Stdlib-only shared contracts, patches, and GADT routes for Camavel",
+        "defaultPlan": true,
+        "workspaceKind": "default",
+        "workspaceLabel": "Core (default workspace)",
+        "apiHref": "/api/camavel_shared/index.html",
+        "modules": [
+          "Camavel_shared",
+          "Contract",
+          "Field_errors",
+          "Ids",
+          "Patch",
+          "Route"
+        ],
+        "moduleLinks": [
+          {
+            "name": "Camavel_shared",
+            "apiHref": "/api/camavel_shared/Camavel_shared/index.html"
+          },
+          {
+            "name": "Contract",
+            "apiHref": "/api/camavel_shared/Camavel_shared/Contract/index.html"
+          },
+          {
+            "name": "Field_errors",
+            "apiHref": "/api/camavel_shared/Camavel_shared/Field_errors/index.html"
+          },
+          {
+            "name": "Ids",
+            "apiHref": "/api/camavel_shared/Camavel_shared/Ids/index.html"
+          },
+          {
+            "name": "Patch",
+            "apiHref": "/api/camavel_shared/Camavel_shared/Patch/index.html"
+          },
+          {
+            "name": "Route",
+            "apiHref": "/api/camavel_shared/Camavel_shared/Route/index.html"
+          }
+        ],
+        "executables": []
+      },
+      {
+        "name": "camavel_db",
+        "path": "packages/camavel_db",
+        "version": "0.2.0",
+        "license": "MIT",
+        "synopsis": "Cancellation-safe Eio database pool, transactions, and PostgreSQL/SQLite helpers for Camavel",
+        "defaultPlan": true,
+        "workspaceKind": "default",
+        "workspaceLabel": "Core (default workspace)",
+        "apiHref": "/api/camavel_db/index.html",
+        "modules": [
+          "Camavel_db",
+          "Database_url",
+          "Db_check",
+          "Dialect",
+          "Error",
+          "Failed_jobs",
+          "Jobs",
+          "Observer",
+          "Patch_sql",
+          "Pg_listener",
+          "Pool",
+          "Query",
+          "Query_registry",
+          "Shim.Pg_bytecode_shim",
+          "Trace_context",
+          "Tx",
+          "Worker",
+          "Workflow_store"
+        ],
+        "moduleLinks": [
+          {
+            "name": "Camavel_db",
+            "apiHref": "/api/camavel_db/Camavel_db/index.html"
+          },
+          {
+            "name": "Database_url",
+            "apiHref": "/api/camavel_db/Camavel_db/Database_url/index.html"
+          },
+          {
+            "name": "Db_check",
+            "apiHref": "/api/camavel_db/Camavel_db/Db_check/index.html"
+          },
+          {
+            "name": "Dialect",
+            "apiHref": "/api/camavel_db/Camavel_db/Dialect/index.html"
+          },
+          {
+            "name": "Error",
+            "apiHref": "/api/camavel_db/Camavel_db/Error/index.html"
+          },
+          {
+            "name": "Failed_jobs",
+            "apiHref": "/api/camavel_db/Camavel_db/Failed_jobs/index.html"
+          },
+          {
+            "name": "Jobs",
+            "apiHref": "/api/camavel_db/Camavel_db/Jobs/index.html"
+          },
+          {
+            "name": "Observer",
+            "apiHref": "/api/camavel_db/Camavel_db/Observer/index.html"
+          },
+          {
+            "name": "Patch_sql",
+            "apiHref": "/api/camavel_db/Camavel_db/Patch_sql/index.html"
+          },
+          {
+            "name": "Pg_listener",
+            "apiHref": "/api/camavel_db/Camavel_db/Pg_listener/index.html"
+          },
+          {
+            "name": "Pool",
+            "apiHref": "/api/camavel_db/Camavel_db/Pool/index.html"
+          },
+          {
+            "name": "Query",
+            "apiHref": "/api/camavel_db/Camavel_db/Query/index.html"
+          },
+          {
+            "name": "Query_registry",
+            "apiHref": "/api/camavel_db/Camavel_db/Query_registry/index.html"
+          },
+          {
+            "name": "Shim.Pg_bytecode_shim",
+            "apiHref": "/api/camavel_db/Camavel_db_pg_bytecode_shim/Pg_bytecode_shim/index.html"
+          },
+          {
+            "name": "Trace_context",
+            "apiHref": "/api/camavel_db/Camavel_db/Trace_context/index.html"
+          },
+          {
+            "name": "Tx",
+            "apiHref": "/api/camavel_db/Camavel_db/Tx/index.html"
+          },
+          {
+            "name": "Worker",
+            "apiHref": "/api/camavel_db/Camavel_db/Worker/index.html"
+          },
+          {
+            "name": "Workflow_store",
+            "apiHref": "/api/camavel_db/Camavel_db/Workflow_store/index.html"
+          }
+        ],
+        "executables": []
+      },
+      {
+        "name": "camavel_html",
+        "path": "packages/camavel_html",
+        "version": "0.2.0",
+        "license": "MIT",
+        "synopsis": "Zero-PPX server HTML5 and HTMX combinators for Camavel",
+        "defaultPlan": true,
+        "workspaceKind": "default",
+        "workspaceLabel": "Core (default workspace)",
+        "apiHref": "/api/camavel_html/index.html",
+        "modules": [
+          "Camavel_html",
+          "Forms",
+          "Html",
+          "Hx",
+          "Layout"
+        ],
+        "moduleLinks": [
+          {
+            "name": "Camavel_html",
+            "apiHref": "/api/camavel_html/Camavel_html/index.html"
+          },
+          {
+            "name": "Forms",
+            "apiHref": "/api/camavel_html/Camavel_html/Forms/index.html"
+          },
+          {
+            "name": "Html",
+            "apiHref": "/api/camavel_html/Camavel_html/index.html"
+          },
+          {
+            "name": "Hx",
+            "apiHref": "/api/camavel_html/Camavel_html/Hx/index.html"
+          },
+          {
+            "name": "Layout",
+            "apiHref": "/api/camavel_html/Camavel_html/Layout/index.html"
+          }
+        ],
+        "executables": []
+      },
+      {
+        "name": "camavel_migrations",
+        "path": "packages/camavel_migrations",
+        "version": "0.2.0",
+        "license": "MIT",
+        "synopsis": "SQL migration runner, advisory locking, and live schema-drift verifier for Camavel",
+        "defaultPlan": true,
+        "workspaceKind": "default",
+        "workspaceLabel": "Core (default workspace)",
+        "apiHref": "/api/camavel_migrations/index.html",
+        "modules": [
+          "Camavel_migrations",
+          "Drift",
+          "Generator",
+          "Ledger",
+          "Migration_source",
+          "Runner",
+          "Splitter"
+        ],
+        "moduleLinks": [
+          {
+            "name": "Camavel_migrations",
+            "apiHref": "/api/camavel_migrations/Camavel_migrations/index.html"
+          },
+          {
+            "name": "Drift",
+            "apiHref": "/api/camavel_migrations/Camavel_migrations/Drift/index.html"
+          },
+          {
+            "name": "Generator",
+            "apiHref": "/api/camavel_migrations/Camavel_migrations/Generator/index.html"
+          },
+          {
+            "name": "Ledger",
+            "apiHref": "/api/camavel_migrations/Camavel_migrations/Ledger/index.html"
+          },
+          {
+            "name": "Migration_source",
+            "apiHref": "/api/camavel_migrations/Camavel_migrations/Migration_source/index.html"
+          },
+          {
+            "name": "Runner",
+            "apiHref": "/api/camavel_migrations/Camavel_migrations/Runner/index.html"
+          },
+          {
+            "name": "Splitter",
+            "apiHref": "/api/camavel_migrations/Camavel_migrations/Splitter/index.html"
+          }
+        ],
+        "executables": []
+      },
+      {
+        "name": "camavel_http",
+        "path": "packages/camavel_http",
+        "version": "0.2.0",
+        "license": "MIT",
+        "synopsis": "Cohttp-eio HTTP/1.1 engine, GADT router, sessions, CSRF, and TypeScript codegen for Camavel",
+        "defaultPlan": true,
+        "workspaceKind": "default",
+        "workspaceLabel": "Core (default workspace)",
+        "apiHref": "/api/camavel_http/index.html",
+        "modules": [
+          "Accept_language",
+          "Body",
+          "Camavel_http",
+          "Client",
+          "Content_disposition",
+          "Contract_ts",
+          "Contract_yojson",
+          "Csrf",
+          "Deadline",
+          "Fd_import",
+          "Field_errors",
+          "Headers",
+          "Method",
+          "Middleware",
+          "Mime_sniff",
+          "Multipart",
+          "Rate_limit",
+          "Realtime",
+          "Realtime_broker",
+          "Realtime_channel",
+          "Realtime_hub",
+          "Realtime_sse",
+          "Realtime_ws",
+          "Request",
+          "Response",
+          "Rng_init",
+          "Router",
+          "Secret",
+          "Security",
+          "Server",
+          "Session",
+          "Session_store",
+          "Signed_url",
+          "Static",
+          "Status",
+          "Trusted_proxy",
+          "Webhook_sig"
+        ],
+        "moduleLinks": [
+          {
+            "name": "Accept_language",
+            "apiHref": "/api/camavel_http/Camavel_http/Accept_language/index.html"
+          },
+          {
+            "name": "Body",
+            "apiHref": "/api/camavel_http/Camavel_http/Body/index.html"
+          },
+          {
+            "name": "Camavel_http",
+            "apiHref": "/api/camavel_http/Camavel_http/index.html"
+          },
+          {
+            "name": "Client",
+            "apiHref": "/api/camavel_http/Camavel_http/Client/index.html"
+          },
+          {
+            "name": "Content_disposition",
+            "apiHref": "/api/camavel_http/Camavel_http/Content_disposition/index.html"
+          },
+          {
+            "name": "Contract_ts",
+            "apiHref": "/api/camavel_http/Camavel_http/Contract_ts/index.html"
+          },
+          {
+            "name": "Contract_yojson",
+            "apiHref": "/api/camavel_http/Camavel_http/Contract_yojson/index.html"
+          },
+          {
+            "name": "Csrf",
+            "apiHref": "/api/camavel_http/Camavel_http/Csrf/index.html"
+          },
+          {
+            "name": "Deadline",
+            "apiHref": "/api/camavel_http/Camavel_http/Deadline/index.html"
+          },
+          {
+            "name": "Fd_import",
+            "apiHref": "/api/camavel_http/Camavel_http/Fd_import/index.html"
+          },
+          {
+            "name": "Field_errors",
+            "apiHref": "/api/camavel_http/Camavel_http/Field_errors/index.html"
+          },
+          {
+            "name": "Headers",
+            "apiHref": "/api/camavel_http/Camavel_http/Headers/index.html"
+          },
+          {
+            "name": "Method",
+            "apiHref": "/api/camavel_http/Camavel_http/Method/index.html"
+          },
+          {
+            "name": "Middleware",
+            "apiHref": "/api/camavel_http/Camavel_http/Middleware/index.html"
+          },
+          {
+            "name": "Mime_sniff",
+            "apiHref": "/api/camavel_http/Camavel_http/Mime_sniff/index.html"
+          },
+          {
+            "name": "Multipart",
+            "apiHref": "/api/camavel_http/Camavel_http/Multipart/index.html"
+          },
+          {
+            "name": "Rate_limit",
+            "apiHref": "/api/camavel_http/Camavel_http/Rate_limit/index.html"
+          },
+          {
+            "name": "Realtime",
+            "apiHref": "/api/camavel_http/Camavel_http/Realtime/index.html"
+          },
+          {
+            "name": "Realtime_broker",
+            "apiHref": "/api/camavel_http/Camavel_http/Realtime/Broker/index.html"
+          },
+          {
+            "name": "Realtime_channel",
+            "apiHref": "/api/camavel_http/Camavel_http/Realtime/Channel/index.html"
+          },
+          {
+            "name": "Realtime_hub",
+            "apiHref": "/api/camavel_http/Camavel_http/Realtime/Hub/index.html"
+          },
+          {
+            "name": "Realtime_sse",
+            "apiHref": "/api/camavel_http/Camavel_http/Realtime/Sse/index.html"
+          },
+          {
+            "name": "Realtime_ws",
+            "apiHref": "/api/camavel_http/Camavel_http/Realtime/Ws/index.html"
+          },
+          {
+            "name": "Request",
+            "apiHref": "/api/camavel_http/Camavel_http/Request/index.html"
+          },
+          {
+            "name": "Response",
+            "apiHref": "/api/camavel_http/Camavel_http/Response/index.html"
+          },
+          {
+            "name": "Rng_init",
+            "apiHref": "/api/camavel_http/Camavel_http/index.html"
+          },
+          {
+            "name": "Router",
+            "apiHref": "/api/camavel_http/Camavel_http/Router/index.html"
+          },
+          {
+            "name": "Secret",
+            "apiHref": "/api/camavel_http/Camavel_http/Secret/index.html"
+          },
+          {
+            "name": "Security",
+            "apiHref": "/api/camavel_http/Camavel_http/Security/index.html"
+          },
+          {
+            "name": "Server",
+            "apiHref": "/api/camavel_http/Camavel_http/Server/index.html"
+          },
+          {
+            "name": "Session",
+            "apiHref": "/api/camavel_http/Camavel_http/Session/index.html"
+          },
+          {
+            "name": "Session_store",
+            "apiHref": "/api/camavel_http/Camavel_http/Session_store/index.html"
+          },
+          {
+            "name": "Signed_url",
+            "apiHref": "/api/camavel_http/Camavel_http/index.html"
+          },
+          {
+            "name": "Static",
+            "apiHref": "/api/camavel_http/Camavel_http/Static/index.html"
+          },
+          {
+            "name": "Status",
+            "apiHref": "/api/camavel_http/Camavel_http/Status/index.html"
+          },
+          {
+            "name": "Trusted_proxy",
+            "apiHref": "/api/camavel_http/Camavel_http/Trusted_proxy/index.html"
+          },
+          {
+            "name": "Webhook_sig",
+            "apiHref": "/api/camavel_http/Camavel_http/Webhook_sig/index.html"
+          }
+        ],
+        "executables": []
+      },
+      {
+        "name": "camavel_inertia",
+        "path": "packages/camavel_inertia",
+        "version": "0.2.0",
+        "license": "MIT",
+        "synopsis": "Inertia v3 server wire protocol and Vite manifest resolver for Camavel",
+        "defaultPlan": true,
+        "workspaceKind": "default",
+        "workspaceLabel": "Core (default workspace)",
+        "apiHref": "/api/camavel_inertia/index.html",
+        "modules": [
+          "Camavel_inertia",
+          "Precognition",
+          "Prop",
+          "Root_view",
+          "Ssr",
+          "Vite"
+        ],
+        "moduleLinks": [
+          {
+            "name": "Camavel_inertia",
+            "apiHref": "/api/camavel_inertia/Camavel_inertia/index.html"
+          },
+          {
+            "name": "Precognition",
+            "apiHref": "/api/camavel_inertia/Camavel_inertia/Precognition/index.html"
+          },
+          {
+            "name": "Prop",
+            "apiHref": "/api/camavel_inertia/Camavel_inertia/Prop/index.html"
+          },
+          {
+            "name": "Root_view",
+            "apiHref": "/api/camavel_inertia/Camavel_inertia/Root_view/index.html"
+          },
+          {
+            "name": "Ssr",
+            "apiHref": "/api/camavel_inertia/Camavel_inertia/Ssr/index.html"
+          },
+          {
+            "name": "Vite",
+            "apiHref": "/api/camavel_inertia/Camavel_inertia/Vite/index.html"
+          }
+        ],
+        "executables": []
+      },
+      {
+        "name": "camavel_inertia_melange",
+        "path": "packages/camavel_inertia_melange",
+        "version": "0.2.0",
+        "license": "MIT",
+        "synopsis": "Melange Inertia v3 React bindings and Js.Json contract interpreter for Camavel",
+        "defaultPlan": false,
+        "workspaceKind": "default",
+        "workspaceLabel": "Official add-on (root workspace)",
+        "apiHref": "/api/camavel_inertia_melange/index.html",
+        "modules": [
+          "Camavel_inertia_melange",
+          "Contract_melange",
+          "Dom_attrs",
+          "Inertia_app",
+          "Inertia_components",
+          "Inertia_form",
+          "Inertia_page",
+          "Inertia_router"
+        ],
+        "moduleLinks": [
+          {
+            "name": "Camavel_inertia_melange",
+            "apiHref": "/api/camavel_inertia_melange/Camavel_inertia_melange/index.html"
+          },
+          {
+            "name": "Contract_melange",
+            "apiHref": "/api/camavel_inertia_melange/Camavel_inertia_melange/Contract_melange/index.html"
+          },
+          {
+            "name": "Dom_attrs",
+            "apiHref": "/api/camavel_inertia_melange/Camavel_inertia_melange/Dom_attrs/index.html"
+          },
+          {
+            "name": "Inertia_app",
+            "apiHref": "/api/camavel_inertia_melange/Camavel_inertia_melange/App/index.html"
+          },
+          {
+            "name": "Inertia_components",
+            "apiHref": "/api/camavel_inertia_melange/Camavel_inertia_melange/Link/index.html"
+          },
+          {
+            "name": "Inertia_form",
+            "apiHref": "/api/camavel_inertia_melange/Camavel_inertia_melange/Form/index.html"
+          },
+          {
+            "name": "Inertia_page",
+            "apiHref": "/api/camavel_inertia_melange/Camavel_inertia_melange/Page/index.html"
+          },
+          {
+            "name": "Inertia_router",
+            "apiHref": "/api/camavel_inertia_melange/Camavel_inertia_melange/Router/index.html"
+          }
+        ],
+        "executables": []
+      },
+      {
+        "name": "camavel_socialite",
+        "path": "packages/camavel_socialite",
+        "version": "0.2.0",
+        "license": "MIT",
+        "synopsis": "Optional OAuth 2.0, S256 PKCE, and social login providers for Camavel",
+        "defaultPlan": false,
+        "workspaceKind": "default",
+        "workspaceLabel": "Official add-on (root workspace)",
+        "apiHref": "/api/camavel_socialite/index.html",
+        "modules": [
+          "Camavel_socialite",
+          "Pkce",
+          "Provider",
+          "Token",
+          "User"
+        ],
+        "moduleLinks": [
+          {
+            "name": "Camavel_socialite",
+            "apiHref": "/api/camavel_socialite/Camavel_socialite/index.html"
+          },
+          {
+            "name": "Pkce",
+            "apiHref": "/api/camavel_socialite/Camavel_socialite/Pkce/index.html"
+          },
+          {
+            "name": "Provider",
+            "apiHref": "/api/camavel_socialite/Camavel_socialite/Provider/index.html"
+          },
+          {
+            "name": "Token",
+            "apiHref": "/api/camavel_socialite/Camavel_socialite/Token/index.html"
+          },
+          {
+            "name": "User",
+            "apiHref": "/api/camavel_socialite/Camavel_socialite/User/index.html"
+          }
+        ],
+        "executables": []
+      },
+      {
+        "name": "camavel_sanctum",
+        "path": "packages/camavel_sanctum",
+        "version": "0.2.0",
+        "license": "MIT",
+        "synopsis": "Sanctum-style personal access tokens with abilities, expiry, and audit for Camavel",
+        "defaultPlan": false,
+        "workspaceKind": "default",
+        "workspaceLabel": "Official add-on (root workspace)",
+        "apiHref": "/api/camavel_sanctum/index.html",
+        "modules": [
+          "Ability",
+          "Bearer",
+          "Camavel_sanctum",
+          "Credential",
+          "Middleware",
+          "Prune",
+          "Rate",
+          "Store",
+          "Token"
+        ],
+        "moduleLinks": [
+          {
+            "name": "Ability",
+            "apiHref": "/api/camavel_sanctum/Camavel_sanctum/Ability/index.html"
+          },
+          {
+            "name": "Bearer",
+            "apiHref": "/api/camavel_sanctum/Camavel_sanctum/Bearer/index.html"
+          },
+          {
+            "name": "Camavel_sanctum",
+            "apiHref": "/api/camavel_sanctum/Camavel_sanctum/index.html"
+          },
+          {
+            "name": "Credential",
+            "apiHref": "/api/camavel_sanctum/Camavel_sanctum/Credential/index.html"
+          },
+          {
+            "name": "Middleware",
+            "apiHref": "/api/camavel_sanctum/Camavel_sanctum/Middleware/index.html"
+          },
+          {
+            "name": "Prune",
+            "apiHref": "/api/camavel_sanctum/Camavel_sanctum/Prune/index.html"
+          },
+          {
+            "name": "Rate",
+            "apiHref": "/api/camavel_sanctum/Camavel_sanctum/Rate/index.html"
+          },
+          {
+            "name": "Store",
+            "apiHref": "/api/camavel_sanctum/Camavel_sanctum/Store/index.html"
+          },
+          {
+            "name": "Token",
+            "apiHref": "/api/camavel_sanctum/Camavel_sanctum/Token/index.html"
+          }
+        ],
+        "executables": []
+      },
+      {
+        "name": "camavel",
+        "path": "packages/camavel",
+        "version": "0.2.0",
+        "license": "MIT",
+        "synopsis": "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml",
+        "defaultPlan": true,
+        "workspaceKind": "default",
+        "workspaceLabel": "Core (default workspace)",
+        "apiHref": "/api/camavel/index.html",
+        "modules": [
+          "Application",
+          "Argon2_preload.Argon2_preload",
+          "Argon2_preload.Gen_argon2_flags",
+          "Auth",
+          "Auth_email_verification",
+          "Auth_password",
+          "Auth_reset_token",
+          "Auth_throttle",
+          "Auth_totp",
+          "Cache",
+          "Camavel",
+          "Config",
+          "Config_check",
+          "Crypto",
+          "Crypto_field_aead",
+          "Dev",
+          "Dotenv",
+          "Env",
+          "Error_boundary",
+          "Form_request",
+          "Gate",
+          "Health",
+          "Mail",
+          "Mail_address",
+          "Mail_capture",
+          "Mail_dev_inspector",
+          "Mail_header",
+          "Mail_mailable",
+          "Mail_outbox",
+          "Rng_init",
+          "Schedule",
+          "Schedule_cli",
+          "Schedule_cron",
+          "Secret",
+          "Shutdown",
+          "Storage",
+          "Telemetry",
+          "Tls_pem_check",
+          "Uuid_v7",
+          "Validation",
+          "Version",
+          "Worker_cli",
+          "Workflow"
+        ],
+        "moduleLinks": [
+          {
+            "name": "Application",
+            "apiHref": "/api/camavel/Camavel/Application/index.html"
+          },
+          {
+            "name": "Argon2_preload.Argon2_preload",
+            "apiHref": "/api/camavel/Camavel_argon2_preload/Argon2_preload/index.html"
+          },
+          {
+            "name": "Argon2_preload.Gen_argon2_flags",
+            "apiHref": "/api/camavel/Camavel_argon2_preload/index.html"
+          },
+          {
+            "name": "Auth",
+            "apiHref": "/api/camavel/Camavel/Auth/index.html"
+          },
+          {
+            "name": "Auth_email_verification",
+            "apiHref": "/api/camavel/Camavel/Auth/index.html"
+          },
+          {
+            "name": "Auth_password",
+            "apiHref": "/api/camavel/Camavel/Auth/Password/index.html"
+          },
+          {
+            "name": "Auth_reset_token",
+            "apiHref": "/api/camavel/Camavel/Auth/Reset_token/index.html"
+          },
+          {
+            "name": "Auth_throttle",
+            "apiHref": "/api/camavel/Camavel/Auth/Throttle/index.html"
+          },
+          {
+            "name": "Auth_totp",
+            "apiHref": "/api/camavel/Camavel/Auth/Totp/index.html"
+          },
+          {
+            "name": "Cache",
+            "apiHref": "/api/camavel/Camavel/Cache/index.html"
+          },
+          {
+            "name": "Camavel",
+            "apiHref": "/api/camavel/Camavel/index.html"
+          },
+          {
+            "name": "Config",
+            "apiHref": "/api/camavel/Camavel/Config/index.html"
+          },
+          {
+            "name": "Config_check",
+            "apiHref": "/api/camavel/Camavel/Config_check/index.html"
+          },
+          {
+            "name": "Crypto",
+            "apiHref": "/api/camavel/Camavel/Crypto/index.html"
+          },
+          {
+            "name": "Crypto_field_aead",
+            "apiHref": "/api/camavel/Camavel/Crypto/Field_aead/index.html"
+          },
+          {
+            "name": "Dev",
+            "apiHref": "/api/camavel/Camavel/Dev/index.html"
+          },
+          {
+            "name": "Dotenv",
+            "apiHref": "/api/camavel/Camavel/Dotenv/index.html"
+          },
+          {
+            "name": "Env",
+            "apiHref": "/api/camavel/Camavel/Env/index.html"
+          },
+          {
+            "name": "Error_boundary",
+            "apiHref": "/api/camavel/Camavel/Error_boundary/index.html"
+          },
+          {
+            "name": "Form_request",
+            "apiHref": "/api/camavel/Camavel/Form_request/index.html"
+          },
+          {
+            "name": "Gate",
+            "apiHref": "/api/camavel/Camavel/Gate/index.html"
+          },
+          {
+            "name": "Health",
+            "apiHref": "/api/camavel/Camavel/Health/index.html"
+          },
+          {
+            "name": "Mail",
+            "apiHref": "/api/camavel/Camavel/Mail/index.html"
+          },
+          {
+            "name": "Mail_address",
+            "apiHref": "/api/camavel/Camavel/Mail/Address/index.html"
+          },
+          {
+            "name": "Mail_capture",
+            "apiHref": "/api/camavel/Camavel/Mail/Capture_driver/index.html"
+          },
+          {
+            "name": "Mail_dev_inspector",
+            "apiHref": "/api/camavel/Camavel/Mail/Dev_inspector/index.html"
+          },
+          {
+            "name": "Mail_header",
+            "apiHref": "/api/camavel/Camavel/Mail/Header/index.html"
+          },
+          {
+            "name": "Mail_mailable",
+            "apiHref": "/api/camavel/Camavel/Mail/Mailable/index.html"
+          },
+          {
+            "name": "Mail_outbox",
+            "apiHref": "/api/camavel/Camavel/Mail/index.html"
+          },
+          {
+            "name": "Rng_init",
+            "apiHref": "/api/camavel/Camavel/index.html"
+          },
+          {
+            "name": "Schedule",
+            "apiHref": "/api/camavel/Camavel/Schedule/index.html"
+          },
+          {
+            "name": "Schedule_cli",
+            "apiHref": "/api/camavel/Camavel/Schedule_cli/index.html"
+          },
+          {
+            "name": "Schedule_cron",
+            "apiHref": "/api/camavel/Camavel/Schedule_cron/index.html"
+          },
+          {
+            "name": "Secret",
+            "apiHref": "/api/camavel/Camavel/Secret/index.html"
+          },
+          {
+            "name": "Shutdown",
+            "apiHref": "/api/camavel/Camavel/Shutdown/index.html"
+          },
+          {
+            "name": "Storage",
+            "apiHref": "/api/camavel/Camavel/Storage/index.html"
+          },
+          {
+            "name": "Telemetry",
+            "apiHref": "/api/camavel/Camavel/Telemetry/index.html"
+          },
+          {
+            "name": "Tls_pem_check",
+            "apiHref": "/api/camavel/Camavel/Tls_pem_check/index.html"
+          },
+          {
+            "name": "Uuid_v7",
+            "apiHref": "/api/camavel/Camavel/Uuid_v7/index.html"
+          },
+          {
+            "name": "Validation",
+            "apiHref": "/api/camavel/Camavel/Validation/index.html"
+          },
+          {
+            "name": "Version",
+            "apiHref": "/api/camavel/Camavel/Version/index.html"
+          },
+          {
+            "name": "Worker_cli",
+            "apiHref": "/api/camavel/Camavel/Worker_cli/index.html"
+          },
+          {
+            "name": "Workflow",
+            "apiHref": "/api/camavel/Camavel/Workflow/index.html"
+          }
+        ],
+        "executables": []
+      },
+      {
+        "name": "camavel_test",
+        "path": "packages/camavel_test",
+        "version": "0.2.0",
+        "license": "MIT",
+        "synopsis": "In-process HTTP client, Eio mocks, SQLite/PostgreSQL harnesses, and query counters for Camavel",
+        "defaultPlan": true,
+        "workspaceKind": "default",
+        "workspaceLabel": "Core (default workspace)",
+        "apiHref": "/api/camavel_test/index.html",
+        "modules": [
+          "Auth_harness",
+          "Camavel_test",
+          "Db_harness",
+          "Env_mock",
+          "Harness",
+          "Http_client_assertions",
+          "Mail_assertions",
+          "Query_counter",
+          "Test_client"
+        ],
+        "moduleLinks": [
+          {
+            "name": "Auth_harness",
+            "apiHref": "/api/camavel_test/Camavel_test/Auth_harness/index.html"
+          },
+          {
+            "name": "Camavel_test",
+            "apiHref": "/api/camavel_test/Camavel_test/index.html"
+          },
+          {
+            "name": "Db_harness",
+            "apiHref": "/api/camavel_test/Camavel_test/Db_harness/index.html"
+          },
+          {
+            "name": "Env_mock",
+            "apiHref": "/api/camavel_test/Camavel_test/Env_mock/index.html"
+          },
+          {
+            "name": "Harness",
+            "apiHref": "/api/camavel_test/Camavel_test/Harness/index.html"
+          },
+          {
+            "name": "Http_client_assertions",
+            "apiHref": "/api/camavel_test/Camavel_test/Http_client_assertions/index.html"
+          },
+          {
+            "name": "Mail_assertions",
+            "apiHref": "/api/camavel_test/Camavel_test/Mail_assertions/index.html"
+          },
+          {
+            "name": "Query_counter",
+            "apiHref": "/api/camavel_test/Camavel_test/Query_counter/index.html"
+          },
+          {
+            "name": "Test_client",
+            "apiHref": "/api/camavel_test/Camavel_test/Test_client/index.html"
+          }
+        ],
+        "executables": []
+      },
+      {
+        "name": "camavel_cli",
+        "path": "packages/camavel_cli",
+        "version": "0.2.0",
+        "license": "MIT",
+        "synopsis": "Command-line tool, JSON spine, project scaffolder, and hot-reload dev supervisor for Camavel",
+        "defaultPlan": true,
+        "workspaceKind": "default",
+        "workspaceLabel": "Core (default workspace)",
+        "apiHref": "/api/camavel_cli/index.html",
+        "modules": [
+          "App_introspect",
+          "Camavel_cli",
+          "Cli_json",
+          "Cli_runner",
+          "Cmd_config_check",
+          "Cmd_contract_generate",
+          "Cmd_db_check",
+          "Cmd_dev",
+          "Cmd_doctor",
+          "Cmd_healthcheck",
+          "Cmd_make",
+          "Cmd_migrations",
+          "Cmd_new",
+          "Cmd_queue",
+          "Cmd_route_list",
+          "Cmd_schedule",
+          "Cmd_skills",
+          "Cmd_tinker",
+          "Cmd_workflow",
+          "Dev_supervisor",
+          "Exit_code",
+          "Native_env",
+          "Project_context",
+          "Starter_bundle",
+          "Starter_melange_bundle",
+          "Starter_minimal_bundle",
+          "Starter_react_bundle",
+          "Subcommand_registry"
+        ],
+        "moduleLinks": [
+          {
+            "name": "App_introspect",
+            "apiHref": "/api/camavel_cli/Camavel_cli/App_introspect/index.html"
+          },
+          {
+            "name": "Camavel_cli",
+            "apiHref": "/api/camavel_cli/Camavel_cli/index.html"
+          },
+          {
+            "name": "Cli_json",
+            "apiHref": "/api/camavel_cli/Camavel_cli/Cli_json/index.html"
+          },
+          {
+            "name": "Cli_runner",
+            "apiHref": "/api/camavel_cli/Camavel_cli/Cli_runner/index.html"
+          },
+          {
+            "name": "Cmd_config_check",
+            "apiHref": "/api/camavel_cli/Camavel_cli/index.html"
+          },
+          {
+            "name": "Cmd_contract_generate",
+            "apiHref": "/api/camavel_cli/Camavel_cli/Cmd_contract_generate/index.html"
+          },
+          {
+            "name": "Cmd_db_check",
+            "apiHref": "/api/camavel_cli/Camavel_cli/Cmd_db_check/index.html"
+          },
+          {
+            "name": "Cmd_dev",
+            "apiHref": "/api/camavel_cli/Camavel_cli/Cmd_dev/index.html"
+          },
+          {
+            "name": "Cmd_doctor",
+            "apiHref": "/api/camavel_cli/Camavel_cli/Cmd_doctor/index.html"
+          },
+          {
+            "name": "Cmd_healthcheck",
+            "apiHref": "/api/camavel_cli/Camavel_cli/index.html"
+          },
+          {
+            "name": "Cmd_make",
+            "apiHref": "/api/camavel_cli/Camavel_cli/Cmd_make/index.html"
+          },
+          {
+            "name": "Cmd_migrations",
+            "apiHref": "/api/camavel_cli/Camavel_cli/Cmd_migrations/index.html"
+          },
+          {
+            "name": "Cmd_new",
+            "apiHref": "/api/camavel_cli/Camavel_cli/Cmd_new/index.html"
+          },
+          {
+            "name": "Cmd_queue",
+            "apiHref": "/api/camavel_cli/Camavel_cli/Cmd_queue/index.html"
+          },
+          {
+            "name": "Cmd_route_list",
+            "apiHref": "/api/camavel_cli/Camavel_cli/Cmd_route_list/index.html"
+          },
+          {
+            "name": "Cmd_schedule",
+            "apiHref": "/api/camavel_cli/Camavel_cli/Cmd_schedule/index.html"
+          },
+          {
+            "name": "Cmd_skills",
+            "apiHref": "/api/camavel_cli/Camavel_cli/Cmd_skills/index.html"
+          },
+          {
+            "name": "Cmd_tinker",
+            "apiHref": "/api/camavel_cli/Camavel_cli/Cmd_tinker/index.html"
+          },
+          {
+            "name": "Cmd_workflow",
+            "apiHref": "/api/camavel_cli/Camavel_cli/Cmd_workflow/index.html"
+          },
+          {
+            "name": "Dev_supervisor",
+            "apiHref": "/api/camavel_cli/Camavel_cli/Dev_supervisor/index.html"
+          },
+          {
+            "name": "Exit_code",
+            "apiHref": "/api/camavel_cli/Camavel_cli/Exit_code/index.html"
+          },
+          {
+            "name": "Native_env",
+            "apiHref": "/api/camavel_cli/Camavel_cli/Native_env/index.html"
+          },
+          {
+            "name": "Project_context",
+            "apiHref": "/api/camavel_cli/Camavel_cli/Project_context/index.html"
+          },
+          {
+            "name": "Starter_bundle",
+            "apiHref": "/api/camavel_cli/Camavel_cli/Starter_bundle/index.html"
+          },
+          {
+            "name": "Starter_melange_bundle",
+            "apiHref": "/api/camavel_cli/Camavel_cli/index.html"
+          },
+          {
+            "name": "Starter_minimal_bundle",
+            "apiHref": "/api/camavel_cli/Camavel_cli/index.html"
+          },
+          {
+            "name": "Starter_react_bundle",
+            "apiHref": "/api/camavel_cli/Camavel_cli/index.html"
+          },
+          {
+            "name": "Subcommand_registry",
+            "apiHref": "/api/camavel_cli/Camavel_cli/Subcommand_registry/index.html"
+          }
+        ],
+        "executables": [
+          "camavel"
+        ]
+      },
+      {
+        "name": "camavel_driver_s3",
+        "path": "drivers/s3",
+        "version": "0.2.0",
+        "license": "MIT",
+        "synopsis": "Optional isolated S3 SigV4 storage driver overlay for Camavel",
+        "defaultPlan": false,
+        "workspaceKind": "s3-overlay",
+        "workspaceLabel": "S3 overlay (dune-workspace.s3 / dune-workspace.drivers)",
+        "apiHref": "/api/camavel_driver_s3/index.html",
+        "modules": [
+          "Camavel_driver_s3",
+          "S3_driver",
+          "S3_xml",
+          "Sigv4"
+        ],
+        "moduleLinks": [
+          {
+            "name": "Camavel_driver_s3",
+            "apiHref": "/api/camavel_driver_s3/Camavel_driver_s3/index.html"
+          },
+          {
+            "name": "S3_driver",
+            "apiHref": "/api/camavel_driver_s3/Camavel_driver_s3/S3_driver/index.html"
+          },
+          {
+            "name": "S3_xml",
+            "apiHref": "/api/camavel_driver_s3/Camavel_driver_s3/S3_xml/index.html"
+          },
+          {
+            "name": "Sigv4",
+            "apiHref": "/api/camavel_driver_s3/Camavel_driver_s3/Sigv4/index.html"
+          }
+        ],
+        "executables": []
+      },
+      {
+        "name": "camavel_driver_smtp",
+        "path": "drivers/smtp",
+        "version": "0.2.0",
+        "license": "MIT",
+        "synopsis": "Optional isolated RFC 5321/5322 SMTP and HTTP transactional mail driver for Camavel",
+        "defaultPlan": false,
+        "workspaceKind": "drivers-overlay",
+        "workspaceLabel": "SMTP/HTTP mail overlay (dune-workspace.drivers)",
+        "apiHref": "/api/camavel_driver_smtp/index.html",
+        "modules": [
+          "Camavel_driver_smtp",
+          "Http_mail_driver",
+          "Mime_builder",
+          "Smtp_driver",
+          "Tls_transport"
+        ],
+        "moduleLinks": [
+          {
+            "name": "Camavel_driver_smtp",
+            "apiHref": "/api/camavel_driver_smtp/Camavel_driver_smtp/index.html"
+          },
+          {
+            "name": "Http_mail_driver",
+            "apiHref": "/api/camavel_driver_smtp/Camavel_driver_smtp/Http_mail_driver/index.html"
+          },
+          {
+            "name": "Mime_builder",
+            "apiHref": "/api/camavel_driver_smtp/Camavel_driver_smtp/Mime_builder/index.html"
+          },
+          {
+            "name": "Smtp_driver",
+            "apiHref": "/api/camavel_driver_smtp/Camavel_driver_smtp/Smtp_driver/index.html"
+          },
+          {
+            "name": "Tls_transport",
+            "apiHref": "/api/camavel_driver_smtp/Camavel_driver_smtp/Tls_transport/index.html"
+          }
+        ],
+        "executables": []
+      },
+      {
+        "name": "camavel_driver_redis",
+        "path": "drivers/redis",
+        "version": "0.2.0",
+        "license": "MIT",
+        "synopsis": "Optional isolated pure-OCaml Eio RESP3 Redis and Valkey driver for Camavel",
+        "defaultPlan": false,
+        "workspaceKind": "redis-overlay",
+        "workspaceLabel": "Redis/Valkey overlay (dune-workspace.drivers)",
+        "apiHref": "/api/camavel_driver_redis/index.html",
+        "modules": [
+          "Camavel_driver_redis",
+          "Redis_broker",
+          "Redis_cache",
+          "Redis_client",
+          "Redis_config",
+          "Redis_rate_limit",
+          "Redis_session_store",
+          "Redis_wakeup",
+          "Resp3"
+        ],
+        "moduleLinks": [
+          {
+            "name": "Camavel_driver_redis",
+            "apiHref": "/api/camavel_driver_redis/Camavel_driver_redis/index.html"
+          },
+          {
+            "name": "Redis_broker",
+            "apiHref": "/api/camavel_driver_redis/Camavel_driver_redis/Redis_broker/index.html"
+          },
+          {
+            "name": "Redis_cache",
+            "apiHref": "/api/camavel_driver_redis/Camavel_driver_redis/Redis_cache/index.html"
+          },
+          {
+            "name": "Redis_client",
+            "apiHref": "/api/camavel_driver_redis/Camavel_driver_redis/Redis_client/index.html"
+          },
+          {
+            "name": "Redis_config",
+            "apiHref": "/api/camavel_driver_redis/Camavel_driver_redis/Redis_config/index.html"
+          },
+          {
+            "name": "Redis_rate_limit",
+            "apiHref": "/api/camavel_driver_redis/Camavel_driver_redis/Redis_rate_limit/index.html"
+          },
+          {
+            "name": "Redis_session_store",
+            "apiHref": "/api/camavel_driver_redis/Camavel_driver_redis/Redis_session_store/index.html"
+          },
+          {
+            "name": "Redis_wakeup",
+            "apiHref": "/api/camavel_driver_redis/Camavel_driver_redis/Redis_wakeup/index.html"
+          },
+          {
+            "name": "Resp3",
+            "apiHref": "/api/camavel_driver_redis/Camavel_driver_redis/Resp3/index.html"
+          }
+        ],
+        "executables": []
+      },
+      {
+        "name": "camavel_driver_oauth",
+        "path": "drivers/oauth",
+        "version": "0.2.0",
+        "license": "MIT",
+        "synopsis": "Optional isolated pure-OCaml Eio OAuth2 PKCE and OIDC social login driver for Camavel",
+        "defaultPlan": false,
+        "workspaceKind": "oauth-overlay",
+        "workspaceLabel": "OAuth/OIDC overlay (dune-workspace.drivers)",
+        "apiHref": "/api/camavel_driver_oauth/index.html",
+        "modules": [
+          "Camavel_driver_oauth",
+          "Jwk_verify",
+          "Oauth_client",
+          "Oauth_identities",
+          "Pkce",
+          "Provider"
+        ],
+        "moduleLinks": [
+          {
+            "name": "Camavel_driver_oauth",
+            "apiHref": "/api/camavel_driver_oauth/Camavel_driver_oauth/index.html"
+          },
+          {
+            "name": "Jwk_verify",
+            "apiHref": "/api/camavel_driver_oauth/Camavel_driver_oauth/Jwk_verify/index.html"
+          },
+          {
+            "name": "Oauth_client",
+            "apiHref": "/api/camavel_driver_oauth/Camavel_driver_oauth/Oauth_client/index.html"
+          },
+          {
+            "name": "Oauth_identities",
+            "apiHref": "/api/camavel_driver_oauth/Camavel_driver_oauth/Oauth_identities/index.html"
+          },
+          {
+            "name": "Pkce",
+            "apiHref": "/api/camavel_driver_oauth/Camavel_driver_oauth/Pkce/index.html"
+          },
+          {
+            "name": "Provider",
+            "apiHref": "/api/camavel_driver_oauth/Camavel_driver_oauth/Provider/index.html"
+          }
+        ],
+        "executables": []
+      },
+      {
+        "name": "camavel_driver_tls",
+        "path": "drivers/tls",
+        "version": "0.2.0",
+        "license": "MIT",
+        "synopsis": "Optional isolated pure-OCaml OCaml-TLS HTTPS server and client overlay for Camavel",
+        "defaultPlan": false,
+        "workspaceKind": "tls-overlay",
+        "workspaceLabel": "Pure-OCaml TLS overlay (dune-workspace.tls / dune-workspace.drivers)",
+        "apiHref": "/api/camavel_driver_tls/index.html",
+        "modules": [
+          "Camavel_driver_tls",
+          "Cert_reloader",
+          "Client_tls",
+          "Http_redirect",
+          "Preflight",
+          "Server",
+          "Tls_config"
+        ],
+        "moduleLinks": [
+          {
+            "name": "Camavel_driver_tls",
+            "apiHref": "/api/camavel_driver_tls/Camavel_driver_tls/index.html"
+          },
+          {
+            "name": "Cert_reloader",
+            "apiHref": "/api/camavel_driver_tls/Camavel_driver_tls/Cert_reloader/index.html"
+          },
+          {
+            "name": "Client_tls",
+            "apiHref": "/api/camavel_driver_tls/Camavel_driver_tls/Client_tls/index.html"
+          },
+          {
+            "name": "Http_redirect",
+            "apiHref": "/api/camavel_driver_tls/Camavel_driver_tls/Http_redirect/index.html"
+          },
+          {
+            "name": "Preflight",
+            "apiHref": "/api/camavel_driver_tls/Camavel_driver_tls/Preflight/index.html"
+          },
+          {
+            "name": "Server",
+            "apiHref": "/api/camavel_driver_tls/Camavel_driver_tls/Server/index.html"
+          },
+          {
+            "name": "Tls_config",
+            "apiHref": "/api/camavel_driver_tls/Camavel_driver_tls/Tls_config/index.html"
+          }
+        ],
+        "executables": []
+      }
+    ]
+  }
+}

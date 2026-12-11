@@ -1,6 +1,6 @@
 opam-version: "2.0"
 name: "camavel_driver_tls"
-version: "0.1.1"
+version: "0.2.0"
 synopsis:
   "Optional isolated pure-OCaml OCaml-TLS HTTPS server and client overlay for Camavel"
 description:
@@ -26,13 +26,13 @@ depends: [
   "bigstringaf" {= "0.10.0"}
   "bos" {= "0.3.0"}
   "ca-certs" {= "1.0.3"}
-  "camavel" {= "0.1.1"}
-  "camavel_db" {= "0.1.1"}
-  "camavel_html" {= "0.1.1"}
-  "camavel_http" {= "0.1.1"}
-  "camavel_inertia" {= "0.1.1"}
-  "camavel_migrations" {= "0.1.1"}
-  "camavel_shared" {= "0.1.1"}
+  "camavel" {= "0.2.0"}
+  "camavel_db" {= "0.2.0"}
+  "camavel_html" {= "0.2.0"}
+  "camavel_http" {= "0.2.0"}
+  "camavel_inertia" {= "0.2.0"}
+  "camavel_migrations" {= "0.2.0"}
+  "camavel_shared" {= "0.2.0"}
   "cmdliner" {= "2.1.2" & with-test}
   "compiler-cloning" {= "enabled"}
   "conf-gmp" {= "5"}

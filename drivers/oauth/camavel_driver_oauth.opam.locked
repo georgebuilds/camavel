@@ -1,6 +1,6 @@
 opam-version: "2.0"
 name: "camavel_driver_oauth"
-version: "0.1.1"
+version: "0.2.0"
 synopsis:
   "Optional isolated pure-OCaml Eio OAuth2 PKCE and OIDC social login driver for Camavel"
 description:
@@ -25,11 +25,11 @@ depends: [
   "base-unix" {= "base"}
   "base64" {= "3.5.2"}
   "bigstringaf" {= "0.10.0"}
-  "camavel" {= "0.1.1"}
-  "camavel_db" {= "0.1.1"}
-  "camavel_http" {= "0.1.1"}
-  "camavel_migrations" {= "0.1.1"}
-  "camavel_shared" {= "0.1.1"}
+  "camavel" {= "0.2.0"}
+  "camavel_db" {= "0.2.0"}
+  "camavel_http" {= "0.2.0"}
+  "camavel_migrations" {= "0.2.0"}
+  "camavel_shared" {= "0.2.0"}
   "caqti" {= "3.1.0"}
   "cmdliner" {= "2.1.2"}
   "cohttp" {= "6.3.0"}

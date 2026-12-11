@@ -1,4 +1,4 @@
-let fallback_version = "0.1.1"
+let fallback_version = "0.2.0"
 let raw_version_num = "%%VERSION_NUM%%"
 let raw_commit_id = "%%VCS_COMMIT_ID%%"
 

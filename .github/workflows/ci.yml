@@ -136,7 +136,7 @@ jobs:
         run: |
           opam exec -- opam install tls.2.1.5 tls-eio.2.1.5 ca-certs.1.0.3 --assume-depexts --yes
           opam exec -- python3 scripts/verify-opam-release.py --selftest --json > /tmp/opam-release-selftest.json || { cat /tmp/opam-release-selftest.json; exit 1; }
-          opam exec -- python3 scripts/verify-opam-release.py --version 0.1.1 --lint-warnings=+all --json > /tmp/opam-release-verify.json || { cat /tmp/opam-release-verify.json; exit 1; }
+          opam exec -- python3 scripts/verify-opam-release.py --version 0.2.0 --lint-warnings=+all --json > /tmp/opam-release-verify.json || { cat /tmp/opam-release-verify.json; exit 1; }
 
       - name: Trim Dune cache
         if: always()
@@ -484,7 +484,7 @@ jobs:
 
           (
             node docs/scripts/sync-odoc.mjs --json > /dev/null
-            node docs/scripts/snapshot-version.mjs --version v0.1 --check --json
+            node docs/scripts/snapshot-version.mjs --version v0.2 --check --json
             npm --prefix docs run build
             npm --prefix docs run verify:dist
             opam exec -- node docs/scripts/selftest-doc-tooling.mjs --json

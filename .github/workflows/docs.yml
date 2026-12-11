@@ -104,7 +104,7 @@ jobs:
         run: |
           set -euo pipefail
           node docs/scripts/sync-odoc.mjs --json > /dev/null
-          node docs/scripts/snapshot-version.mjs --version v0.1 --check --json
+          node docs/scripts/snapshot-version.mjs --version v0.2 --check --json
           npm --prefix docs run build
 
       - name: Verify base-path links, /camavel/api/ odoc graph, /camavel/v0.1/ canonicals, llms.txt, and search index

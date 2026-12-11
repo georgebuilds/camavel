@@ -2,9 +2,15 @@
 
 All notable changes to Camavel are documented in this file.
 
-Camavel follows pre-1.0 Semantic Versioning across all twelve published opam packages (`camavel_shared`, `camavel_db`, `camavel_migrations`, `camavel_http`, `camavel_html`, `camavel_inertia`, `camavel_inertia_melange`, `camavel`, `camavel_test`, `camavel_cli`, `camavel_driver_s3`, and `camavel_driver_smtp`), with public `.mli` interfaces tracked in `docs/reference/opam-manifest.json`.
+Camavel follows pre-1.0 Semantic Versioning across all seventeen opam packages, with public `.mli` interfaces tracked in `docs/reference/opam-manifest.json`.
 
 ## [Unreleased]
+
+## [0.2.0] - 2026-12-11
+
+### Upgrade
+
+- Update application dependency bounds to `>= 0.2.0` and `< 0.3.0`. This minor release adds packages and public interfaces. Recompile code that pattern matches on job retry results to handle the new `Lease_lost` case.
 
 ### Changed
 
@@ -15,12 +21,19 @@ Camavel follows pre-1.0 Semantic Versioning across all twelve published opam pac
 
 ### Fixed
 
+- The scheduler handles cron step values larger than the field range without overflowing. Inertia SSR releases interrupted recovery probes so subsequent requests can recover.
+
 - `Camavel_http.Server` now omits response bodies for `HEAD` requests while preserving the matching `Content-Length` header.
 - `camavel schedule:run` and `camavel schedule:work` now return a clean `config_error` for an unsupported `--database-url` scheme instead of raising an uncaught `Invalid_argument`.
 - The Redis driver releases connections and pool slots when a command fiber is cancelled, and the starter post indexes apply `Post_policy.view` before listing posts so drafts stay author-only.
 - `Camavel.Config` and `Camavel_http.Csrf` preserve brackets for IPv6 origins in `APP_URL`, `ALLOWED_ORIGINS`, and browser `Origin` headers, and `Camavel_http.Realtime.Hub.publish_raw` rejects event names the SSE encoder cannot represent.
 
 ### Added
+
+- Inertia v3 deferred, merged, and scroll props, Precognition, history encryption, opt-in Node SSR, per-request head nodes and document attributes, and a TypeScript React starter via `camavel new --react`.
+- Durable step workflows, realtime channels, an outbound HTTP/1.1 client, confined static file serving, and optional Redis/Valkey, OAuth/OIDC, and pure-OCaml TLS drivers.
+- `camavel_socialite` for OAuth 2.0 with S256 PKCE, `Camavel.Crypto.Field_aead` for encrypted fields, `Camavel.Auth.Totp`, and a legacy password verifier upgrade hook.
+- Sanctum operators can list and show tokens, revoke all tokens for a user, and prune retained tokens. Password resets revoke the starter's personal access tokens.
 
 - `Camavel_sanctum.Middleware.authenticate_with_failure_limit` uses `Rate.failure_rule` to check a per-client bearer failure budget before token lookup on the starter's token-enabled routes. The budget allows 20 failures per five minutes and returns `429` with `Retry-After` once exhausted.
 - The optional `camavel_sanctum` package installs `camavel-sanctum` with `token:create` and `token:revoke` for personal access token operators.

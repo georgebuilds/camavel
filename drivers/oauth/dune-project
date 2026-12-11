@@ -1,7 +1,7 @@
 (lang dune 3.25)
 
 (name camavel_driver_oauth)
-(version 0.1.1)
+(version 0.2.0)
 (generate_opam_files true)
 (license MIT)
 (authors "George Fernandez and contributors")

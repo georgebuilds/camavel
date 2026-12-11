@@ -2125,7 +2125,7 @@
         {
           "module": "Camavel_sanctum.Store",
           "mliPath": "packages/camavel_sanctum/store.mli",
-          "normalizedSha256": "4a7d84fb416f0d565c6b6196212e0cf2f7689032ba01c87ae0016971708f3ded",
+          "normalizedSha256": "1a0ca161bf67da2fb64bbd6cf3636757a2d172be4968d0416921609033c12008",
           "declarations": [
             "type origin = Settings | Cli | Password | Device",
             "val origin_to_string : origin -> string",
@@ -2145,6 +2145,7 @@
             "val list_for_user : Camavel_db.Pool.t -> Camavel_shared.Ids.User_id.t -> token list",
             "val revoke : Camavel_db.Tx.t -> now:Ptime.t -> id:string -> reason:revocation_reason -> bool",
             "val revoke_by_origin_ref : Camavel_db.Tx.t -> now:Ptime.t -> user_id:Camavel_shared.Ids.User_id.t -> origin_ref:string -> int",
+            "val revoke_for_password_reset : Camavel_db.Tx.t -> now:Ptime.t -> user_id:Camavel_shared.Ids.User_id.t -> unit",
             "val touch_last_used : Camavel_db.Tx.t -> now:Ptime.t -> window_s:int -> id:string -> ?ip:string -> ?user_agent:string -> unit -> bool",
             "val active_count : Camavel_db.Pool.t -> now:Ptime.t -> Camavel_shared.Ids.User_id.t -> int",
             "val prune : Camavel_db.Tx.t -> now:Ptime.t -> retention_days:int -> int",

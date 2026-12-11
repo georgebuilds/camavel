@@ -8,14 +8,14 @@ description: "Sanctum-style personal access tokens for Camavel: hashed bearer cr
 `camavel_sanctum` is an official optional MIT package for applications that expose an API to scripts, agents, or native clients. A personal access token is a hashed database row owned by a `users` record, carrying an explicit set of registered abilities, a required expiry, and an audit trail. It is Sanctum-shaped, with four Camavel-specific choices:
 
 - `Session.Principal.t` does not change. A bearer token authenticates through the router's existing `load_principal` seam, and abilities travel in a typed request attribute.
-- Abilities are registered and fail closed. Issuing a token with an unknown ability fails, and a route can enter a token scope only after it declares what it requires.
+- Abilities match exact names and fail closed. A route can enter a token scope only after it declares what it requires.
 - Expiry is required by default, with a 90-day default lifetime and a one-year maximum.
 - Revocation keeps the row, so a later attempt to use a dead token can be seen by its owner and by the audit trail.
 
 The package is opt-in. Applications that do not accept bearer credentials do not depend on it, and the core `camavel` runtime does not pull it in.
 
 ::: warning Phase 2 authentication
-Token generation, strict `Authorization` parsing, dual-dialect storage, the first migration, the authenticating middleware, exact ability requirements, and the fail-closed token scope are implemented. The ability registry, the operator commands (`camavel token:*`), the management API, and the settings page arrive in the pull requests that follow. Ability names match exactly in this release; `posts:*` and `*` are not yet wildcards.
+Token generation, strict `Authorization` parsing, dual-dialect storage, the first migration, the authenticating middleware, exact ability requirements, and the fail-closed token scope are implemented. The installed `camavel-sanctum` command creates and revokes individual tokens. The ability registry, management API, and settings page are planned separately. Ability names match exactly in this release; `posts:*` and `*` are not yet wildcards.
 :::
 
 ## Installation
@@ -33,6 +33,19 @@ Feature suites that need to mint a token add the test-only sublibrary:
 ```
 (libraries camavel_sanctum.testing)
 ```
+
+## Operator commands
+
+Installing `camavel_sanctum` puts `camavel-sanctum` on the opam switch’s path. Run it against the application database after applying the token migrations. It reads `--database-url`, then `DATABASE_URL`, then `DATABASE_URL` in the project’s `.env` file.
+
+```bash
+camavel-sanctum token:create --user operator@example.com --name "Deploy reader" --ability posts:read --expires-in 30d --json
+camavel-sanctum token:revoke "$LOOKUP_ID" --reason "Retired deploy reader"
+```
+
+Use an existing user email and repeat `--ability` for each exact ability the routes require. The default lifetime is 90 days, with a maximum of 365 days. Durations accept `s`, `m`, `h`, `d`, and `w`.
+
+Creation prints the bearer token once on stdout. With `--json`, capture `data.token` in a secret store and save `data.lookupId` for revocation. Without `--json`, stdout contains only the bearer token. The token format also carries the public lookup id as described below. Revocation takes that lookup id in place of the bearer credential. It records an audit event, optionally with a reason, and the token fails authentication on its next use. Revoking an unknown or already revoked lookup id returns a nonzero exit status. Both commands accept `--json` for a schema-versioned response.
 
 ## Token format
 

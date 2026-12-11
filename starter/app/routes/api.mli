@@ -17,9 +17,12 @@ val load_principal :
 val has_credential : Camavel_http.Request.t -> bool
 (** [true] when the authenticating middleware attached a token credential. *)
 
+val track_session_persistence : Camavel_http.Middleware.t
+(** Sets up request-local tracking before the session middleware runs. *)
+
 val skip_session_persist : Camavel_http.Request.t -> bool
-(** Passed to the session middleware so a bearer request never refreshes or
-    creates a cookie session. *)
+(** Suppresses session persistence for a bearer request matched by the token
+    scope. *)
 
 val entries :
   env:Camavel.Env.t ->

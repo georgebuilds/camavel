@@ -34,6 +34,18 @@ camavel dev
 
 Pass `--db postgres` to `camavel new` when you want a PostgreSQL 16 scaffold from the start, or `--melange` to scaffold an Inertia v3 + Melange React frontend alongside shared OCaml contracts. Switching an existing SQLite application to PostgreSQL 16 only requires setting `DB_CONNECTION=postgres` and `DATABASE_URL` in `.env` and running `camavel migrate`.
 
+## What are you building with Camavel?
+
+I’d love to see what you’ve built with Camavel. Tag me on Bluesky at [@georgebuilds.com](https://bsky.app/profile/georgebuilds.com) with a link to your OCaml web app, or tell me in a sentence what Camavel helped you do. If I’d like to feature your story, I’ll check the wording and credit with you first.
+
+*George Fernandez, George Builds*
+
+If you’d like to credit Camavel in your project’s README, copy this line and replace the placeholder with the specific job it does in your app.
+
+```markdown
+We use [Camavel](https://github.com/georgebuilds/camavel) to [specific job Camavel handles in your app].
+```
+
 ## What is included
 
 - **Seventeen-package MIT ecosystem:** Twelve official packages (nine core packages `camavel_shared`, `camavel_db`, `camavel_migrations`, `camavel_http`, `camavel_html`, `camavel_inertia`, `camavel`, `camavel_test`, and `camavel_cli`, plus the `camavel_socialite`, `camavel_sanctum`, and `camavel_inertia_melange` add-ons) and five isolated production drivers (`drivers/s3`, `drivers/smtp`, `drivers/redis`, `drivers/oauth`, and `drivers/tls`), accompanied by the `starter/` and `starter-melange/` reference applications. The default runtime closure does not pull in cloud SDKs, `Dream`, `Lwt`, or copyleft dependencies. Separately released companion libraries such as the `wei` Ethereum family are not part of this repository or its release train.

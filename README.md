@@ -109,5 +109,3 @@ See our other open-source projects at [georgebuilds.github.io](https://georgebui
 MIT. See [LICENSE](LICENSE).
 
 Laravel is a registered trademark of Laravel Holdings Inc. Camavel is an independent open-source project and is not affiliated with or endorsed by Laravel.
-
-The documentation link above points to the published Camavel guide.

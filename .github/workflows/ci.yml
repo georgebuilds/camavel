@@ -19,9 +19,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  select-suite:
+    name: Classify changes and validate pilot guide
+    runs-on: ubuntu-24.04
+    outputs:
+      suite: ${{ steps.select.outputs.suite }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: select
+        uses: ./.github/actions/prose-ci
+
+  # Required jobs also start on validation failure so branch protection sees a failed check.
   build-and-audit:
+    needs: select-suite
+    if: ${{ !cancelled() }}
     name: Build, test, and license audit (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ needs.select-suite.outputs.suite == 'full' && matrix.os || 'ubuntu-24.04' }}
     # A cold macOS runner compiles the full locked opam switch before it builds
     # and tests the workspace, which can exceed 20 minutes. Keep headroom for
     # cache misses without extending the fast cached path.
@@ -31,17 +47,24 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15]
     steps:
+      - name: Require successful suite selection and pilot guide validation
+        env:
+          RESULT: ${{ needs.select-suite.result }}
+          SUITE: ${{ needs.select-suite.outputs.suite }}
+        run: test "$RESULT" = success && [[ "$SUITE" == guide || "$SUITE" == full ]]
+
       - uses: actions/checkout@v7
+        if: needs.select-suite.outputs.suite == 'full'
 
       - name: Install native C libraries (Ubuntu)
-        if: runner.os == 'Linux'
+        if: needs.select-suite.outputs.suite == 'full' && (runner.os == 'Linux')
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             bubblewrap pkg-config libpq-dev postgresql-client libsqlite3-dev sqlite3 libargon2-dev libffi-dev
 
       - name: Install native C libraries (macOS)
-        if: runner.os == 'macOS'
+        if: needs.select-suite.outputs.suite == 'full' && (runner.os == 'macOS')
         run: |
           HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ENV_HINTS=1 \
             brew install argon2 libffi
@@ -52,6 +75,7 @@ jobs:
           echo "PKG_CONFIG_PATH=${BREW_PREFIX}/opt/libpq/lib/pkgconfig:${BREW_PREFIX}/opt/sqlite/lib/pkgconfig:${BREW_PREFIX}/opt/libffi/lib/pkgconfig:${BREW_PREFIX}/lib/pkgconfig" >> "$GITHUB_ENV"
 
       - name: Restore populated opam switch
+        if: needs.select-suite.outputs.suite == 'full'
         id: opam-cache
         uses: actions/cache@v6
         with:
@@ -62,7 +86,7 @@ jobs:
           key: v3-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-odoc-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
 
       - name: Activate cached opam switch
-        if: steps.opam-cache.outputs.cache-hit == 'true'
+        if: needs.select-suite.outputs.suite == 'full' && (steps.opam-cache.outputs.cache-hit == 'true')
         run: |
           echo "${HOME}/.local/bin" >> "$GITHUB_PATH"
           echo "${GITHUB_WORKSPACE}/_opam/bin" >> "$GITHUB_PATH"
@@ -70,7 +94,7 @@ jobs:
           echo "OPAMSWITCH=${GITHUB_WORKSPACE}" >> "$GITHUB_ENV"
 
       - name: Setup OCaml 5.5.2 (on cache miss)
-        if: steps.opam-cache.outputs.cache-hit != 'true'
+        if: needs.select-suite.outputs.suite == 'full' && (steps.opam-cache.outputs.cache-hit != 'true')
         uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.5.2"
@@ -78,7 +102,7 @@ jobs:
           opam-pin: false
 
       - name: Populate locked opam switch (on cache miss)
-        if: steps.opam-cache.outputs.cache-hit != 'true'
+        if: needs.select-suite.outputs.suite == 'full' && (steps.opam-cache.outputs.cache-hit != 'true')
         env:
           OPAMJOBS: ${{ runner.os == 'macOS' && '3' || '4' }}
         run: |
@@ -90,6 +114,7 @@ jobs:
           opam clean --download-cache --logs --untracked
 
       - name: Restore Dune build cache
+        if: needs.select-suite.outputs.suite == 'full'
         uses: actions/cache@v6
         with:
           path: ~/.cache/dune
@@ -98,14 +123,15 @@ jobs:
             v1-dune-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build workspace, Melange shared library, .mli checks, and formatting
+        if: needs.select-suite.outputs.suite == 'full'
         run: opam exec -- dune build --profile ci @all @melange @check @fmt
 
       - name: Install bisect_ppx_ng for OCaml coverage (Ubuntu)
-        if: runner.os == 'Linux'
+        if: needs.select-suite.outputs.suite == 'full' && (runner.os == 'Linux')
         run: opam exec -- opam install bisect_ppx_ng.3.0.0 --yes
 
       - name: Run zero-Docker unit, property, cram, and SQLite 3 WAL test suites with coverage (Ubuntu)
-        if: runner.os == 'Linux'
+        if: needs.select-suite.outputs.suite == 'full' && (runner.os == 'Linux')
         run: |
           rm -rf _coverage coverage.xml
           mkdir -p _coverage
@@ -113,7 +139,7 @@ jobs:
           opam exec -- bisect-ppx-report cobertura coverage.xml --coverage-path _coverage
 
       - name: Upload backend coverage to Codecov (Ubuntu)
-        if: runner.os == 'Linux'
+        if: needs.select-suite.outputs.suite == 'full' && (runner.os == 'Linux')
         uses: codecov/codecov-action@v6
         with:
           files: coverage.xml
@@ -121,41 +147,55 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
       - name: Run zero-Docker unit, property, cram, and SQLite 3 WAL test suites (macOS)
-        if: runner.os != 'Linux'
+        if: needs.select-suite.outputs.suite == 'full' && (runner.os != 'Linux')
         run: opam exec -- dune runtest --profile ci
 
       - name: Audit default runtime closure for MIT compatibility and cloud SDK isolation
+        if: needs.select-suite.outputs.suite == 'full'
         run: opam exec -- python3 scripts/audit-licenses.py --mode minimum --package camavel_cli --dune-dir . --json
 
       - name: Verify opam packaging matrix, SemVer bounds, lockfile parity, API surface, and installability
+        if: needs.select-suite.outputs.suite == 'full'
         run: |
           opam exec -- python3 scripts/check-opam-matrix.py --selftest
           opam exec -- python3 scripts/check-opam-matrix.py --json
 
       - name: Verify opam-repository release tarballs, strict opam lint, and unpacked builds
+        if: needs.select-suite.outputs.suite == 'full'
         run: |
           opam exec -- opam install tls.2.1.5 tls-eio.2.1.5 ca-certs.1.0.3 --assume-depexts --yes
           opam exec -- python3 scripts/verify-opam-release.py --selftest --json > /tmp/opam-release-selftest.json || { cat /tmp/opam-release-selftest.json; exit 1; }
           opam exec -- python3 scripts/verify-opam-release.py --version 0.2.0 --lint-warnings=+all --json > /tmp/opam-release-verify.json || { cat /tmp/opam-release-verify.json; exit 1; }
 
       - name: Trim Dune cache
-        if: always()
+        if: needs.select-suite.outputs.suite == 'full' && always()
         run: opam exec -- dune cache trim --size=500MB || true
 
   s3-driver-overlay:
+    needs: select-suite
+    if: ${{ !cancelled() }}
     name: Optional S3 driver overlay (ubuntu-24.04)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
+      - name: Require successful suite selection and pilot guide validation
+        env:
+          RESULT: ${{ needs.select-suite.result }}
+          SUITE: ${{ needs.select-suite.outputs.suite }}
+        run: test "$RESULT" = success && [[ "$SUITE" == guide || "$SUITE" == full ]]
+
       - uses: actions/checkout@v7
+        if: needs.select-suite.outputs.suite == 'full'
 
       - name: Install native C libraries
+        if: needs.select-suite.outputs.suite == 'full'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             bubblewrap pkg-config libpq-dev libsqlite3-dev sqlite3 libargon2-dev libffi-dev
 
       - name: Restore populated opam switch
+        if: needs.select-suite.outputs.suite == 'full'
         id: opam-cache
         uses: actions/cache@v6
         with:
@@ -166,7 +206,7 @@ jobs:
           key: v3-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-odoc-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
 
       - name: Activate cached opam switch
-        if: steps.opam-cache.outputs.cache-hit == 'true'
+        if: needs.select-suite.outputs.suite == 'full' && (steps.opam-cache.outputs.cache-hit == 'true')
         run: |
           echo "${HOME}/.local/bin" >> "$GITHUB_PATH"
           echo "${GITHUB_WORKSPACE}/_opam/bin" >> "$GITHUB_PATH"
@@ -174,7 +214,7 @@ jobs:
           echo "OPAMSWITCH=${GITHUB_WORKSPACE}" >> "$GITHUB_ENV"
 
       - name: Setup OCaml 5.5.2 (on cache miss)
-        if: steps.opam-cache.outputs.cache-hit != 'true'
+        if: needs.select-suite.outputs.suite == 'full' && (steps.opam-cache.outputs.cache-hit != 'true')
         uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.5.2"
@@ -182,7 +222,7 @@ jobs:
           opam-pin: false
 
       - name: Populate locked opam switch (on cache miss)
-        if: steps.opam-cache.outputs.cache-hit != 'true'
+        if: needs.select-suite.outputs.suite == 'full' && (steps.opam-cache.outputs.cache-hit != 'true')
         env:
           OPAMJOBS: "4"
         run: |
@@ -193,6 +233,7 @@ jobs:
           opam clean --download-cache --logs --untracked
 
       - name: Restore Dune build cache
+        if: needs.select-suite.outputs.suite == 'full'
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/dune
@@ -201,6 +242,7 @@ jobs:
             v1-dune-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build, test, and audit isolated S3, SMTP, Redis, OAuth, and TLS driver overlays
+        if: needs.select-suite.outputs.suite == 'full'
         run: |
           set -euo pipefail
           opam exec -- opam install tls.2.1.5 tls-eio.2.1.5 ca-certs.1.0.3 --assume-depexts --yes
@@ -225,12 +267,14 @@ jobs:
           opam exec -- python3 scripts/audit-licenses.py --mode drivers-overlay --lockfile drivers/s3/camavel_driver_s3.opam.locked,drivers/smtp/camavel_driver_smtp.opam.locked,drivers/redis/camavel_driver_redis.opam.locked,drivers/oauth/camavel_driver_oauth.opam.locked,drivers/tls/camavel_driver_tls.opam.locked --json > /dev/null
 
   postgres-integration:
+    needs: select-suite
+    if: ${{ !cancelled() }}
     name: PostgreSQL 16 integration, drift, and db:check (ubuntu-24.04)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:16
+        image: ${{ needs.select-suite.outputs.suite == 'full' && 'postgres:16' || '' }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -247,15 +291,24 @@ jobs:
       TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/camavel_test
       BISECT_FILE: ${{ github.workspace }}/_coverage_postgres/bisect
     steps:
+      - name: Require successful suite selection and pilot guide validation
+        env:
+          RESULT: ${{ needs.select-suite.result }}
+          SUITE: ${{ needs.select-suite.outputs.suite }}
+        run: test "$RESULT" = success && [[ "$SUITE" == guide || "$SUITE" == full ]]
+
       - uses: actions/checkout@v7
+        if: needs.select-suite.outputs.suite == 'full'
 
       - name: Install native C libraries and psql client
+        if: needs.select-suite.outputs.suite == 'full'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             bubblewrap pkg-config libpq-dev postgresql-client libsqlite3-dev sqlite3 libargon2-dev libffi-dev
 
       - name: Restore populated opam switch
+        if: needs.select-suite.outputs.suite == 'full'
         id: opam-cache
         uses: actions/cache@v6
         with:
@@ -266,7 +319,7 @@ jobs:
           key: v3-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-odoc-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
 
       - name: Activate cached opam switch
-        if: steps.opam-cache.outputs.cache-hit == 'true'
+        if: needs.select-suite.outputs.suite == 'full' && (steps.opam-cache.outputs.cache-hit == 'true')
         run: |
           echo "${HOME}/.local/bin" >> "$GITHUB_PATH"
           echo "${GITHUB_WORKSPACE}/_opam/bin" >> "$GITHUB_PATH"
@@ -274,7 +327,7 @@ jobs:
           echo "OPAMSWITCH=${GITHUB_WORKSPACE}" >> "$GITHUB_ENV"
 
       - name: Setup OCaml 5.5.2 (on cache miss)
-        if: steps.opam-cache.outputs.cache-hit != 'true'
+        if: needs.select-suite.outputs.suite == 'full' && (steps.opam-cache.outputs.cache-hit != 'true')
         uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.5.2"
@@ -282,7 +335,7 @@ jobs:
           opam-pin: false
 
       - name: Populate locked opam switch (on cache miss)
-        if: steps.opam-cache.outputs.cache-hit != 'true'
+        if: needs.select-suite.outputs.suite == 'full' && (steps.opam-cache.outputs.cache-hit != 'true')
         env:
           OPAMJOBS: "4"
         run: |
@@ -293,6 +346,7 @@ jobs:
           opam clean --download-cache --logs --untracked
 
       - name: Restore Dune build cache
+        if: needs.select-suite.outputs.suite == 'full'
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/dune
@@ -301,9 +355,11 @@ jobs:
             v1-dune-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install bisect_ppx_ng for OCaml coverage
+        if: needs.select-suite.outputs.suite == 'full'
         run: opam exec -- opam install bisect_ppx_ng.3.0.0 --yes
 
       - name: Build and run full PostgreSQL 16 integration and cancellation test suites with coverage
+        if: needs.select-suite.outputs.suite == 'full'
         run: |
           rm -rf _coverage_postgres coverage-postgres.xml
           mkdir -p _coverage_postgres
@@ -311,6 +367,7 @@ jobs:
           DUNE_CONFIG__LANDLOCK=disabled opam exec -- dune runtest --profile ci --instrument-with bisect_ppx_ng --force
 
       - name: Verify live CLI migrate, migrate:check-drift (exit 0 and exit 5), and db:check on fresh DB
+        if: needs.select-suite.outputs.suite == 'full'
         run: |
           set -euo pipefail
           CAMAVEL_BIN="$PWD/_build/default/packages/camavel_cli/bin/main.exe"
@@ -330,9 +387,11 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "DROP TABLE ci_drift_canary"
 
       - name: Generate PostgreSQL coverage report
+        if: needs.select-suite.outputs.suite == 'full'
         run: opam exec -- bisect-ppx-report cobertura coverage-postgres.xml --coverage-path _coverage_postgres
 
       - name: Upload PostgreSQL coverage to Codecov
+        if: needs.select-suite.outputs.suite == 'full'
         uses: codecov/codecov-action@v6
         with:
           files: coverage-postgres.xml
@@ -340,19 +399,30 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   frontend-cli-and-docs-check:
+    needs: select-suite
+    if: ${{ !cancelled() }}
     name: Contracts, Vue typecheck, Vite, CLI scaffold, skills, and docs (ubuntu-24.04)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - name: Require successful suite selection and pilot guide validation
+        env:
+          RESULT: ${{ needs.select-suite.result }}
+          SUITE: ${{ needs.select-suite.outputs.suite }}
+        run: test "$RESULT" = success && [[ "$SUITE" == guide || "$SUITE" == full ]]
+
       - uses: actions/checkout@v7
+        if: needs.select-suite.outputs.suite == 'full'
 
       - name: Install native C libraries
+        if: needs.select-suite.outputs.suite == 'full'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             bubblewrap pkg-config libpq-dev libsqlite3-dev sqlite3 libargon2-dev libffi-dev
 
       - name: Restore populated opam switch
+        if: needs.select-suite.outputs.suite == 'full'
         id: opam-cache
         uses: actions/cache@v6
         with:
@@ -363,7 +433,7 @@ jobs:
           key: v3-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-odoc-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
 
       - name: Activate cached opam switch
-        if: steps.opam-cache.outputs.cache-hit == 'true'
+        if: needs.select-suite.outputs.suite == 'full' && (steps.opam-cache.outputs.cache-hit == 'true')
         run: |
           echo "${HOME}/.local/bin" >> "$GITHUB_PATH"
           echo "${GITHUB_WORKSPACE}/_opam/bin" >> "$GITHUB_PATH"
@@ -371,7 +441,7 @@ jobs:
           echo "OPAMSWITCH=${GITHUB_WORKSPACE}" >> "$GITHUB_ENV"
 
       - name: Setup OCaml 5.5.2 (on cache miss)
-        if: steps.opam-cache.outputs.cache-hit != 'true'
+        if: needs.select-suite.outputs.suite == 'full' && (steps.opam-cache.outputs.cache-hit != 'true')
         uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.5.2"
@@ -379,7 +449,7 @@ jobs:
           opam-pin: false
 
       - name: Populate locked opam switch (on cache miss)
-        if: steps.opam-cache.outputs.cache-hit != 'true'
+        if: needs.select-suite.outputs.suite == 'full' && (steps.opam-cache.outputs.cache-hit != 'true')
         env:
           OPAMJOBS: "4"
         run: |
@@ -390,6 +460,7 @@ jobs:
           opam clean --download-cache --logs --untracked
 
       - name: Restore Dune build cache
+        if: needs.select-suite.outputs.suite == 'full'
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/dune
@@ -398,6 +469,7 @@ jobs:
             v1-dune-${{ runner.os }}-${{ runner.arch }}-
 
       - uses: actions/setup-node@v7
+        if: needs.select-suite.outputs.suite == 'full'
         with:
           node-version: "22"
           cache: "npm"
@@ -407,9 +479,11 @@ jobs:
             docs/package-lock.json
 
       - name: Install bisect_ppx_ng for OCaml coverage
+        if: needs.select-suite.outputs.suite == 'full'
         run: opam exec -- opam install bisect_ppx_ng.3.0.0 --yes
 
       - name: Build workspace and verify contracts, starter frontend, CLI scaffold, skills, odoc, and doc snippets
+        if: needs.select-suite.outputs.suite == 'full'
         env:
           DOCS_ORIGIN: https://georgebuilds.github.io
           ODOC_WARN_ERROR: "true"
@@ -499,6 +573,7 @@ jobs:
           opam exec -- bisect-ppx-report cobertura coverage-frontend.xml --coverage-path _coverage_frontend
 
       - name: Upload frontend and CLI coverage to Codecov
+        if: needs.select-suite.outputs.suite == 'full'
         uses: codecov/codecov-action@v6
         with:
           files: coverage-frontend.xml

@@ -27,14 +27,23 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          persist-credentials: false
+
+      - id: select
+        if: github.event_name == 'pull_request'
+        uses: ./.github/actions/prose-ci
 
       - name: Install native C libraries
+        if: steps.select.outputs.suite != 'guide'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             bubblewrap pkg-config libpq-dev libsqlite3-dev sqlite3 libargon2-dev libffi-dev
 
       - name: Restore populated opam switch
+        if: steps.select.outputs.suite != 'guide'
         id: opam-cache
         uses: actions/cache@v6
         with:
@@ -45,7 +54,7 @@ jobs:
           key: v3-opam-${{ runner.os }}-${{ runner.arch }}-5.5.2-fmt-odoc-${{ hashFiles('*.opam', 'camavel.opam.locked') }}
 
       - name: Activate cached opam switch
-        if: steps.opam-cache.outputs.cache-hit == 'true'
+        if: steps.select.outputs.suite != 'guide' && (steps.opam-cache.outputs.cache-hit == 'true')
         run: |
           echo "${HOME}/.local/bin" >> "$GITHUB_PATH"
           echo "${GITHUB_WORKSPACE}/_opam/bin" >> "$GITHUB_PATH"
@@ -53,7 +62,7 @@ jobs:
           echo "OPAMSWITCH=${GITHUB_WORKSPACE}" >> "$GITHUB_ENV"
 
       - name: Setup OCaml 5.5.2 (on cache miss)
-        if: steps.opam-cache.outputs.cache-hit != 'true'
+        if: steps.select.outputs.suite != 'guide' && (steps.opam-cache.outputs.cache-hit != 'true')
         uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.5.2"
@@ -61,7 +70,7 @@ jobs:
           opam-pin: false
 
       - name: Populate locked opam switch with odoc (on cache miss)
-        if: steps.opam-cache.outputs.cache-hit != 'true'
+        if: steps.select.outputs.suite != 'guide' && (steps.opam-cache.outputs.cache-hit != 'true')
         env:
           OPAMJOBS: "4"
         run: |
@@ -73,6 +82,7 @@ jobs:
           opam clean --download-cache --logs --untracked
 
       - name: Restore Dune build cache
+        if: steps.select.outputs.suite != 'guide'
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/dune
@@ -81,12 +91,14 @@ jobs:
             v1-dune-${{ runner.os }}-${{ runner.arch }}-
 
       - uses: actions/setup-node@v7
+        if: steps.select.outputs.suite != 'guide'
         with:
           node-version: "22"
           cache: "npm"
           cache-dependency-path: docs/package-lock.json
 
       - name: Build unified odoc HTML reference across core and driver packages
+        if: steps.select.outputs.suite != 'guide'
         env:
           ODOC_WARN_ERROR: "true"
         run: |
@@ -96,9 +108,11 @@ jobs:
           OCAMLPATH="$PWD/_build/install/default/lib" opam exec -- dune build --workspace "$PWD/dune-workspace.drivers" --root drivers @doc
 
       - name: Install documentation dependencies
+        if: steps.select.outputs.suite != 'guide'
         run: npm --prefix docs ci
 
       - name: Sync odoc into docs/public/api, verify v0.1 snapshot, and build VitePress site
+        if: steps.select.outputs.suite != 'guide'
         env:
           DOCS_ORIGIN: https://georgebuilds.github.io
         run: |
@@ -108,6 +122,7 @@ jobs:
           npm --prefix docs run build
 
       - name: Verify base-path links, /camavel/api/ odoc graph, /camavel/v0.1/ canonicals, llms.txt, and search index
+        if: steps.select.outputs.suite != 'guide'
         run: npm --prefix docs run verify:dist
 
       - name: Configure GitHub Pages

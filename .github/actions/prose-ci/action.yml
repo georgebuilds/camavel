@@ -1,0 +1,26 @@
+name: Select CI and validate pilot guide
+description: Check both PR trees or the complete push range.
+outputs:
+  suite:
+    description: Either guide or full
+    value: ${{ steps.diff.outputs.suite }}
+runs:
+  using: composite
+  steps:
+    - id: diff
+      shell: bash
+      run: python3 "$GITHUB_ACTION_PATH/classify.py"
+
+    - name: Validate pilot guide links and knowledge bundle
+      if: steps.diff.outputs.suite == 'guide'
+      shell: bash
+      run: |
+        set -euo pipefail
+        dir=$(mktemp -d)
+        archive=knopher_0.2.1_linux_amd64.tar.gz
+        curl --fail --location --retry 3 --output "$dir/$archive" \
+          "https://github.com/georgebuilds/knopher/releases/download/v0.2.1/$archive"
+        (cd "$dir" && echo "359b8d1e7e68a3de451c12dcdfe04cff6fbaf3b540ecc2859ade084580a2e204  $archive" | sha256sum --check)
+        tar -xzf "$dir/$archive" -C "$dir" knopher
+        "$dir/knopher" --root docs/knowledge validate --strict \
+          --check-links-from AGENTS.md --check-links-from pilots/README.md

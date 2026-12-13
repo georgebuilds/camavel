@@ -16,3 +16,5 @@ env -u DOCKER_HOST python3 scripts/run-pilot-suite.py --mode onboarding --onboar
 python3 scripts/run-pilot-suite.py --mode prod-drill --diagnosis-max-seconds 120 --json
 python3 scripts/run-pilot-suite.py --mode all --postgres-url "$DATABASE_URL" --json
 ```
+
+[Missing guide](missing-document.md)

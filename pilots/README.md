@@ -17,4 +17,4 @@ python3 scripts/run-pilot-suite.py --mode prod-drill --diagnosis-max-seconds 120
 python3 scripts/run-pilot-suite.py --mode all --postgres-url "$DATABASE_URL" --json
 ```
 
-The pilot applications use separate temporary workspaces.
+[Missing guide](missing-document.md)

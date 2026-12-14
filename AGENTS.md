@@ -20,7 +20,7 @@ The `camavel_sanctum` package installs the standalone `camavel-sanctum` executab
 
 ## Facture Stripe billing
 
-`packages/camavel_facture` is an optional add-on, so do not add it to `camavel`, `camavel_test`, or `camavel_cli` dependencies. Keep `Camavel_facture.Store.ensure_registered ()` strictly opt-in so applications without billing tables still pass `camavel db:check`. Billing routes must be declared through `Camavel_facture.Middleware.requires` and mounted with `Camavel_facture.Middleware.billing_scope`; a bare `Router.entry` must not typecheck there.
+See [Camavel Facture billing add-on](docs/knowledge/camavel-facture.md) for the full design invariants. `packages/camavel_facture` is an optional add-on, so do not add it to `camavel`, `camavel_test`, or `camavel_cli` dependencies. Keep `Camavel_facture.Store.ensure_registered ()` strictly opt-in so applications without billing tables still pass `camavel db:check`. Billing routes must be declared through `Camavel_facture.Middleware.requires` and mounted with `Camavel_facture.Middleware.billing_scope`; a bare `Router.entry` must not typecheck there.
 
 Run package and starter billing tests on SQLite 3 and PostgreSQL 16 with `TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/postgres opam exec -- dune runtest packages/camavel_facture starter/test/feature --force`.
 

@@ -5,6 +5,7 @@
   test_checkout_and_webhooks
   test_subscriptions_and_portal
   test_phase3_features
+  test_phase4_features
   test_middleware)
  (package camavel_facture)
  (deps

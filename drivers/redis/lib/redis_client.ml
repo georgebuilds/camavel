@@ -105,17 +105,23 @@ let open_connection ~sw ~net ~clock ?tls_upgrader (cfg : Redis_config.t) =
               try
                 let sock = Eio.Net.connect ~sw net addr in
                 let raw_flow = (sock :> Redis_config.flow) in
+                let close_raw () =
+                  Eio.Cancel.protect (fun () ->
+                      try Eio.Flow.close raw_flow with _ -> ())
+                in
                 match (cfg.use_tls, tls_upgrader) with
                 | true, Some upgrade -> (
                     match upgrade ~sw ~host:cfg.host raw_flow with
                     | Ok tls_flow -> Ok (Ok tls_flow)
                     | Error msg ->
-                        (try Eio.Flow.close raw_flow with _ -> ());
+                        close_raw ();
                         Ok (Error (Connect_failed (sanitize_error_msg cfg msg)))
-                    )
+                    | exception exn ->
+                        close_raw ();
+                        raise exn)
                 | false, _ -> Ok (Ok raw_flow)
                 | true, None ->
-                    (try Eio.Flow.close raw_flow with _ -> ());
+                    close_raw ();
                     Ok (Error (Tls_required "TLS upgrader missing"))
               with
               | Eio.Cancel.Cancelled _ as exn -> raise exn

@@ -144,6 +144,25 @@ let test_pkce_and_jwks () =
   Alcotest.(check int)
     "non-sig use JWK skipped" 0
     (List.length non_sig_use_jwks);
+  let non_string_meta_jwks =
+    Result.get_ok
+      (Jwk_verify.parse_jwks_json
+         (`Assoc
+            [
+              ( "keys",
+                `List
+                  [
+                    jwk_with_fields
+                      [ ("use", `Int 123); ("alg", `String "RS256") ];
+                    jwk_with_fields [ ("use", `Bool true) ];
+                    jwk_with_fields [ ("alg", `Int 123) ];
+                    jwk_with_fields [ ("alg", `Bool true) ];
+                  ] );
+            ]))
+  in
+  Alcotest.(check int)
+    "non-string use/alg JWKs skipped instead of treated as omitted" 0
+    (List.length non_string_meta_jwks);
 
   (* Adversarial rejections: alg:none, HS256 confusion, tampered sig, expired, wrong nonce, wrong iss, wrong azp *)
   let none_tok = Oauth_mock_server.sign_unsigned_alg ~alg:"none" base_claims in

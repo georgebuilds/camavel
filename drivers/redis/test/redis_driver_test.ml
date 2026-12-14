@@ -724,6 +724,69 @@ let test_subscriber_close_during_reconnect () =
     "on_reconnect never fired after close" false
     (Atomic.get reconnected_after_close)
 
+let test_tls_upgrader_exception_and_cancel_closes_raw_flow () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net env in
+  let clock = Eio.Stdenv.clock env in
+  let mock = Resp3_mock_server.start ~sw ~net ~clock () in
+  let tls_uri = Uri.with_scheme (Resp3_mock_server.uri mock) (Some "rediss") in
+  let cfg =
+    Result.get_ok (Redis_config.of_uri ~key_prefix:"tlsclose" tls_uri)
+  in
+  let is_flow_closed (flow : Redis_config.flow) =
+    try
+      Eio.Flow.copy_string "PING\r\n" flow;
+      false
+    with _ -> true
+  in
+  (* 1. tls_upgrader raises a non-cancel exception -> Connect_failed and raw_flow closed *)
+  let captured_exn_flow : Redis_config.flow option ref = ref None in
+  let failing_upgrader ~sw:_ ~host:_ raw_flow =
+    captured_exn_flow := Some raw_flow;
+    failwith "simulated tls handshake exception"
+  in
+  (match
+     Redis_client.create ~sw ~net ~clock ~tls_upgrader:failing_upgrader cfg
+   with
+  | Error (Redis_client.Connect_failed _) -> ()
+  | Ok _ -> Alcotest.fail "expected Connect_failed on tls_upgrader exception"
+  | Error err ->
+      Alcotest.fail
+        ("expected Connect_failed, got " ^ Redis_client.error_to_string err));
+  let exn_flow = Option.get !captured_exn_flow in
+  Alcotest.(check bool)
+    "raw_flow closed when tls_upgrader raises" true (is_flow_closed exn_flow);
+
+  (* 2. tls_upgrader cancelled -> Eio.Cancel.Cancelled propagated and raw_flow closed *)
+  let captured_cancel_flow : Redis_config.flow option ref = ref None in
+  let entered_p, entered_u = Eio.Promise.create () in
+  let blocking_upgrader ~sw:_ ~host:_ raw_flow =
+    captured_cancel_flow := Some raw_flow;
+    Eio.Promise.resolve entered_u ();
+    let never_p, _ = Eio.Promise.create () in
+    Eio.Promise.await never_p;
+    Ok raw_flow
+  in
+  let saw_cancel = ref false in
+  Eio.Fiber.first
+    (fun () ->
+      try
+        ignore
+          (Redis_client.create ~sw ~net ~clock ~tls_upgrader:blocking_upgrader
+             cfg)
+      with Eio.Cancel.Cancelled _ as exn ->
+        saw_cancel := true;
+        raise exn)
+    (fun () ->
+      Eio.Promise.await entered_p;
+      Eio.Fiber.yield ());
+  Alcotest.(check bool) "tls_upgrader cancellation propagated" true !saw_cancel;
+  let cancel_flow = Option.get !captured_cancel_flow in
+  Alcotest.(check bool)
+    "raw_flow closed when tls_upgrader is cancelled" true
+    (is_flow_closed cancel_flow)
+
 let test_optional_live_redis () =
   match Sys.getenv_opt "REDIS_URL" with
   | None | Some "" -> ()
@@ -778,6 +841,9 @@ let () =
           Alcotest.test_case
             "Subscriber close during reconnect never fires on_reconnect" `Quick
             test_subscriber_close_during_reconnect;
+          Alcotest.test_case
+            "tls_upgrader exception and cancellation close raw_flow" `Quick
+            test_tls_upgrader_exception_and_cancel_closes_raw_flow;
           Alcotest.test_case "Optional live REDIS_URL smoke test" `Quick
             test_optional_live_redis;
         ] );

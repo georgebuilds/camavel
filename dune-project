@@ -216,6 +216,32 @@
   (odoc (and :with-doc (>= 3.0.0)))))
 
 (package
+ (name camavel_facture)
+ (synopsis "First-party Stripe billing, checkout reservations, webhooks, and entitlements for Camavel")
+ (description "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (optional Camavel Facture Stripe billing add-on: hosted Checkout reservations, dual-owner customers, PII-minimized webhook ledger, transactional Jobs reconciliation, compile-time entitlement scopes, and offline test doubles). Not affiliated with, endorsed by, or sponsored by Stripe, Inc. or Laravel Holdings Inc.")
+ (tags ("web" "http" "eio" "billing" "stripe" "webhooks"))
+ (depends
+  (ocaml (>= 5.5.0))
+  dune
+  (camavel (= :version))
+  (camavel_shared (= :version))
+  (camavel_db (= :version))
+  (camavel_migrations (= :version))
+  (camavel_http (= :version))
+  (caqti (>= 3.1.0))
+  (eio (>= 1.6))
+  (uri (>= 4.4.0))
+  (ptime (>= 1.2.0))
+  (yojson (>= 2.2.0))
+  (eio_main (and :with-test (>= 1.6)))
+  (caqti-eio (and :with-test (>= 3.1.0)))
+  (mirage-crypto-rng (and :with-test (>= 2.0.0)))
+  (alcotest (and :with-test (>= 1.8.0)))
+  (qcheck-core (and :with-test (>= 0.27)))
+  (camavel_test (and :with-test (= :version)))
+  (odoc (and :with-doc (>= 3.0.0)))))
+
+(package
  (name camavel)
  (synopsis "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml")
  (description "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml.")

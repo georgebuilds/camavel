@@ -1,0 +1,38 @@
+(tests
+ (names test_domain test_store test_checkout_and_webhooks test_middleware)
+ (package camavel_facture)
+ (deps
+  (source_tree ../migrations))
+ (libraries
+  camavel
+  camavel_facture
+  camavel_facture.testing
+  camavel_http
+  camavel_db
+  camavel_migrations
+  camavel_test
+  camavel_shared
+  caqti
+  caqti-eio
+  eio
+  eio_main
+  unix
+  mirage-crypto-rng.unix
+  ptime
+  yojson
+  alcotest
+  qcheck-core))
+
+(cram
+ (package camavel_facture)
+ (enabled_if
+  (<> %{profile} release))
+ (deps
+  (package camavel)
+  (package camavel_shared)
+  (package camavel_db)
+  (package camavel_http)
+  (package camavel_migrations)
+  (package camavel_html)
+  (package camavel_inertia)
+  (package camavel_facture)))

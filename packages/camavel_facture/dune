@@ -1,0 +1,21 @@
+(library
+ (name camavel_facture)
+ (public_name camavel_facture)
+ (modes byte native)
+ (instrumentation
+  (backend bisect_ppx_ng))
+ (libraries
+  camavel
+  camavel_shared
+  camavel_db
+  camavel_migrations
+  camavel_http
+  eio
+  caqti
+  uri
+  ptime
+  yojson))
+
+(documentation
+ (package camavel_facture)
+ (mld_files index))

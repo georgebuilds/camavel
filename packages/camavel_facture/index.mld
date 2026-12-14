@@ -1,0 +1,43 @@
+{0 camavel_facture: First-party Stripe billing for Camavel}
+
+[camavel_facture] (Camavel Facture) is an official optional MIT package
+providing Stripe billing for Camavel applications: hosted Checkout
+reservations, dual-owner ([User] and [Organization]) customers, subscriptions,
+PII-minimized webhook deduplication, transactional [Camavel_db.Jobs]
+reconciliation, and compile-time route entitlement scopes. It is opt-in:
+applications that do not bill customers do not depend on it, and it stays
+outside the dependency closures of [camavel], [camavel_test], and
+[camavel_cli].
+
+Not affiliated with, endorsed by, or sponsored by Stripe, Inc. or Laravel
+Holdings Inc.
+
+{1 Security and PCI-DSS posture}
+
+Payment collection uses hosted Stripe Checkout and Billing Portal redirects so
+host applications stay inside PCI-DSS v4.0.1 SAQ A without handling raw card
+numbers (PAN) or CVC values. API keys and webhook secrets remain wrapped in
+[Camavel.Secret.t] and are scrubbed from error messages. The
+[billing_webhook_events] table records non-PII operational metadata only and
+does not archive raw webhook JSON payloads by default.
+
+{1 Core entry points}
+
+{!modules: Camavel_facture}
+
+{1 Key subsystems}
+
+- {!Camavel_facture.Ids} and {!Camavel_facture.Money}: branded Stripe entity
+  identifiers and exact minor-unit [int64] currency amounts.
+- {!Camavel_facture.Billable}: dual [User] and [Organization] billable owner
+  keys backed by [(owner_kind, owner_id)] and nullable [user_id ON DELETE SET
+  NULL].
+- {!Camavel_facture.Store}: six-table dual-dialect PostgreSQL 16 and SQLite 3
+  WAL storage and embedded migrations.
+- {!Camavel_facture.Stripe}: Stripe HTTP transport pinned to
+  [2026-09-30.endive], persisted Checkout reservations, signed webhooks via
+  [Camavel_http.Webhook_sig], durable [Camavel_db.Jobs] reconciliation on the
+  ["billing"] queue (plus opt-in [Inline_in_request] dev/test mode), and GDPR
+  unlink helpers.
+- {!Camavel_facture.Middleware}: compile-time fail-closed
+  [Middleware.billing_scope] entitlement gates.

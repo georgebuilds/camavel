@@ -14,6 +14,7 @@ x-knopher:
 
 # Camavel Knowledge Bundle
 
+- [Camavel Facture billing add-on](camavel-facture.md)
 - [Task scheduling](task-scheduling.md)
 - [Inertia SSR recovery](inertia-ssr-recovery.md)
 - [Activity log](log.md)

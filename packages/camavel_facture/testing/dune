@@ -1,0 +1,14 @@
+(library
+ (name camavel_facture_testing)
+ (public_name camavel_facture.testing)
+ (modes byte native)
+ (libraries
+  camavel
+  camavel_facture
+  camavel_shared
+  camavel_db
+  camavel_http
+  eio
+  uri
+  ptime
+  yojson))

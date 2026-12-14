@@ -37,7 +37,7 @@ Add `camavel_facture` to your server library's `(libraries ...)` stanza in `dune
 (libraries camavel_test camavel_facture camavel_facture.testing)
 ```
 
-**Transport and CLI `depopts`:** The `camavel_facture` server library never links TLS packages directly. Instead, your application injects a `Camavel_http.Client.t` at boot (constructed with `Camavel_driver_tls.https_wrapper ()` in production and `Camavel_facture_testing.Fake_stripe.client` in tests). The standalone `camavel-facture` operator executable declares optional `depopts` (`tls-eio`, `ca-certs`, and `mirage-crypto-rng-eio`, together with `tls`, `domain-name`, and `ipaddr`) so `camavel-facture customer:reconcile` can call `https://api.stripe.com` directly when those pure-OCaml TLS packages are installed in the switch, while keeping the core runtime closure TLS-free when they are absent.
+**Transport and CLI `depopts`:** The `camavel_facture` server library never links TLS packages directly. Instead, your application injects a `Camavel_http.Client.t` at boot (constructed with `Camavel_driver_tls.https_wrapper ()` in production and `Camavel_facture_testing.Fake_stripe.client` in tests). The standalone `camavel-facture` operator executable declares optional `depopts` (`tls`, `tls-eio`, `ca-certs`, `domain-name`, and `ipaddr`) so `camavel-facture customer:reconcile` can call `https://api.stripe.com` directly when those pure-OCaml TLS packages are installed in the switch, while keeping the core runtime closure TLS-free when they are absent.
 
 ## Migrations, opt-in query registration, and boot wiring
 

@@ -3,7 +3,7 @@
 type t = {
   client : Redis_client.t;
   prefix : string;
-  flight : Camavel.Cache.Single_flight.group;
+  flight : string Camavel.Cache.Single_flight.group;
 }
 
 let driver_name = "redis"

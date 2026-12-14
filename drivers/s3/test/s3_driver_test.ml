@@ -774,6 +774,190 @@ let test_presigned_urls_live_and_expiry () =
         "expired presigned GET returns 403" 403
         (Http.Status.to_int (Http.Response.status resp_expired)))
 
+let test_put_stream_mkdirs_returns_io_error () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net env in
+  let fs = Eio.Stdenv.fs env in
+  let clock = Eio.Stdenv.clock env in
+  let tmp_file =
+    Filename.concat
+      (Filename.get_temp_dir_name ())
+      (Printf.sprintf "camavel_s3_not_a_dir_%d" (Unix.getpid ()))
+  in
+  Out_channel.with_open_bin tmp_file (fun oc -> output_string oc "blocker");
+  Fun.protect
+    ~finally:(fun () -> try Unix.unlink tmp_file with Unix.Unix_error _ -> ())
+    (fun () ->
+      S3_mock_server.with_server ~sw ~net ~clock
+        ~credentials:aws_ref_credentials ~bucket:"err-bucket" (fun mock ->
+          let cfg =
+            Result.get_ok
+              (S3_driver.Config.minio
+                 ~endpoint:(Uri.to_string (S3_mock_server.endpoint_uri mock))
+                 ~bucket:"err-bucket" ~region:"us-east-1"
+                 ~access_key_id:aws_ref_credentials.access_key_id
+                 ~secret_access_key:aws_ref_credentials.secret_access_key ())
+          in
+          let bad_scratch = Eio.Path.(fs / tmp_file / "nested") in
+          let drv =
+            S3_driver.make ~config:cfg ~net ~fs ~clock ~scratch_dir:bad_scratch
+              ()
+          in
+          let storage = S3_driver.to_storage drv in
+          let src =
+            (Eio.Flow.string_source "payload"
+              :> Eio.Flow.source_ty Eio.Resource.t)
+          in
+          match
+            storage.put_stream ~key:"docs/fail.txt" ~content_type:"text/plain"
+              src
+          with
+          | Error (`Io_error _) -> ()
+          | Ok _ ->
+              Alcotest.fail
+                "expected Io_error when scratch_dir cannot be created"
+          | Error err ->
+              Alcotest.failf "expected Io_error, got %a"
+                Camavel.Storage.pp_error err))
+
+let test_safe_reader_flow_and_bounded_body_eof () =
+  Eio_main.run @@ fun env ->
+  let net = Eio.Stdenv.net env in
+  let fs = Eio.Stdenv.fs env in
+  let clock = Eio.Stdenv.clock env in
+  let with_raw_response response_fn f =
+    Eio.Switch.run (fun srv_sw ->
+        let listen_sock =
+          Eio.Net.listen net ~sw:srv_sw ~reuse_addr:true ~backlog:8
+            (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+        in
+        let port =
+          match Eio.Net.listening_addr listen_sock with
+          | `Tcp (_, p) -> p
+          | `Unix _ -> Alcotest.fail "expected TCP socket"
+        in
+        let done_p, done_u = Eio.Promise.create () in
+        Eio.Fiber.fork_daemon ~sw:srv_sw (fun () ->
+            let conn, _ = Eio.Net.accept ~sw:srv_sw listen_sock in
+            let reader = Eio.Buf_read.of_flow ~max_size:65_536 conn in
+            let rec drain_headers () =
+              let line = Eio.Buf_read.line reader in
+              if String.length line > 0 && line <> "\r" then drain_headers ()
+            in
+            drain_headers ();
+            response_fn conn;
+            (* Keep TCP socket open until client finishes reading to prove EOF
+               does not rely on peer close or loop past Final_chunk. *)
+            Eio.Promise.await done_p;
+            (try Eio.Flow.close conn with _ -> ());
+            `Stop_daemon);
+        let cfg =
+          Result.get_ok
+            (S3_driver.Config.minio
+               ~endpoint:(Printf.sprintf "http://127.0.0.1:%d" port)
+               ~bucket:"reader-bucket" ~region:"us-east-1"
+               ~access_key_id:aws_ref_credentials.access_key_id
+               ~secret_access_key:aws_ref_credentials.secret_access_key ())
+        in
+        let drv = S3_driver.make ~config:cfg ~net ~fs ~clock () in
+        Fun.protect
+          ~finally:(fun () -> Eio.Promise.resolve done_u ())
+          (fun () -> f drv))
+  in
+  let read_all_small ~chunk_size flow =
+    let buf = Buffer.create 32 in
+    let cs = Cstruct.create chunk_size in
+    let rec loop () =
+      match Eio.Flow.single_read flow cs with
+      | n ->
+          Buffer.add_string buf (Cstruct.to_string ~len:n cs);
+          loop ()
+      | exception End_of_file -> Buffer.contents buf
+    in
+    loop ()
+  in
+  (* 1. Fixed Content-Length single Final_chunk drained with 4-byte reads on keep-alive *)
+  with_raw_response
+    (fun conn ->
+      Eio.Flow.copy_string
+        "HTTP/1.1 200 OK\r\n\
+         Content-Type: text/plain\r\n\
+         Content-Length: 11\r\n\
+         \r\n\
+         hello world"
+        conn)
+    (fun drv ->
+      let got =
+        Result.get_ok
+          (S3_driver.get_stream drv ~key:"fixed.txt" (fun flow _meta ->
+               read_all_small ~chunk_size:4 flow))
+      in
+      Alcotest.(check string) "fixed Final_chunk body" "hello world" got);
+
+  (* 2. Chunked Transfer-Encoding (multiple chunks + 0 terminator) with 3-byte reads *)
+  with_raw_response
+    (fun conn ->
+      Eio.Flow.copy_string
+        "HTTP/1.1 200 OK\r\n\
+         Content-Type: text/plain\r\n\
+         Transfer-Encoding: chunked\r\n\
+         \r\n\
+         5\r\n\
+         hello\r\n\
+         6\r\n\
+        \ world\r\n\
+         0\r\n\
+         \r\n"
+        conn)
+    (fun drv ->
+      let got =
+        Result.get_ok
+          (S3_driver.get_stream drv ~key:"chunked.txt" (fun flow _meta ->
+               read_all_small ~chunk_size:3 flow))
+      in
+      Alcotest.(check string) "chunked body" "hello world" got);
+
+  (* 3. Zero-length Content-Length: 0 transitions cleanly to End_of_file *)
+  with_raw_response
+    (fun conn ->
+      Eio.Flow.copy_string
+        "HTTP/1.1 200 OK\r\n\
+         Content-Type: text/plain\r\n\
+         Content-Length: 0\r\n\
+         \r\n"
+        conn)
+    (fun drv ->
+      let got =
+        Result.get_ok
+          (S3_driver.get_stream drv ~key:"empty.txt" (fun flow _meta ->
+               read_all_small ~chunk_size:4 flow))
+      in
+      Alcotest.(check string) "empty fixed body" "" got);
+
+  (* 4. 500 error with Content-Length XML stops cleanly on Final_chunk in read_bounded_body *)
+  let err_xml =
+    "<Error><Code>InternalError</Code><Message>boom</Message></Error>"
+  in
+  with_raw_response
+    (fun conn ->
+      Eio.Flow.copy_string
+        (Printf.sprintf
+           "HTTP/1.1 500 Internal Server Error\r\n\
+            Content-Type: application/xml\r\n\
+            Content-Length: %d\r\n\
+            \r\n\
+            %s"
+           (String.length err_xml) err_xml)
+        conn)
+    (fun drv ->
+      match S3_driver.get drv ~key:"err.txt" with
+      | Error (`Io_error msg) ->
+          Alcotest.(check bool)
+            "error body decoded without hanging on keep-alive" true
+            (String.length msg > 0)
+      | _ -> Alcotest.fail "expected Io_error on 500 response")
+
 let () =
   Alcotest.run "camavel_driver_s3"
     [
@@ -803,6 +987,13 @@ let () =
             "16 MiB fixed-length streaming PUT/GET, RSS < 8 MiB, 0 scratch \
              files, quota overflow"
             `Quick test_streaming_16mib_put_get_and_quota;
+          Alcotest.test_case
+            "put_stream returns Error Io_error when scratch_dir mkdirs fails"
+            `Quick test_put_stream_mkdirs_returns_io_error;
+          Alcotest.test_case
+            "Safe_reader_flow and read_bounded_body EOF transitions on \
+             keep-alive sockets"
+            `Quick test_safe_reader_flow_and_bounded_body_eof;
         ] );
       ( "Head_delete_errors",
         [

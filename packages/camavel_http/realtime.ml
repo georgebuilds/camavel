@@ -68,7 +68,9 @@ module Bounded_queue = struct
 
   let close q reason =
     Eio.Mutex.use_rw ~protect:true q.mu (fun () ->
-        if q.state = Open then q.state <- reason;
+        if q.state = Open then (
+          if reason = Slow_consumer then Queue.clear q.items;
+          q.state <- reason);
         Eio.Condition.broadcast q.cond)
 
   let pop q =
@@ -450,21 +452,57 @@ let websocket ~hub ?(initial_channels = []) ~principal req =
                                   let seen : (string, unit) Hashtbl.t =
                                     Hashtbl.create 16
                                   in
+                                  let buffering = ref true in
+                                  let slow_closed = ref false in
+                                  let buffered_live : event Queue.t =
+                                    Queue.create ()
+                                  in
                                   let seen_mu = Stdlib.Mutex.create () in
                                   match
                                     broker.subscribe ~sw:conn_sw ~channel
                                       ~on_event:(fun ev ->
-                                        let skip =
+                                        let action =
                                           Stdlib.Mutex.protect seen_mu
                                             (fun () ->
-                                              if Hashtbl.mem seen ev.id then (
+                                              if !slow_closed then `Ignore
+                                              else if !buffering then
+                                                if
+                                                  Queue.length buffered_live
+                                                  >= cfg.max_queue_depth
+                                                then (
+                                                  match cfg.backpressure with
+                                                  | Hub.Drop_oldest ->
+                                                      ignore
+                                                        (Queue.take_opt
+                                                           buffered_live);
+                                                      Hub.Internal.incr_dropped
+                                                        hub;
+                                                      Queue.add ev buffered_live;
+                                                      `Buffered
+                                                  | Hub.Disconnect_slow_consumer
+                                                    ->
+                                                      Queue.clear buffered_live;
+                                                      slow_closed := true;
+                                                      Hub.Internal
+                                                      .incr_slow_disconnect hub;
+                                                      `Disconnect_slow)
+                                                else (
+                                                  Queue.add ev buffered_live;
+                                                  `Buffered)
+                                              else if Hashtbl.mem seen ev.id
+                                              then (
                                                 Hashtbl.remove seen ev.id;
-                                                true)
-                                              else false)
+                                                `Ignore)
+                                              else `Push_now)
                                         in
-                                        if not skip then
-                                          Bounded_queue.push queue
-                                            (ws_text_frame (ws_json_event ev)))
+                                        match action with
+                                        | `Buffered | `Ignore -> ()
+                                        | `Push_now ->
+                                            Bounded_queue.push queue
+                                              (ws_text_frame (ws_json_event ev))
+                                        | `Disconnect_slow ->
+                                            Bounded_queue.close queue
+                                              Slow_consumer)
                                   with
                                   | Error msg ->
                                       Bounded_queue.push queue
@@ -472,7 +510,7 @@ let websocket ~hub ?(initial_channels = []) ~principal req =
                                            (ws_json_error ~channel
                                               ~code:"broker_error" ~message:msg
                                               ()))
-                                  | Ok sub -> (
+                                  | Ok sub ->
                                       Eio.Mutex.use_rw ~protect:true subs_mu
                                         (fun () ->
                                           Hashtbl.replace subs channel sub);
@@ -481,7 +519,7 @@ let websocket ~hub ?(initial_channels = []) ~principal req =
                                         (ws_text_frame
                                            (ws_json_ack ~typ:"subscribed"
                                               ~channel));
-                                      match last_event_id with
+                                      (match last_event_id with
                                       | Some lid
                                         when String.length (String.trim lid) > 0
                                         -> (
@@ -493,16 +531,64 @@ let websocket ~hub ?(initial_channels = []) ~principal req =
                                           | Ok evs ->
                                               List.iter
                                                 (fun (ev : event) ->
-                                                  Stdlib.Mutex.protect seen_mu
-                                                    (fun () ->
-                                                      Hashtbl.replace seen ev.id
-                                                        ());
-                                                  Bounded_queue.push queue
-                                                    (ws_text_frame
-                                                       (ws_json_event ev)))
+                                                  let keep =
+                                                    Stdlib.Mutex.protect seen_mu
+                                                      (fun () ->
+                                                        if !slow_closed then
+                                                          false
+                                                        else (
+                                                          Hashtbl.replace seen
+                                                            ev.id ();
+                                                          true))
+                                                  in
+                                                  if keep then
+                                                    Bounded_queue.push queue
+                                                      (ws_text_frame
+                                                         (ws_json_event ev)))
                                                 evs
                                           | Error _ -> ())
-                                      | _ -> ())
+                                      | _ -> ());
+                                      let rec drain_buffered () =
+                                        let batch =
+                                          Stdlib.Mutex.protect seen_mu
+                                            (fun () ->
+                                              if !slow_closed then (
+                                                buffering := false;
+                                                Queue.clear buffered_live;
+                                                None)
+                                              else if
+                                                Queue.is_empty buffered_live
+                                              then (
+                                                buffering := false;
+                                                None)
+                                              else
+                                                let items = ref [] in
+                                                while
+                                                  not
+                                                    (Queue.is_empty
+                                                       buffered_live)
+                                                do
+                                                  let ev =
+                                                    Queue.take buffered_live
+                                                  in
+                                                  if Hashtbl.mem seen ev.id then
+                                                    Hashtbl.remove seen ev.id
+                                                  else items := ev :: !items
+                                                done;
+                                                Some (List.rev !items))
+                                        in
+                                        match batch with
+                                        | None -> ()
+                                        | Some evs ->
+                                            List.iter
+                                              (fun (ev : event) ->
+                                                Bounded_queue.push queue
+                                                  (ws_text_frame
+                                                     (ws_json_event ev)))
+                                              evs;
+                                            drain_buffered ()
+                                      in
+                                      drain_buffered ()
                             in
                             let unsubscribe_channel ~channel =
                               let removed_opt =

@@ -12,6 +12,15 @@ let is_valid_host_chars s =
     done;
     !ok && s.[0] <> '-' && s.[len - 1] <> '-' && s.[0] <> '.'
 
+let is_valid_port_str p =
+  let plen = String.length p in
+  plen > 0 && plen <= 5
+  && String.for_all (function '0' .. '9' -> true | _ -> false) p
+  &&
+  match int_of_string_opt p with
+  | Some port -> port >= 1 && port <= 65535
+  | None -> false
+
 let extract_valid_host raw =
   let trimmed = String.trim raw in
   let len = String.length trimmed in
@@ -27,9 +36,7 @@ let extract_valid_host raw =
           rest = ""
           || String.length rest >= 2
              && rest.[0] = ':'
-             && Option.is_some
-                  (int_of_string_opt
-                     (String.sub rest 1 (String.length rest - 1)))
+             && is_valid_port_str (String.sub rest 1 (String.length rest - 1))
         in
         let valid_v6 =
           String.length inside > 0
@@ -39,7 +46,9 @@ let extract_valid_host raw =
                  | _ -> false)
                inside
         in
-        if port_ok && valid_v6 then Some ("[" ^ inside ^ "]") else None
+        if port_ok && valid_v6 then
+          Some ("[" ^ String.lowercase_ascii inside ^ "]")
+        else None
   else
     let host_part =
       match String.index_opt trimmed ':' with
@@ -47,11 +56,7 @@ let extract_valid_host raw =
       | Some colon ->
           let h = String.sub trimmed 0 colon in
           let p = String.sub trimmed (colon + 1) (len - colon - 1) in
-          let all_digits =
-            String.length p > 0
-            && String.for_all (function '0' .. '9' -> true | _ -> false) p
-          in
-          if all_digits then Some h else None
+          if is_valid_port_str p then Some h else None
     in
     match host_part with
     | Some h when is_valid_host_chars h -> Some (String.lowercase_ascii h)

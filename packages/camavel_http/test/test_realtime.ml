@@ -1216,6 +1216,249 @@ let test_ws_abrupt_close_during_write_no_poison () =
                 (wait_until ~clock ~timeout_s:1.5 (fun () ->
                      (Realtime.Hub.stats hub).active_ws_connections = 0)))))
 
+let test_ws_subscribe_replay_deduplicates_overlapping_live_events () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net env in
+  let clock = Eio.Stdenv.clock env in
+  let on_event_ref : (Realtime.event -> unit) option ref = ref None in
+  let mk_event id title =
+    {
+      Realtime.id;
+      channel = "posts:replay";
+      event_name = "post.updated";
+      data_json = `Assoc [ ("title", `String title) ];
+      published_at_s = 100.0;
+    }
+  in
+  let ev_replay_only = mk_event "ev-2" "replayed-only" in
+  let ev_overlap = mk_event "ev-3" "overlap-live-and-replay" in
+  let ev_live_only = mk_event "ev-4" "live-during-replay" in
+  let broker : Realtime.Broker.t =
+    Realtime.Broker.Driver.make ~driver_name:"overlap_test"
+      ~publish:(fun ~channel:_ ~event:_ -> Ok ())
+      ~subscribe:(fun ~sw:_ ~channel:_ ~on_event ->
+        on_event_ref := Some on_event;
+        (* Fire an overlapping live event before subscribed ack / replay *)
+        on_event ev_overlap;
+        Ok
+          (Realtime.Broker.Driver.create_subscription (fun () ->
+               on_event_ref := None)))
+      ~unsubscribe:Realtime.Broker.Driver.run_unsubscribe
+      ~replay_since:(fun ~channel:_ ~last_event_id:_ ~limit:_ ->
+        (* Emit a live-only event while replay is in flight *)
+        Option.iter (fun cb -> cb ev_live_only) !on_event_ref;
+        Ok [ ev_replay_only; ev_overlap ])
+      ()
+  in
+  let hub =
+    Realtime.Hub.create ~broker
+      ~authorizer:(fun ~principal:_ ~channel:_ ~request:_ -> `Allow)
+      ()
+  in
+  let handler req = Realtime.websocket ~hub ~principal:alice req in
+  with_test_server ~sw ~net ~clock handler (fun ~port ~trigger_stop ->
+      Fun.protect ~finally:trigger_stop (fun () ->
+          Eio.Switch.run (fun c_sw ->
+              let sock, reader, status_line, _ =
+                ws_connect_handshake ~sw:c_sw ~net ~port ()
+              in
+              Alcotest.(check bool)
+                "101 upgraded" true
+                (String.starts_with ~prefix:"HTTP/1.1 101" status_line);
+              let sub_msg =
+                {|{"type":"subscribe","channel":"posts:replay","lastEventId":"ev-1"}|}
+              in
+              Eio.Flow.copy_string
+                (masked_client_frame ~opcode:Realtime.Ws.Text sub_msg)
+                sock;
+              let read_json label =
+                match Realtime.Ws.read_frame ~max_payload_bytes:4096 reader with
+                | Ok f -> Yojson.Safe.from_string f.payload
+                | Error _ -> Alcotest.fail ("missing ws frame: " ^ label)
+              in
+              let ack = read_json "subscribed ack" in
+              Alcotest.(check string)
+                "first frame is subscribed ack" "subscribed"
+                Yojson.Safe.Util.(ack |> member "type" |> to_string);
+              let f1 = read_json "replayed ev-2" in
+              let f2 = read_json "replayed ev-3" in
+              let f3 = read_json "buffered live ev-4" in
+              let ids =
+                List.map
+                  (fun j -> Yojson.Safe.Util.(j |> member "id" |> to_string))
+                  [ f1; f2; f3 ]
+              in
+              Alcotest.(check (list string))
+                "ordered replay then deduplicated live events"
+                [ "ev-2"; "ev-3"; "ev-4" ] ids;
+              Eio.Flow.close sock)))
+
+let test_ws_subscribe_replay_buffered_live_backpressure () =
+  let mk_event id title =
+    {
+      Realtime.id;
+      channel = "posts:bp";
+      event_name = "post.updated";
+      data_json = `Assoc [ ("title", `String title) ];
+      published_at_s = 100.0;
+    }
+  in
+  (* 1. Drop_oldest caps buffered_live at max_queue_depth during replay_since *)
+  Eio_main.run (fun env ->
+      Eio.Switch.run (fun sw ->
+          let net = Eio.Stdenv.net env in
+          let clock = Eio.Stdenv.clock env in
+          let on_event_ref : (Realtime.event -> unit) option ref = ref None in
+          let broker =
+            Realtime.Broker.Driver.make ~driver_name:"bp_drop_test"
+              ~publish:(fun ~channel:_ ~event:_ -> Ok ())
+              ~subscribe:(fun ~sw:_ ~channel:_ ~on_event ->
+                on_event_ref := Some on_event;
+                Ok
+                  (Realtime.Broker.Driver.create_subscription (fun () ->
+                       on_event_ref := None)))
+              ~unsubscribe:Realtime.Broker.Driver.run_unsubscribe
+              ~replay_since:(fun ~channel:_ ~last_event_id:_ ~limit:_ ->
+                (* Yield once so the writer fiber drains the subscribed ack;
+                   then burst 4 live events during replay so Drop_oldest
+                   enforces max_queue_depth=2 inside buffered_live itself. *)
+                Eio.Fiber.yield ();
+                Option.iter
+                  (fun cb ->
+                    cb (mk_event "live-1" "drop-me");
+                    cb (mk_event "live-2" "drop-me-2");
+                    cb (mk_event "live-3" "keep-1");
+                    cb (mk_event "live-4" "keep-2"))
+                  !on_event_ref;
+                Ok [])
+              ()
+          in
+          let hub =
+            Realtime.Hub.create ~broker
+              ~config:
+                {
+                  Realtime.Hub.default_config with
+                  max_queue_depth = 2;
+                  backpressure = Realtime.Hub.Drop_oldest;
+                }
+              ~authorizer:(fun ~principal:_ ~channel:_ ~request:_ -> `Allow)
+              ()
+          in
+          let handler req = Realtime.websocket ~hub ~principal:alice req in
+          with_test_server ~sw ~net ~clock handler (fun ~port ~trigger_stop ->
+              Fun.protect ~finally:trigger_stop (fun () ->
+                  Eio.Switch.run (fun c_sw ->
+                      let sock, reader, _, _ =
+                        ws_connect_handshake ~sw:c_sw ~net ~port ()
+                      in
+                      let sub_msg =
+                        {|{"type":"subscribe","channel":"posts:bp","lastEventId":"ev-0"}|}
+                      in
+                      Eio.Flow.copy_string
+                        (masked_client_frame ~opcode:Realtime.Ws.Text sub_msg)
+                        sock;
+                      let read_json label =
+                        match
+                          Realtime.Ws.read_frame ~max_payload_bytes:4096 reader
+                        with
+                        | Ok f -> Yojson.Safe.from_string f.payload
+                        | Error _ -> Alcotest.fail ("missing ws frame: " ^ label)
+                      in
+                      let ack = read_json "subscribed ack" in
+                      Alcotest.(check string)
+                        "ack type" "subscribed"
+                        Yojson.Safe.Util.(ack |> member "type" |> to_string);
+                      let f1 = read_json "kept live-3" in
+                      let f2 = read_json "kept live-4" in
+                      Alcotest.(check (list string))
+                        "Drop_oldest retained newest 2 buffered events"
+                        [ "live-3"; "live-4" ]
+                        [
+                          Yojson.Safe.Util.(f1 |> member "id" |> to_string);
+                          Yojson.Safe.Util.(f2 |> member "id" |> to_string);
+                        ];
+                      Alcotest.(check bool)
+                        "dropped_events incremented" true
+                        ((Realtime.Hub.stats hub).dropped_events >= 2L);
+                      Eio.Flow.close sock)))));
+
+  (* 2. Disconnect_slow_consumer closes WS with 1013 when buffered_live overflows *)
+  Eio_main.run (fun env ->
+      Eio.Switch.run (fun sw ->
+          let net = Eio.Stdenv.net env in
+          let clock = Eio.Stdenv.clock env in
+          let on_event_ref : (Realtime.event -> unit) option ref = ref None in
+          let broker =
+            Realtime.Broker.Driver.make ~driver_name:"bp_disc_test"
+              ~publish:(fun ~channel:_ ~event:_ -> Ok ())
+              ~subscribe:(fun ~sw:_ ~channel:_ ~on_event ->
+                on_event_ref := Some on_event;
+                Ok
+                  (Realtime.Broker.Driver.create_subscription (fun () ->
+                       on_event_ref := None)))
+              ~unsubscribe:Realtime.Broker.Driver.run_unsubscribe
+              ~replay_since:(fun ~channel:_ ~last_event_id:_ ~limit:_ ->
+                Eio.Fiber.yield ();
+                Option.iter
+                  (fun cb ->
+                    cb (mk_event "live-1" "one");
+                    cb (mk_event "live-2" "two");
+                    cb (mk_event "live-3" "overflow"))
+                  !on_event_ref;
+                Ok [])
+              ()
+          in
+          let hub =
+            Realtime.Hub.create ~broker
+              ~config:
+                {
+                  Realtime.Hub.default_config with
+                  max_queue_depth = 2;
+                  backpressure = Realtime.Hub.Disconnect_slow_consumer;
+                }
+              ~authorizer:(fun ~principal:_ ~channel:_ ~request:_ -> `Allow)
+              ()
+          in
+          let handler req = Realtime.websocket ~hub ~principal:alice req in
+          with_test_server ~sw ~net ~clock handler (fun ~port ~trigger_stop ->
+              Fun.protect ~finally:trigger_stop (fun () ->
+                  Eio.Switch.run (fun c_sw ->
+                      let sock, reader, _, _ =
+                        ws_connect_handshake ~sw:c_sw ~net ~port ()
+                      in
+                      let sub_msg =
+                        {|{"type":"subscribe","channel":"posts:bp","lastEventId":"ev-0"}|}
+                      in
+                      Eio.Flow.copy_string
+                        (masked_client_frame ~opcode:Realtime.Ws.Text sub_msg)
+                        sock;
+                      let rec await_close n =
+                        if n <= 0 then Alcotest.fail "expected Close 1013 frame"
+                        else
+                          match
+                            Realtime.Ws.read_frame ~max_payload_bytes:4096
+                              reader
+                          with
+                          | Ok f when f.opcode = Realtime.Ws.Close ->
+                              let code =
+                                (Char.code f.payload.[0] lsl 8)
+                                lor Char.code f.payload.[1]
+                              in
+                              Alcotest.(check int)
+                                "slow consumer close code 1013" 1013 code
+                          | Ok _ -> await_close (n - 1)
+                          | Error _ ->
+                              Alcotest.fail
+                                "stream closed without 1013 Close frame"
+                      in
+                      await_close 5;
+                      Alcotest.(check bool)
+                        "slow_consumer_disconnects incremented" true
+                        ((Realtime.Hub.stats hub).slow_consumer_disconnects
+                       >= 1L);
+                      Eio.Flow.close sock)))))
+
 let () =
   Alcotest.run "realtime"
     [
@@ -1236,6 +1479,14 @@ let () =
           Alcotest.test_case
             "ws abrupt close during write/heartbeat does not poison mutex"
             `Quick test_ws_abrupt_close_during_write_no_poison;
+          Alcotest.test_case
+            "ws subscribe replay deduplicates and orders overlapping live \
+             events"
+            `Quick test_ws_subscribe_replay_deduplicates_overlapping_live_events;
+          Alcotest.test_case
+            "ws subscribe replay enforces max_queue_depth backpressure on \
+             buffered live events"
+            `Quick test_ws_subscribe_replay_buffered_live_backpressure;
         ] );
       ( "Hub_auth_and_contracts",
         [

@@ -472,9 +472,10 @@ module Safe_reader_flow = struct
   type t = {
     read_chunk : unit -> Cohttp.Transfer.chunk;
     mutable buffered : (string * int) option;
+    mutable eof : bool;
   }
 
-  let create read_chunk = { read_chunk; buffered = None }
+  let create read_chunk = { read_chunk; buffered = None; eof = false }
 
   let single_read t dst =
     let dst_len = Cstruct.length dst in
@@ -489,16 +490,29 @@ module Safe_reader_flow = struct
         t.buffered <- Some (buf, pos + dst_len);
         dst_len)
     in
-    match t.buffered with
-    | Some (buf, pos) -> send buf pos
-    | None -> (
-        match t.read_chunk () with
-        | Cohttp.Transfer.Done -> raise End_of_file
-        | Cohttp.Transfer.Chunk data | Cohttp.Transfer.Final_chunk data ->
-            if String.length data = 0 then raise End_of_file else send data 0)
+    let rec next () =
+      match t.buffered with
+      | Some (buf, pos) -> send buf pos
+      | None -> (
+          if t.eof then raise End_of_file
+          else
+            match t.read_chunk () with
+            | Cohttp.Transfer.Done ->
+                t.eof <- true;
+                raise End_of_file
+            | Cohttp.Transfer.Chunk data ->
+                if String.length data = 0 then next () else send data 0
+            | Cohttp.Transfer.Final_chunk data ->
+                t.eof <- true;
+                if String.length data = 0 then raise End_of_file
+                else send data 0)
+    in
+    next ()
 
   let read_methods = []
 end
+
+let max_response_buf_size = 1024 * 1024
 
 let flow_of_body_reader =
   let handler = Eio.Flow.Pi.source (module Safe_reader_flow) in
@@ -518,10 +532,13 @@ let read_bounded_body ~max_bytes resp input =
         else
           match Resp_io.read_body_chunk reader with
           | Cohttp.Transfer.Done -> ()
-          | Cohttp.Transfer.Chunk s | Cohttp.Transfer.Final_chunk s ->
+          | Cohttp.Transfer.Chunk s ->
               let take = min remaining (String.length s) in
               Buffer.add_substring buf s 0 take;
               loop (remaining - take)
+          | Cohttp.Transfer.Final_chunk s ->
+              let take = min remaining (String.length s) in
+              Buffer.add_substring buf s 0 take
       in
       loop max_bytes;
       Buffer.contents buf
@@ -634,7 +651,10 @@ let send_fixed_put t ~target ~signed ~byte_size ~write_body =
                           if Option.is_none (Eio.Promise.peek resp_p) then
                             write_err := Some exn)
                     (fun () ->
-                      let input = Eio.Buf_read.of_flow ~max_size:max_int conn in
+                      let input =
+                        Eio.Buf_read.of_flow ~max_size:max_response_buf_size
+                          conn
+                      in
                       let res =
                         match Resp_io.read input with
                         | `Ok resp ->
@@ -677,7 +697,6 @@ let put_stream t ~key ~content_type ?max_bytes source =
   | Ok target ->
       let valid_key = Result.get_ok (Camavel.Storage.validate_key key) in
       let scratch_dir = resolve_scratch_dir t in
-      Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 scratch_dir;
       let tmp_path = Eio.Path.(scratch_dir / random_scratch_name ()) in
       let cleanup () =
         Eio.Cancel.protect (fun () ->
@@ -686,6 +705,7 @@ let put_stream t ~key ~content_type ?max_bytes source =
       Fun.protect ~finally:cleanup (fun () ->
           let stage_res =
             try
+              Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 scratch_dir;
               let ctx = ref (Digestif.SHA256.init ()) in
               let total = ref 0L in
               let exceeded = ref None in
@@ -794,7 +814,7 @@ let send_empty_body_request ~sw t ~op ~meth ~target ~signed =
       Eio.Buf_write.with_flow conn (fun output ->
           Req_io.write ~flush:true (fun _ -> ()) req output;
           Eio.Buf_write.flush output);
-      let input = Eio.Buf_read.of_flow ~max_size:max_int conn in
+      let input = Eio.Buf_read.of_flow ~max_size:max_response_buf_size conn in
       match Resp_io.read input with
       | `Ok resp -> Ok (resp, input)
       | `Eof ->

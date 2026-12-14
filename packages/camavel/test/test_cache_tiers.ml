@@ -361,8 +361,8 @@ let test_typed_contract_and_schema_drift () =
       let l2 = Cache.in_memory ~clock:clock_res ~max_entries:64 () in
       let tiered = Cache.Tiered.make ~l1 ~l2 ~l1_max_ttl_s:5.0 in
       Alcotest.(check bool)
-        "tiered locality is Shared_multi_instance" true
-        (Cache.locality tiered = Cache.Shared_multi_instance);
+        "tiered over in_memory L2 inherits Process_local" true
+        (Cache.locality tiered = Cache.Process_local);
 
       let uid =
         Result.get_ok
@@ -571,6 +571,84 @@ let test_single_flight_stampede_and_cancel () =
         "cache populated by promoted follower" (Some "from-follower-promoted")
         (cache.get ~key:"leader:handoff"))
 
+let test_single_flight_typed_groups () =
+  Eio_main.run (fun stdenv ->
+      let clock = Eio.Stdenv.clock stdenv in
+      let int_group : int Cache.Single_flight.group =
+        Cache.Single_flight.create ()
+      in
+      let str_group : string Cache.Single_flight.group =
+        Cache.Single_flight.create ()
+      in
+      (* 1. Concurrent deduplication across distinct typed groups sharing the same key *)
+      let int_calls = Atomic.make 0 in
+      let str_calls = Atomic.make 0 in
+      let int_results = Array.make 10 0 in
+      let str_results = Array.make 10 "" in
+      Eio.Switch.run (fun sw ->
+          for i = 0 to 9 do
+            Eio.Fiber.fork ~sw (fun () ->
+                int_results.(i) <-
+                  Cache.Single_flight.run int_group ~key:"shared" (fun () ->
+                      ignore (Atomic.fetch_and_add int_calls 1);
+                      Eio.Time.sleep clock 0.02;
+                      42));
+            Eio.Fiber.fork ~sw (fun () ->
+                str_results.(i) <-
+                  Cache.Single_flight.run str_group ~key:"shared" (fun () ->
+                      ignore (Atomic.fetch_and_add str_calls 1);
+                      Eio.Time.sleep clock 0.02;
+                      "forty-two"))
+          done);
+      Alcotest.(check int)
+        "int_group coalesced 10 fibers into 1 compute" 1 (Atomic.get int_calls);
+      Alcotest.(check int)
+        "str_group coalesced 10 fibers into 1 compute" 1 (Atomic.get str_calls);
+      Array.iter
+        (fun v -> Alcotest.(check int) "all int fibers got 42" 42 v)
+        int_results;
+      Array.iter
+        (fun v ->
+          Alcotest.(check string)
+            "all string fibers got forty-two" "forty-two" v)
+        str_results;
+
+      (* 2. Exception propagates to both leader and concurrent followers and clears slot *)
+      let err_group : int Cache.Single_flight.group =
+        Cache.Single_flight.create ()
+      in
+      let err_started_p, err_started_r = Eio.Promise.create () in
+      let err_calls = Atomic.make 0 in
+      let leader_failed = ref false in
+      let follower_failed = ref false in
+      Eio.Switch.run (fun sw ->
+          Eio.Fiber.fork ~sw (fun () ->
+              try
+                ignore
+                  (Cache.Single_flight.run err_group ~key:"boom" (fun () ->
+                       ignore (Atomic.fetch_and_add err_calls 1);
+                       Eio.Promise.resolve err_started_r ();
+                       Eio.Time.sleep clock 0.02;
+                       failwith "single-flight-failure"))
+              with Failure msg ->
+                leader_failed := String.equal msg "single-flight-failure");
+          Eio.Fiber.fork ~sw (fun () ->
+              Eio.Promise.await err_started_p;
+              try
+                ignore
+                  (Cache.Single_flight.run err_group ~key:"boom" (fun () -> 99))
+              with Failure msg ->
+                follower_failed := String.equal msg "single-flight-failure"));
+      Alcotest.(check int)
+        "failing compute ran once for leader and follower" 1
+        (Atomic.get err_calls);
+      Alcotest.(check bool) "leader received exception" true !leader_failed;
+      Alcotest.(check bool) "follower received exception" true !follower_failed;
+      let recovered =
+        Cache.Single_flight.run err_group ~key:"boom" (fun () -> 7)
+      in
+      Alcotest.(check int) "slot cleared after failure" 7 recovered)
+
 let test_cache_driver_locality_and_tiered_inheritance () =
   Eio_main.run @@ fun env ->
   let clock = Eio.Stdenv.clock env in
@@ -739,7 +817,22 @@ let test_cache_validation_and_increment () =
   custom.flush ();
   Alcotest.(check int64)
     "custom increment" 0L
-    (custom.increment ~key:"x" ~by:1L ~ttl_s:1.0)
+    (custom.increment ~key:"x" ~by:1L ~ttl_s:1.0);
+
+  let local_l1 = Cache.in_memory ~clock () in
+  let local_l2 = Cache.in_memory ~clock () in
+  let tiered_local =
+    Cache.Tiered.make ~l1:local_l1 ~l2:local_l2 ~l1_max_ttl_s:5.0
+  in
+  Alcotest.(check bool)
+    "tiered over Process_local L2 inherits Process_local" true
+    (Cache.locality tiered_local = Cache.Process_local);
+  let tiered_shared =
+    Cache.Tiered.make ~l1:local_l1 ~l2:custom ~l1_max_ttl_s:5.0
+  in
+  Alcotest.(check bool)
+    "tiered over Shared_multi_instance L2 inherits Shared_multi_instance" true
+    (Cache.locality tiered_shared = Cache.Shared_multi_instance)
 
 let () =
   Alcotest.run "test_cache_tiers"
@@ -770,5 +863,9 @@ let () =
             "50-fiber stampede coalescing, exception non-caching, follower \
              isolation, and leader cancellation handoff"
             `Quick test_single_flight_stampede_and_cancel;
+          Alcotest.test_case
+            "typed Single_flight.group deduplication, distinct types on shared \
+             key, and follower exception propagation"
+            `Quick test_single_flight_typed_groups;
         ] );
     ]

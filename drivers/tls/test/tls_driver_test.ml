@@ -922,6 +922,79 @@ let test_cert_reloader_cas_and_cancellation () =
       Alcotest.(check bool)
         "on_reload preserves Eio.Cancel.Cancelled" true propagated)
 
+let test_ipv6_redirect_and_bind () =
+  let redirect =
+    Redirect.make_handler
+      ~allowed_hosts:[ "[2001:db8::1]"; "[::1]" ]
+      ~https_port:8443 ()
+  in
+  let req_with_host host =
+    Http.Request.make ~meth:Http.Method.GET ~target:"/status?ok=1"
+      ~headers:[ ("Host", host) ]
+      ()
+  in
+  let ok_resp = redirect (req_with_host "[2001:DB8::1]:8080") in
+  Alcotest.(check int)
+    "uppercase IPv6 Host matches lowercased allowed_hosts" 308
+    (Http.Response.status ok_resp);
+  Alcotest.(check (option string))
+    "IPv6 Location is lowercased"
+    (Some "https://[2001:db8::1]:8443/status?ok=1")
+    (Http.Response.header ok_resp "Location");
+  List.iter
+    (fun bad_host ->
+      let resp = redirect (req_with_host bad_host) in
+      Alcotest.(check int)
+        ("invalid IPv6 port rejected: " ^ bad_host)
+        400
+        (Http.Response.status resp))
+    [ "[::1]:-1"; "[::1]:0"; "[::1]:65536"; "[::1]:+80"; "[::1]:0x50" ];
+
+  (* Tls_srv.serve accepts bracketed IPv6 literal without inet_addr_of_string crash *)
+  let dir = mk_temp_dir "camavel_tls_ipv6_bind" in
+  Fun.protect
+    ~finally:(fun () -> rm_rf dir)
+    (fun () ->
+      let ca = Ephemeral_pki.create_ca ~common_name:"IPv6 Bind CA" () in
+      let srv = Ephemeral_pki.issue_server_cert ~ca ~hosts:[ "localhost" ] () in
+      let cert_path, key_path =
+        Ephemeral_pki.write_issued_atomic ~dir ~cert_name:"srv.crt"
+          ~key_name:"srv.key" srv
+      in
+      let tls_config : Tls_cfg.config =
+        {
+          default_cert =
+            { cert_chain_path = cert_path; private_key_path = key_path };
+          sni_certs = [];
+          alpn_protocols = [ "http/1.1" ];
+          handshake_timeout_s = 5.0;
+          min_validity_days = 14;
+        }
+      in
+      Eio_main.run @@ fun env ->
+      let stop, wake_stop = Eio.Promise.create () in
+      Eio.Switch.run @@ fun sw ->
+      try
+        let res =
+          Tls_srv.serve ~sw
+            ~env:
+              (env
+                :> < net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
+                   ; clock : float Eio.Time.clock_ty Eio.Resource.t >)
+            ~http_config:Http.Server.Config.default ~tls_config
+            ~bind:(`Tcp ("[::1]", 0))
+            ~stop
+            ~on_ready:(fun _ -> Eio.Promise.resolve wake_stop ())
+            (fun _ -> Http.Response.text Http.Status.ok "ok")
+        in
+        Alcotest.(check bool) "bracketed IPv6 serve Ok" true (Result.is_ok res)
+      with
+      | Failure msg when contains_sub ~sub:"inet_addr_of_string" msg ->
+          Alcotest.fail ("bracketed IPv6 crashed inet_addr_of_string: " ^ msg)
+      | Eio.Io _ ->
+          (* IPv6 loopback may be disabled in IPv4-only environments *)
+          ())
+
 let () =
   Random.self_init ();
   Alcotest.run "camavel_driver_tls"
@@ -948,6 +1021,9 @@ let () =
             "HTTP 308 redirect, Host rejection, HSTS, Secure cookies, and \
              Preflight.verify"
             `Quick test_http_redirect_hsts_cookies_and_preflight;
+          Alcotest.test_case
+            "IPv6 Host lowercasing, strict port validation, and bracketed bind"
+            `Quick test_ipv6_redirect_and_bind;
         ] );
       ( "outbound_client_tls",
         [

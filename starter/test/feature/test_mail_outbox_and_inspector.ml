@@ -1290,7 +1290,48 @@ let run_outbox_claim_reclaim _dialect pool =
   let stale_row = Option.get (Mail.Outbox.find_by_job_id pool stale_jid) in
   Alcotest.(check bool)
     "stale claim delivered" true
-    (stale_row.status = Mail.Outbox.Sent)
+    (stale_row.status = Mail.Outbox.Sent);
+
+  (* End-to-end stale-claim race: Worker 1 claims and stalls in send, Worker 2
+     reclaims after claim_stale_after_s and marks Sent, then Worker 1 fails.
+     The terminal Sent row must not regress to Failed or be re-claimable. *)
+  let race_jid, race_payload = enqueue 104 in
+  let entered_p, entered_r = Eio.Promise.create () in
+  let release_p, release_r = Eio.Promise.create () in
+  let slow_failing_mail =
+    Mail.Driver.make ~driver_name:"slow_failing" ~send:(fun _msg ->
+        Eio.Promise.resolve entered_r ();
+        Eio.Promise.await release_p;
+        Error (`Transport_failed "stale worker fail"))
+  in
+  let spec_w1 =
+    Mail.Outbox.job_spec ~config ~mail:slow_failing_mail
+      ~claim_stale_after_s:0.02 mailable
+  in
+  let spec_w2 =
+    Mail.Outbox.job_spec ~config ~mail:fake ~claim_stale_after_s:0.02 mailable
+  in
+  let w1_res = ref None in
+  Eio.Fiber.both
+    (fun () -> w1_res := Some (spec_w1.handler pool race_payload))
+    (fun () ->
+      Eio.Promise.await entered_p;
+      Unix.sleepf 0.05;
+      Result.get_ok (spec_w2.handler pool race_payload);
+      Eio.Promise.resolve release_r ());
+  Alcotest.(check bool)
+    "worker 1 observed its own transport error" true
+    (match !w1_res with Some (Error _) -> true | _ -> false);
+  let after_race = Option.get (Mail.Outbox.find_by_job_id pool race_jid) in
+  Alcotest.(check bool)
+    "sent status preserved after stale worker mark_failed" true
+    (after_race.status = Mail.Outbox.Sent);
+  Alcotest.(check (option string))
+    "last_error remains None after stale worker mark_failed" None
+    after_race.last_error;
+  Alcotest.(check bool)
+    "sent row cannot be reclaimed after stale worker failure" false
+    (claim ~now_s:(Unix.gettimeofday () +. 300.0) ~stale_after_s:0.02 race_jid)
 
 let () =
   Alcotest.run "test_mail_outbox_and_inspector"

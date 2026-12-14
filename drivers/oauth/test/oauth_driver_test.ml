@@ -90,6 +90,80 @@ let test_pkce_and_jwks () =
   check_valid "ES256" es_tok;
   check_valid "EdDSA rotated kid" ed_tok;
 
+  (* JWK with unsupported alg (e.g. PS256) or non-sig use must be skipped rather
+     than degrading to wildcard alg = None and verifying RS256 tokens. *)
+  let rsa_pub = Mirage_crypto_pk.Rsa.pub_of_priv kb1.rsa_priv in
+  let jwk_with_fields extra =
+    let n_b64 =
+      Base64.encode_exn ~pad:false ~alphabet:Base64.uri_safe_alphabet
+        (Z.to_bits rsa_pub.n |> String.to_seq |> List.of_seq |> List.rev
+       |> List.to_seq |> String.of_seq)
+    in
+    let e_b64 =
+      Base64.encode_exn ~pad:false ~alphabet:Base64.uri_safe_alphabet
+        "\x01\x00\x01"
+    in
+    `Assoc
+      ([
+         ("kty", `String "RSA");
+         ("kid", `String kb1.rsa_kid);
+         ("n", `String n_b64);
+         ("e", `String e_b64);
+       ]
+      @ extra)
+  in
+  let unsupported_alg_jwks =
+    Result.get_ok
+      (Jwk_verify.parse_jwks_json
+         (`Assoc
+            [ ("keys", `List [ jwk_with_fields [ ("alg", `String "PS256") ] ]) ]))
+  in
+  Alcotest.(check int)
+    "unsupported alg JWK skipped" 0
+    (List.length unsupported_alg_jwks);
+  (match
+     Jwk_verify.verify_id_token ~jwks:unsupported_alg_jwks
+       ~expected_issuer:"https://idp.camavel.test"
+       ~expected_audience:"client-abc" ~expected_nonce:"nonce-xyz" ~now_s rs_tok
+   with
+  | Error (Jwk_verify.Unknown_kid _) -> ()
+  | _ -> Alcotest.fail "expected PS256 JWK to be rejected for RS256 token");
+  let non_sig_use_jwks =
+    Result.get_ok
+      (Jwk_verify.parse_jwks_json
+         (`Assoc
+            [
+              ( "keys",
+                `List
+                  [
+                    jwk_with_fields
+                      [ ("use", `String "other"); ("alg", `String "RS256") ];
+                  ] );
+            ]))
+  in
+  Alcotest.(check int)
+    "non-sig use JWK skipped" 0
+    (List.length non_sig_use_jwks);
+  let non_string_meta_jwks =
+    Result.get_ok
+      (Jwk_verify.parse_jwks_json
+         (`Assoc
+            [
+              ( "keys",
+                `List
+                  [
+                    jwk_with_fields
+                      [ ("use", `Int 123); ("alg", `String "RS256") ];
+                    jwk_with_fields [ ("use", `Bool true) ];
+                    jwk_with_fields [ ("alg", `Int 123) ];
+                    jwk_with_fields [ ("alg", `Bool true) ];
+                  ] );
+            ]))
+  in
+  Alcotest.(check int)
+    "non-string use/alg JWKs skipped instead of treated as omitted" 0
+    (List.length non_string_meta_jwks);
+
   (* Adversarial rejections: alg:none, HS256 confusion, tampered sig, expired, wrong nonce, wrong iss, wrong azp *)
   let none_tok = Oauth_mock_server.sign_unsigned_alg ~alg:"none" base_claims in
   (match

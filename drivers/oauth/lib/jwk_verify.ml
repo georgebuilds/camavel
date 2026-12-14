@@ -96,62 +96,81 @@ let assoc_string fields key =
 
 let parse_single_jwk = function
   | `Assoc fields -> (
-      match assoc_string fields "use" with
-      | Some "enc" -> Ok None
-      | _ -> (
-          let kid = assoc_string fields "kid" in
-          let alg = Option.bind (assoc_string fields "alg") alg_of_string in
-          match assoc_string fields "kty" with
-          | Some "RSA" -> (
-              match (assoc_string fields "n", assoc_string fields "e") with
-              | Some n_b64, Some e_b64 -> (
-                  match (b64url_decode n_b64, b64url_decode e_b64) with
-                  | Ok n_raw, Ok e_raw -> (
-                      let n = z_of_big_endian_bytes n_raw in
-                      let e = z_of_big_endian_bytes e_raw in
-                      match Mirage_crypto_pk.Rsa.pub ~e ~n with
-                      | Ok pub -> Ok (Some { kid; alg; key = `Rsa pub })
-                      | Error (`Msg msg) -> Error ("Invalid RSA JWK: " ^ msg))
-                  | Error msg, _ | _, Error msg ->
-                      Error ("Invalid RSA base64url: " ^ msg))
-              | _ -> Error "RSA JWK missing n or e")
-          | Some "EC" -> (
-              match assoc_string fields "crv" with
-              | Some "P-256" -> (
-                  match (assoc_string fields "x", assoc_string fields "y") with
-                  | Some x_b64, Some y_b64 -> (
-                      match (b64url_decode x_b64, b64url_decode y_b64) with
-                      | Ok x_raw, Ok y_raw -> (
-                          match (pad_left_32 x_raw, pad_left_32 y_raw) with
-                          | Ok x32, Ok y32 -> (
-                              let sec1 = "\x04" ^ x32 ^ y32 in
-                              match
-                                Mirage_crypto_ec.P256.Dsa.pub_of_octets sec1
-                              with
-                              | Ok pub ->
-                                  Ok (Some { kid; alg; key = `P256 pub })
-                              | Error _ -> Error "Invalid P-256 JWK point")
-                          | Error msg, _ | _, Error msg -> Error msg)
-                      | Error msg, _ | _, Error msg ->
-                          Error ("Invalid EC base64url: " ^ msg))
-                  | _ -> Error "EC JWK missing x or y")
-              | _ -> Ok None)
-          | Some "OKP" -> (
-              match assoc_string fields "crv" with
-              | Some "Ed25519" -> (
-                  match assoc_string fields "x" with
-                  | Some x_b64 -> (
-                      match b64url_decode x_b64 with
-                      | Ok x_raw -> (
-                          match
-                            Mirage_crypto_ec.Ed25519.pub_of_octets x_raw
-                          with
-                          | Ok pub -> Ok (Some { kid; alg; key = `Ed25519 pub })
-                          | Error _ -> Error "Invalid Ed25519 JWK public key")
-                      | Error msg -> Error ("Invalid OKP base64url: " ^ msg))
-                  | None -> Error "OKP JWK missing x")
-              | _ -> Ok None)
-          | _ -> Ok None))
+      let use_ok =
+        match List.assoc_opt "use" fields with
+        | None -> true
+        | Some (`String "sig") -> true
+        | Some _ -> false
+      in
+      if not use_ok then Ok None
+      else
+        let alg_res =
+          match List.assoc_opt "alg" fields with
+          | None -> Ok None
+          | Some (`String raw_alg) -> (
+              match alg_of_string raw_alg with
+              | Some a -> Ok (Some a)
+              | None -> Error `Unsupported_alg)
+          | Some _ -> Error `Unsupported_alg
+        in
+        match alg_res with
+        | Error `Unsupported_alg -> Ok None
+        | Ok alg -> (
+            let kid = assoc_string fields "kid" in
+            match assoc_string fields "kty" with
+            | Some "RSA" -> (
+                match (assoc_string fields "n", assoc_string fields "e") with
+                | Some n_b64, Some e_b64 -> (
+                    match (b64url_decode n_b64, b64url_decode e_b64) with
+                    | Ok n_raw, Ok e_raw -> (
+                        let n = z_of_big_endian_bytes n_raw in
+                        let e = z_of_big_endian_bytes e_raw in
+                        match Mirage_crypto_pk.Rsa.pub ~e ~n with
+                        | Ok pub -> Ok (Some { kid; alg; key = `Rsa pub })
+                        | Error (`Msg msg) -> Error ("Invalid RSA JWK: " ^ msg))
+                    | Error msg, _ | _, Error msg ->
+                        Error ("Invalid RSA base64url: " ^ msg))
+                | _ -> Error "RSA JWK missing n or e")
+            | Some "EC" -> (
+                match assoc_string fields "crv" with
+                | Some "P-256" -> (
+                    match
+                      (assoc_string fields "x", assoc_string fields "y")
+                    with
+                    | Some x_b64, Some y_b64 -> (
+                        match (b64url_decode x_b64, b64url_decode y_b64) with
+                        | Ok x_raw, Ok y_raw -> (
+                            match (pad_left_32 x_raw, pad_left_32 y_raw) with
+                            | Ok x32, Ok y32 -> (
+                                let sec1 = "\x04" ^ x32 ^ y32 in
+                                match
+                                  Mirage_crypto_ec.P256.Dsa.pub_of_octets sec1
+                                with
+                                | Ok pub ->
+                                    Ok (Some { kid; alg; key = `P256 pub })
+                                | Error _ -> Error "Invalid P-256 JWK point")
+                            | Error msg, _ | _, Error msg -> Error msg)
+                        | Error msg, _ | _, Error msg ->
+                            Error ("Invalid EC base64url: " ^ msg))
+                    | _ -> Error "EC JWK missing x or y")
+                | _ -> Ok None)
+            | Some "OKP" -> (
+                match assoc_string fields "crv" with
+                | Some "Ed25519" -> (
+                    match assoc_string fields "x" with
+                    | Some x_b64 -> (
+                        match b64url_decode x_b64 with
+                        | Ok x_raw -> (
+                            match
+                              Mirage_crypto_ec.Ed25519.pub_of_octets x_raw
+                            with
+                            | Ok pub ->
+                                Ok (Some { kid; alg; key = `Ed25519 pub })
+                            | Error _ -> Error "Invalid Ed25519 JWK public key")
+                        | Error msg -> Error ("Invalid OKP base64url: " ^ msg))
+                    | None -> Error "OKP JWK missing x")
+                | _ -> Ok None)
+            | _ -> Ok None))
   | _ -> Error "Expected JSON object for JWK entry"
 
 let parse_jwks_json = function

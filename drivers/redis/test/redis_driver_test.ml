@@ -538,6 +538,41 @@ let test_rate_limit_broker_and_wakeup () =
   Alcotest.(check bool) "allowed after sliding window" true d4.allowed;
   Alcotest.(check int) "remaining 3 after slide" 3 d4.remaining;
 
+  (* Multi-instance rate limiters hitting Redis in the exact same millisecond
+     with seq=0 must produce distinct ZADD members so ZCARD never undercounts. *)
+  let rl_inst_a =
+    Redis_rate_limit.create ~clock:mclock
+      ~hmac_subkey:"hmac-test-subkey-32bytes" client
+    |> Redis_rate_limit.to_store
+  in
+  let rl_inst_b =
+    Redis_rate_limit.create ~clock:mclock
+      ~hmac_subkey:"hmac-test-subkey-32bytes" client
+    |> Redis_rate_limit.to_store
+  in
+  let multi_rule =
+    Camavel_http.Rate_limit.Rule.fixed_window ~name:"api.multi_node" ~limit:2
+      ~window_s:10 ~cost:1
+      ~key_by:(Camavel_http.Rate_limit.Key_by.ip ())
+      ()
+  in
+  let ma =
+    Camavel_http.Rate_limit.Store.check rl_inst_a multi_rule
+      ~actor_key:"same-ip"
+  in
+  let mb =
+    Camavel_http.Rate_limit.Store.check rl_inst_b multi_rule
+      ~actor_key:"same-ip"
+  in
+  let mc =
+    Camavel_http.Rate_limit.Store.check rl_inst_b multi_rule
+      ~actor_key:"same-ip"
+  in
+  Alcotest.(check int) "instance A hit 1 remaining" 1 ma.remaining;
+  Alcotest.(check int)
+    "instance B hit 2 remaining (no nonce collision)" 0 mb.remaining;
+  Alcotest.(check bool) "third hit blocked across instances" false mc.allowed;
+
   (* 2. Cross-instance Redis_broker fanout across two independent Realtime.Hubs + reconnect *)
   let client2 = Result.get_ok (Redis_client.create ~sw ~net ~clock cfg) in
   let broker1 =
@@ -659,6 +694,99 @@ let test_rate_limit_broker_and_wakeup () =
                 "listen_wakeups >= 1" true (s.listen_wakeups >= 1);
               Alcotest.(check int) "succeeded 1 job" 1 s.succeeded))
 
+let test_subscriber_close_during_reconnect () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net env in
+  let clock = Eio.Stdenv.clock env in
+  let mock = Resp3_mock_server.start ~sw ~net ~clock () in
+  let cfg =
+    Result.get_ok
+      (Redis_config.of_uri ~key_prefix:"subclose" (Resp3_mock_server.uri mock))
+  in
+  let reconnected_after_close = Atomic.make false in
+  let closed_flag = Atomic.make false in
+  let sub =
+    Result.get_ok
+      (Redis_client.Subscriber.start ~sw ~net ~clock ~config:cfg
+         ~on_message:(fun ~channel:_ ~payload:_ -> ())
+         ~on_reconnect:(fun ~attempt:_ ->
+           if Atomic.get closed_flag then
+             Atomic.set reconnected_after_close true)
+         ())
+  in
+  (* Disconnect with zero active subscriptions, then close immediately *)
+  Resp3_mock_server.drop_subscribers mock;
+  Atomic.set closed_flag true;
+  Redis_client.Subscriber.close sub;
+  Eio.Time.sleep clock 0.08;
+  Alcotest.(check bool)
+    "on_reconnect never fired after close" false
+    (Atomic.get reconnected_after_close)
+
+let test_tls_upgrader_exception_and_cancel_closes_raw_flow () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net env in
+  let clock = Eio.Stdenv.clock env in
+  let mock = Resp3_mock_server.start ~sw ~net ~clock () in
+  let tls_uri = Uri.with_scheme (Resp3_mock_server.uri mock) (Some "rediss") in
+  let cfg =
+    Result.get_ok (Redis_config.of_uri ~key_prefix:"tlsclose" tls_uri)
+  in
+  let is_flow_closed (flow : Redis_config.flow) =
+    try
+      Eio.Flow.copy_string "PING\r\n" flow;
+      false
+    with _ -> true
+  in
+  (* 1. tls_upgrader raises a non-cancel exception -> Connect_failed and raw_flow closed *)
+  let captured_exn_flow : Redis_config.flow option ref = ref None in
+  let failing_upgrader ~sw:_ ~host:_ raw_flow =
+    captured_exn_flow := Some raw_flow;
+    failwith "simulated tls handshake exception"
+  in
+  (match
+     Redis_client.create ~sw ~net ~clock ~tls_upgrader:failing_upgrader cfg
+   with
+  | Error (Redis_client.Connect_failed _) -> ()
+  | Ok _ -> Alcotest.fail "expected Connect_failed on tls_upgrader exception"
+  | Error err ->
+      Alcotest.fail
+        ("expected Connect_failed, got " ^ Redis_client.error_to_string err));
+  let exn_flow = Option.get !captured_exn_flow in
+  Alcotest.(check bool)
+    "raw_flow closed when tls_upgrader raises" true (is_flow_closed exn_flow);
+
+  (* 2. tls_upgrader cancelled -> Eio.Cancel.Cancelled propagated and raw_flow closed *)
+  let captured_cancel_flow : Redis_config.flow option ref = ref None in
+  let entered_p, entered_u = Eio.Promise.create () in
+  let blocking_upgrader ~sw:_ ~host:_ raw_flow =
+    captured_cancel_flow := Some raw_flow;
+    Eio.Promise.resolve entered_u ();
+    let never_p, _ = Eio.Promise.create () in
+    Eio.Promise.await never_p;
+    Ok raw_flow
+  in
+  let saw_cancel = ref false in
+  Eio.Fiber.first
+    (fun () ->
+      try
+        ignore
+          (Redis_client.create ~sw ~net ~clock ~tls_upgrader:blocking_upgrader
+             cfg)
+      with Eio.Cancel.Cancelled _ as exn ->
+        saw_cancel := true;
+        raise exn)
+    (fun () ->
+      Eio.Promise.await entered_p;
+      Eio.Fiber.yield ());
+  Alcotest.(check bool) "tls_upgrader cancellation propagated" true !saw_cancel;
+  let cancel_flow = Option.get !captured_cancel_flow in
+  Alcotest.(check bool)
+    "raw_flow closed when tls_upgrader is cancelled" true
+    (is_flow_closed cancel_flow)
+
 let test_optional_live_redis () =
   match Sys.getenv_opt "REDIS_URL" with
   | None | Some "" -> ()
@@ -710,6 +838,12 @@ let () =
             "Lua EVALSHA rate limit, multi-hub Redis_broker fanout, and \
              Redis_wakeup"
             `Quick test_rate_limit_broker_and_wakeup;
+          Alcotest.test_case
+            "Subscriber close during reconnect never fires on_reconnect" `Quick
+            test_subscriber_close_during_reconnect;
+          Alcotest.test_case
+            "tls_upgrader exception and cancellation close raw_flow" `Quick
+            test_tls_upgrader_exception_and_cancel_closes_raw_flow;
           Alcotest.test_case "Optional live REDIS_URL smoke test" `Quick
             test_optional_live_redis;
         ] );

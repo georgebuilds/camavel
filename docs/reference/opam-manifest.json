@@ -2851,7 +2851,7 @@
         {
           "module": "Camavel.Cache",
           "mliPath": "packages/camavel/cache.mli",
-          "normalizedSha256": "b18884ae517c8de56cbbd9eedd3b1bac1ab14b07700594cc976730e291eb80a8",
+          "normalizedSha256": "25fb3ba4706b744ae1f63a21eedc2daebdb47560ff8b1d7e9d78587144d4b344",
           "declarations": [
             "type locality = Process_local | Shared_multi_instance",
             "type t = { driver_name : string; get : key:string -> string option; put : key:string -> ttl_s:float -> string -> unit; remember : key:string -> ttl_s:float -> (unit -> string) -> string; forget : key:string -> unit; flush : unit -> unit; increment : key:string -> ?by:int64 -> ttl_s:float -> int64; }",

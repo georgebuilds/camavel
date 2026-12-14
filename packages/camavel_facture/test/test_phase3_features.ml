@@ -1098,6 +1098,7 @@ let test_gdpr_privacy_and_retention_prune _dialect pool =
   let clock = make_clock ~now_s:1_797_000_000.0 () in
   let fake = Fake_stripe.create ~clock ~livemode:false () in
   let hook_fired_after_unlink = ref false in
+  let sub_hook_fired_after_unlink = ref false in
   let hooks =
     {
       Stripe.Hooks.empty with
@@ -1105,6 +1106,16 @@ let test_gdpr_privacy_and_retention_prune _dialect pool =
         Some
           (fun _tx _inv ->
             hook_fired_after_unlink := true;
+            Ok ());
+      on_subscription_synced =
+        Some
+          (fun _tx _sub ->
+            sub_hook_fired_after_unlink := true;
+            Ok ());
+      on_subscription_canceled =
+        Some
+          (fun _tx _sub ->
+            sub_hook_fired_after_unlink := true;
             Ok ());
     }
   in
@@ -1234,6 +1245,57 @@ let test_gdpr_privacy_and_retention_prune _dialect pool =
   Alcotest.(check bool)
     "non-PII invoice still persisted" true
     (Option.is_some (Store.find_invoice_by_stripe_id pool inv_late));
+
+  (* Delayed customer.subscription.updated on anonymized customer must be
+     ignored without upserting subscriptions or firing subscription hooks *)
+  let sub_late_id = Ids.Subscription_id.of_string_exn "sub_gdpr_late_1" in
+  Fake_stripe.set_subscription_json fake ~id:sub_late_id
+    (`Assoc
+       [
+         ("id", `String (Ids.Subscription_id.to_string sub_late_id));
+         ( "customer",
+           `String (Ids.Customer_id.to_string cust.stripe_customer_id) );
+         ("status", `String "canceled");
+         ("currency", `String "usd");
+         ("livemode", `Bool false);
+         ("items", `Assoc [ ("data", `List []) ]);
+       ]);
+  ignore
+    (Fake_stripe.deliver_event fake ~service
+       ~event_type:"customer.subscription.updated"
+       ~object_id:(Ids.Subscription_id.to_string sub_late_id)
+       ~customer_id:cust.stripe_customer_id ());
+  Alcotest.(check bool)
+    "no subscription hook fired for anonymized customer" false
+    !sub_hook_fired_after_unlink;
+  Alcotest.(check bool)
+    "no subscription row upserted for anonymized customer" true
+    (Option.is_none (Store.find_subscription_by_stripe_id pool sub_late_id));
+
+  (* Known webhook event with missing data.object.id must transition to
+     terminal Ignored instead of stranding in Processing *)
+  let no_obj_evt_id = Ids.Event_id.of_string_exn "evt_missing_obj_id_1" in
+  let no_obj_now = ptime_of_s 1_797_000_000L in
+  ignore
+    (Camavel_db.Tx.transaction pool (fun tx ->
+         ignore
+           (Store.record_webhook_event tx ~stripe_event_id:no_obj_evt_id
+              ~event_type:"customer.subscription.updated" ~livemode:false
+              ~stripe_created_at:no_obj_now ~received_at:no_obj_now ());
+         Ok ()));
+  let no_obj_res =
+    Result.get_ok
+      (Stripe.Reconcile.reconcile_event_by_stripe_id service no_obj_evt_id)
+  in
+  Alcotest.(check bool)
+    "missing object id returns Ignored" true
+    (no_obj_res = Stripe.Reconcile.Ignored);
+  let no_obj_row =
+    Option.get (Store.find_webhook_event_by_stripe_id pool no_obj_evt_id)
+  in
+  Alcotest.(check bool)
+    "missing object id persisted as terminal Ignored" true
+    (no_obj_row.status = Store.Ignored);
 
   (* Retention Prune: seed old processed webhook, old failed webhook, and old
      unpaid expired checkout, then test dry-run + real run *)

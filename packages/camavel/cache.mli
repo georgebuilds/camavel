@@ -53,17 +53,17 @@ val validate_key : ?prefix:string -> string -> string
     [1..512]. Raises [Invalid_argument] on invalid keys. *)
 
 module Single_flight : sig
-  type group
+  type 'a group
 
-  val create : unit -> group
+  val create : unit -> 'a group
 
-  val run : group -> key:string -> (unit -> 'a) -> 'a
+  val run : 'a group -> key:string -> (unit -> 'a) -> 'a
   (** Coalesces concurrent Eio fibers requesting the same [key] into a single
-      in-flight execution. If the leading fiber raises [Eio.Cancel.Cancelled],
-      leadership transfers cleanly to the next waiting uncancelled fiber while
-      the cancelled fiber re-raises its own cancellation. Non-cancellation
-      exceptions propagate to current waiters without caching and clear the
-      in-flight slot immediately. *)
+      in-flight execution producing a value of type ['a]. If the leading fiber
+      raises [Eio.Cancel.Cancelled], leadership transfers cleanly to the next
+      waiting uncancelled fiber while the cancelled fiber re-raises its own
+      cancellation. Non-cancellation exceptions propagate to current waiters
+      without caching and clear the in-flight slot immediately. *)
 end
 
 module Memory : sig

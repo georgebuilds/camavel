@@ -1286,9 +1286,17 @@ module Reconcile = struct
             Eio.Fiber.with_binding current_event_id_key locked.stripe_event_id
               (fun () -> f tx))
 
+  let mark_ignored_if_open service ~event_id =
+    ignore
+      (with_locked_webhook_tx service.pool ~event_id (fun tx ->
+           Store.mark_webhook_ignored tx ~id:event_id
+             ~now:(now_ptime service.clock);
+           Ok Ignored));
+    Ok Ignored
+
   let reconcile_checkout_event service (evt : Store.webhook_event) =
     match evt.stripe_object_id with
-    | None -> Ok Ignored
+    | None -> mark_ignored_if_open service ~event_id:evt.id
     | Some obj_id -> (
         match Ids.Checkout_session_id.of_string obj_id with
         | Error _ -> Ok (Failed "invalid_checkout_session_id")
@@ -1539,7 +1547,7 @@ module Reconcile = struct
 
   let reconcile_subscription_event service (evt : Store.webhook_event) =
     match evt.stripe_object_id with
-    | None -> Ok Ignored
+    | None -> mark_ignored_if_open service ~event_id:evt.id
     | Some obj_id -> (
         match Ids.Subscription_id.of_string obj_id with
         | Error _ -> Ok (Failed "invalid_subscription_id")
@@ -1581,6 +1589,9 @@ module Reconcile = struct
                         | None ->
                             Store.mark_webhook_ignored tx ~id:evt.id ~now;
                             Ok Ignored
+                        | Some cust when Option.is_some cust.anonymized_at ->
+                            Store.mark_webhook_ignored tx ~id:evt.id ~now;
+                            Ok Ignored
                         | Some cust -> (
                             match
                               sync_subscription_json service tx
@@ -1596,7 +1607,7 @@ module Reconcile = struct
 
   let reconcile_customer_event service (evt : Store.webhook_event) =
     match evt.stripe_object_id with
-    | None -> Ok Ignored
+    | None -> mark_ignored_if_open service ~event_id:evt.id
     | Some obj_id -> (
         match Ids.Customer_id.of_string obj_id with
         | Error _ -> Ok (Failed "invalid_customer_id")
@@ -1820,7 +1831,7 @@ module Reconcile = struct
 
   let reconcile_invoice_event service (evt : Store.webhook_event) =
     match evt.stripe_object_id with
-    | None -> Ok Ignored
+    | None -> mark_ignored_if_open service ~event_id:evt.id
     | Some obj_id -> (
         match Ids.Invoice_id.of_string obj_id with
         | Error _ -> Ok (Failed "invalid_invoice_id")

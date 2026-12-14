@@ -5,6 +5,7 @@ type t = {
   hmac_subkey : string option;
   prefix : string;
   client : Redis_client.t;
+  instance_id : string;
   seq : int Atomic.t;
 }
 
@@ -47,7 +48,15 @@ let create ~clock ?hmac_subkey ?prefix client =
     | Some p when String.length (String.trim p) > 0 -> String.trim p
     | _ -> (Redis_client.config client).key_prefix
   in
-  { clock; hmac_subkey; prefix = base_prefix; client; seq = Atomic.make 0 }
+  let instance_id = Camavel.Uuid_v7.generate_string ~clock () in
+  {
+    clock;
+    hmac_subkey;
+    prefix = base_prefix;
+    client;
+    instance_id;
+    seq = Atomic.make 0;
+  }
 
 let redis_key t ~limiter ~actor_key =
   let bucket =
@@ -70,7 +79,7 @@ let to_store t =
     let window_ms = Int64.mul (Int64.of_int rule.window_s) 1000L in
     let cost = max 1 rule.cost in
     let seq = Atomic.fetch_and_add t.seq 1 in
-    let nonce = Printf.sprintf "%Ld-%d" now_ms seq in
+    let nonce = Printf.sprintf "%s-%Ld-%d" t.instance_id now_ms seq in
     match
       Redis_client.evalsha_or_eval t.client ~script:sliding_window_lua_script
         ~keys:[ key ]

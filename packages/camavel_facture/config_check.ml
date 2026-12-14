@@ -87,37 +87,96 @@ let has_any_billing_var ~api_base_override src =
          "CAMAVEL_ALLOW_STRIPE_TEST_KEYS_IN_PRODUCTION";
        ]
 
+let min_webhook_tolerance_s = 1
+let max_webhook_tolerance_s = 3_600
+let min_webhook_max_body_bytes = 1_024
+let max_webhook_max_body_bytes = 1_048_576
+
+let has_whitespace_or_control s =
+  let found = ref false in
+  for i = 0 to String.length s - 1 do
+    let code = Char.code (String.unsafe_get s i) in
+    if code <= 0x20 || code >= 0x7f then found := true
+  done;
+  !found
+
+let optional_raw_nonempty src ~key =
+  match Camavel.Config.Source.get src key with
+  | None -> None
+  | Some raw -> if String.length (String.trim raw) = 0 then None else Some raw
+
+let parse_header_safe_secret raw =
+  if String.length raw = 0 || has_whitespace_or_control raw then Error `Invalid
+  else
+    match Camavel.Secret.of_nonempty_token raw with
+    | Ok sec -> Ok sec
+    | Error _ -> Error `Invalid
+
 let classify_secret_key_mode raw =
   if
-    String.starts_with ~prefix:"sk_live_" raw
-    || String.starts_with ~prefix:"rk_live_" raw
+    String.length raw > 8
+    && (String.starts_with ~prefix:"sk_live_" raw
+       || String.starts_with ~prefix:"rk_live_" raw)
   then Some Stripe_client.Live
   else if
-    String.starts_with ~prefix:"sk_test_" raw
-    || String.starts_with ~prefix:"rk_test_" raw
+    String.length raw > 8
+    && (String.starts_with ~prefix:"sk_test_" raw
+       || String.starts_with ~prefix:"rk_test_" raw)
   then Some Stripe_client.Test
   else None
 
 let resolve_target_env ?target_env source =
   match target_env with
-  | Some env -> env
+  | Some env -> Ok env
   | None -> (
       match Camavel.Config.Source.optional_nonempty source ~key:"APP_ENV" with
-      | None -> Stripe_client.Development
-      | Some raw -> (
-          match parse_environment raw with
-          | Ok env -> env
-          | Error _ -> Stripe_client.Development))
+      | None -> Ok Stripe_client.Development
+      | Some raw -> parse_environment raw)
+
+let sanitize_config_error = function
+  | Stripe_client.Invalid_api_base _ ->
+      "STRIPE_API_BASE must be a valid http(s) URL without userinfo or control \
+       characters (https:// is required in production)."
+  | Stripe_client.Invalid_api_version _ ->
+      "STRIPE_API_VERSION must be a non-empty single-line version token \
+       without whitespace or control characters."
+  | Stripe_client.Invalid_queue_name _ ->
+      "FACTURE_WEBHOOK_QUEUE must be a valid Camavel_db.Jobs queue name."
+  | err -> Stripe_client.config_error_to_string err
 
 let check_item ~id ~key ~status ~code ~message ?remediation () : check_item =
   { Camavel.Config_check.id; key; status; code; message; remediation }
 
 let evaluate ?target_env ?api_base_override ?(require_configured = false)
     ~source () =
-  let target_env = resolve_target_env ?target_env source in
-  let api_version =
-    Option.value ~default:Stripe_client.default_api_version
-      (Camavel.Config.Source.optional_nonempty source ~key:"STRIPE_API_VERSION")
+  let env_res = resolve_target_env ?target_env source in
+  let target_env, env_checks =
+    match env_res with
+    | Ok env -> (env, [])
+    | Error msg ->
+        (* Fail closed under Production rules when APP_ENV is unrecognized so a
+           typo never silently downgrades to Development. *)
+        ( Stripe_client.Production,
+          [
+            check_item ~id:"stripe_app_env" ~key:"APP_ENV" ~status:Fail
+              ~code:"invalid_app_env" ~message:msg
+              ~remediation:
+                "Set APP_ENV to development, test, staging, or production."
+              ();
+          ] )
+  in
+  let raw_api_version_opt =
+    optional_raw_nonempty source ~key:"STRIPE_API_VERSION"
+  in
+  let api_version_valid, raw_api_version, safe_api_version =
+    match raw_api_version_opt with
+    | None ->
+        ( true,
+          Stripe_client.default_api_version,
+          Stripe_client.default_api_version )
+    | Some raw ->
+        if has_whitespace_or_control raw then (false, raw, "<invalid>")
+        else (true, raw, raw)
   in
   let configured =
     require_configured || has_any_billing_var ~api_base_override source
@@ -131,13 +190,15 @@ let evaluate ?target_env ?api_base_override ?(require_configured = false)
            add-on inactive)."
         ()
     in
+    let checks = env_checks @ [ item ] in
+    let ok = List.for_all (fun (c : check_item) -> c.status <> Fail) checks in
     {
       target_env;
-      ok = true;
+      ok;
       configured = false;
       livemode = None;
-      api_version;
-      checks = [ item ];
+      api_version = safe_api_version;
+      checks;
     }
   else
     let allow_test_in_prod =
@@ -150,19 +211,13 @@ let evaluate ?target_env ?api_base_override ?(require_configured = false)
     in
     let api_base =
       match api_base_override with
-      | Some raw when String.length (String.trim raw) > 0 -> String.trim raw
+      | Some raw when String.length (String.trim raw) > 0 -> raw
       | _ ->
           Option.value ~default:Stripe_client.default_api_base
-            (Camavel.Config.Source.optional_nonempty source
-               ~key:"STRIPE_API_BASE")
+            (optional_raw_nonempty source ~key:"STRIPE_API_BASE")
     in
-    let sk_raw =
-      Camavel.Config.Source.optional_nonempty source ~key:"STRIPE_SECRET_KEY"
-    in
-    let wh_raw =
-      Camavel.Config.Source.optional_nonempty source
-        ~key:"STRIPE_WEBHOOK_SECRET"
-    in
+    let sk_raw = optional_raw_nonempty source ~key:"STRIPE_SECRET_KEY" in
+    let wh_raw = optional_raw_nonempty source ~key:"STRIPE_WEBHOOK_SECRET" in
     let sk_sec_opt, livemode, sk_check =
       match sk_raw with
       | None ->
@@ -176,8 +231,8 @@ let evaluate ?target_env ?api_base_override ?(require_configured = false)
                  key."
               () )
       | Some raw -> (
-          match Camavel.Secret.of_nonempty_token raw with
-          | Error _ ->
+          match parse_header_safe_secret raw with
+          | Error `Invalid ->
               ( None,
                 None,
                 check_item ~id:"stripe_secret_key_mode" ~key:"STRIPE_SECRET_KEY"
@@ -313,8 +368,8 @@ let evaluate ?target_env ?api_base_override ?(require_configured = false)
                    bytes."
                 () )
         | Some raw, Ok tol, Ok max_bytes -> (
-            match Camavel.Secret.of_nonempty_token raw with
-            | Error _ ->
+            match parse_header_safe_secret raw with
+            | Error `Invalid ->
                 ( None,
                   check_item ~id:"stripe_webhook_sig_guard"
                     ~key:"STRIPE_WEBHOOK_SECRET" ~status:Fail
@@ -327,21 +382,26 @@ let evaluate ?target_env ?api_base_override ?(require_configured = false)
                        secret."
                     () )
             | Ok sec ->
-                if tol <= 0 || tol > 3_600 then
+                if
+                  tol < min_webhook_tolerance_s || tol > max_webhook_tolerance_s
+                then
                   ( Some sec,
                     check_item ~id:"stripe_webhook_sig_guard"
                       ~key:"STRIPE_WEBHOOK_TOLERANCE_S" ~status:Fail
                       ~code:"invalid_webhook_tolerance"
                       ~message:
                         (Printf.sprintf
-                           "STRIPE_WEBHOOK_TOLERANCE_S (%d) must be between 1 \
-                            and 3600 seconds."
-                           tol)
+                           "STRIPE_WEBHOOK_TOLERANCE_S (%d) must be between %d \
+                            and %d seconds."
+                           tol min_webhook_tolerance_s max_webhook_tolerance_s)
                       ~remediation:
                         "Set STRIPE_WEBHOOK_TOLERANCE_S to 300 (5 minutes) or \
                          another value in 1..3600."
                       () )
-                else if max_bytes < 1_024 || max_bytes > 1_048_576 then
+                else if
+                  max_bytes < min_webhook_max_body_bytes
+                  || max_bytes > max_webhook_max_body_bytes
+                then
                   ( Some sec,
                     check_item ~id:"stripe_webhook_sig_guard"
                       ~key:"STRIPE_WEBHOOK_MAX_BODY_BYTES" ~status:Fail
@@ -349,8 +409,9 @@ let evaluate ?target_env ?api_base_override ?(require_configured = false)
                       ~message:
                         (Printf.sprintf
                            "STRIPE_WEBHOOK_MAX_BODY_BYTES (%d) must be between \
-                            1024 and 1048576 bytes."
-                           max_bytes)
+                            %d and %d bytes."
+                           max_bytes min_webhook_max_body_bytes
+                           max_webhook_max_body_bytes)
                       ~remediation:
                         "Set STRIPE_WEBHOOK_MAX_BODY_BYTES to 262144 (256 KiB) \
                          or another value in 1024..1048576."
@@ -451,51 +512,71 @@ let evaluate ?target_env ?api_base_override ?(require_configured = false)
         (Camavel.Secret.of_nonempty_token "whsec_preflight_probe_placeholder")
     in
     let transport_check =
-      match
-        Stripe_client.make_config ~secret_key:dummy_sk ~webhook_secret:dummy_wh
-          ~api_version ~api_base ~environment:target_env ()
-      with
-      | Error (Stripe_client.Invalid_api_base msg) ->
-          check_item ~id:"stripe_api_transport" ~key:"STRIPE_API_BASE"
-            ~status:Fail ~code:"invalid_stripe_api_base" ~message:msg
-            ~remediation:
-              "Set STRIPE_API_BASE to https://api.stripe.com (https:// is \
-               required in production)."
-            ()
-      | Error (Stripe_client.Invalid_api_version msg) ->
-          check_item ~id:"stripe_api_transport" ~key:"STRIPE_API_VERSION"
-            ~status:Fail ~code:"invalid_stripe_api_version" ~message:msg
-            ~remediation:
-              (Printf.sprintf "Unset STRIPE_API_VERSION or pin %s."
-                 Stripe_client.default_api_version)
-            ()
-      | Error err ->
-          check_item ~id:"stripe_api_transport" ~key:"STRIPE_API_BASE"
-            ~status:Fail ~code:"invalid_stripe_transport"
-            ~message:(Stripe_client.config_error_to_string err)
-            ()
-      | Ok _ ->
-          if String.equal api_version Stripe_client.default_api_version then
-            check_item ~id:"stripe_api_transport" ~key:"STRIPE_API_VERSION"
-              ~status:Pass ~code:"stripe_api_version_pinned"
+      if not api_version_valid then
+        check_item ~id:"stripe_api_transport" ~key:"STRIPE_API_VERSION"
+          ~status:Fail ~code:"invalid_stripe_api_version"
+          ~message:
+            "STRIPE_API_VERSION must be a non-empty single-line version token \
+             without whitespace or control characters."
+          ~remediation:
+            (Printf.sprintf "Unset STRIPE_API_VERSION or pin %s."
+               Stripe_client.default_api_version)
+          ()
+      else
+        match
+          Stripe_client.make_config ~secret_key:dummy_sk
+            ~webhook_secret:dummy_wh ~api_version:raw_api_version ~api_base
+            ~environment:target_env ()
+        with
+        | Error (Stripe_client.Invalid_api_base _) ->
+            check_item ~id:"stripe_api_transport" ~key:"STRIPE_API_BASE"
+              ~status:Fail ~code:"invalid_stripe_api_base"
               ~message:
-                (Printf.sprintf
-                   "Stripe API transport verified (api_version=%s)." api_version)
-              ()
-          else
-            check_item ~id:"stripe_api_transport" ~key:"STRIPE_API_VERSION"
-              ~status:Warn ~code:"stripe_api_version_override"
-              ~message:
-                (Printf.sprintf
-                   "STRIPE_API_VERSION is overridden to %s (pinned default is \
-                    %s)."
-                   api_version Stripe_client.default_api_version)
+                "STRIPE_API_BASE must be a valid http(s) URL without userinfo \
+                 or control characters (https:// is required in production)."
               ~remediation:
-                (Printf.sprintf
-                   "Verify webhook and Basil+ JSON compatibility or revert to \
-                    %s."
+                "Set STRIPE_API_BASE to https://api.stripe.com (https:// is \
+                 required in production)."
+              ()
+        | Error (Stripe_client.Invalid_api_version _) ->
+            check_item ~id:"stripe_api_transport" ~key:"STRIPE_API_VERSION"
+              ~status:Fail ~code:"invalid_stripe_api_version"
+              ~message:
+                "STRIPE_API_VERSION must be a non-empty single-line version \
+                 token without whitespace or control characters."
+              ~remediation:
+                (Printf.sprintf "Unset STRIPE_API_VERSION or pin %s."
                    Stripe_client.default_api_version)
               ()
+        | Error err ->
+            check_item ~id:"stripe_api_transport" ~key:"STRIPE_API_BASE"
+              ~status:Fail ~code:"invalid_stripe_transport"
+              ~message:(sanitize_config_error err)
+              ()
+        | Ok _ ->
+            if String.equal safe_api_version Stripe_client.default_api_version
+            then
+              check_item ~id:"stripe_api_transport" ~key:"STRIPE_API_VERSION"
+                ~status:Pass ~code:"stripe_api_version_pinned"
+                ~message:
+                  (Printf.sprintf
+                     "Stripe API transport verified (api_version=%s)."
+                     safe_api_version)
+                ()
+            else
+              check_item ~id:"stripe_api_transport" ~key:"STRIPE_API_VERSION"
+                ~status:Warn ~code:"stripe_api_version_override"
+                ~message:
+                  (Printf.sprintf
+                     "STRIPE_API_VERSION is overridden to %s (pinned default \
+                      is %s)."
+                     safe_api_version Stripe_client.default_api_version)
+                ~remediation:
+                  (Printf.sprintf
+                     "Verify webhook and Basil+ JSON compatibility or revert \
+                      to %s."
+                     Stripe_client.default_api_version)
+                ()
     in
     (* Cross-check with Stripe_client.make_config when all individual inputs are
        present so preflight and runtime config construction cannot drift. *)
@@ -512,9 +593,10 @@ let evaluate ?target_env ?api_base_override ?(require_configured = false)
              && exec_check.status <> Fail
              && transport_check.status <> Fail -> (
           match
-            Stripe_client.make_config ~secret_key ~webhook_secret ~api_version
-              ~api_base ~environment:target_env ~execution_mode
-              ~webhook_tolerance_s:tol ~webhook_max_body_bytes:max_b
+            Stripe_client.make_config ~secret_key ~webhook_secret
+              ~api_version:raw_api_version ~api_base ~environment:target_env
+              ~execution_mode ~webhook_tolerance_s:tol
+              ~webhook_max_body_bytes:max_b
               ~allow_test_keys_in_production:allow_test_in_prod
               ~disable_webhook_signature_verification:disable_sig_verify ()
           with
@@ -523,70 +605,116 @@ let evaluate ?target_env ?api_base_override ?(require_configured = false)
               [
                 check_item ~id:"stripe_config_guard" ~key:"STRIPE_SECRET_KEY"
                   ~status:Fail ~code:"invalid_stripe_config"
-                  ~message:(Stripe_client.config_error_to_string err)
+                  ~message:(sanitize_config_error err)
                   ();
               ])
       | _ -> []
     in
     let checks =
-      [ sk_check; wh_check; exec_check; transport_check ] @ extra_checks
+      env_checks
+      @ [ sk_check; wh_check; exec_check; transport_check ]
+      @ extra_checks
     in
     let ok = List.for_all (fun (c : check_item) -> c.status <> Fail) checks in
-    { target_env; ok; configured = true; livemode; api_version; checks }
+    {
+      target_env;
+      ok;
+      configured = true;
+      livemode;
+      api_version = safe_api_version;
+      checks;
+    }
 
 let config_of_source ?target_env ?api_base_override ~source () =
-  let target_env = resolve_target_env ?target_env source in
-  let api_version =
-    Option.value ~default:Stripe_client.default_api_version
-      (Camavel.Config.Source.optional_nonempty source ~key:"STRIPE_API_VERSION")
-  in
-  let api_base =
-    match api_base_override with
-    | Some raw when String.length (String.trim raw) > 0 -> String.trim raw
-    | _ ->
-        Option.value ~default:Stripe_client.default_api_base
-          (Camavel.Config.Source.optional_nonempty source ~key:"STRIPE_API_BASE")
-  in
-  let allow_test_in_prod =
-    parse_bool_flag source ~key:"CAMAVEL_ALLOW_STRIPE_TEST_KEYS_IN_PRODUCTION"
-      ~default:false
-  in
-  let disable_sig_verify =
-    parse_bool_flag source ~key:"STRIPE_DISABLE_WEBHOOK_SIGNATURE_VERIFICATION"
-      ~default:false
-  in
-  match
-    ( Camavel.Config.Source.optional_nonempty source ~key:"STRIPE_SECRET_KEY",
-      Camavel.Config.Source.optional_nonempty source
-        ~key:"STRIPE_WEBHOOK_SECRET",
-      parse_execution_mode source,
-      parse_int_opt source ~key:"STRIPE_WEBHOOK_TOLERANCE_S"
-        ~default:Stripe_client.default_webhook_tolerance_s,
-      parse_int_opt source ~key:"STRIPE_WEBHOOK_MAX_BODY_BYTES"
-        ~default:Stripe_client.default_webhook_max_body_bytes )
-  with
-  | None, _, _, _, _ -> Error "STRIPE_SECRET_KEY is not configured."
-  | _, None, _, _, _ -> Error "STRIPE_WEBHOOK_SECRET is not configured."
-  | _, _, Error msg, _, _ -> Error msg
-  | _, _, _, Error msg, _ -> Error msg
-  | _, _, _, _, Error msg -> Error msg
-  | Some sk_raw, Some wh_raw, Ok execution_mode, Ok tol, Ok max_bytes -> (
+  match resolve_target_env ?target_env source with
+  | Error msg -> Error msg
+  | Ok target_env -> (
+      let api_version_res =
+        match optional_raw_nonempty source ~key:"STRIPE_API_VERSION" with
+        | None -> Ok Stripe_client.default_api_version
+        | Some raw ->
+            if has_whitespace_or_control raw then
+              Error
+                "STRIPE_API_VERSION must be a non-empty single-line version \
+                 token without whitespace or control characters."
+            else Ok raw
+      in
+      let api_base =
+        match api_base_override with
+        | Some raw when String.length (String.trim raw) > 0 -> raw
+        | _ ->
+            Option.value ~default:Stripe_client.default_api_base
+              (optional_raw_nonempty source ~key:"STRIPE_API_BASE")
+      in
+      let allow_test_in_prod =
+        parse_bool_flag source
+          ~key:"CAMAVEL_ALLOW_STRIPE_TEST_KEYS_IN_PRODUCTION" ~default:false
+      in
+      let disable_sig_verify =
+        parse_bool_flag source
+          ~key:"STRIPE_DISABLE_WEBHOOK_SIGNATURE_VERIFICATION" ~default:false
+      in
       match
-        ( Camavel.Secret.of_nonempty_token sk_raw,
-          Camavel.Secret.of_nonempty_token wh_raw )
+        ( api_version_res,
+          optional_raw_nonempty source ~key:"STRIPE_SECRET_KEY",
+          optional_raw_nonempty source ~key:"STRIPE_WEBHOOK_SECRET",
+          parse_execution_mode source,
+          parse_int_opt source ~key:"STRIPE_WEBHOOK_TOLERANCE_S"
+            ~default:Stripe_client.default_webhook_tolerance_s,
+          parse_int_opt source ~key:"STRIPE_WEBHOOK_MAX_BODY_BYTES"
+            ~default:Stripe_client.default_webhook_max_body_bytes )
       with
-      | Error _, _ -> Error "STRIPE_SECRET_KEY is invalid."
-      | _, Error _ -> Error "STRIPE_WEBHOOK_SECRET is invalid."
-      | Ok secret_key, Ok webhook_secret -> (
-          match
-            Stripe_client.make_config ~secret_key ~webhook_secret ~api_version
-              ~api_base ~environment:target_env ~execution_mode
-              ~webhook_tolerance_s:tol ~webhook_max_body_bytes:max_bytes
-              ~allow_test_keys_in_production:allow_test_in_prod
-              ~disable_webhook_signature_verification:disable_sig_verify ()
-          with
-          | Ok cfg -> Ok cfg
-          | Error err -> Error (Stripe_client.config_error_to_string err)))
+      | Error msg, _, _, _, _, _ -> Error msg
+      | _, None, _, _, _, _ -> Error "STRIPE_SECRET_KEY is not configured."
+      | _, _, None, _, _, _ -> Error "STRIPE_WEBHOOK_SECRET is not configured."
+      | _, _, _, Error msg, _, _ -> Error msg
+      | _, _, _, _, Error msg, _ -> Error msg
+      | _, _, _, _, _, Error msg -> Error msg
+      | ( Ok api_version,
+          Some sk_raw,
+          Some wh_raw,
+          Ok execution_mode,
+          Ok tol,
+          Ok max_bytes ) -> (
+          if tol < min_webhook_tolerance_s || tol > max_webhook_tolerance_s then
+            Error
+              (Printf.sprintf
+                 "STRIPE_WEBHOOK_TOLERANCE_S (%d) must be between %d and %d \
+                  seconds."
+                 tol min_webhook_tolerance_s max_webhook_tolerance_s)
+          else if
+            max_bytes < min_webhook_max_body_bytes
+            || max_bytes > max_webhook_max_body_bytes
+          then
+            Error
+              (Printf.sprintf
+                 "STRIPE_WEBHOOK_MAX_BODY_BYTES (%d) must be between %d and %d \
+                  bytes."
+                 max_bytes min_webhook_max_body_bytes max_webhook_max_body_bytes)
+          else
+            match
+              (parse_header_safe_secret sk_raw, parse_header_safe_secret wh_raw)
+            with
+            | Error `Invalid, _ ->
+                Error
+                  "STRIPE_SECRET_KEY contains invalid whitespace or control \
+                   characters."
+            | _, Error `Invalid ->
+                Error
+                  "STRIPE_WEBHOOK_SECRET contains invalid whitespace or \
+                   control characters."
+            | Ok secret_key, Ok webhook_secret -> (
+                match
+                  Stripe_client.make_config ~secret_key ~webhook_secret
+                    ~api_version ~api_base ~environment:target_env
+                    ~execution_mode ~webhook_tolerance_s:tol
+                    ~webhook_max_body_bytes:max_bytes
+                    ~allow_test_keys_in_production:allow_test_in_prod
+                    ~disable_webhook_signature_verification:disable_sig_verify
+                    ()
+                with
+                | Ok cfg -> Ok cfg
+                | Error err -> Error (sanitize_config_error err))))
 
 let append_to_report (base : Camavel.Config_check.report) (r : report) :
     Camavel.Config_check.report =

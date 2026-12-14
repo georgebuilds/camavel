@@ -4496,13 +4496,18 @@ module Adopt = struct
                 | None -> (
                     match
                       Camavel_db.Tx.savepoint_on_unique tx
-                        ~sqlite_columns:[ "owner_kind"; "owner_id" ]
+                        ~sqlite_columns:
+                          [
+                            "billing_customers.owner_kind";
+                            "billing_customers.owner_id";
+                          ]
                         ~constraint_:"uq_billing_customers_active_owner"
                         (fun () -> `Owner_conflict)
                         (fun tx ->
                           match
                             Camavel_db.Tx.savepoint_on_unique tx
-                              ~sqlite_columns:[ "stripe_customer_id" ]
+                              ~sqlite_columns:
+                                [ "billing_customers.stripe_customer_id" ]
                               ~constraint_:
                                 "billing_customers_stripe_customer_id_key"
                               (fun () -> `Stripe_conflict)
@@ -4513,12 +4518,24 @@ module Adopt = struct
                                     ?pm_brand ?pm_last4 ?pm_exp_month
                                     ?pm_exp_year ~tax_exempt ~now ()
                                 with
-                                | Ok cust -> Ok (Adopted cust)
+                                | Ok cust ->
+                                    (* Store.upsert_customer uses ON CONFLICT
+                                       (stripe_customer_id) DO UPDATE; if a
+                                       concurrent transaction inserted the same
+                                       stripe_customer_id first, cust.id will
+                                       differ from our freshly generated id.
+                                       Returning Error `Race rolls back the
+                                       savepoint so the first owner's row is
+                                       never mutated, then delegates to
+                                       resolve_existing (). *)
+                                    if String.equal cust.id id then
+                                      Ok (Adopted cust)
+                                    else Error `Race
                                 | Error `Customer_anonymized ->
                                     Error `Customer_anonymized)
                           with
                           | Ok adopted -> Ok adopted
-                          | Error `Stripe_conflict -> Error `Race
+                          | Error (`Stripe_conflict | `Race) -> Error `Race
                           | Error `Customer_anonymized ->
                               Error `Customer_anonymized)
                     with
@@ -4620,14 +4637,15 @@ module Adopt = struct
                     match (customer_id, existing.customer_id) with
                     | Some cid, Some existing_cid ->
                         not (String.equal cid existing_cid)
-                    | Some _, None -> true
-                    | _ -> false
+                    | Some _, None | None, Some _ -> true
+                    | None, None -> false
                   in
                   let user_conflict =
                     match (user_id, existing.user_id) with
                     | Some uid, Some existing_uid ->
                         not (Camavel_shared.Ids.User_id.equal uid existing_uid)
-                    | _ -> false
+                    | Some _, None | None, Some _ -> true
+                    | None, None -> false
                   in
                   if customer_conflict || user_conflict then
                     Error Checkout_already_linked_to_different_owner
@@ -4643,7 +4661,8 @@ module Adopt = struct
                     in
                     match
                       Camavel_db.Tx.savepoint_on_unique tx
-                        ~sqlite_columns:[ "idempotency_key" ]
+                        ~sqlite_columns:
+                          [ "billing_checkout_sessions.idempotency_key" ]
                         ~constraint_:
                           "billing_checkout_sessions_idempotency_key_key"
                         (fun () -> `Conflict)
@@ -4654,11 +4673,18 @@ module Adopt = struct
                               ~idempotency_key ?expected_amount_minor ?currency
                               ~expires_at ~now ()
                           in
-                          let opened =
-                            Store.mark_checkout_open tx ~id:reserved.id
-                              ~stripe_session_id ~now
-                          in
-                          Ok (Adopted_checkout opened))
+                          Camavel_db.Tx.savepoint_on_unique tx
+                            ~sqlite_columns:
+                              [ "billing_checkout_sessions.stripe_session_id" ]
+                            ~constraint_:
+                              "billing_checkout_sessions_stripe_id_key"
+                            (fun () -> `Conflict)
+                            (fun tx ->
+                              let opened =
+                                Store.mark_checkout_open tx ~id:reserved.id
+                                  ~stripe_session_id ~now
+                              in
+                              Ok (Adopted_checkout opened)))
                     with
                     | Ok adopted -> Ok adopted
                     | Error `Conflict -> (

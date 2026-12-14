@@ -163,6 +163,11 @@ FORBIDDEN_SANCTUM_MINIMUM: Set[str] = {
     "camavel_sanctum",
 }
 
+# Optional Stripe billing package forbidden inside the minimum starter plan.
+FORBIDDEN_FACTURE_MINIMUM: Set[str] = {
+    "camavel_facture",
+}
+
 # Pure-OCaml TLS/X.509 packages and isolated TLS driver package forbidden inside the minimum starter plan.
 # OpenSSL bindings (ssl, eio-ssl) remain unconditionally forbidden in FORBIDDEN_RUNTIME_MINIMUM.
 # Note: x509 is pulled transitively in opam metadata by caqti 3.1.0, so x509 is enforced strictly
@@ -193,6 +198,7 @@ SERVER_RUNTIME_SOURCE_PREFIXES: Tuple[str, ...] = (
     "packages/camavel_inertia",
     "packages/camavel_socialite",
     "packages/camavel_sanctum",
+    "packages/camavel_facture",
     "packages/camavel",
     "starter/",
     "starter-melange/bin",
@@ -223,6 +229,7 @@ SERVER_ZERO_PPX_DIRS: Tuple[str, ...] = (
     "packages/camavel_inertia",
     "packages/camavel_socialite",
     "packages/camavel_sanctum",
+    "packages/camavel_facture",
     "packages/camavel",
     "packages/camavel_test",
     "packages/camavel_cli",
@@ -484,6 +491,7 @@ def audit_packages(
             | FORBIDDEN_REDIS_MINIMUM
             | FORBIDDEN_OAUTH_MINIMUM
             | FORBIDDEN_SANCTUM_MINIMUM
+            | FORBIDDEN_FACTURE_MINIMUM
             | FORBIDDEN_TLS_MINIMUM
         )
         forbidden_tier1 |= overlay_minimum_forbidden

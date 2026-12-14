@@ -684,6 +684,72 @@
         "executables": []
       },
       {
+        "name": "camavel_facture",
+        "path": "packages/camavel_facture",
+        "version": "0.2.0",
+        "license": "MIT",
+        "synopsis": "First-party Stripe billing, checkout reservations, webhooks, and entitlements for Camavel",
+        "defaultPlan": false,
+        "workspaceKind": "default",
+        "workspaceLabel": "Official add-on (root workspace)",
+        "apiHref": "/api/camavel_facture/index.html",
+        "modules": [
+          "Billable",
+          "Camavel_facture",
+          "Entitlement",
+          "Ids",
+          "Middleware",
+          "Money",
+          "Store",
+          "Stripe",
+          "Stripe_client",
+          "Subscription"
+        ],
+        "moduleLinks": [
+          {
+            "name": "Billable",
+            "apiHref": "/api/camavel_facture/Camavel_facture/Billable/index.html"
+          },
+          {
+            "name": "Camavel_facture",
+            "apiHref": "/api/camavel_facture/Camavel_facture/index.html"
+          },
+          {
+            "name": "Entitlement",
+            "apiHref": "/api/camavel_facture/Camavel_facture/Entitlement/index.html"
+          },
+          {
+            "name": "Ids",
+            "apiHref": "/api/camavel_facture/Camavel_facture/Ids/index.html"
+          },
+          {
+            "name": "Middleware",
+            "apiHref": "/api/camavel_facture/Camavel_facture/Middleware/index.html"
+          },
+          {
+            "name": "Money",
+            "apiHref": "/api/camavel_facture/Camavel_facture/Money/index.html"
+          },
+          {
+            "name": "Store",
+            "apiHref": "/api/camavel_facture/Camavel_facture/Store/index.html"
+          },
+          {
+            "name": "Stripe",
+            "apiHref": "/api/camavel_facture/Camavel_facture/Stripe/index.html"
+          },
+          {
+            "name": "Stripe_client",
+            "apiHref": "/api/camavel_facture/Camavel_facture/Stripe_client/index.html"
+          },
+          {
+            "name": "Subscription",
+            "apiHref": "/api/camavel_facture/Camavel_facture/Subscription/index.html"
+          }
+        ],
+        "executables": []
+      },
+      {
         "name": "camavel",
         "path": "packages/camavel",
         "version": "0.2.0",

@@ -32,6 +32,7 @@ CORE_PACKAGES = [
     "camavel_inertia_melange",
     "camavel_socialite",
     "camavel_sanctum",
+    "camavel_facture",
     "camavel",
     "camavel_test",
     "camavel_cli",
@@ -1041,6 +1042,7 @@ def verify_unpacked_builds(
         "camavel",
         "camavel_test",
         "camavel_sanctum",
+        "camavel_facture",
         "camavel_cli",
     ]
     for pkg in core_topo:

@@ -2281,7 +2281,7 @@
         {
           "module": "Camavel_facture.Ids",
           "mliPath": "packages/camavel_facture/ids.mli",
-          "normalizedSha256": "77c85f9ce93464033648a3c26e12a725736eb28da5b7eb5813fc9d3a87726f50",
+          "normalizedSha256": "1349f65b21afb7e87b81456ae8029837ec9a52f506865d8ec1790b52dccda016",
           "declarations": [
             "module type S = sig ... end",
             "module Customer_id : S",
@@ -2293,6 +2293,8 @@
             "module Event_id : S",
             "module Product_id : S",
             "module Price_id : S",
+            "module Portal_session_id : S",
+            "module Portal_configuration_id : S",
             "module Idempotency_key : S"
           ]
         },
@@ -2337,7 +2339,7 @@
         {
           "module": "Camavel_facture.Store",
           "mliPath": "packages/camavel_facture/store.mli",
-          "normalizedSha256": "f9e3ac27c6310b145f2b1b4ae605f9c98ab98c5fd04d30f13db5f3f53fe7d423",
+          "normalizedSha256": "d9761bf9342882416b9003e811f2c87c502cae8d87127a0008b71958da1f9d32",
           "declarations": [
             "type tax_exempt = None_exempt | Exempt | Reverse",
             "val tax_exempt_to_string : tax_exempt -> string",
@@ -2380,7 +2382,9 @@
             "val find_customer_by_id_tx : Camavel_db.Tx.t -> string -> customer option",
             "val find_customer_by_stripe_id : Camavel_db.Pool.t -> Ids.Customer_id.t -> customer option",
             "val find_customer_by_stripe_id_tx : Camavel_db.Tx.t -> Ids.Customer_id.t -> customer option",
+            "val lock_customer_by_owner_tx : Camavel_db.Tx.t -> Billable.owner -> customer option",
             "val lock_customer_by_stripe_id_tx : Camavel_db.Tx.t -> Ids.Customer_id.t -> customer option",
+            "val set_customer_trial_ends_at : Camavel_db.Tx.t -> owner:Billable.owner -> trial_ends_at:Ptime.t option -> now:Ptime.t -> customer option",
             "val unlink_billable : Camavel_db.Tx.t -> owner:Billable.owner -> tombstone:string -> now:Ptime.t -> bool",
             "type subscription_item_input = { id : string; stripe_item_id : Ids.Subscription_item_id.t; stripe_product_id : Ids.Product_id.t; stripe_price_id : Ids.Price_id.t; billing_scheme : Subscription.billing_scheme; meter_event_name : string option; quantity : int option; }",
             "val upsert_subscription : Camavel_db.Tx.t -> id:string -> customer_id:string -> subscription_name:string -> stripe_subscription_id:Ids.Subscription_id.t -> stripe_status:Subscription.status -> ?primary_price_id:Ids.Price_id.t -> ?quantity:int -> currency:Money.Currency.t -> ?trial_ends_at:Ptime.t -> ?current_period_start:Ptime.t -> ?current_period_end:Ptime.t -> cancel_at_period_end:bool -> ?ends_at:Ptime.t -> ?canceled_at:Ptime.t -> ?latest_invoice_id:Ids.Invoice_id.t -> items:subscription_item_input list -> now:Ptime.t -> unit -> Subscription.t",
@@ -2389,8 +2393,10 @@
             "val list_subscriptions_for_customer : Camavel_db.Pool.t -> customer_id:string -> Subscription.t list",
             "val list_subscriptions_for_customer_tx : Camavel_db.Tx.t -> customer_id:string -> Subscription.t list",
             "val list_subscriptions_for_owner : Camavel_db.Pool.t -> Billable.owner -> Subscription.t list",
+            "val find_subscription_for_customer_slot_tx : Camavel_db.Tx.t -> customer_id:string -> subscription_name:string -> Subscription.t option",
             "val reserve_checkout : Camavel_db.Tx.t -> id:string -> ?customer_id:string -> ?user_id:Camavel_shared.Ids.User_id.t -> mode:checkout_mode -> ?subscription_name:string -> ?client_reference_id:string -> idempotency_key:Ids.Idempotency_key.t -> ?request_fingerprint:string -> ?expected_amount_minor:int64 -> ?currency:Money.Currency.t -> expires_at:Ptime.t -> now:Ptime.t -> unit -> checkout_session",
             "val find_active_checkout_for_customer_tx : Camavel_db.Tx.t -> customer_id:string -> mode:checkout_mode -> ?subscription_name:string -> ?request_fingerprint:string -> now:Ptime.t -> unit -> checkout_session option",
+            "val find_latest_open_checkout_for_customer : Camavel_db.Pool.t -> customer_id:string -> now:Ptime.t -> checkout_session option",
             "val find_checkout_by_idempotency_key_tx : Camavel_db.Tx.t -> Ids.Idempotency_key.t -> checkout_session option",
             "val find_checkout_by_id_tx : Camavel_db.Tx.t -> string -> checkout_session option",
             "val find_checkout_by_stripe_id : Camavel_db.Pool.t -> Ids.Checkout_session_id.t -> checkout_session option",
@@ -2416,7 +2422,7 @@
         {
           "module": "Camavel_facture.Stripe",
           "mliPath": "packages/camavel_facture/stripe.mli",
-          "normalizedSha256": "c67a8e597ebfe7f1b1b12401aa2fbf02d46b49f99396a5c0f0a657a650d19b96",
+          "normalizedSha256": "78514d7adf69791417fda890dbc33703837bc133b2228e9c853f9898080c3175",
           "declarations": [
             "module Config : sig ... end",
             "module Client = Stripe_client",
@@ -2430,6 +2436,8 @@
             "val client : service -> Client.t",
             "module Customers : sig ... end",
             "module Checkout : sig ... end",
+            "module Subscriptions : sig ... end",
+            "module Portal : sig ... end",
             "module Reconcile : sig ... end",
             "module Webhook : sig ... end",
             "module Privacy : sig ... end"
@@ -2438,7 +2446,7 @@
         {
           "module": "Camavel_facture.Stripe_client",
           "mliPath": "packages/camavel_facture/stripe_client.mli",
-          "normalizedSha256": "c29d74f9f93bc56e1a5ececcde62e74e7a68fd93a6c5ce7f65dee0f213bb6ddd",
+          "normalizedSha256": "7b6d3a2d2c4403be985eca684ea57fff55f856c3952a2598fde89d67183c4b6c",
           "declarations": [
             "val default_api_version : string",
             "val default_api_base : string",
@@ -2481,13 +2489,14 @@
             "val create : client:Camavel_http.Client.t -> config:config -> t",
             "val config : t -> config",
             "val get : t -> ?query:(string * string) list -> string -> (Yojson.Safe.t, api_error) result",
-            "val post_form : t -> idempotency_key:Ids.Idempotency_key.t -> string -> (string * string) list -> (Yojson.Safe.t, api_error) result"
+            "val post_form : t -> idempotency_key:Ids.Idempotency_key.t -> string -> (string * string) list -> (Yojson.Safe.t, api_error) result",
+            "val delete : t -> ?query:(string * string) list -> string -> (Yojson.Safe.t, api_error) result"
           ]
         },
         {
           "module": "Camavel_facture.Subscription",
           "mliPath": "packages/camavel_facture/subscription.mli",
-          "normalizedSha256": "1acfdc27581ed8529ef60fb68af24ac8a2c79ed357e2c7fb2219263f0d86a078",
+          "normalizedSha256": "90f84b0d7ebc7a605e459df4eccb4569295f868c243542262e3f8f33794027c3",
           "declarations": [
             "type status = | Incomplete | Incomplete_expired | Trialing | Active | Past_due | Canceled | Unpaid | Paused",
             "val status_to_string : status -> string",
@@ -2506,6 +2515,14 @@
             "val on_trial : now:Ptime.t -> t -> bool",
             "val on_generic_trial : now:Ptime.t -> trial_ends_at:Ptime.t option -> bool",
             "val on_grace_period : now:Ptime.t -> t -> bool",
+            "val can_resume : now:Ptime.t -> t -> bool",
+            "val has_ended : now:Ptime.t -> t -> bool",
+            "val effective_ends_at : t -> Ptime.t option",
+            "val is_multi_item : t -> bool",
+            "val find_item_by_price : Ids.Price_id.t -> t -> item option",
+            "val find_item_by_id : Ids.Subscription_item_id.t -> t -> item option",
+            "val quantity_for_price : Ids.Price_id.t -> t -> int option",
+            "val total_licensed_quantity : t -> int",
             "val has_price : Ids.Price_id.t -> t -> bool",
             "val valid : ?allow_grace:bool -> ?allow_past_due:bool -> now:Ptime.t -> t -> bool",
             "val equal_item : item -> item -> bool",
@@ -2524,7 +2541,7 @@
         {
           "module": "Camavel_facture.Testing.Fake_stripe",
           "mliPath": "packages/camavel_facture/testing/fake_stripe.mli",
-          "normalizedSha256": "4c5bb5eb48486a48d00f805c2bb298336acbd6ffd8a855f1e59844209d4339d2",
+          "normalizedSha256": "a58921d50e88922538580eca88bc86bb0840a07fcf6d24d412ac92b6e2b994c4",
           "declarations": [
             "type t",
             "val create : clock:float Eio.Time.clock_ty Eio.Resource.t -> ?livemode:bool -> ?secret_key:Camavel.Secret.t -> ?webhook_secret:Camavel.Secret.t -> unit -> t",
@@ -2537,10 +2554,18 @@
             "val clear_recorded : t -> unit",
             "val fail_next_checkout_create : t -> Camavel_http.Client.Fake.stub_outcome -> unit",
             "val fail_next_get : t -> Camavel_http.Client.Fake.stub_outcome -> unit",
+            "val fail_next_subscription_update : t -> Camavel_http.Client.Fake.stub_outcome -> unit",
+            "val fail_next_subscription_delete : t -> Camavel_http.Client.Fake.stub_outcome -> unit",
+            "val fail_next_portal_create : t -> Camavel_http.Client.Fake.stub_outcome -> unit",
+            "val simulate_pending_update_on_next_swap : t -> ?latest_invoice_id:Camavel_facture.Ids.Invoice_id.t -> unit -> unit",
+            "val get_subscription_json : t -> id:Camavel_facture.Ids.Subscription_id.t -> Yojson.Safe.t option",
+            "val portal_sessions : t -> Yojson.Safe.t list",
             "val set_checkout_json : t -> id:Camavel_facture.Ids.Checkout_session_id.t -> Yojson.Safe.t -> unit",
             "val set_subscription_json : t -> id:Camavel_facture.Ids.Subscription_id.t -> Yojson.Safe.t -> unit",
             "val set_customer_json : t -> id:Camavel_facture.Ids.Customer_id.t -> Yojson.Safe.t -> unit",
             "val set_invoice_json : t -> id:Camavel_facture.Ids.Invoice_id.t -> Yojson.Safe.t -> unit",
+            "type item_spec = { item_id : Camavel_facture.Ids.Subscription_item_id.t; price_id : Camavel_facture.Ids.Price_id.t; product_id : Camavel_facture.Ids.Product_id.t; billing_scheme : Camavel_facture.Subscription.billing_scheme; meter_event_name : string option; quantity : int option; current_period_start_s : int64 option; current_period_end_s : int64 option; }",
+            "val subscription_json_with_items : id:Camavel_facture.Ids.Subscription_id.t -> customer_id:Camavel_facture.Ids.Customer_id.t -> ?livemode:bool -> ?subscription_name:string -> status:string -> ?currency:string -> items:item_spec list -> ?trial_end_s:int64 -> ?current_period_start_s:int64 -> ?current_period_end_s:int64 -> ?cancel_at_period_end:bool -> ?cancel_at_s:int64 -> ?canceled_at_s:int64 -> ?ended_at_s:int64 -> ?latest_invoice_id:Camavel_facture.Ids.Invoice_id.t -> ?default_payment_method:Yojson.Safe.t -> ?pending_update:Yojson.Safe.t -> unit -> Yojson.Safe.t",
             "val subscription_json : id:Camavel_facture.Ids.Subscription_id.t -> customer_id:Camavel_facture.Ids.Customer_id.t -> ?livemode:bool -> ?subscription_name:string -> status:string -> ?currency:string -> ?price_id:Camavel_facture.Ids.Price_id.t -> ?product_id:Camavel_facture.Ids.Product_id.t -> ?item_id:Camavel_facture.Ids.Subscription_item_id.t -> ?quantity:int -> ?trial_end_s:int64 -> ?current_period_start_s:int64 -> ?current_period_end_s:int64 -> ?cancel_at_period_end:bool -> ?canceled_at_s:int64 -> ?ended_at_s:int64 -> ?latest_invoice_id:Camavel_facture.Ids.Invoice_id.t -> unit -> Yojson.Safe.t",
             "val sign_webhook_request : t -> ?timestamp:int64 -> ?secret:Camavel.Secret.t -> ?event_id:Camavel_facture.Ids.Event_id.t -> ?livemode:bool -> ?api_version:string -> event_type:string -> object_id:string -> ?customer_id:Camavel_facture.Ids.Customer_id.t -> ?extra_object_fields:(string * Yojson.Safe.t) list -> unit -> Camavel_http.Request.t",
             "val deliver_event : t -> service:Camavel_facture.Stripe.service -> ?timestamp:int64 -> ?secret:Camavel.Secret.t -> ?event_id:Camavel_facture.Ids.Event_id.t -> ?livemode:bool -> event_type:string -> object_id:string -> ?customer_id:Camavel_facture.Ids.Customer_id.t -> unit -> Camavel_http.Response.t",

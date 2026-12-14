@@ -3,6 +3,7 @@
 module App = Camavel_inertia_melange.App
 module Posts_contract = Starter_shared.Posts_contract
 module Auth_contract = Starter_shared.Auth_contract
+module Billing_contract = Starter_shared.Billing_contract
 module Pages = Starter_melange_ui.Pages
 
 let () =
@@ -14,6 +15,9 @@ let () =
         Pages.Posts.Create.render;
       App.page ~name:"Posts/Edit" ~contract:Posts_contract.posts_edit_props
         Pages.Posts.Edit.render;
+      App.page ~name:"Settings/Billing"
+        ~contract:Billing_contract.billing_settings_props
+        Pages.Settings.Billing.render;
       App.page ~name:"Auth/Login" ~contract:Auth_contract.login_page_contract
         Pages.Auth.Login.render;
       App.page ~name:"Auth/Register"

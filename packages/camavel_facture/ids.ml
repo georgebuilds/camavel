@@ -132,6 +132,18 @@ module Price_id : S = struct
   let pp fmt t = Format.pp_print_string fmt t
 end
 
+module Portal_session_id = Make_prefixed (struct
+  let brand = "PortalSessionId"
+  let prefix = Some "bps_"
+  let max_length = 255
+end)
+
+module Portal_configuration_id = Make_prefixed (struct
+  let brand = "PortalConfigurationId"
+  let prefix = Some "bpc_"
+  let max_length = 255
+end)
+
 module Idempotency_key = Make_prefixed (struct
   let brand = "IdempotencyKey"
   let prefix = None

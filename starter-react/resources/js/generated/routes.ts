@@ -105,6 +105,33 @@ export const routes = {
   htmlResetPasswordStore(): string {
     return `/html/reset-password`;
   },
+  settingsBilling(): string {
+    return `/settings/billing`;
+  },
+  settingsBillingCheckout(): string {
+    return `/settings/billing/checkout`;
+  },
+  settingsBillingPortal(): string {
+    return `/settings/billing/portal`;
+  },
+  settingsBillingSwap(): string {
+    return `/settings/billing/swap`;
+  },
+  settingsBillingQuantity(): string {
+    return `/settings/billing/quantity`;
+  },
+  settingsBillingCancel(): string {
+    return `/settings/billing/cancel`;
+  },
+  settingsBillingResume(): string {
+    return `/settings/billing/resume`;
+  },
+  htmlSettingsBilling(): string {
+    return `/html/settings/billing`;
+  },
+  webhooksStripe(): string {
+    return `/webhooks/stripe`;
+  },
   apiPostsIndex(): string {
     return `/api/posts`;
   },

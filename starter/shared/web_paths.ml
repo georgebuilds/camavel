@@ -171,6 +171,51 @@ let html_reset_password_store =
     ~access:Auth.Public
     Path.(s "html" / "reset-password")
 
+let billing_settings =
+  make ~name:"settings.billing" ~group:Group.Web ~meth:Method.GET
+    ~access:Auth.Authenticated
+    Path.(s "settings" / "billing")
+
+let billing_checkout =
+  make ~name:"settings.billing.checkout" ~group:Group.Web ~meth:Method.POST
+    ~access:Auth.Authenticated
+    Path.(s "settings" / "billing" / "checkout")
+
+let billing_portal =
+  make ~name:"settings.billing.portal" ~group:Group.Web ~meth:Method.POST
+    ~access:Auth.Authenticated
+    Path.(s "settings" / "billing" / "portal")
+
+let billing_swap =
+  make ~name:"settings.billing.swap" ~group:Group.Web ~meth:Method.POST
+    ~access:Auth.Authenticated
+    Path.(s "settings" / "billing" / "swap")
+
+let billing_quantity =
+  make ~name:"settings.billing.quantity" ~group:Group.Web ~meth:Method.POST
+    ~access:Auth.Authenticated
+    Path.(s "settings" / "billing" / "quantity")
+
+let billing_cancel =
+  make ~name:"settings.billing.cancel" ~group:Group.Web ~meth:Method.POST
+    ~access:Auth.Authenticated
+    Path.(s "settings" / "billing" / "cancel")
+
+let billing_resume =
+  make ~name:"settings.billing.resume" ~group:Group.Web ~meth:Method.POST
+    ~access:Auth.Authenticated
+    Path.(s "settings" / "billing" / "resume")
+
+let html_billing_settings =
+  make ~name:"html.settings.billing" ~group:Group.Web ~meth:Method.GET
+    ~access:Auth.Authenticated
+    Path.(s "html" / "settings" / "billing")
+
+let stripe_webhook =
+  make ~name:"webhooks.stripe" ~group:Group.Web ~meth:Method.POST
+    ~access:Auth.Public
+    Path.(s "webhooks" / "stripe")
+
 let healthz =
   make ~name:"healthz" ~group:Group.Web ~meth:Method.GET ~access:Auth.Public
     (Path.s "healthz")
@@ -211,4 +256,13 @@ let all_meta =
     meta html_forgot_password_store;
     meta html_reset_password_show;
     meta html_reset_password_store;
+    meta billing_settings;
+    meta billing_checkout;
+    meta billing_portal;
+    meta billing_swap;
+    meta billing_quantity;
+    meta billing_cancel;
+    meta billing_resume;
+    meta html_billing_settings;
+    meta stripe_webhook;
   ]

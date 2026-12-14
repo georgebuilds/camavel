@@ -5,9 +5,14 @@ module W = Starter_shared.Web_paths
 module C = Http.Controllers.Posts
 module A = Http.Controllers.Auth
 module Att = Http.Controllers.Post_attachments
+module B = Http.Controllers.Billing
 
 let max_post_body_bytes = 65_536
 let max_auth_body_bytes = 16_384
+let max_billing_body_bytes = 16_384
+
+let max_webhook_body_bytes =
+  Camavel_facture.Stripe.Config.default_webhook_max_body_bytes
 
 let max_attachment_body_bytes =
   Http.Requests.Upload_attachment.upload_limits.max_total_bytes
@@ -60,6 +65,21 @@ let bindings =
     R.public W.html_reset_password_show A.html_reset_password_show;
     R.public ~max_body_bytes:max_auth_body_bytes W.html_reset_password_store
       A.html_reset_password_store;
+    R.authenticated W.billing_settings B.show;
+    R.authenticated ~max_body_bytes:max_billing_body_bytes W.billing_checkout
+      B.start_checkout;
+    R.authenticated ~max_body_bytes:max_billing_body_bytes W.billing_portal
+      B.open_portal;
+    R.authenticated ~max_body_bytes:max_billing_body_bytes W.billing_swap B.swap;
+    R.authenticated ~max_body_bytes:max_billing_body_bytes W.billing_quantity
+      B.update_quantity;
+    R.authenticated ~max_body_bytes:max_billing_body_bytes W.billing_cancel
+      B.cancel;
+    R.authenticated ~max_body_bytes:max_billing_body_bytes W.billing_resume
+      B.resume;
+    R.authenticated W.html_billing_settings B.html_show;
+    R.public ~max_body_bytes:max_webhook_body_bytes
+      ~csrf_policy:Camavel_http.Csrf.Exempt_stateless W.stripe_webhook B.webhook;
   ]
 
 let default_rate_limits ~proxies =

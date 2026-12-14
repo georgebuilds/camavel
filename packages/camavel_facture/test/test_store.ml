@@ -430,12 +430,30 @@ let test_subscriptions_checkouts_invoices_and_webhooks _dialect pool =
         after_ign.failure_code
   | `Duplicate _ -> Alcotest.fail "expected fresh ignored webhook event"
 
-let () =
+let test_opt_in_query_registry () =
+  let count_facture () =
+    List.length
+      (List.filter
+         (fun (Camavel_db.Query_registry.Entry e) ->
+           String.starts_with ~prefix:"Camavel_facture.Store." e.name)
+         (Camavel_db.Query_registry.all ()))
+  in
+  Alcotest.(check int)
+    "opt-in: 0 facture queries before ensure_registered" 0 (count_facture ());
   Store.ensure_registered ();
+  Alcotest.(check int)
+    "72 facture queries registered after ensure_registered" 72
+    (count_facture ());
+  Store.ensure_registered ();
+  Alcotest.(check int) "ensure_registered is idempotent" 72 (count_facture ())
+
+let () =
   Alcotest.run "camavel_facture_store"
     [
       ( "migrations",
         [
+          Alcotest.test_case "opt-in Query_registry registration" `Quick
+            test_opt_in_query_registry;
           Alcotest.test_case "SQL file parity & PII/SAQ-A invariants" `Quick
             test_migration_sql_parity;
         ] );

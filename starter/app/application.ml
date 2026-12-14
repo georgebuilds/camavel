@@ -198,7 +198,8 @@ let default_notify_password_reset (env : Camavel.Env.t) ~user_id ~email
 let make_handler ?inertia_assets ?entry_key ?(react_refresh = false)
     ?(default_team_slug = "acme") ?(posts_per_page = 20) ?password_cost
     ?throttle_policy ?notify_password_reset ?on_error_log ?web_rate_limits
-    ?api_rate_limits (env : Camavel.Env.t) : Http_lib.Middleware.handler =
+    ?api_rate_limits ?billing (env : Camavel.Env.t) :
+    Http_lib.Middleware.handler =
   let assets = resolve_assets ?entry_key env inertia_assets in
   let inertia =
     Inertia.Config.make ~react_refresh
@@ -233,6 +234,7 @@ let make_handler ?inertia_assets ?entry_key ?(react_refresh = false)
       default_team_slug = team_slug;
       posts_per_page = max 1 posts_per_page;
       auth;
+      billing;
       notify_password_reset;
     }
   in

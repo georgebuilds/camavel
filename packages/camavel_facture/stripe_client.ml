@@ -320,3 +320,12 @@ let post_form t ~idempotency_key path fields =
   with
   | Ok resp -> handle_response t ~url resp
   | Error err -> Error (Transport_error err)
+
+let delete t ?query path =
+  let url = url_of t ?query path in
+  match
+    Camavel_http.Client.delete t.client ~headers:(base_headers t)
+      ~bearer_token:t.config.secret_key ~redact_secrets:(secrets_of t) url
+  with
+  | Ok resp -> handle_response t ~url resp
+  | Error err -> Error (Transport_error err)

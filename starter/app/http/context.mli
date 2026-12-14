@@ -6,6 +6,7 @@ type t = {
   default_team_slug : Starter_shared.Ids.Team_slug.t;
   posts_per_page : int;
   auth : Camavel.Auth.t;
+  billing : Camavel_facture.Stripe.service option;
   notify_password_reset :
     user_id:Starter_shared.Ids.User_id.t ->
     email:string ->

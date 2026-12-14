@@ -79,8 +79,38 @@ val on_generic_trial : now:Ptime.t -> trial_ends_at:Ptime.t option -> bool
     after [now]. *)
 
 val on_grace_period : now:Ptime.t -> t -> bool
-(** [true] when [cancel_at_period_end] is set, the subscription is not yet
-    [Canceled], and [ends_at] is strictly after [now]. *)
+(** [true] when [cancel_at_period_end] is set, [stripe_status] is [Active] or
+    [Trialing], and [ends_at] is strictly after [now]. *)
+
+val can_resume : now:Ptime.t -> t -> bool
+(** [true] when the subscription can be resumed without a new Checkout Session
+    (equivalent to {!on_grace_period}). *)
+
+val has_ended : now:Ptime.t -> t -> bool
+(** [true] when [stripe_status] is [Canceled] or [Incomplete_expired], or when a
+    scheduled cancellation cutoff has been reached ([now >= ends_at]). *)
+
+val effective_ends_at : t -> Ptime.t option
+(** Returns [ends_at] when set, or [current_period_end] (falling back to
+    [trial_ends_at]) when [cancel_at_period_end] is set. *)
+
+val is_multi_item : t -> bool
+(** [true] when the subscription carries more than one item in [items]. *)
+
+val find_item_by_price : Ids.Price_id.t -> t -> item option
+(** Finds the first item matching [price] in [items]. *)
+
+val find_item_by_id : Ids.Subscription_item_id.t -> t -> item option
+(** Finds the item with the given Stripe [si_] identifier in [items]. *)
+
+val quantity_for_price : Ids.Price_id.t -> t -> int option
+(** Returns the quantity of the item matching [price], falling back to the
+    single-item [quantity] column when [items] is empty and [primary_price_id]
+    matches [price]. *)
+
+val total_licensed_quantity : t -> int
+(** Sums licensed seat quantities across all [items], falling back to [quantity]
+    when [items] is empty. *)
 
 val has_price : Ids.Price_id.t -> t -> bool
 (** [true] when [primary_price_id] or any item in [items] matches the given

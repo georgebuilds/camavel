@@ -203,6 +203,7 @@ let minimal_excluded_path rel =
       "app/domain/team_slug.";
       "app/http/controllers/posts.";
       "app/http/controllers/post_attachments.";
+      "app/http/controllers/billing.";
       "app/http/requests/store_post.";
       "app/http/requests/update_post.";
       "app/http/requests/upload_attachment.";
@@ -211,8 +212,10 @@ let minimal_excluded_path rel =
       "app/models/publishing.";
       "app/models/attachments.";
       "app/views/posts_html.";
+      "app/views/billing_html.";
       "bin/conformance_server.";
       "shared/posts_contract.";
+      "shared/billing_contract.";
       "resources/js/components/AttachmentPanel.";
       "resources/js/lib/usePatchForm.test.";
       "resources/js/generated/types.";
@@ -230,7 +233,9 @@ let minimal_excluded_path rel =
       "app/seeders/";
       "app/services/";
       "resources/js/pages/Posts/";
+      "resources/js/pages/Settings/";
       "frontend/pages/Posts/";
+      "frontend/pages/Settings/";
     ]
   in
   List.exists (fun prefix -> String.starts_with ~prefix rel) stems
@@ -374,6 +379,10 @@ let shared_props_resolver ~(env : Camavel.Env.t) req session =
          "      default_team_slug = team_slug;\n\
          \      posts_per_page = max 1 posts_per_page;\n"
        ~replacement:""
+  |> replace_all
+       ~pattern:"    ?api_rate_limits ?billing (env : Camavel.Env.t) :"
+       ~replacement:"    ?api_rate_limits (env : Camavel.Env.t) :"
+  |> replace_all ~pattern:"      billing;\n" ~replacement:""
   |> replace_all ~pattern:"      ~shared_props:shared_props_resolver assets"
        ~replacement:
          "      ~shared_props:(shared_props_resolver ~env)\n\
@@ -408,10 +417,25 @@ let rewrite_minimal_entry ~rel_path contents =
     |> replace_all ~pattern:"Camavel Publishing" ~replacement:"Camavel"
     |> replace_all
          ~pattern:
+           "Starter_shared.Posts_contract.all @ Starter_shared.Auth_contract.all\n\
+           \  @ Starter_shared.Billing_contract.all"
+         ~replacement:
+           "Starter_shared.Home_contract.all @ Starter_shared.Auth_contract.all"
+    |> replace_all
+         ~pattern:
+           "Starter_shared.Posts_contract.all\n\
+           \  @ Starter_shared.Auth_contract.all\n\
+           \  @ Starter_shared.Billing_contract.all"
+         ~replacement:
+           "Starter_shared.Home_contract.all @ Starter_shared.Auth_contract.all"
+    |> replace_all
+         ~pattern:
            "Starter_shared.Posts_contract.all @ \
             Starter_shared.Auth_contract.all"
          ~replacement:
            "Starter_shared.Home_contract.all @ Starter_shared.Auth_contract.all"
+    |> replace_all ~pattern:"  ?billing:Camavel_facture.Stripe.service ->\n"
+         ~replacement:""
     |> replace_all ~pattern:"~default_team_slug:starter_cfg.default_team_slug"
          ~replacement:""
     |> replace_all ~pattern:"~posts_per_page:starter_cfg.posts_per_page env"
@@ -425,7 +449,9 @@ let rewrite_minimal_entry ~rel_path contents =
     if String.equal rel_path "app/application.ml" then
       rewrite_minimal_application c
     else if String.equal rel_path "app/dune" then
-      replace_all c ~pattern:"  camavel_sanctum\n" ~replacement:""
+      c
+      |> replace_all ~pattern:"  camavel_sanctum\n" ~replacement:""
+      |> replace_all ~pattern:"  camavel_facture\n" ~replacement:""
     else c
   in
   let c =

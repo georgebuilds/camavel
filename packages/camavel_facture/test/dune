@@ -1,5 +1,10 @@
 (tests
- (names test_domain test_store test_checkout_and_webhooks test_middleware)
+ (names
+  test_domain
+  test_store
+  test_checkout_and_webhooks
+  test_subscriptions_and_portal
+  test_middleware)
  (package camavel_facture)
  (deps
   (source_tree ../migrations))

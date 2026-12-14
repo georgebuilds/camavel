@@ -40,7 +40,19 @@ let test_branded_ids () =
     (Result.is_error (Ids.Checkout_session_id.of_string "cs_abc%2fdef"));
   Alcotest.(check bool)
     "reject / in stripe id" true
-    (Result.is_error (Ids.Invoice_id.of_string "in_abc/def"))
+    (Result.is_error (Ids.Invoice_id.of_string "in_abc/def"));
+  Alcotest.(check bool)
+    "valid bps_" true
+    (Result.is_ok (Ids.Portal_session_id.of_string "bps_test_1234"));
+  Alcotest.(check bool)
+    "reject wrong prefix for bps_" true
+    (Result.is_error (Ids.Portal_session_id.of_string "bpc_test_1234"));
+  Alcotest.(check bool)
+    "valid bpc_" true
+    (Result.is_ok (Ids.Portal_configuration_id.of_string "bpc_live_5678"));
+  Alcotest.(check bool)
+    "reject wrong prefix for bpc_" true
+    (Result.is_error (Ids.Portal_configuration_id.of_string "bps_live_5678"))
 
 let test_money_and_currency () =
   let usd = Money.Currency.of_string_exn "USD" in
@@ -161,6 +173,21 @@ let test_subscription_predicates () =
   Alcotest.(check bool)
     "grace expired at cutoff" false
     (Subscription.valid ~allow_grace:true ~now:t_future grace);
+  Alcotest.(check bool)
+    "can_resume true before cutoff" true
+    (Subscription.can_resume ~now:t0 grace);
+  Alcotest.(check bool)
+    "can_resume false at exact cutoff" false
+    (Subscription.can_resume ~now:t_future grace);
+  Alcotest.(check bool)
+    "has_ended true at exact cutoff" true
+    (Subscription.has_ended ~now:t_future grace);
+  Alcotest.(check int)
+    "total_licensed_quantity fallback" 3
+    (Subscription.total_licensed_quantity base_sub);
+  Alcotest.(check (option int))
+    "quantity_for_price fallback" (Some 3)
+    (Subscription.quantity_for_price price base_sub);
   let trialing =
     {
       base_sub with
@@ -178,6 +205,29 @@ let test_subscription_predicates () =
   Alcotest.(check bool)
     "past_due allowed when opted in" true
     (Subscription.valid ~allow_past_due:true ~now:t0 past_due);
+  let past_due_canceling =
+    { past_due with cancel_at_period_end = true; ends_at = Some t_future }
+  in
+  Alcotest.(check bool)
+    "past_due with future ends_at has_ended is false" false
+    (Subscription.has_ended ~now:t0 past_due_canceling);
+  Alcotest.(check bool)
+    "past_due at ends_at cutoff has_ended is true" true
+    (Subscription.has_ended ~now:t_future past_due_canceling);
+  let paused_canceling =
+    {
+      base_sub with
+      stripe_status = Subscription.Paused;
+      cancel_at_period_end = true;
+      ends_at = Some t_future;
+    }
+  in
+  Alcotest.(check bool)
+    "paused with future ends_at has_ended is false" false
+    (Subscription.has_ended ~now:t0 paused_canceling);
+  Alcotest.(check bool)
+    "paused at ends_at cutoff has_ended is true" true
+    (Subscription.has_ended ~now:t_future paused_canceling);
   let incomplete = { base_sub with stripe_status = Subscription.Incomplete } in
   Alcotest.(check bool)
     "incomplete denied" false

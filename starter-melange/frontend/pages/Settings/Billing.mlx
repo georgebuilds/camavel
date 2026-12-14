@@ -1,0 +1,493 @@
+(* MIT License. 6-state /settings/billing page in Melange + reason-react.
+   Maintains full parity with Vue, React, and HTMX starter billing surfaces
+   under PCI-DSS v4.0.1 SAQ A (zero raw card inputs). *)
+
+open Camavel_inertia_melange
+module Route = Camavel_shared.Route
+module Web_paths = Starter_shared.Web_paths
+module C = Starter_shared.Billing_contract
+
+let state_tag = function
+  | C.Active -> "active"
+  | C.Trialing -> "trialing"
+  | C.Confirming -> "confirming"
+  | C.Past_due -> "past_due"
+  | C.Grace -> "grace"
+  | C.Empty -> "empty"
+
+let state_badge_label = function
+  | C.Active -> "Active"
+  | C.Trialing -> "Trialing"
+  | C.Confirming -> "Pending webhook"
+  | C.Past_due -> "Past due"
+  | C.Grace -> "Grace period"
+  | C.Empty -> "Hosted Checkout"
+
+let pm_display (pm_opt : C.payment_method_dto option) =
+  match pm_opt with
+  | None -> None
+  | Some pm -> (
+      match (pm.brand, pm.last4) with
+      | Some brand, Some last4 ->
+          let brand_cap = String.capitalize_ascii brand in
+          let exp =
+            match (pm.exp_month, pm.exp_year) with
+            | Some m, Some y ->
+                Printf.sprintf " (exp %02ld/%ld)"
+                  (Starter_shared.Ids.Int32_count.to_int32 m)
+                  (Starter_shared.Ids.Int32_count.to_int32 y)
+            | _ -> ""
+          in
+          Some (Printf.sprintf "%s ending in %s%s" brand_cap last4 exp)
+      | None, Some last4 -> Some ("Payment method ending in " ^ last4)
+      | _ -> None)
+
+let post_payload (pairs : (string * Js.Json.t) list) : Js.Json.t =
+  let dict = Js.Dict.empty () in
+  List.iter (fun (k, v) -> Js.Dict.set dict k v) pairs;
+  Js.Json.object_ dict
+
+let sub_quantity_int (sub_opt : C.subscription_summary_dto option) =
+  match sub_opt with
+  | Some sub -> (
+      match sub.quantity with
+      | Some q -> Int32.to_int (Starter_shared.Ids.Int32_count.to_int32 q)
+      | None -> 1)
+  | None -> 1
+
+let render ~(props : C.billing_settings_props)
+    ~(page : C.billing_settings_props Page.t) =
+  let tag = state_tag props.state in
+  let billing_url = Route.url Web_paths.billing_settings () in
+  let prop_qty = sub_quantity_int props.subscription in
+  let seat_qty, set_seat_qty = React.useState (fun () -> prop_qty) in
+  React.useEffect1
+    (fun () ->
+      set_seat_qty (fun _ -> prop_qty);
+      None)
+    [| prop_qty |];
+  let pm_label = pm_display props.payment_method in
+  let nav_links =
+    <nav className="cm-nav" ariaLabel="Workspace">
+      <Link href=(Route.url Web_paths.posts_index ()) class_name="cm-nav-link">
+        (React.string "Posts")
+      </Link>
+      <Link href=billing_url class_name="cm-nav-link is-active">
+        (React.string "Billing")
+      </Link>
+      (Dom_attrs.with_testid "html-billing-link"
+         <a href=props.html_companion_url className="cm-nav-link">
+           (React.string "HTMX Companion")
+         </a>)
+    </nav>
+  in
+  let post url fields =
+    Router.post ~data:(post_payload fields) ~preserve_scroll:true url
+  in
+  let open_portal ?flow () =
+    let base = [ ("return_path", Js.Json.string billing_url) ] in
+    let payload =
+      match flow with
+      | Some f -> ("flow", Js.Json.string f) :: base
+      | None -> base
+    in
+    post props.portal_url payload
+  in
+  let handle_quantity_submit ev =
+    React.Event.Form.preventDefault ev;
+    let clamped = max 1 (min 1000 seat_qty) in
+    post props.quantity_url
+      [
+        ("quantity", Js.Json.number (float_of_int clamped));
+        ("return_path", Js.Json.string billing_url);
+      ]
+  in
+  let state_banner =
+    match (props.state, props.subscription, props.confirming) with
+    | C.Trialing, Some sub, _ ->
+        let cutoff = Option.value ~default:"end of trial" sub.trial_ends_at in
+        Dom_attrs.with_testid "billing-banner-trialing"
+          <div role="status" className="cm-flash cm-flash-success">
+            (React.string
+               (Printf.sprintf
+                  "Free trial active through %s. You can cancel in one click \
+                   before renewal with zero charge."
+                  cutoff))
+          </div>
+    | C.Trialing, None, _ ->
+        let cutoff =
+          Option.value ~default:"end of trial" props.generic_trial_ends_at
+        in
+        Dom_attrs.with_testid "billing-banner-trialing"
+          <div role="status" className="cm-flash cm-flash-success">
+            (React.string
+               (Printf.sprintf
+                  "Free workspace trial active through %s. No card is on file \
+                   yet; choose a plan below before your trial ends to keep \
+                   full access."
+                  cutoff))
+          </div>
+    | C.Confirming, _, Some conf ->
+        Dom_attrs.with_testid "billing-banner-confirming"
+          <div role="status" className="cm-alert-warn">
+            (React.string
+               (Printf.sprintf
+                  "Confirming your checkout session (%s) with Stripe. Your \
+                   workspace unlocks automatically as soon as settlement \
+                   completes; please do not submit a second payment."
+                  conf.stripe_session_id))
+          </div>
+    | C.Past_due, sub_opt, _ ->
+        let inv_note =
+          match Option.bind sub_opt (fun (s : C.subscription_summary_dto) -> s.latest_invoice_id) with
+          | Some id -> Printf.sprintf "Payment action required for invoice %s" id
+          | None -> "Payment action required for your renewal invoice"
+        in
+        Dom_attrs.with_testid "billing-banner-past-due"
+          <div role="alert" className="cm-error-summary">
+            <p className="cm-error-heading">(React.string inv_note)</p>
+            <p>
+              (React.string
+                 "Your bank requested 3D Secure verification or an updated \
+                  card. Complete payment on Stripe's hosted Billing Portal to \
+                  avoid service interruption.")
+            </p>
+          </div>
+    | C.Grace, sub_opt, _ ->
+        let label =
+          match sub_opt with Some s -> s.plan_label | None -> "workspace"
+        in
+        let cutoff =
+          Option.bind sub_opt (fun (s : C.subscription_summary_dto) -> s.ends_at)
+          |> Option.value ~default:"period end"
+        in
+        Dom_attrs.with_testid "billing-banner-grace"
+          <div role="status" className="cm-alert-warn">
+            (React.string
+               (Printf.sprintf
+                  "Cancellation scheduled. Your %s entitlement remains active \
+                   until %s, and you will not be billed again unless you \
+                   resume."
+                  label cutoff))
+          </div>
+    | _ -> React.null
+  in
+  let render_plans_card () =
+    Dom_attrs.with_testid "billing-empty-plans-card"
+      <section className="cm-card">
+        <div className="cm-label-row">
+          <strong>(React.string "Choose a workspace plan")</strong>
+          (Dom_attrs.with_testid "billing-state-badge"
+             <span className="cm-badge">
+               (React.string "Hosted Checkout")
+             </span>)
+        </div>
+        <ul className="cm-post-list">
+          (props.plans
+          |> List.map (fun (plan : C.plan_option_dto) ->
+                 let btn_cls =
+                   if plan.is_primary then "cm-btn cm-btn-primary"
+                   else "cm-btn cm-btn-secondary"
+                 in
+                 let cta_label =
+                   match plan.trial_days with
+                   | Some d ->
+                       Printf.sprintf "Start %ld-day trial"
+                         (Starter_shared.Ids.Int32_count.to_int32 d)
+                   | None -> "Select " ^ plan.name
+                 in
+                 <li key=plan.price_id className="cm-post-item">
+                   <div>
+                     <strong>(React.string plan.name)</strong>
+                     <div className="cm-post-meta">
+                       (React.string
+                          (plan.price_formatted ^ " | " ^ plan.summary))
+                     </div>
+                   </div>
+                   (if props.billing_enabled then
+                      Dom_attrs.with_testid ("billing-select-" ^ plan.price_id)
+                        <button
+                          type_="button"
+                          className=btn_cls
+                          onClick=(fun _ ->
+                            post props.checkout_url
+                              [
+                                ("price_id", Js.Json.string plan.price_id);
+                                ("return_path", Js.Json.string billing_url);
+                              ])>
+                          (React.string cta_label)
+                        </button>
+                    else
+                      <span className="cm-post-meta">
+                        (React.string
+                           "Configure Stripe keys to enable checkout")
+                      </span>)
+                 </li>)
+          |> Array.of_list |> React.array)
+        </ul>
+      </section>
+  in
+  let render_subscription_card (sub : C.subscription_summary_dto) =
+    let qty_int = sub_quantity_int (Some sub) in
+    let pm_suffix =
+      match pm_label with
+      | Some s -> " | Default payment: " ^ s
+      | None -> ""
+    in
+    let meta_line =
+      match props.state with
+      | C.Trialing ->
+          let first_charge =
+            Option.value ~default:"end of trial" sub.trial_ends_at
+          in
+          Printf.sprintf "$0.00 due today | First %s charge on %s%s"
+            sub.price_formatted first_charge pm_suffix
+      | C.Past_due ->
+          Printf.sprintf "%s overdue | Automatic retry scheduled by Stripe%s"
+            sub.price_formatted pm_suffix
+      | C.Grace ->
+          let cutoff = Option.value ~default:"period end" sub.ends_at in
+          Printf.sprintf
+            "Access ends %s | Resuming restores recurring renewal without a \
+             new checkout%s"
+            cutoff pm_suffix
+      | _ ->
+          let renewal =
+            Option.value ~default:"upcoming cycle" sub.current_period_end
+          in
+          Printf.sprintf "%s | Next renewal on %s%s" sub.price_formatted renewal
+            pm_suffix
+    in
+    Dom_attrs.with_testid "billing-subscription-card"
+      <section className="cm-card">
+        <div className="cm-label-row">
+          <strong>
+            (React.string
+               (Printf.sprintf "%s (%d %s)" sub.plan_label qty_int
+                  (if qty_int = 1 then "seat" else "seats")))
+          </strong>
+          (Dom_attrs.with_testid "billing-state-badge"
+             <span className="cm-badge">
+               (React.string (state_badge_label props.state))
+             </span>)
+        </div>
+        <p className="cm-post-meta">(React.string meta_line)</p>
+        (match (props.billing_enabled, props.state) with
+        | true, (C.Active | C.Trialing) ->
+            <div className="cm-actions">
+              (Dom_attrs.with_testid "billing-quantity-form"
+                 <form className="cm-actions" onSubmit=handle_quantity_submit>
+                   <label htmlFor="billing-seat-qty" className="cm-post-meta">
+                     (React.string "Seats:")
+                   </label>
+                   <input
+                     id="billing-seat-qty"
+                     type_="number"
+                     min="1"
+                     max="1000"
+                     value=(string_of_int seat_qty)
+                     onChange=(fun ev ->
+                       let raw = (React.Event.Form.target ev)##value in
+                       match int_of_string_opt raw with
+                       | Some n -> set_seat_qty (fun _ -> n)
+                       | None -> ())
+                     className="cm-input"
+                     style=(ReactDOM.Style.make ~width:"84px" ())
+                   />
+                   (Dom_attrs.with_testid "billing-quantity-submit"
+                      <button type_="submit" className="cm-btn cm-btn-secondary">
+                        (React.string "Update seats")
+                      </button>)
+                 </form>)
+              (match
+                 ( props.active_swap_target_price_id,
+                   props.active_swap_target_label )
+               with
+              | Some target_price, Some target_label ->
+                  Dom_attrs.with_testid "billing-swap-btn"
+                    <button
+                      type_="button"
+                      className="cm-btn cm-btn-secondary"
+                      onClick=(fun _ ->
+                        post props.swap_url
+                          [
+                            ("price_id", Js.Json.string target_price);
+                            ( "proration_behavior",
+                              Js.Json.string "create_prorations" );
+                            ("return_path", Js.Json.string billing_url);
+                          ])>
+                      (React.string target_label)
+                    </button>
+              | _ -> React.null)
+              (Dom_attrs.with_testid "billing-cancel-btn"
+                 <button
+                   type_="button"
+                   className="cm-btn cm-btn-secondary"
+                   onClick=(fun _ ->
+                     post props.cancel_url
+                       [ ("return_path", Js.Json.string billing_url) ])>
+                   (React.string "Cancel at period end")
+                 </button>)
+            </div>
+        | _ -> React.null)
+      </section>
+  in
+  let invoices_card =
+    match props.state with
+    | C.Empty | C.Confirming -> React.null
+    | _ ->
+        Dom_attrs.with_testid "billing-invoices-card"
+          <section className="cm-card">
+            <div className="cm-label-row">
+              <strong>(React.string "Invoices and one-time receipts")</strong>
+              <span className="cm-post-meta">
+                (React.string "Hosted PDFs served by Stripe")
+              </span>
+            </div>
+            <ul className="cm-post-list">
+              (match props.invoices with
+              | [] ->
+                  <li className="cm-post-item">
+                    <span className="cm-post-meta">
+                      (React.string "No finalized invoices recorded yet.")
+                    </span>
+                  </li>
+              | invoices ->
+                  invoices
+                  |> List.map (fun (inv : C.invoice_row_dto) ->
+                         let tax_part =
+                           match inv.tax_formatted with
+                           | Some t -> Printf.sprintf " (incl. %s tax)" t
+                           | None -> ""
+                         in
+                         <li key=inv.stripe_invoice_id className="cm-post-item">
+                           <div>
+                             <strong>
+                               (React.string
+                                  (inv.number ^ " | " ^ inv.description))
+                             </strong>
+                             <div className="cm-post-meta">
+                               (React.string
+                                  (Printf.sprintf "%s | %s%s | %s" inv.created_at
+                                     inv.total_formatted tax_part inv.status))
+                             </div>
+                           </div>
+                           <span className="cm-badge">
+                             (React.string inv.status)
+                           </span>
+                         </li>)
+                  |> Array.of_list |> React.array)
+            </ul>
+          </section>
+  in
+  Dom_attrs.with_data
+    [ ("data-page-component", "Settings/Billing"); ("data-billing-state", tag) ]
+    <div>
+      <Head title="Billing and Subscription" />
+      <Components.Layout_shell badge="Inertia v3 + SAQ A" nav_links page>
+        <div className="cm-header-row">
+          <h1>(React.string "Billing and Subscription")</h1>
+          (match (props.billing_enabled, props.state, props.subscription) with
+          | true, C.Active, _ | true, C.Trialing, Some _ ->
+              <div className="cm-actions">
+                (Dom_attrs.with_testid "billing-portal-primary"
+                   <button
+                     type_="button"
+                     className="cm-btn cm-btn-primary"
+                     onClick=(fun _ -> open_portal ())>
+                     (React.string "Manage in Stripe Billing Portal")
+                   </button>)
+              </div>
+          | true, C.Grace, _ ->
+              <div className="cm-actions">
+                (Dom_attrs.with_testid "billing-resume-btn"
+                   <button
+                     type_="button"
+                     className="cm-btn cm-btn-primary"
+                     onClick=(fun _ ->
+                       post props.resume_url
+                         [ ("return_path", Js.Json.string billing_url) ])>
+                     (React.string "Resume subscription")
+                   </button>)
+                (Dom_attrs.with_testid "billing-portal-secondary"
+                   <button
+                     type_="button"
+                     className="cm-btn cm-btn-secondary"
+                     onClick=(fun _ -> open_portal ())>
+                     (React.string "Billing Portal")
+                   </button>)
+              </div>
+          | true, C.Past_due, _ ->
+              <div className="cm-actions">
+                (Dom_attrs.with_testid "billing-update-pm-btn"
+                   <button
+                     type_="button"
+                     className="cm-btn cm-btn-primary"
+                     onClick=(fun _ ->
+                       open_portal ~flow:"payment_method_update" ())>
+                     (React.string "Update payment method in Stripe")
+                   </button>)
+                (Dom_attrs.with_testid "billing-portal-cancel-exit"
+                   <button
+                     type_="button"
+                     className="cm-btn cm-btn-secondary"
+                     onClick=(fun _ -> open_portal ())>
+                     (React.string "Cancel or manage")
+                   </button>)
+              </div>
+          | _ -> React.null)
+        </div>
+        (match props.flash_notice with
+        | Some msg ->
+            Dom_attrs.with_testid "billing-flash-notice"
+              <div role="status" className="cm-flash cm-flash-success">
+                (React.string msg)
+              </div>
+        | None -> React.null)
+        (match props.flash_error with
+        | Some msg ->
+            Dom_attrs.with_testid "billing-flash-error"
+              <div role="alert" className="cm-error-summary">
+                (React.string msg)
+              </div>
+        | None -> React.null)
+        state_banner
+        (match (props.state, props.subscription, props.confirming) with
+        | C.Confirming, _, Some conf ->
+            let expected_part =
+              match conf.expected_amount_formatted with
+              | Some amt -> Printf.sprintf "%s (%s)" conf.expected_plan_label amt
+              | None -> conf.expected_plan_label
+            in
+            Dom_attrs.with_testid "billing-confirming-card"
+              <section className="cm-card">
+                <div className="cm-label-row">
+                  <strong>
+                    (React.string "Awaiting signed Stripe webhook settlement")
+                  </strong>
+                  (Dom_attrs.with_testid "billing-state-badge"
+                     <span className="cm-badge">
+                       (React.string "Pending webhook")
+                     </span>)
+                </div>
+                <p className="cm-post-meta">
+                  (React.string
+                     (Printf.sprintf "Session %s | Expected: %s | Checked at %s"
+                        conf.stripe_session_id expected_part conf.checked_at))
+                </p>
+                <div className="cm-actions">
+                  (Dom_attrs.with_testid "billing-refresh-status"
+                     <button
+                       type_="button"
+                       className="cm-btn cm-btn-secondary"
+                       onClick=(fun _ -> Router.reload ~preserve_scroll:true ())>
+                       (React.string "Refresh status")
+                     </button>)
+                </div>
+              </section>
+        | C.Empty, _, _ | C.Trialing, None, _ -> render_plans_card ()
+        | _, Some sub, _ -> render_subscription_card sub
+        | _ -> render_plans_card ())
+        invoices_card
+      </Components.Layout_shell>
+    </div>

@@ -130,3 +130,11 @@ val post_form :
 (** Sends an authenticated [POST] [application/x-www-form-urlencoded] request to
     [api_base ^ path] with [Stripe-Version], [Idempotency-Key], and automatic
     secret redaction. *)
+
+val delete :
+  t ->
+  ?query:(string * string) list ->
+  string ->
+  (Yojson.Safe.t, api_error) result
+(** Sends an authenticated [DELETE] request to [api_base ^ path] with
+    [Stripe-Version] and automatic secret redaction. *)

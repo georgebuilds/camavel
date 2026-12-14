@@ -108,3 +108,92 @@ export interface ResetPasswordPageProps {
   initial_token: string;
   initial_email: string | null;
 }
+
+export type BillingStateDto =
+  | { kind: "active" }
+  | { kind: "trialing" }
+  | { kind: "confirming" }
+  | { kind: "past_due" }
+  | { kind: "grace" }
+  | { kind: "empty" };
+
+export interface PaymentMethodDto {
+  kind: string | null;
+  brand: string | null;
+  last4: string | null;
+  exp_month: Int32Count | null;
+  exp_year: Int32Count | null;
+}
+
+export interface SubscriptionItemDto {
+  stripe_item_id: string;
+  price_id: string;
+  product_id: string;
+  billing_scheme: string;
+  quantity: Int32Count | null;
+}
+
+export interface SubscriptionSummaryDto {
+  stripe_subscription_id: string;
+  subscription_name: string;
+  plan_label: string;
+  price_formatted: string;
+  status: string;
+  currency: string;
+  quantity: Int32Count | null;
+  items: SubscriptionItemDto[];
+  current_period_end: string | null;
+  trial_ends_at: string | null;
+  ends_at: string | null;
+  cancel_at_period_end: boolean;
+  latest_invoice_id: string | null;
+}
+
+export interface ConfirmingSessionDto {
+  stripe_session_id: string;
+  expected_plan_label: string;
+  expected_amount_formatted: string | null;
+  checked_at: string;
+}
+
+export interface InvoiceRowDto {
+  stripe_invoice_id: string;
+  number: string;
+  description: string;
+  status: string;
+  total_formatted: string;
+  tax_formatted: string | null;
+  created_at: string;
+  is_action_required: boolean;
+}
+
+export interface PlanOptionDto {
+  price_id: string;
+  name: string;
+  price_formatted: string;
+  summary: string;
+  trial_days: Int32Count | null;
+  is_primary: boolean;
+}
+
+export interface BillingSettingsProps {
+  state: BillingStateDto;
+  billing_enabled: boolean;
+  flash_notice: string | null;
+  flash_error: string | null;
+  subscription: SubscriptionSummaryDto | null;
+  payment_method: PaymentMethodDto | null;
+  confirming: ConfirmingSessionDto | null;
+  invoices: InvoiceRowDto[];
+  plans: PlanOptionDto[];
+  active_swap_target_price_id: string | null;
+  active_swap_target_label: string | null;
+  checkout_url: string;
+  portal_url: string;
+  swap_url: string;
+  quantity_url: string;
+  cancel_url: string;
+  resume_url: string;
+  refresh_url: string;
+  html_companion_url: string;
+}

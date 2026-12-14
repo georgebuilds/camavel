@@ -1,0 +1,196 @@
+(* MIT License. 6-state /settings/billing page in Melange + reason-react. *)
+
+open Camavel_inertia_melange
+module Route = Camavel_shared.Route
+module Web_paths = Starter_shared.Web_paths
+module C = Starter_shared.Billing_contract
+
+let state_tag = function
+  | C.Active -> "active"
+  | C.Trialing -> "trialing"
+  | C.Confirming -> "confirming"
+  | C.Past_due -> "past_due"
+  | C.Grace -> "grace"
+  | C.Empty -> "empty"
+
+let state_badge_label = function
+  | C.Active -> "Active"
+  | C.Trialing -> "Trialing"
+  | C.Confirming -> "Pending webhook"
+  | C.Past_due -> "Past due"
+  | C.Grace -> "Grace period"
+  | C.Empty -> "Hosted Checkout"
+
+let post_payload (pairs : (string * string) list) : Js.Json.t =
+  let dict = Js.Dict.empty () in
+  List.iter (fun (k, v) -> Js.Dict.set dict k (Js.Json.string v)) pairs;
+  Js.Json.object_ dict
+
+let render ~(props : C.billing_settings_props)
+    ~(page : C.billing_settings_props Page.t) =
+  let tag = state_tag props.state in
+  let billing_url = Route.url Web_paths.billing_settings () in
+  let nav_links =
+    <nav className="cm-nav" ariaLabel="Workspace">
+      <Link href=(Route.url Web_paths.posts_index ()) class_name="cm-nav-link">
+        (React.string "Posts")
+      </Link>
+      <Link href=billing_url class_name="cm-nav-link is-active">
+        (React.string "Billing")
+      </Link>
+      (Dom_attrs.with_testid "html-billing-link"
+         <a href=props.html_companion_url className="cm-nav-link">
+           (React.string "HTMX Companion")
+         </a>)
+    </nav>
+  in
+  let post url fields =
+    Router.post ~data:(post_payload fields) ~preserve_scroll:true url
+  in
+  Dom_attrs.with_data
+    [ ("data-page-component", "Settings/Billing"); ("data-billing-state", tag) ]
+    <div>
+      <Head title="Billing and Subscription" />
+      <Components.Layout_shell badge="Inertia v3 + SAQ A" nav_links page>
+        <div className="cm-header-row">
+          <h1>(React.string "Billing and Subscription")</h1>
+          (match (props.billing_enabled, props.state) with
+          | true, (C.Active | C.Trialing) ->
+              <div className="cm-actions">
+                <button
+                  type_="button"
+                  className="cm-btn cm-btn-primary"
+                  onClick=(fun _ ->
+                    post props.portal_url [ ("return_path", billing_url) ])>
+                  (React.string "Manage in Stripe Billing Portal")
+                </button>
+              </div>
+          | true, C.Grace ->
+              <div className="cm-actions">
+                <button
+                  type_="button"
+                  className="cm-btn cm-btn-primary"
+                  onClick=(fun _ ->
+                    post props.resume_url [ ("return_path", billing_url) ])>
+                  (React.string "Resume subscription")
+                </button>
+                <button
+                  type_="button"
+                  className="cm-btn cm-btn-secondary"
+                  onClick=(fun _ ->
+                    post props.portal_url [ ("return_path", billing_url) ])>
+                  (React.string "Billing Portal")
+                </button>
+              </div>
+          | true, C.Past_due ->
+              <div className="cm-actions">
+                <button
+                  type_="button"
+                  className="cm-btn cm-btn-primary"
+                  onClick=(fun _ ->
+                    post props.portal_url
+                      [
+                        ("flow", "payment_method_update");
+                        ("return_path", billing_url);
+                      ])>
+                  (React.string "Update payment method in Stripe")
+                </button>
+                <button
+                  type_="button"
+                  className="cm-btn cm-btn-secondary"
+                  onClick=(fun _ ->
+                    post props.portal_url [ ("return_path", billing_url) ])>
+                  (React.string "Cancel or manage")
+                </button>
+              </div>
+          | _ -> React.null)
+        </div>
+        (match props.flash_notice with
+        | Some msg ->
+            <div role="status" className="cm-flash cm-flash-success">
+              (React.string msg)
+            </div>
+        | None -> React.null)
+        (match props.flash_error with
+        | Some msg ->
+            <div role="alert" className="cm-error-summary">
+              (React.string msg)
+            </div>
+        | None -> React.null)
+        (match (props.state, props.subscription, props.confirming) with
+        | C.Confirming, _, Some conf ->
+            <section className="cm-card">
+              <div className="cm-label-row">
+                <strong>
+                  (React.string "Awaiting signed Stripe webhook settlement")
+                </strong>
+                <span className="cm-badge">(React.string "Pending webhook")</span>
+              </div>
+              <p className="cm-post-meta">
+                (React.string
+                   ("Session " ^ conf.stripe_session_id ^ " | Expected: "
+                  ^ conf.expected_plan_label ^ " | Checked at "
+                  ^ conf.checked_at))
+              </p>
+              <button
+                type_="button"
+                className="cm-btn cm-btn-secondary"
+                onClick=(fun _ -> Router.reload ~preserve_scroll:true ())>
+                (React.string "Refresh status")
+              </button>
+            </section>
+        | C.Empty, _, _ ->
+            <section className="cm-card">
+              <div className="cm-label-row">
+                <strong>(React.string "Choose a workspace plan")</strong>
+                <span className="cm-badge">(React.string "Hosted Checkout")</span>
+              </div>
+              <ul className="cm-post-list">
+                (props.plans
+                |> List.map (fun (plan : C.plan_option_dto) ->
+                       let btn_cls =
+                         if plan.is_primary then "cm-btn cm-btn-primary"
+                         else "cm-btn cm-btn-secondary"
+                       in
+                       <li key=plan.price_id className="cm-post-item">
+                         <div>
+                           <strong>(React.string plan.name)</strong>
+                           <div className="cm-post-meta">
+                             (React.string
+                                (plan.price_formatted ^ " | " ^ plan.summary))
+                           </div>
+                         </div>
+                         (if props.billing_enabled then
+                            <button
+                              type_="button"
+                              className=btn_cls
+                              onClick=(fun _ ->
+                                post props.checkout_url
+                                  [
+                                    ("price_id", plan.price_id);
+                                    ("return_path", billing_url);
+                                  ])>
+                              (React.string ("Select " ^ plan.name))
+                            </button>
+                          else
+                            <span className="cm-post-meta">
+                              (React.string
+                                 "Configure Stripe keys to enable checkout")
+                            </span>)
+                       </li>)
+                |> Array.of_list |> React.array)
+              </ul>
+            </section>
+        | _, Some sub, _ ->
+            <section className="cm-card">
+              <div className="cm-label-row">
+                <strong>(React.string sub.plan_label)</strong>
+                <span className="cm-badge">
+                  (React.string (state_badge_label props.state))
+                </span>
+              </div>
+              <p className="cm-post-meta">(React.string sub.price_formatted)</p>
+            </section>
+        | _ -> React.null)
+      </Components.Layout_shell>
+    </div>

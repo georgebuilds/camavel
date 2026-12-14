@@ -183,11 +183,57 @@ let json_string_or_id key obj =
   | Some (`Assoc _ as nested) -> json_string "id" nested
   | _ -> None
 
-let is_valid_http_url raw =
+let has_control_char s =
+  let found = ref false in
+  for i = 0 to String.length s - 1 do
+    let code = Char.code (String.unsafe_get s i) in
+    if code < 0x20 || code = 0x7f then found := true
+  done;
+  !found
+
+let validate_redirect_url ~environment ~label raw =
+  if String.length raw = 0 || has_control_char raw then
+    Error (label ^ " must be a valid URL without control characters")
+  else
+    let uri = Uri.of_string raw in
+    match (Uri.scheme uri, Uri.host uri, Uri.userinfo uri) with
+    | Some "https", Some host, None when String.length host > 0 -> Ok raw
+    | Some "http", Some host, None
+      when environment <> Config.Production && String.length host > 0 ->
+        Ok raw
+    | Some "http", Some _, None ->
+        Error (label ^ " must use https:// in production")
+    | _ -> Error (label ^ " must be a valid http(s) URL without userinfo")
+
+let normalized_origin raw =
   let uri = Uri.of_string raw in
-  match (Uri.scheme uri, Uri.host uri) with
-  | Some ("https" | "http"), Some host when String.length host > 0 -> true
-  | _ -> false
+  match (Uri.scheme uri, Uri.host uri, Uri.userinfo uri) with
+  | Some scheme, Some host, None when String.length host > 0 -> (
+      let scheme = String.lowercase_ascii scheme in
+      let host = String.lowercase_ascii host in
+      match (scheme, Uri.port uri) with
+      | "https", None -> Some ("https", host, 443)
+      | "http", None -> Some ("http", host, 80)
+      | ("https" | "http"), Some port -> Some (scheme, host, port)
+      | _ -> None)
+  | _ -> None
+
+let derive_idempotency_key ~clock ~scope ~parts =
+  let salt = Camavel.Uuid_v7.generate_string ~clock () in
+  let payload = String.concat "\x00" (scope :: (parts @ [ salt ])) in
+  let digest = Camavel_http.Session.sha256_token payload in
+  Ids.Idempotency_key.of_string_exn ("facture:" ^ scope ^ ":" ^ digest)
+
+let ptime_to_unix_s t = Int64.of_float (Ptime.to_float_s t)
+
+let extract_pm_summary_from_pm_obj pm_obj =
+  let pm_kind = json_string "type" pm_obj in
+  let card_obj = json_member "card" pm_obj in
+  let pm_brand = Option.bind card_obj (json_string "brand") in
+  let pm_last4 = Option.bind card_obj (json_string "last4") in
+  let pm_exp_month = Option.bind card_obj (json_int "exp_month") in
+  let pm_exp_year = Option.bind card_obj (json_int "exp_year") in
+  (pm_kind, pm_brand, pm_last4, pm_exp_month, pm_exp_year)
 
 let is_hex_char = function
   | '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true
@@ -318,6 +364,25 @@ module Customers = struct
                     Error
                       (Client.Decode_error "Failed to persist billing_customers")
                 )))
+
+  let set_generic_trial service ~owner ~trial_ends_at =
+    let now = now_ptime service.clock in
+    let valid_ts =
+      match trial_ends_at with
+      | None -> true
+      | Some ends_at -> Ptime.compare ends_at now > 0
+    in
+    if not valid_ts then Error `Invalid_trial_end
+    else
+      Camavel_db.Tx.transaction service.pool (fun tx ->
+          match Store.lock_customer_by_owner_tx tx owner with
+          | None -> Error `Customer_not_found
+          | Some _ -> (
+              match
+                Store.set_customer_trial_ends_at tx ~owner ~trial_ends_at ~now
+              with
+              | Some updated -> Ok updated
+              | None -> Error `Customer_not_found))
 end
 
 (* === Checkout === *)
@@ -356,12 +421,17 @@ module Checkout = struct
   let pp_error fmt err = Format.pp_print_string fmt (error_to_string err)
   let default_session_ttl_s = 1_800
 
-  let validate_urls ~success_url ~cancel_url =
-    if not (is_valid_http_url success_url) then
-      Error (Invalid_input "success_url must be a valid http(s) URL")
-    else if not (is_valid_http_url cancel_url) then
-      Error (Invalid_input "cancel_url must be a valid http(s) URL")
-    else Ok ()
+  let validate_urls ~environment ~success_url ~cancel_url =
+    match
+      validate_redirect_url ~environment ~label:"success_url" success_url
+    with
+    | Error msg -> Error (Invalid_input msg)
+    | Ok _ -> (
+        match
+          validate_redirect_url ~environment ~label:"cancel_url" cancel_url
+        with
+        | Error msg -> Error (Invalid_input msg)
+        | Ok _ -> Ok ())
 
   let encode_line_items items =
     if items = [] then
@@ -504,7 +574,11 @@ module Checkout = struct
     if ttl_s < 60 || ttl_s > 86_400 then
       Error (Invalid_input "ttl_s must be between 60 and 86400 seconds")
     else
-      match validate_urls ~success_url ~cancel_url with
+      match
+        validate_urls
+          ~environment:(Config.environment (config service))
+          ~success_url ~cancel_url
+      with
       | Error e -> Error e
       | Ok () -> (
           match encode_line_items items with
@@ -795,7 +869,14 @@ module Checkout = struct
                                     Result.to_option
                                       (Ids.Checkout_session_id.of_string s))
                               in
-                              let url_opt = json_string "url" json in
+                              let url_opt =
+                                Option.bind (json_string "url" json) (fun u ->
+                                    Result.to_option
+                                      (validate_redirect_url
+                                         ~environment:
+                                           (Config.environment (config service))
+                                         ~label:"checkout url" u))
+                              in
                               match (id_opt, url_opt) with
                               | Some stripe_id, Some url
                                 when String.length url > 0 ->
@@ -1035,6 +1116,33 @@ module Reconcile = struct
                       (fun s -> Result.to_option (Ids.Invoice_id.of_string s))
                   in
                   let now = now_ptime service.clock in
+                  (* If Stripe expanded default_payment_method on the subscription,
+                     opportunistically refresh cached non-PII display fields on the
+                     active customer row. *)
+                  (match json_member "default_payment_method" json with
+                  | Some (`Assoc _ as pm_obj) -> (
+                      let pm_kind, pm_brand, pm_last4, pm_exp_month, pm_exp_year
+                          =
+                        extract_pm_summary_from_pm_obj pm_obj
+                      in
+                      if Option.is_some pm_kind || Option.is_some pm_last4 then
+                        match Store.find_customer_by_id_tx tx customer_id with
+                        | Some cust when Option.is_none cust.anonymized_at -> (
+                            match
+                              Billable.of_columns ~owner_kind:cust.owner_kind
+                                ~owner_id:cust.owner_id
+                            with
+                            | Ok owner ->
+                                ignore
+                                  (Store.upsert_customer tx ~id:cust.id ~owner
+                                     ~stripe_customer_id:cust.stripe_customer_id
+                                     ~livemode:cust.livemode ?pm_kind ?pm_brand
+                                     ?pm_last4 ?pm_exp_month ?pm_exp_year
+                                     ~tax_exempt:cust.tax_exempt
+                                     ?trial_ends_at:cust.trial_ends_at ~now ())
+                            | Error _ -> ())
+                        | _ -> ())
+                  | _ -> ());
                   let id =
                     Camavel.Uuid_v7.generate_string ~clock:service.clock ()
                   in
@@ -1147,6 +1255,11 @@ module Reconcile = struct
                     | Some sid when String.equal mode_str "subscription" -> (
                         match
                           Client.get service.client
+                            ~query:
+                              [
+                                ("expand[]", "default_payment_method");
+                                ("expand[]", "latest_invoice");
+                              ]
                             ("/v1/subscriptions/"
                             ^ Uri.pct_encode (Ids.Subscription_id.to_string sid)
                             )
@@ -1332,6 +1445,11 @@ module Reconcile = struct
         | Ok _ -> (
             match
               Client.get service.client
+                ~query:
+                  [
+                    ("expand[]", "default_payment_method");
+                    ("expand[]", "latest_invoice");
+                  ]
                 ("/v1/subscriptions/" ^ Uri.pct_encode obj_id)
             with
             | Error api_err ->
@@ -1651,6 +1769,869 @@ module Reconcile = struct
     match Store.find_webhook_event_by_stripe_id service.pool event_id with
     | None -> Error "webhook_event_not_found"
     | Some evt -> reconcile_event service evt
+end
+
+(* === Multi-Item Subscription Mutations & Lifecycle === *)
+
+module Subscriptions = struct
+  type proration_behavior = Create_prorations | Always_invoice | No_proration
+
+  let proration_behavior_to_string = function
+    | Create_prorations -> "create_prorations"
+    | Always_invoice -> "always_invoice"
+    | No_proration -> "none"
+
+  let equal_proration_behavior a b = a = b
+
+  let pp_proration_behavior fmt v =
+    Format.pp_print_string fmt (proration_behavior_to_string v)
+
+  type payment_behavior =
+    | Allow_incomplete
+    | Default_incomplete
+    | Error_if_incomplete
+    | Pending_if_incomplete
+
+  let payment_behavior_to_string = function
+    | Allow_incomplete -> "allow_incomplete"
+    | Default_incomplete -> "default_incomplete"
+    | Error_if_incomplete -> "error_if_incomplete"
+    | Pending_if_incomplete -> "pending_if_incomplete"
+
+  let equal_payment_behavior a b = a = b
+
+  let pp_payment_behavior fmt v =
+    Format.pp_print_string fmt (payment_behavior_to_string v)
+
+  type billing_cycle_anchor = Unchanged | Now
+
+  let billing_cycle_anchor_to_string = function
+    | Unchanged -> "unchanged"
+    | Now -> "now"
+
+  let equal_billing_cycle_anchor a b = a = b
+
+  let pp_billing_cycle_anchor fmt v =
+    Format.pp_print_string fmt (billing_cycle_anchor_to_string v)
+
+  type trial_end = Keep_trial | End_now | Until of Ptime.t
+
+  type item_mutation =
+    | Add_price of { price : Ids.Price_id.t; quantity : int option }
+    | Update_item of {
+        item_id : Ids.Subscription_item_id.t;
+        price : Ids.Price_id.t option;
+        quantity : int option;
+      }
+    | Remove_item of {
+        item_id : Ids.Subscription_item_id.t;
+        clear_usage : bool;
+      }
+
+  type error =
+    | Invalid_input of string
+    | Not_found
+    | Owner_mismatch
+    | Customer_anonymized
+    | Not_on_grace_period
+    | Already_canceled
+    | Stripe_api of Client.api_error
+
+  let error_to_string = function
+    | Invalid_input msg -> "Invalid subscription mutation: " ^ msg
+    | Not_found -> "Subscription not found"
+    | Owner_mismatch -> "Subscription does not belong to billable owner"
+    | Customer_anonymized ->
+        "Cannot mutate subscription for an anonymized billing customer"
+    | Not_on_grace_period ->
+        "Subscription is not in an active cancellation grace period"
+    | Already_canceled -> "Subscription is already canceled"
+    | Stripe_api err -> Client.api_error_to_string err
+
+  let pp_error fmt err = Format.pp_print_string fmt (error_to_string err)
+
+  let load_owned_subscription service ~owner ~subscription_id =
+    Camavel_db.Tx.transaction service.pool (fun tx ->
+        let active_cust = Store.lock_customer_by_owner_tx tx owner in
+        match Store.find_subscription_by_stripe_id_tx tx subscription_id with
+        | None -> Error Not_found
+        | Some sub -> (
+            match active_cust with
+            | Some cust when String.equal cust.id sub.customer_id ->
+                Ok (cust, sub)
+            | Some _ -> Error Owner_mismatch
+            | None -> (
+                match Store.find_customer_by_id_tx tx sub.customer_id with
+                | Some sub_cust when Option.is_some sub_cust.anonymized_at ->
+                    Error Customer_anonymized
+                | _ -> Error Owner_mismatch)))
+
+  let ensure_mutable (sub : Subscription.t) =
+    match sub.stripe_status with
+    | Subscription.Canceled -> Error Already_canceled
+    | Subscription.Incomplete_expired ->
+        Error
+          (Invalid_input
+             "Cannot mutate a subscription in incomplete_expired status")
+    | _ -> Ok ()
+
+  let persist_subscription_response service ~(cust : Store.customer) json =
+    let expected_livemode = Config.livemode (config service) in
+    let obj_livemode =
+      Option.value ~default:expected_livemode (json_bool "livemode" json)
+    in
+    if obj_livemode <> expected_livemode then
+      Error
+        (Stripe_api
+           (Client.Decode_error "Stripe subscription response livemode mismatch"))
+    else
+      let resp_cust_ok =
+        match
+          Option.bind (json_string_or_id "customer" json) (fun s ->
+              Result.to_option (Ids.Customer_id.of_string s))
+        with
+        | None -> true
+        | Some cid -> Ids.Customer_id.equal cid cust.stripe_customer_id
+      in
+      if not resp_cust_ok then Error Owner_mismatch
+      else
+        Camavel_db.Tx.transaction service.pool (fun tx ->
+            match
+              Store.lock_customer_by_stripe_id_tx tx cust.stripe_customer_id
+            with
+            | None -> Error Not_found
+            | Some locked when Option.is_some locked.anonymized_at ->
+                Error Customer_anonymized
+            | Some locked -> (
+                match
+                  Reconcile.sync_subscription_json service tx
+                    ~customer_id:locked.id json
+                with
+                | Ok sub -> Ok sub
+                | Error msg -> Error (Stripe_api (Client.Decode_error msg))))
+
+  let encode_item_mutations ~(sub : Subscription.t) mutations =
+    if mutations = [] then
+      Error (Invalid_input "At least one item mutation is required")
+    else
+      let rec loop idx acc = function
+        | [] -> Ok (List.rev acc)
+        | Add_price { price; quantity } :: rest -> (
+            match quantity with
+            | Some q when q <= 0 ->
+                Error (Invalid_input "Added item quantity must be positive")
+            | _ ->
+                let base =
+                  [
+                    ( Printf.sprintf "items[%d][price]" idx,
+                      Ids.Price_id.to_string price );
+                  ]
+                  @
+                  match quantity with
+                  | Some q ->
+                      [
+                        ( Printf.sprintf "items[%d][quantity]" idx,
+                          string_of_int q );
+                      ]
+                  | None -> []
+                in
+                loop (idx + 1) (List.rev_append base acc) rest)
+        | Update_item { item_id; price; quantity } :: rest -> (
+            if Option.is_none price && Option.is_none quantity then
+              Error
+                (Invalid_input
+                   "Update_item requires at least one of price or quantity")
+            else if
+              sub.items <> []
+              && Option.is_none (Subscription.find_item_by_id item_id sub)
+            then
+              Error
+                (Invalid_input
+                   ("Subscription item "
+                   ^ Ids.Subscription_item_id.to_string item_id
+                   ^ " does not belong to this subscription"))
+            else
+              match quantity with
+              | Some q when q <= 0 ->
+                  Error (Invalid_input "Item quantity must be positive")
+              | _ ->
+                  let base =
+                    [
+                      ( Printf.sprintf "items[%d][id]" idx,
+                        Ids.Subscription_item_id.to_string item_id );
+                    ]
+                    @ (match price with
+                      | Some p ->
+                          [
+                            ( Printf.sprintf "items[%d][price]" idx,
+                              Ids.Price_id.to_string p );
+                          ]
+                      | None -> [])
+                    @
+                    match quantity with
+                    | Some q ->
+                        [
+                          ( Printf.sprintf "items[%d][quantity]" idx,
+                            string_of_int q );
+                        ]
+                    | None -> []
+                  in
+                  loop (idx + 1) (List.rev_append base acc) rest)
+        | Remove_item { item_id; clear_usage } :: rest ->
+            if
+              sub.items <> []
+              && Option.is_none (Subscription.find_item_by_id item_id sub)
+            then
+              Error
+                (Invalid_input
+                   ("Subscription item "
+                   ^ Ids.Subscription_item_id.to_string item_id
+                   ^ " does not belong to this subscription"))
+            else
+              let base =
+                [
+                  ( Printf.sprintf "items[%d][id]" idx,
+                    Ids.Subscription_item_id.to_string item_id );
+                  (Printf.sprintf "items[%d][deleted]" idx, "true");
+                ]
+                @
+                if clear_usage then
+                  [ (Printf.sprintf "items[%d][clear_usage]" idx, "true") ]
+                else []
+              in
+              loop (idx + 1) (List.rev_append base acc) rest
+      in
+      loop 0 [] mutations
+
+  let encode_billing_cycle_anchor = function
+    | Unchanged -> []
+    | Now -> [ ("billing_cycle_anchor[type]", "now") ]
+
+  let encode_trial_end ~now = function
+    | Keep_trial -> Ok []
+    | End_now -> Ok [ ("trial_end", "now") ]
+    | Until ts ->
+        if Ptime.compare ts now <= 0 then
+          Error (Invalid_input "trial_end timestamp must be in the future")
+        else Ok [ ("trial_end", Int64.to_string (ptime_to_unix_s ts)) ]
+
+  let subscription_path subscription_id =
+    "/v1/subscriptions/"
+    ^ Uri.pct_encode (Ids.Subscription_id.to_string subscription_id)
+
+  let expand_fields =
+    [ ("expand[]", "latest_invoice"); ("expand[]", "default_payment_method") ]
+
+  let sync service ~owner ~subscription_id =
+    match load_owned_subscription service ~owner ~subscription_id with
+    | Error e -> Error e
+    | Ok (cust, _sub) -> (
+        match
+          Client.get service.client ~query:expand_fields
+            (subscription_path subscription_id)
+        with
+        | Error err -> Error (Stripe_api err)
+        | Ok json -> persist_subscription_response service ~cust json)
+
+  let mutate_items service ~owner ~subscription_id ~mutations
+      ?(proration_behavior = Create_prorations)
+      ?(payment_behavior = Pending_if_incomplete)
+      ?(billing_cycle_anchor = Unchanged) ?(trial_end = Keep_trial)
+      ?idempotency_key () =
+    match load_owned_subscription service ~owner ~subscription_id with
+    | Error e -> Error e
+    | Ok (cust, sub) -> (
+        match ensure_mutable sub with
+        | Error e -> Error e
+        | Ok () -> (
+            let now = now_ptime service.clock in
+            match
+              ( encode_item_mutations ~sub mutations,
+                encode_trial_end ~now trial_end )
+            with
+            | Error e, _ | _, Error e -> Error e
+            | Ok item_fields, Ok trial_fields -> (
+                let fields =
+                  item_fields
+                  @ [
+                      ( "proration_behavior",
+                        proration_behavior_to_string proration_behavior );
+                      ( "payment_behavior",
+                        payment_behavior_to_string payment_behavior );
+                    ]
+                  @ encode_billing_cycle_anchor billing_cycle_anchor
+                  @ trial_fields @ expand_fields
+                in
+                let idem =
+                  match idempotency_key with
+                  | Some k -> k
+                  | None ->
+                      derive_idempotency_key ~clock:service.clock
+                        ~scope:"sub_mutate"
+                        ~parts:[ Ids.Subscription_id.to_string subscription_id ]
+                in
+                match
+                  Client.post_form service.client ~idempotency_key:idem
+                    (subscription_path subscription_id)
+                    fields
+                with
+                | Error err -> Error (Stripe_api err)
+                | Ok json -> persist_subscription_response service ~cust json)))
+
+  let resolve_target_item ~(sub : Subscription.t) ?item_id ?price () =
+    match item_id with
+    | Some id -> (
+        match Subscription.find_item_by_id id sub with
+        | Some item -> Ok item
+        | None ->
+            Error
+              (Invalid_input
+                 ("Subscription item "
+                 ^ Ids.Subscription_item_id.to_string id
+                 ^ " not found on subscription")))
+    | None -> (
+        match price with
+        | Some p -> (
+            match Subscription.find_item_by_price p sub with
+            | Some item -> Ok item
+            | None ->
+                Error
+                  (Invalid_input
+                     ("Price " ^ Ids.Price_id.to_string p
+                    ^ " not found on subscription")))
+        | None -> (
+            match sub.items with
+            | [ single ] -> Ok single
+            | [] ->
+                Error
+                  (Invalid_input
+                     "Subscription has no synced items; specify item_id or \
+                      sync first")
+            | _ ->
+                Error
+                  (Invalid_input
+                     "Multi-item subscription requires explicit item_id or \
+                      price")))
+
+  let swap service ~owner ~subscription_id ?item_id ~price ?quantity
+      ?(proration_behavior = Create_prorations)
+      ?(payment_behavior = Pending_if_incomplete)
+      ?(billing_cycle_anchor = Unchanged) ?(trial_end = Keep_trial)
+      ?idempotency_key () =
+    match load_owned_subscription service ~owner ~subscription_id with
+    | Error e -> Error e
+    | Ok (_cust, sub) -> (
+        match ensure_mutable sub with
+        | Error e -> Error e
+        | Ok () -> (
+            match resolve_target_item ~sub ?item_id () with
+            | Error e -> Error e
+            | Ok target ->
+                mutate_items service ~owner ~subscription_id
+                  ~mutations:
+                    [
+                      Update_item
+                        {
+                          item_id = target.stripe_item_id;
+                          price = Some price;
+                          quantity;
+                        };
+                    ]
+                  ~proration_behavior ~payment_behavior ~billing_cycle_anchor
+                  ~trial_end ?idempotency_key ()))
+
+  let swap_and_invoice service ~owner ~subscription_id ?item_id ~price ?quantity
+      ?(billing_cycle_anchor = Unchanged) ?(trial_end = Keep_trial)
+      ?idempotency_key () =
+    swap service ~owner ~subscription_id ?item_id ~price ?quantity
+      ~proration_behavior:Always_invoice ~payment_behavior:Error_if_incomplete
+      ~billing_cycle_anchor ~trial_end ?idempotency_key ()
+
+  let add_price service ~owner ~subscription_id ~price ?quantity
+      ?(proration_behavior = Create_prorations)
+      ?(payment_behavior = Pending_if_incomplete) ?idempotency_key () =
+    mutate_items service ~owner ~subscription_id
+      ~mutations:[ Add_price { price; quantity } ]
+      ~proration_behavior ~payment_behavior ?idempotency_key ()
+
+  let remove_item service ~owner ~subscription_id ~item_id
+      ?(clear_usage = false) ?(proration_behavior = Create_prorations)
+      ?(payment_behavior = Pending_if_incomplete) ?idempotency_key () =
+    mutate_items service ~owner ~subscription_id
+      ~mutations:[ Remove_item { item_id; clear_usage } ]
+      ~proration_behavior ~payment_behavior ?idempotency_key ()
+
+  let update_quantity service ~owner ~subscription_id ?item_id ?price ~quantity
+      ?(proration_behavior = Create_prorations)
+      ?(payment_behavior = Pending_if_incomplete) ?idempotency_key () =
+    if quantity <= 0 then
+      Error (Invalid_input "Subscription quantity must be positive")
+    else
+      match load_owned_subscription service ~owner ~subscription_id with
+      | Error e -> Error e
+      | Ok (_cust, sub) -> (
+          match ensure_mutable sub with
+          | Error e -> Error e
+          | Ok () -> (
+              match resolve_target_item ~sub ?item_id ?price () with
+              | Error e -> Error e
+              | Ok target ->
+                  if target.billing_scheme = Subscription.Metered then
+                    Error
+                      (Invalid_input
+                         "Cannot update licensed quantity on a metered \
+                          subscription item")
+                  else
+                    mutate_items service ~owner ~subscription_id
+                      ~mutations:
+                        [
+                          Update_item
+                            {
+                              item_id = target.stripe_item_id;
+                              price = None;
+                              quantity = Some quantity;
+                            };
+                        ]
+                      ~proration_behavior ~payment_behavior ?idempotency_key ())
+          )
+
+  let adjust_quantity ~direction service ~owner ~subscription_id ?item_id ?price
+      ?(by = 1) ?proration_behavior ?payment_behavior ?idempotency_key () =
+    if by <= 0 then
+      Error (Invalid_input "Quantity delta must be strictly positive")
+    else
+      match load_owned_subscription service ~owner ~subscription_id with
+      | Error e -> Error e
+      | Ok (_cust, sub) -> (
+          match ensure_mutable sub with
+          | Error e -> Error e
+          | Ok () -> (
+              match resolve_target_item ~sub ?item_id ?price () with
+              | Error e -> Error e
+              | Ok target ->
+                  let current = Option.value ~default:1 target.quantity in
+                  let next_qty =
+                    match direction with
+                    | `Inc -> current + by
+                    | `Dec -> current - by
+                  in
+                  if next_qty <= 0 then
+                    Error
+                      (Invalid_input
+                         "Resulting subscription quantity must be at least 1")
+                  else
+                    update_quantity service ~owner ~subscription_id
+                      ~item_id:target.stripe_item_id ~quantity:next_qty
+                      ?proration_behavior ?payment_behavior ?idempotency_key ())
+          )
+
+  let increment_quantity = adjust_quantity ~direction:`Inc
+  let decrement_quantity = adjust_quantity ~direction:`Dec
+
+  let cancel service ~owner ~subscription_id ?idempotency_key () =
+    match load_owned_subscription service ~owner ~subscription_id with
+    | Error e -> Error e
+    | Ok (cust, sub) -> (
+        match ensure_mutable sub with
+        | Error e -> Error e
+        | Ok () -> (
+            let idem =
+              match idempotency_key with
+              | Some k -> k
+              | None ->
+                  derive_idempotency_key ~clock:service.clock
+                    ~scope:"sub_cancel"
+                    ~parts:[ Ids.Subscription_id.to_string subscription_id ]
+            in
+            let fields = ("cancel_at_period_end", "true") :: expand_fields in
+            match
+              Client.post_form service.client ~idempotency_key:idem
+                (subscription_path subscription_id)
+                fields
+            with
+            | Error err -> Error (Stripe_api err)
+            | Ok json -> persist_subscription_response service ~cust json))
+
+  let cancel_at service ~owner ~subscription_id ~at ?idempotency_key () =
+    let now = now_ptime service.clock in
+    if Ptime.compare at now <= 0 then
+      Error (Invalid_input "cancel_at timestamp must be strictly in the future")
+    else
+      match load_owned_subscription service ~owner ~subscription_id with
+      | Error e -> Error e
+      | Ok (cust, sub) -> (
+          match ensure_mutable sub with
+          | Error e -> Error e
+          | Ok () -> (
+              let idem =
+                match idempotency_key with
+                | Some k -> k
+                | None ->
+                    derive_idempotency_key ~clock:service.clock
+                      ~scope:"sub_cancel_at"
+                      ~parts:
+                        [
+                          Ids.Subscription_id.to_string subscription_id;
+                          Int64.to_string (ptime_to_unix_s at);
+                        ]
+              in
+              let fields =
+                ("cancel_at", Int64.to_string (ptime_to_unix_s at))
+                :: expand_fields
+              in
+              match
+                Client.post_form service.client ~idempotency_key:idem
+                  (subscription_path subscription_id)
+                  fields
+              with
+              | Error err -> Error (Stripe_api err)
+              | Ok json -> persist_subscription_response service ~cust json))
+
+  let cancel_now service ~owner ~subscription_id ?(invoice_now = false)
+      ?(prorate = false) () =
+    match load_owned_subscription service ~owner ~subscription_id with
+    | Error e -> Error e
+    | Ok (cust, sub) -> (
+        match ensure_mutable sub with
+        | Error e -> Error e
+        | Ok () -> (
+            let query =
+              (if invoice_now then [ ("invoice_now", "true") ] else [])
+              @ (if prorate then [ ("prorate", "true") ] else [])
+              @ expand_fields
+            in
+            match
+              Client.delete service.client ~query
+                (subscription_path subscription_id)
+            with
+            | Error err -> Error (Stripe_api err)
+            | Ok json -> persist_subscription_response service ~cust json))
+
+  let resume service ~owner ~subscription_id ?idempotency_key () =
+    match load_owned_subscription service ~owner ~subscription_id with
+    | Error e -> Error e
+    | Ok (cust, sub) -> (
+        let now = now_ptime service.clock in
+        if not (Subscription.on_grace_period ~now sub) then
+          Error Not_on_grace_period
+        else
+          let idem =
+            match idempotency_key with
+            | Some k -> k
+            | None ->
+                derive_idempotency_key ~clock:service.clock ~scope:"sub_resume"
+                  ~parts:[ Ids.Subscription_id.to_string subscription_id ]
+          in
+          let fields =
+            ("cancel_at_period_end", "false")
+            :: ("cancel_at", "") :: expand_fields
+          in
+          match
+            Client.post_form service.client ~idempotency_key:idem
+              (subscription_path subscription_id)
+              fields
+          with
+          | Error err -> Error (Stripe_api err)
+          | Ok json -> persist_subscription_response service ~cust json)
+
+  let end_trial_now service ~owner ~subscription_id
+      ?(proration_behavior = Create_prorations)
+      ?(payment_behavior = Pending_if_incomplete) ?idempotency_key () =
+    match load_owned_subscription service ~owner ~subscription_id with
+    | Error e -> Error e
+    | Ok (cust, sub) -> (
+        match ensure_mutable sub with
+        | Error e -> Error e
+        | Ok () -> (
+            let idem =
+              match idempotency_key with
+              | Some k -> k
+              | None ->
+                  derive_idempotency_key ~clock:service.clock
+                    ~scope:"sub_end_trial"
+                    ~parts:[ Ids.Subscription_id.to_string subscription_id ]
+            in
+            let fields =
+              [
+                ("trial_end", "now");
+                ( "proration_behavior",
+                  proration_behavior_to_string proration_behavior );
+                ("payment_behavior", payment_behavior_to_string payment_behavior);
+              ]
+              @ expand_fields
+            in
+            match
+              Client.post_form service.client ~idempotency_key:idem
+                (subscription_path subscription_id)
+                fields
+            with
+            | Error err -> Error (Stripe_api err)
+            | Ok json -> persist_subscription_response service ~cust json))
+end
+
+(* === Hosted Stripe Billing Portal === *)
+
+module Portal = struct
+  type flow =
+    | Payment_method_update
+    | Subscription_cancel of Ids.Subscription_id.t
+    | Subscription_update of Ids.Subscription_id.t
+
+  type session = {
+    id : Ids.Portal_session_id.t;
+    url : string;
+    return_url : string;
+    customer_id : Ids.Customer_id.t;
+    configuration_id : Ids.Portal_configuration_id.t option;
+    livemode : bool;
+  }
+
+  type error =
+    | Invalid_input of string
+    | Customer_not_found
+    | Customer_anonymized
+    | Subscription_not_found
+    | Owner_mismatch
+    | Stripe_api of Client.api_error
+
+  let error_to_string = function
+    | Invalid_input msg -> "Invalid billing portal request: " ^ msg
+    | Customer_not_found -> "No active billing customer found for owner"
+    | Customer_anonymized ->
+        "Cannot open billing portal for an anonymized billing customer"
+    | Subscription_not_found -> "Referenced subscription not found"
+    | Owner_mismatch -> "Referenced subscription does not belong to owner"
+    | Stripe_api err -> Client.api_error_to_string err
+
+  let pp_error fmt err = Format.pp_print_string fmt (error_to_string err)
+
+  let sanitize_return_url service ~app_url ~return_path =
+    let environment = Config.environment (config service) in
+    match validate_redirect_url ~environment ~label:"app_url" app_url with
+    | Error msg -> Error (Invalid_input msg)
+    | Ok valid_app_url -> (
+        let uri = Uri.of_string valid_app_url in
+        if
+          Option.is_some (Uri.verbatim_query uri)
+          || Option.is_some (Uri.fragment uri)
+        then
+          Error
+            (Invalid_input
+               "app_url must be a base origin without query or fragment")
+        else
+          match
+            Camavel_http.Router.Web.sanitize_intended_target return_path
+          with
+          | None ->
+              Error
+                (Invalid_input
+                   "return_path must be a safe relative application path")
+          | Some safe_path ->
+              let trimmed_base =
+                if String.ends_with ~suffix:"/" valid_app_url then
+                  String.sub valid_app_url 0 (String.length valid_app_url - 1)
+                else valid_app_url
+              in
+              Ok (trimmed_base ^ safe_path))
+
+  let check_allowed_return_origins ~allowed_return_origins return_url =
+    match allowed_return_origins with
+    | None | Some [] -> Ok ()
+    | Some origins -> (
+        match normalized_origin return_url with
+        | None -> Error (Invalid_input "return_url has an invalid origin")
+        | Some target_origin ->
+            let matches =
+              List.exists
+                (fun raw_origin ->
+                  match normalized_origin raw_origin with
+                  | Some o -> o = target_origin
+                  | None -> false)
+                origins
+            in
+            if matches then Ok ()
+            else
+              Error
+                (Invalid_input
+                   "return_url origin is not in allowed_return_origins"))
+
+  let create_session service ~owner ~return_url ?allowed_return_origins
+      ?configuration ?flow ?idempotency_key () =
+    let environment = Config.environment (config service) in
+    match validate_redirect_url ~environment ~label:"return_url" return_url with
+    | Error msg -> Error (Invalid_input msg)
+    | Ok validated_return_url -> (
+        match
+          check_allowed_return_origins ~allowed_return_origins
+            validated_return_url
+        with
+        | Error e -> Error e
+        | Ok () -> (
+            let lookup_res =
+              Camavel_db.Tx.transaction service.pool (fun tx ->
+                  match Store.find_customer_by_owner_tx tx owner with
+                  | None -> Error Customer_not_found
+                  | Some cust when Option.is_some cust.anonymized_at ->
+                      Error Customer_anonymized
+                  | Some cust -> (
+                      match flow with
+                      | None | Some Payment_method_update -> Ok cust
+                      | Some (Subscription_cancel sub_id)
+                      | Some (Subscription_update sub_id) -> (
+                          match
+                            Store.find_subscription_by_stripe_id_tx tx sub_id
+                          with
+                          | None -> Error Subscription_not_found
+                          | Some sub when String.equal sub.customer_id cust.id
+                            ->
+                              Ok cust
+                          | Some _ -> Error Owner_mismatch)))
+            in
+            match lookup_res with
+            | Error e -> Error e
+            | Ok cust -> (
+                let flow_fields =
+                  match flow with
+                  | None -> []
+                  | Some Payment_method_update ->
+                      [
+                        ("flow_data[type]", "payment_method_update");
+                        ("flow_data[after_completion][type]", "redirect");
+                        ( "flow_data[after_completion][redirect][return_url]",
+                          validated_return_url );
+                      ]
+                  | Some (Subscription_cancel sub_id) ->
+                      [
+                        ("flow_data[type]", "subscription_cancel");
+                        ( "flow_data[subscription_cancel][subscription]",
+                          Ids.Subscription_id.to_string sub_id );
+                        ("flow_data[after_completion][type]", "redirect");
+                        ( "flow_data[after_completion][redirect][return_url]",
+                          validated_return_url );
+                      ]
+                  | Some (Subscription_update sub_id) ->
+                      [
+                        ("flow_data[type]", "subscription_update");
+                        ( "flow_data[subscription_update][subscription]",
+                          Ids.Subscription_id.to_string sub_id );
+                        ("flow_data[after_completion][type]", "redirect");
+                        ( "flow_data[after_completion][redirect][return_url]",
+                          validated_return_url );
+                      ]
+                in
+                let fields =
+                  [
+                    ( "customer",
+                      Ids.Customer_id.to_string cust.stripe_customer_id );
+                    ("return_url", validated_return_url);
+                  ]
+                  @ (match configuration with
+                    | Some cfg_id ->
+                        [
+                          ( "configuration",
+                            Ids.Portal_configuration_id.to_string cfg_id );
+                        ]
+                    | None -> [])
+                  @ flow_fields
+                in
+                let idem =
+                  match idempotency_key with
+                  | Some k -> k
+                  | None ->
+                      derive_idempotency_key ~clock:service.clock
+                        ~scope:"portal"
+                        ~parts:
+                          [
+                            Ids.Customer_id.to_string cust.stripe_customer_id;
+                            validated_return_url;
+                          ]
+                in
+                match
+                  Client.post_form service.client ~idempotency_key:idem
+                    "/v1/billing_portal/sessions" fields
+                with
+                | Error err -> Error (Stripe_api err)
+                | Ok json -> (
+                    let expected_livemode = Config.livemode (config service) in
+                    let obj_livemode =
+                      Option.value ~default:expected_livemode
+                        (json_bool "livemode" json)
+                    in
+                    if obj_livemode <> expected_livemode then
+                      Error
+                        (Stripe_api
+                           (Client.Decode_error
+                              "Stripe Billing Portal response livemode mismatch"))
+                    else
+                      let id_opt =
+                        Option.bind (json_string "id" json) (fun s ->
+                            Result.to_option (Ids.Portal_session_id.of_string s))
+                      in
+                      let url_opt =
+                        Option.bind (json_string "url" json) (fun u ->
+                            Result.to_option
+                              (validate_redirect_url ~environment
+                                 ~label:"portal url" u))
+                      in
+                      let cfg_opt =
+                        Option.bind (json_string "configuration" json) (fun s ->
+                            Result.to_option
+                              (Ids.Portal_configuration_id.of_string s))
+                      in
+                      match (id_opt, url_opt) with
+                      | Some id, Some url ->
+                          Ok
+                            {
+                              id;
+                              url;
+                              return_url = validated_return_url;
+                              customer_id = cust.stripe_customer_id;
+                              configuration_id =
+                                (match cfg_opt with
+                                | Some _ -> cfg_opt
+                                | None -> configuration);
+                              livemode = obj_livemode;
+                            }
+                      | _ ->
+                          Error
+                            (Stripe_api
+                               (Client.Decode_error
+                                  "Stripe Billing Portal response missing \
+                                   valid bps_ id or hosted url"))))))
+
+  let header_is_true req name =
+    match Camavel_http.Request.header req name with
+    | Some v -> String.equal (String.lowercase_ascii (String.trim v)) "true"
+    | None -> false
+
+  let redirect_response ?req (sess : session) =
+    match req with
+    | Some r when header_is_true r "X-Inertia" ->
+        Camavel_http.Response.empty Camavel_http.Status.conflict
+        |> Camavel_http.Response.with_header "X-Inertia-Location" sess.url
+        |> Camavel_http.Response.add_vary "X-Inertia"
+        |> Camavel_http.Response.with_header "Cache-Control" "no-store, private"
+    | Some r when header_is_true r "HX-Request" ->
+        Camavel_http.Response.empty Camavel_http.Status.ok
+        |> Camavel_http.Response.with_header "HX-Redirect" sess.url
+        |> Camavel_http.Response.with_header "Cache-Control" "no-store, private"
+    | _ ->
+        Camavel_http.Response.redirect ~status:Camavel_http.Status.see_other
+          sess.url
+        |> Camavel_http.Response.with_header "Cache-Control" "no-store, private"
+
+  let redirect service ~owner ~app_url ~return_path ?configuration ?flow
+      ?idempotency_key ?req () =
+    match sanitize_return_url service ~app_url ~return_path with
+    | Error e -> Error e
+    | Ok return_url -> (
+        match
+          create_session service ~owner ~return_url
+            ~allowed_return_origins:[ app_url ] ?configuration ?flow
+            ?idempotency_key ()
+        with
+        | Error e -> Error e
+        | Ok sess -> Ok (redirect_response ?req sess))
 end
 
 (* === Signed Webhooks & Durable Jobs Queueing === *)

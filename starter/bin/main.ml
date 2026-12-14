@@ -2,6 +2,7 @@ let all_routes = Starter_app.Application.route_meta
 
 let all_contracts =
   Starter_shared.Posts_contract.all @ Starter_shared.Auth_contract.all
+  @ Starter_shared.Billing_contract.all
 
 let route_meta_to_yojson (r : Camavel_shared.Route.Meta.t) : Yojson.Safe.t =
   `Assoc

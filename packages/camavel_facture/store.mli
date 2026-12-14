@@ -190,11 +190,27 @@ val find_customer_by_stripe_id :
 val find_customer_by_stripe_id_tx :
   Camavel_db.Tx.t -> Ids.Customer_id.t -> customer option
 
+val lock_customer_by_owner_tx :
+  Camavel_db.Tx.t -> Billable.owner -> customer option
+(** Acquires a row lock on the active ([anonymized_at IS NULL]) customer row for
+    [owner] on PostgreSQL ([FOR UPDATE]) or inside SQLite's [BEGIN IMMEDIATE]
+    write lock. *)
+
 val lock_customer_by_stripe_id_tx :
   Camavel_db.Tx.t -> Ids.Customer_id.t -> customer option
 (** Acquires a row lock on PostgreSQL ([FOR UPDATE]) or participates in SQLite's
     write lock ([BEGIN IMMEDIATE]) before mutating customer/subscription state.
 *)
+
+val set_customer_trial_ends_at :
+  Camavel_db.Tx.t ->
+  owner:Billable.owner ->
+  trial_ends_at:Ptime.t option ->
+  now:Ptime.t ->
+  customer option
+(** Updates or clears the cardless generic [trial_ends_at] cutoff on the active
+    ([anonymized_at IS NULL]) customer row for [owner]. Returns [None] if the
+    customer does not exist or has been anonymized. *)
 
 val unlink_billable :
   Camavel_db.Tx.t ->
@@ -250,12 +266,24 @@ val find_subscription_by_stripe_id_tx :
 
 val list_subscriptions_for_customer :
   Camavel_db.Pool.t -> customer_id:string -> Subscription.t list
+(** Lists all subscriptions for [customer_id] with their items hydrated in at
+    most two queries (never N+1). *)
 
 val list_subscriptions_for_customer_tx :
   Camavel_db.Tx.t -> customer_id:string -> Subscription.t list
+(** Transactional variant of {!list_subscriptions_for_customer} (at most two
+    queries, never N+1). *)
 
 val list_subscriptions_for_owner :
   Camavel_db.Pool.t -> Billable.owner -> Subscription.t list
+
+val find_subscription_for_customer_slot_tx :
+  Camavel_db.Tx.t ->
+  customer_id:string ->
+  subscription_name:string ->
+  Subscription.t option
+(** Returns the newest subscription row for [(customer_id, subscription_name)]
+    with its items hydrated. *)
 
 (** {1 Checkout reservation operations} *)
 
@@ -285,6 +313,14 @@ val find_active_checkout_for_customer_tx :
   now:Ptime.t ->
   unit ->
   checkout_session option
+
+val find_latest_open_checkout_for_customer :
+  Camavel_db.Pool.t ->
+  customer_id:string ->
+  now:Ptime.t ->
+  checkout_session option
+(** Returns the most recent unexpired [Reserved] or [Open] checkout session for
+    [customer_id], if any. *)
 
 val find_checkout_by_idempotency_key_tx :
   Camavel_db.Tx.t -> Ids.Idempotency_key.t -> checkout_session option

@@ -43,5 +43,11 @@ module Product_id : S
 module Price_id : S
 (** Stripe price identifier prefixed with ["price_"] or legacy ["plan_"]. *)
 
+module Portal_session_id : S
+(** Stripe Billing Portal session identifier prefixed with ["bps_"]. *)
+
+module Portal_configuration_id : S
+(** Stripe Billing Portal configuration identifier prefixed with ["bpc_"]. *)
+
 module Idempotency_key : S
 (** Non-empty printable ASCII Stripe [Idempotency-Key] value (max 255 bytes). *)

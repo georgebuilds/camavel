@@ -99,12 +99,66 @@ let on_generic_trial ~now ~trial_ends_at =
   | Some ends_at -> Ptime.compare now ends_at < 0
   | None -> false
 
+let effective_ends_at sub =
+  match sub.ends_at with
+  | Some _ as e -> e
+  | None ->
+      if sub.cancel_at_period_end then
+        match sub.current_period_end with
+        | Some _ as e -> e
+        | None -> sub.trial_ends_at
+      else None
+
 let on_grace_period ~now sub =
-  if (not sub.cancel_at_period_end) || sub.stripe_status = Canceled then false
+  if not sub.cancel_at_period_end then false
   else
-    match sub.ends_at with
-    | Some ends_at -> Ptime.compare now ends_at < 0
-    | None -> false
+    match sub.stripe_status with
+    | Active | Trialing -> (
+        match effective_ends_at sub with
+        | Some ends_at -> Ptime.compare now ends_at < 0
+        | None -> false)
+    | Incomplete | Incomplete_expired | Past_due | Canceled | Unpaid | Paused ->
+        false
+
+let can_resume ~now sub = on_grace_period ~now sub
+
+let has_ended ~now sub =
+  match sub.stripe_status with
+  | Canceled | Incomplete_expired -> true
+  | _ ->
+      if sub.cancel_at_period_end then not (on_grace_period ~now sub) else false
+
+let is_multi_item sub = List.length sub.items > 1
+
+let find_item_by_price price sub =
+  List.find_opt
+    (fun (it : item) -> Ids.Price_id.equal it.stripe_price_id price)
+    sub.items
+
+let find_item_by_id item_id sub =
+  List.find_opt
+    (fun (it : item) ->
+      Ids.Subscription_item_id.equal it.stripe_item_id item_id)
+    sub.items
+
+let quantity_for_price price sub =
+  match find_item_by_price price sub with
+  | Some it -> it.quantity
+  | None -> (
+      match sub.primary_price_id with
+      | Some p when Ids.Price_id.equal p price && sub.items = [] -> sub.quantity
+      | _ -> None)
+
+let total_licensed_quantity sub =
+  match sub.items with
+  | [] -> Option.value ~default:0 sub.quantity
+  | items ->
+      List.fold_left
+        (fun acc (it : item) ->
+          match (it.billing_scheme, it.quantity) with
+          | Licensed, Some q when q > 0 -> acc + q
+          | _ -> acc)
+        0 items
 
 let has_price price sub =
   let primary_matches =

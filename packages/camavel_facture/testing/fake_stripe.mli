@@ -34,6 +34,33 @@ val fail_next_checkout_create :
 val fail_next_get : t -> Camavel_http.Client.Fake.stub_outcome -> unit
 (** Injects a one-shot failure for the next Stripe [GET] request. *)
 
+val fail_next_subscription_update :
+  t -> Camavel_http.Client.Fake.stub_outcome -> unit
+(** Injects a one-shot failure for the next [POST /v1/subscriptions/{id}]
+    request. *)
+
+val fail_next_subscription_delete :
+  t -> Camavel_http.Client.Fake.stub_outcome -> unit
+(** Injects a one-shot failure for the next [DELETE /v1/subscriptions/{id}]
+    request. *)
+
+val fail_next_portal_create : t -> Camavel_http.Client.Fake.stub_outcome -> unit
+(** Injects a one-shot failure for the next [POST /v1/billing_portal/sessions]
+    request. *)
+
+val simulate_pending_update_on_next_swap :
+  t -> ?latest_invoice_id:Camavel_facture.Ids.Invoice_id.t -> unit -> unit
+(** Causes the next [POST /v1/subscriptions/{id}] with
+    [payment_behavior=pending_if_incomplete] to keep existing items unchanged
+    and attach a non-null [pending_update] object, matching Stripe's behavior
+    when an upgrade card requires 3DS or declines under [Pending_if_incomplete].
+*)
+
+val get_subscription_json :
+  t -> id:Camavel_facture.Ids.Subscription_id.t -> Yojson.Safe.t option
+
+val portal_sessions : t -> Yojson.Safe.t list
+
 val set_checkout_json :
   t -> id:Camavel_facture.Ids.Checkout_session_id.t -> Yojson.Safe.t -> unit
 
@@ -45,6 +72,40 @@ val set_customer_json :
 
 val set_invoice_json :
   t -> id:Camavel_facture.Ids.Invoice_id.t -> Yojson.Safe.t -> unit
+
+type item_spec = {
+  item_id : Camavel_facture.Ids.Subscription_item_id.t;
+  price_id : Camavel_facture.Ids.Price_id.t;
+  product_id : Camavel_facture.Ids.Product_id.t;
+  billing_scheme : Camavel_facture.Subscription.billing_scheme;
+  meter_event_name : string option;
+  quantity : int option;
+  current_period_start_s : int64 option;
+  current_period_end_s : int64 option;
+}
+
+val subscription_json_with_items :
+  id:Camavel_facture.Ids.Subscription_id.t ->
+  customer_id:Camavel_facture.Ids.Customer_id.t ->
+  ?livemode:bool ->
+  ?subscription_name:string ->
+  status:string ->
+  ?currency:string ->
+  items:item_spec list ->
+  ?trial_end_s:int64 ->
+  ?current_period_start_s:int64 ->
+  ?current_period_end_s:int64 ->
+  ?cancel_at_period_end:bool ->
+  ?cancel_at_s:int64 ->
+  ?canceled_at_s:int64 ->
+  ?ended_at_s:int64 ->
+  ?latest_invoice_id:Camavel_facture.Ids.Invoice_id.t ->
+  ?default_payment_method:Yojson.Safe.t ->
+  ?pending_update:Yojson.Safe.t ->
+  unit ->
+  Yojson.Safe.t
+(** Constructs a canonical Stripe [2026-09-30.endive] (Basil+) Subscription JSON
+    payload with arbitrary licensed and metered items. *)
 
 val subscription_json :
   id:Camavel_facture.Ids.Subscription_id.t ->

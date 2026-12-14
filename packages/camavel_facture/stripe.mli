@@ -2,9 +2,9 @@
 
     Communicates with [https://api.stripe.com] exclusively through an injected
     [Camavel_http.Client.t] with [Stripe-Version] pinned to [2026-09-30.endive].
-    All payment collection uses hosted Stripe Checkout redirects to keep host
-    applications inside PCI-DSS v4.0.1 SAQ A; no API in this module accepts raw
-    card numbers (PAN), CVC/CVV, or track data.
+    All payment collection uses hosted Stripe Checkout and Stripe Billing Portal
+    redirects to keep host applications inside PCI-DSS v4.0.1 SAQ A; no API in
+    this module accepts raw card numbers (PAN), CVC/CVV, or track data.
 
     Not affiliated with, endorsed by, or sponsored by Stripe, Inc. or Laravel
     Holdings Inc. *)
@@ -149,6 +149,15 @@ module Customers : sig
   (** Returns the active local [billing_customers] row for [owner], or creates
       one in Stripe with a per-attempt UUIDv7-salted SHA-256 [Idempotency-Key]
       and upserts it locally. *)
+
+  val set_generic_trial :
+    service ->
+    owner:Billable.owner ->
+    trial_ends_at:Ptime.t option ->
+    (Store.customer, [ `Customer_not_found | `Invalid_trial_end ]) result
+  (** Sets or clears a cardless generic trial cutoff on the active
+      ([anonymized_at IS NULL]) local customer row for [owner] under a customer
+      row lock. Rejects timestamps at or before the current clock time. *)
 end
 
 (** {1 Hosted Stripe Checkout reservations} *)
@@ -236,6 +245,323 @@ module Checkout : sig
     return_status
   (** Checks local checkout state when the browser returns from Stripe Checkout
       before or after webhook settlement. *)
+end
+
+(** {1 Multi-item subscription mutations and lifecycle} *)
+
+module Subscriptions : sig
+  type proration_behavior = Create_prorations | Always_invoice | No_proration
+
+  val proration_behavior_to_string : proration_behavior -> string
+
+  val equal_proration_behavior :
+    proration_behavior -> proration_behavior -> bool
+
+  val pp_proration_behavior : Format.formatter -> proration_behavior -> unit
+
+  type payment_behavior =
+    | Allow_incomplete
+    | Default_incomplete
+    | Error_if_incomplete
+    | Pending_if_incomplete
+
+  val payment_behavior_to_string : payment_behavior -> string
+  val equal_payment_behavior : payment_behavior -> payment_behavior -> bool
+  val pp_payment_behavior : Format.formatter -> payment_behavior -> unit
+
+  type billing_cycle_anchor = Unchanged | Now
+
+  val billing_cycle_anchor_to_string : billing_cycle_anchor -> string
+
+  val equal_billing_cycle_anchor :
+    billing_cycle_anchor -> billing_cycle_anchor -> bool
+
+  val pp_billing_cycle_anchor : Format.formatter -> billing_cycle_anchor -> unit
+
+  type trial_end = Keep_trial | End_now | Until of Ptime.t
+
+  type item_mutation =
+    | Add_price of { price : Ids.Price_id.t; quantity : int option }
+    | Update_item of {
+        item_id : Ids.Subscription_item_id.t;
+        price : Ids.Price_id.t option;
+        quantity : int option;
+      }
+    | Remove_item of {
+        item_id : Ids.Subscription_item_id.t;
+        clear_usage : bool;
+      }
+
+  type error =
+    | Invalid_input of string
+    | Not_found
+    | Owner_mismatch
+    | Customer_anonymized
+    | Not_on_grace_period
+    | Already_canceled
+    | Stripe_api of Client.api_error
+
+  val pp_error : Format.formatter -> error -> unit
+  val error_to_string : error -> string
+
+  val sync :
+    service ->
+    owner:Billable.owner ->
+    subscription_id:Ids.Subscription_id.t ->
+    (Subscription.t, error) result
+  (** Fetches the authoritative subscription snapshot from Stripe (with
+      [expand[]=latest_invoice] and [expand[]=default_payment_method]), verifies
+      ownership and livemode, locks the customer row, and persists the updated
+      subscription and items. *)
+
+  val mutate_items :
+    service ->
+    owner:Billable.owner ->
+    subscription_id:Ids.Subscription_id.t ->
+    mutations:item_mutation list ->
+    ?proration_behavior:proration_behavior ->
+    ?payment_behavior:payment_behavior ->
+    ?billing_cycle_anchor:billing_cycle_anchor ->
+    ?trial_end:trial_end ->
+    ?idempotency_key:Ids.Idempotency_key.t ->
+    unit ->
+    (Subscription.t, error) result
+  (** Applies one or more item additions, updates, or removals atomically via
+      [POST /v1/subscriptions/{id}] using an explicit [Idempotency-Key], then
+      persists the canonical Stripe response under a customer row lock. Defaults
+      to [Create_prorations] and [Pending_if_incomplete]. *)
+
+  val swap :
+    service ->
+    owner:Billable.owner ->
+    subscription_id:Ids.Subscription_id.t ->
+    ?item_id:Ids.Subscription_item_id.t ->
+    price:Ids.Price_id.t ->
+    ?quantity:int ->
+    ?proration_behavior:proration_behavior ->
+    ?payment_behavior:payment_behavior ->
+    ?billing_cycle_anchor:billing_cycle_anchor ->
+    ?trial_end:trial_end ->
+    ?idempotency_key:Ids.Idempotency_key.t ->
+    unit ->
+    (Subscription.t, error) result
+  (** Swaps the price of a single-item subscription (or the targeted [item_id]
+      on a multi-item subscription). Defaults to [Create_prorations] and
+      [Pending_if_incomplete] so failed upgrade cards do not grant higher-tier
+      entitlements before payment settles. *)
+
+  val swap_and_invoice :
+    service ->
+    owner:Billable.owner ->
+    subscription_id:Ids.Subscription_id.t ->
+    ?item_id:Ids.Subscription_item_id.t ->
+    price:Ids.Price_id.t ->
+    ?quantity:int ->
+    ?billing_cycle_anchor:billing_cycle_anchor ->
+    ?trial_end:trial_end ->
+    ?idempotency_key:Ids.Idempotency_key.t ->
+    unit ->
+    (Subscription.t, error) result
+  (** Convenience wrapper for {!swap} with [Always_invoice] and
+      [Error_if_incomplete] so failed upgrades immediately return an error
+      without modifying entitlements. *)
+
+  val add_price :
+    service ->
+    owner:Billable.owner ->
+    subscription_id:Ids.Subscription_id.t ->
+    price:Ids.Price_id.t ->
+    ?quantity:int ->
+    ?proration_behavior:proration_behavior ->
+    ?payment_behavior:payment_behavior ->
+    ?idempotency_key:Ids.Idempotency_key.t ->
+    unit ->
+    (Subscription.t, error) result
+  (** Adds an additional price item to an existing subscription. *)
+
+  val remove_item :
+    service ->
+    owner:Billable.owner ->
+    subscription_id:Ids.Subscription_id.t ->
+    item_id:Ids.Subscription_item_id.t ->
+    ?clear_usage:bool ->
+    ?proration_behavior:proration_behavior ->
+    ?payment_behavior:payment_behavior ->
+    ?idempotency_key:Ids.Idempotency_key.t ->
+    unit ->
+    (Subscription.t, error) result
+  (** Removes an item from a multi-item subscription. *)
+
+  val update_quantity :
+    service ->
+    owner:Billable.owner ->
+    subscription_id:Ids.Subscription_id.t ->
+    ?item_id:Ids.Subscription_item_id.t ->
+    ?price:Ids.Price_id.t ->
+    quantity:int ->
+    ?proration_behavior:proration_behavior ->
+    ?payment_behavior:payment_behavior ->
+    ?idempotency_key:Ids.Idempotency_key.t ->
+    unit ->
+    (Subscription.t, error) result
+  (** Sets the licensed seat quantity for the targeted item (or the sole item on
+      a single-item subscription). *)
+
+  val increment_quantity :
+    service ->
+    owner:Billable.owner ->
+    subscription_id:Ids.Subscription_id.t ->
+    ?item_id:Ids.Subscription_item_id.t ->
+    ?price:Ids.Price_id.t ->
+    ?by:int ->
+    ?proration_behavior:proration_behavior ->
+    ?payment_behavior:payment_behavior ->
+    ?idempotency_key:Ids.Idempotency_key.t ->
+    unit ->
+    (Subscription.t, error) result
+  (** Increments licensed seat quantity by [by] (default [1]). *)
+
+  val decrement_quantity :
+    service ->
+    owner:Billable.owner ->
+    subscription_id:Ids.Subscription_id.t ->
+    ?item_id:Ids.Subscription_item_id.t ->
+    ?price:Ids.Price_id.t ->
+    ?by:int ->
+    ?proration_behavior:proration_behavior ->
+    ?payment_behavior:payment_behavior ->
+    ?idempotency_key:Ids.Idempotency_key.t ->
+    unit ->
+    (Subscription.t, error) result
+  (** Decrements licensed seat quantity by [by] (default [1]), rejecting updates
+      that would drop quantity below [1]. *)
+
+  val cancel :
+    service ->
+    owner:Billable.owner ->
+    subscription_id:Ids.Subscription_id.t ->
+    ?idempotency_key:Ids.Idempotency_key.t ->
+    unit ->
+    (Subscription.t, error) result
+  (** Schedules cancellation at period end ([cancel_at_period_end=true]),
+      preserving grace-period entitlement until [ends_at]. *)
+
+  val cancel_at :
+    service ->
+    owner:Billable.owner ->
+    subscription_id:Ids.Subscription_id.t ->
+    at:Ptime.t ->
+    ?idempotency_key:Ids.Idempotency_key.t ->
+    unit ->
+    (Subscription.t, error) result
+  (** Schedules cancellation at an explicit future UTC timestamp [at]. *)
+
+  val cancel_now :
+    service ->
+    owner:Billable.owner ->
+    subscription_id:Ids.Subscription_id.t ->
+    ?invoice_now:bool ->
+    ?prorate:bool ->
+    unit ->
+    (Subscription.t, error) result
+  (** Immediately cancels the subscription via [DELETE /v1/subscriptions/{id}]
+      and invokes [on_subscription_canceled] inside the persistence transaction.
+  *)
+
+  val resume :
+    service ->
+    owner:Billable.owner ->
+    subscription_id:Ids.Subscription_id.t ->
+    ?idempotency_key:Ids.Idempotency_key.t ->
+    unit ->
+    (Subscription.t, error) result
+  (** Resumes a subscription currently in its grace period
+      ([Subscription.on_grace_period ~now]), clearing [cancel_at_period_end]
+      without requiring a new Checkout Session. Returns
+      [Error Not_on_grace_period] if the cutoff has already passed or
+      cancellation was not scheduled. *)
+
+  val end_trial_now :
+    service ->
+    owner:Billable.owner ->
+    subscription_id:Ids.Subscription_id.t ->
+    ?proration_behavior:proration_behavior ->
+    ?payment_behavior:payment_behavior ->
+    ?idempotency_key:Ids.Idempotency_key.t ->
+    unit ->
+    (Subscription.t, error) result
+  (** Ends an active subscription trial immediately ([trial_end=now]). *)
+end
+
+(** {1 Hosted Stripe Billing Portal redirects} *)
+
+module Portal : sig
+  type flow =
+    | Payment_method_update
+    | Subscription_cancel of Ids.Subscription_id.t
+    | Subscription_update of Ids.Subscription_id.t
+
+  type session = {
+    id : Ids.Portal_session_id.t;
+    url : string;
+    return_url : string;
+    customer_id : Ids.Customer_id.t;
+    configuration_id : Ids.Portal_configuration_id.t option;
+    livemode : bool;
+  }
+
+  type error =
+    | Invalid_input of string
+    | Customer_not_found
+    | Customer_anonymized
+    | Subscription_not_found
+    | Owner_mismatch
+    | Stripe_api of Client.api_error
+
+  val pp_error : Format.formatter -> error -> unit
+  val error_to_string : error -> string
+
+  val sanitize_return_url :
+    service -> app_url:string -> return_path:string -> (string, error) result
+  (** Validates [return_path] via
+      [Camavel_http.Router.Web.sanitize_intended_target] against open redirects
+      and joins it onto [app_url] (requiring [https://] in [Production]). *)
+
+  val create_session :
+    service ->
+    owner:Billable.owner ->
+    return_url:string ->
+    ?allowed_return_origins:string list ->
+    ?configuration:Ids.Portal_configuration_id.t ->
+    ?flow:flow ->
+    ?idempotency_key:Ids.Idempotency_key.t ->
+    unit ->
+    (session, error) result
+  (** Creates a hosted Stripe Billing Portal session via
+      [POST /v1/billing_portal/sessions] with [Idempotency-Key], [return_url]
+      hygiene, optional [configuration] override, and ownership-verified
+      deep-link [flow_data]. *)
+
+  val redirect_response :
+    ?req:Camavel_http.Request.t -> session -> Camavel_http.Response.t
+  (** Converts a Portal {!session} into a browser redirect response with
+      [Cache-Control: no-store, private]: [409] with [X-Inertia-Location] for
+      Inertia requests, [200] with [HX-Redirect] for HTMX requests, or
+      [303 See Other] with [Location] for standard browser requests. *)
+
+  val redirect :
+    service ->
+    owner:Billable.owner ->
+    app_url:string ->
+    return_path:string ->
+    ?configuration:Ids.Portal_configuration_id.t ->
+    ?flow:flow ->
+    ?idempotency_key:Ids.Idempotency_key.t ->
+    ?req:Camavel_http.Request.t ->
+    unit ->
+    (Camavel_http.Response.t, error) result
+  (** Sanitizes [return_path], creates a hosted Billing Portal session, and
+      returns {!redirect_response}. *)
 end
 
 (** {1 Canonical Stripe pull reconciliation} *)

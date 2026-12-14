@@ -2,6 +2,7 @@
 
 ## 2026-12-14
 
+- Updated [Camavel Facture billing add-on](camavel-facture.md) with Phase 2 multi-item subscription lifecycle mutations, zero-N+1 batched item queries, terminal-state monotonic SQL guards, hosted Stripe Billing Portal redirects, and the 6-state `/settings/billing` starter surface.
 - Added [Camavel Facture billing add-on](camavel-facture.md) Phase 1 architecture notes for `packages/camavel_facture/`, dual-owner storage, PCI-DSS SAQ A hosted Checkout reservations, PII-minimized webhook ledger, and compile-time `Middleware.billing_scope`.
 
 ## 2026-12-11

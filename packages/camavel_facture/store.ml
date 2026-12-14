@@ -877,6 +877,16 @@ let find_customer_by_stripe_id_sqlite_req =
       @@ "SELECT " ^ cust_cols_sqlite
       ^ " FROM billing_customers WHERE stripe_customer_id = ?")
 
+let lock_customer_by_owner_pg_req =
+  Camavel_db.Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel_facture.Store.lock_customer_by_owner_pg"
+    ~module_path:"packages/camavel_facture/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t2 string string) ->? cust_row_pg)
+      @@ "SELECT " ^ cust_cols_pg
+      ^ " FROM billing_customers WHERE owner_kind = ? AND owner_id = ? AND \
+         anonymized_at IS NULL FOR UPDATE")
+
 let lock_customer_by_stripe_id_pg_req =
   Camavel_db.Query_registry.register ~dialects:`Postgres_only
     ~name:"Camavel_facture.Store.lock_customer_by_stripe_id_pg"
@@ -885,6 +895,26 @@ let lock_customer_by_stripe_id_pg_req =
       (Caqti_type.string ->? cust_row_pg)
       @@ "SELECT " ^ cust_cols_pg
       ^ " FROM billing_customers WHERE stripe_customer_id = ? FOR UPDATE")
+
+let set_customer_trial_ends_at_pg_req =
+  Camavel_db.Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel_facture.Store.set_customer_trial_ends_at_pg"
+    ~module_path:"packages/camavel_facture/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t4 (option ptime) ptime string string) ->? cust_row_pg)
+      @@ "UPDATE billing_customers SET trial_ends_at = ?::timestamptz, \
+          updated_at = ?::timestamptz WHERE owner_kind = ? AND owner_id = ? \
+          AND anonymized_at IS NULL RETURNING " ^ cust_cols_pg)
+
+let set_customer_trial_ends_at_sqlite_req =
+  Camavel_db.Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Camavel_facture.Store.set_customer_trial_ends_at_sqlite"
+    ~module_path:"packages/camavel_facture/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t4 (option string) string string string) ->? cust_row_sqlite)
+      @@ "UPDATE billing_customers SET trial_ends_at = ?, updated_at = ? WHERE \
+          owner_kind = ? AND owner_id = ? AND anonymized_at IS NULL RETURNING "
+      ^ cust_cols_sqlite)
 
 let unlink_billable_pg_req =
   Camavel_db.Query_registry.register ~dialects:`Postgres_only
@@ -1044,6 +1074,17 @@ let find_customer_by_stripe_id_tx tx scid =
       find_customer_by_stripe_id_sqlite_req s
     |> fun opt -> Option.bind opt customer_of_row_sqlite
 
+let lock_customer_by_owner_tx tx owner =
+  let params = (Billable.owner_kind owner, Billable.owner_id owner) in
+  if is_pg_tx tx then
+    Camavel_db.Query.find_opt ~name:"facture.lock_customer_by_owner" tx
+      lock_customer_by_owner_pg_req params
+    |> fun opt -> Option.bind opt customer_of_row_pg
+  else
+    Camavel_db.Query.find_opt ~name:"facture.lock_customer_by_owner" tx
+      find_customer_by_owner_sqlite_req params
+    |> fun opt -> Option.bind opt customer_of_row_sqlite
+
 let lock_customer_by_stripe_id_tx tx scid =
   let s = Ids.Customer_id.to_string scid in
   if is_pg_tx tx then
@@ -1053,6 +1094,20 @@ let lock_customer_by_stripe_id_tx tx scid =
   else
     Camavel_db.Query.find_opt ~name:"facture.lock_customer_by_stripe_id" tx
       find_customer_by_stripe_id_sqlite_req s
+    |> fun opt -> Option.bind opt customer_of_row_sqlite
+
+let set_customer_trial_ends_at tx ~owner ~trial_ends_at ~now =
+  let okind = Billable.owner_kind owner in
+  let oid = Billable.owner_id owner in
+  if is_pg_tx tx then
+    Camavel_db.Query.find_opt ~name:"facture.set_customer_trial_ends_at" tx
+      set_customer_trial_ends_at_pg_req
+      (trial_ends_at, now, okind, oid)
+    |> fun opt -> Option.bind opt customer_of_row_pg
+  else
+    Camavel_db.Query.find_opt ~name:"facture.set_customer_trial_ends_at" tx
+      set_customer_trial_ends_at_sqlite_req
+      (Option.map rfc3339 trial_ends_at, rfc3339 now, okind, oid)
     |> fun opt -> Option.bind opt customer_of_row_sqlite
 
 let unlink_billable tx ~owner ~tombstone ~now =
@@ -1290,7 +1345,7 @@ let upsert_sub_pg_req =
     ~name:"Camavel_facture.Store.upsert_subscription_pg"
     ~module_path:"packages/camavel_facture/store.ml"
     Caqti_request.Infix.(
-      (sub_row_pg ->! sub_row_pg)
+      (sub_row_pg ->? sub_row_pg)
       @@ "INSERT INTO billing_subscriptions (id, customer_id, \
           subscription_name, stripe_subscription_id, stripe_status, \
           primary_price_id, quantity, currency, trial_ends_at, \
@@ -1309,15 +1364,16 @@ let upsert_sub_pg_req =
           cancel_at_period_end = EXCLUDED.cancel_at_period_end, ends_at = \
           EXCLUDED.ends_at, canceled_at = EXCLUDED.canceled_at, \
           latest_invoice_id = EXCLUDED.latest_invoice_id, stripe_synced_at = \
-          EXCLUDED.stripe_synced_at, updated_at = EXCLUDED.updated_at \
-          RETURNING " ^ sub_cols_pg)
+          EXCLUDED.stripe_synced_at, updated_at = EXCLUDED.updated_at WHERE \
+          billing_subscriptions.stripe_status NOT IN ('canceled', \
+          'incomplete_expired') RETURNING " ^ sub_cols_pg)
 
 let upsert_sub_sqlite_req =
   Camavel_db.Query_registry.register ~dialects:`Sqlite_only
     ~name:"Camavel_facture.Store.upsert_subscription_sqlite"
     ~module_path:"packages/camavel_facture/store.ml"
     Caqti_request.Infix.(
-      (sub_row_sqlite ->! sub_row_sqlite)
+      (sub_row_sqlite ->? sub_row_sqlite)
       @@ "INSERT INTO billing_subscriptions (id, customer_id, \
           subscription_name, stripe_subscription_id, stripe_status, \
           primary_price_id, quantity, currency, trial_ends_at, \
@@ -1334,8 +1390,9 @@ let upsert_sub_sqlite_req =
           cancel_at_period_end = EXCLUDED.cancel_at_period_end, ends_at = \
           EXCLUDED.ends_at, canceled_at = EXCLUDED.canceled_at, \
           latest_invoice_id = EXCLUDED.latest_invoice_id, stripe_synced_at = \
-          EXCLUDED.stripe_synced_at, updated_at = EXCLUDED.updated_at \
-          RETURNING " ^ sub_cols_sqlite)
+          EXCLUDED.stripe_synced_at, updated_at = EXCLUDED.updated_at WHERE \
+          billing_subscriptions.stripe_status NOT IN ('canceled', \
+          'incomplete_expired') RETURNING " ^ sub_cols_sqlite)
 
 let delete_sub_items_pg_req =
   Camavel_db.Query_registry.register ~dialects:`Postgres_only
@@ -1415,6 +1472,52 @@ let find_sub_by_stripe_id_sqlite_req =
       @@ "SELECT " ^ sub_cols_sqlite
       ^ " FROM billing_subscriptions WHERE stripe_subscription_id = ?")
 
+let list_sub_items_for_customer_pg_req =
+  Camavel_db.Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel_facture.Store.list_sub_items_for_customer_pg"
+    ~module_path:"packages/camavel_facture/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.string ->* item_row_pg)
+      @@ "SELECT i.id::text, i.subscription_id::text, i.stripe_item_id, \
+          i.stripe_product_id, i.stripe_price_id, i.billing_scheme, \
+          i.meter_event_name, i.quantity, i.created_at, i.updated_at FROM \
+          billing_subscription_items i INNER JOIN billing_subscriptions s ON \
+          s.id = i.subscription_id WHERE s.customer_id = ?::text::uuid ORDER \
+          BY i.created_at ASC, i.stripe_item_id ASC")
+
+let list_sub_items_for_customer_sqlite_req =
+  Camavel_db.Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Camavel_facture.Store.list_sub_items_for_customer_sqlite"
+    ~module_path:"packages/camavel_facture/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.string ->* item_row_sqlite)
+      @@ "SELECT i.id, i.subscription_id, i.stripe_item_id, \
+          i.stripe_product_id, i.stripe_price_id, i.billing_scheme, \
+          i.meter_event_name, i.quantity, i.created_at, i.updated_at FROM \
+          billing_subscription_items i INNER JOIN billing_subscriptions s ON \
+          s.id = i.subscription_id WHERE s.customer_id = ? ORDER BY \
+          i.created_at ASC, i.stripe_item_id ASC")
+
+let find_sub_for_customer_slot_pg_req =
+  Camavel_db.Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel_facture.Store.find_sub_for_customer_slot_pg"
+    ~module_path:"packages/camavel_facture/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t2 string string) ->? sub_row_pg)
+      @@ "SELECT " ^ sub_cols_pg
+      ^ " FROM billing_subscriptions WHERE customer_id = ?::text::uuid AND \
+         subscription_name = ? ORDER BY created_at DESC LIMIT 1")
+
+let find_sub_for_customer_slot_sqlite_req =
+  Camavel_db.Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Camavel_facture.Store.find_sub_for_customer_slot_sqlite"
+    ~module_path:"packages/camavel_facture/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t2 string string) ->? sub_row_sqlite)
+      @@ "SELECT " ^ sub_cols_sqlite
+      ^ " FROM billing_subscriptions WHERE customer_id = ? AND \
+         subscription_name = ? ORDER BY created_at DESC LIMIT 1")
+
 let list_subs_for_customer_pg_req =
   Camavel_db.Query_registry.register ~dialects:`Postgres_only
     ~name:"Camavel_facture.Store.list_subs_for_customer_pg"
@@ -1455,6 +1558,35 @@ let list_items_pool pool ~subscription_id =
       list_sub_items_sqlite_req subscription_id
     |> List.filter_map item_of_row_sqlite
 
+let group_items_by_sub (items : Subscription.item list) =
+  let tbl : (string, Subscription.item list) Hashtbl.t = Hashtbl.create 16 in
+  List.iter
+    (fun (it : Subscription.item) ->
+      let prev =
+        Option.value ~default:[] (Hashtbl.find_opt tbl it.subscription_id)
+      in
+      Hashtbl.replace tbl it.subscription_id (it :: prev))
+    items;
+  Hashtbl.filter_map_inplace (fun _ xs -> Some (List.rev xs)) tbl;
+  tbl
+
+let find_subscription_by_stripe_id_tx tx sid =
+  let s = Ids.Subscription_id.to_string sid in
+  let base_opt =
+    if is_pg_tx tx then
+      Camavel_db.Query.find_opt ~name:"facture.find_sub_by_stripe_id" tx
+        find_sub_by_stripe_id_pg_req s
+      |> fun opt -> Option.bind opt (sub_of_row_pg ~items:[])
+    else
+      Camavel_db.Query.find_opt ~name:"facture.find_sub_by_stripe_id" tx
+        find_sub_by_stripe_id_sqlite_req s
+      |> fun opt -> Option.bind opt (sub_of_row_sqlite ~items:[])
+  in
+  Option.map
+    (fun (sub : Subscription.t) ->
+      { sub with items = list_items_tx tx ~subscription_id:sub.id })
+    base_opt
+
 let upsert_subscription tx ~id ~customer_id ~subscription_name
     ~stripe_subscription_id ~stripe_status ?primary_price_id ?quantity ~currency
     ?trial_ends_at ?current_period_start ?current_period_end
@@ -1467,95 +1599,95 @@ let upsert_subscription tx ~id ~customer_id ~subscription_name
   let inv_s = Option.map Ids.Invoice_id.to_string latest_invoice_id in
   let stored_sub_opt =
     if is_pg_tx tx then
-      let row =
-        Camavel_db.Query.find ~name:"facture.upsert_subscription" tx
-          upsert_sub_pg_req
-          ( ( id,
-              customer_id,
-              subscription_name,
-              sub_id_s,
-              status_s,
-              primary_price_s ),
-            ( quantity,
-              curr_s,
-              trial_ends_at,
-              current_period_start,
-              current_period_end,
-              cancel_at_period_end ),
-            (ends_at, canceled_at, inv_s, now, now, now) )
-      in
-      sub_of_row_pg ~items:[] row
+      Camavel_db.Query.find_opt ~name:"facture.upsert_subscription" tx
+        upsert_sub_pg_req
+        ( ( id,
+            customer_id,
+            subscription_name,
+            sub_id_s,
+            status_s,
+            primary_price_s ),
+          ( quantity,
+            curr_s,
+            trial_ends_at,
+            current_period_start,
+            current_period_end,
+            cancel_at_period_end ),
+          (ends_at, canceled_at, inv_s, now, now, now) )
+      |> fun opt -> Option.bind opt (sub_of_row_pg ~items:[])
     else
       let now_s = rfc3339 now in
-      let row =
-        Camavel_db.Query.find ~name:"facture.upsert_subscription" tx
-          upsert_sub_sqlite_req
-          ( ( id,
-              customer_id,
-              subscription_name,
-              sub_id_s,
-              status_s,
-              primary_price_s ),
-            ( quantity,
-              curr_s,
-              Option.map rfc3339 trial_ends_at,
-              Option.map rfc3339 current_period_start,
-              Option.map rfc3339 current_period_end,
-              bool_to_sqlite cancel_at_period_end ),
-            ( Option.map rfc3339 ends_at,
-              Option.map rfc3339 canceled_at,
-              inv_s,
-              now_s,
-              now_s,
-              now_s ) )
-      in
-      sub_of_row_sqlite ~items:[] row
+      Camavel_db.Query.find_opt ~name:"facture.upsert_subscription" tx
+        upsert_sub_sqlite_req
+        ( ( id,
+            customer_id,
+            subscription_name,
+            sub_id_s,
+            status_s,
+            primary_price_s ),
+          ( quantity,
+            curr_s,
+            Option.map rfc3339 trial_ends_at,
+            Option.map rfc3339 current_period_start,
+            Option.map rfc3339 current_period_end,
+            bool_to_sqlite cancel_at_period_end ),
+          ( Option.map rfc3339 ends_at,
+            Option.map rfc3339 canceled_at,
+            inv_s,
+            now_s,
+            now_s,
+            now_s ) )
+      |> fun opt -> Option.bind opt (sub_of_row_sqlite ~items:[])
   in
-  let stored_sub =
-    match stored_sub_opt with
-    | Some s -> s
-    | None ->
-        failwith "Camavel_facture.Store.upsert_subscription: invalid stored row"
-  in
-  (if is_pg_tx tx then (
-     Camavel_db.Query.exec ~name:"facture.delete_sub_items" tx
-       delete_sub_items_pg_req stored_sub.id;
-     List.iter
-       (fun (it : subscription_item_input) ->
-         Camavel_db.Query.exec ~name:"facture.insert_sub_item" tx
-           insert_sub_item_pg_req
-           ( ( it.id,
-               stored_sub.id,
-               Ids.Subscription_item_id.to_string it.stripe_item_id,
-               Ids.Product_id.to_string it.stripe_product_id,
-               Ids.Price_id.to_string it.stripe_price_id ),
-             ( Subscription.billing_scheme_to_string it.billing_scheme,
-               it.meter_event_name,
-               it.quantity,
-               now,
-               now ) ))
-       items)
-   else
-     let now_s = rfc3339 now in
-     Camavel_db.Query.exec ~name:"facture.delete_sub_items" tx
-       delete_sub_items_sqlite_req stored_sub.id;
-     List.iter
-       (fun (it : subscription_item_input) ->
-         Camavel_db.Query.exec ~name:"facture.insert_sub_item" tx
-           insert_sub_item_sqlite_req
-           ( ( it.id,
-               stored_sub.id,
-               Ids.Subscription_item_id.to_string it.stripe_item_id,
-               Ids.Product_id.to_string it.stripe_product_id,
-               Ids.Price_id.to_string it.stripe_price_id ),
-             ( Subscription.billing_scheme_to_string it.billing_scheme,
-               it.meter_event_name,
-               it.quantity,
-               now_s,
-               now_s ) ))
-       items);
-  let loaded_items = list_items_tx tx ~subscription_id:stored_sub.id in
-  { stored_sub with items = loaded_items }
+  match stored_sub_opt with
+  | None -> (
+      (* Row is already terminal ('canceled' or 'incomplete_expired'); preserve
+         its state and items monotonically instead of regressing. *)
+      match find_subscription_by_stripe_id_tx tx stripe_subscription_id with
+      | Some terminal -> terminal
+      | None ->
+          failwith
+            "Camavel_facture.Store.upsert_subscription: invalid stored row")
+  | Some stored_sub ->
+      (if is_pg_tx tx then (
+         Camavel_db.Query.exec ~name:"facture.delete_sub_items" tx
+           delete_sub_items_pg_req stored_sub.id;
+         List.iter
+           (fun (it : subscription_item_input) ->
+             Camavel_db.Query.exec ~name:"facture.insert_sub_item" tx
+               insert_sub_item_pg_req
+               ( ( it.id,
+                   stored_sub.id,
+                   Ids.Subscription_item_id.to_string it.stripe_item_id,
+                   Ids.Product_id.to_string it.stripe_product_id,
+                   Ids.Price_id.to_string it.stripe_price_id ),
+                 ( Subscription.billing_scheme_to_string it.billing_scheme,
+                   it.meter_event_name,
+                   it.quantity,
+                   now,
+                   now ) ))
+           items)
+       else
+         let now_s = rfc3339 now in
+         Camavel_db.Query.exec ~name:"facture.delete_sub_items" tx
+           delete_sub_items_sqlite_req stored_sub.id;
+         List.iter
+           (fun (it : subscription_item_input) ->
+             Camavel_db.Query.exec ~name:"facture.insert_sub_item" tx
+               insert_sub_item_sqlite_req
+               ( ( it.id,
+                   stored_sub.id,
+                   Ids.Subscription_item_id.to_string it.stripe_item_id,
+                   Ids.Product_id.to_string it.stripe_product_id,
+                   Ids.Price_id.to_string it.stripe_price_id ),
+                 ( Subscription.billing_scheme_to_string it.billing_scheme,
+                   it.meter_event_name,
+                   it.quantity,
+                   now_s,
+                   now_s ) ))
+           items);
+      let loaded_items = list_items_tx tx ~subscription_id:stored_sub.id in
+      { stored_sub with items = loaded_items }
 
 let find_subscription_by_stripe_id pool sid =
   let s = Ids.Subscription_id.to_string sid in
@@ -1574,16 +1706,17 @@ let find_subscription_by_stripe_id pool sid =
       { sub with items = list_items_pool pool ~subscription_id:sub.id })
     base_opt
 
-let find_subscription_by_stripe_id_tx tx sid =
-  let s = Ids.Subscription_id.to_string sid in
+let find_subscription_for_customer_slot_tx tx ~customer_id ~subscription_name =
   let base_opt =
     if is_pg_tx tx then
-      Camavel_db.Query.find_opt ~name:"facture.find_sub_by_stripe_id" tx
-        find_sub_by_stripe_id_pg_req s
+      Camavel_db.Query.find_opt ~name:"facture.find_sub_for_customer_slot" tx
+        find_sub_for_customer_slot_pg_req
+        (customer_id, subscription_name)
       |> fun opt -> Option.bind opt (sub_of_row_pg ~items:[])
     else
-      Camavel_db.Query.find_opt ~name:"facture.find_sub_by_stripe_id" tx
-        find_sub_by_stripe_id_sqlite_req s
+      Camavel_db.Query.find_opt ~name:"facture.find_sub_for_customer_slot" tx
+        find_sub_for_customer_slot_sqlite_req
+        (customer_id, subscription_name)
       |> fun opt -> Option.bind opt (sub_of_row_sqlite ~items:[])
   in
   Option.map
@@ -1604,10 +1737,29 @@ let list_subscriptions_for_customer pool ~customer_id =
         list_subs_for_customer_sqlite_req customer_id
       |> List.filter_map (sub_of_row_sqlite ~items:[])
   in
-  List.map
-    (fun (sub : Subscription.t) ->
-      { sub with items = list_items_pool pool ~subscription_id:sub.id })
-    subs
+  match subs with
+  | [] -> []
+  | _ ->
+      let all_items =
+        if is_pg_pool pool then
+          Camavel_db.Query.On_pool.collect_list
+            ~name:"facture.list_sub_items_for_customer" pool
+            list_sub_items_for_customer_pg_req customer_id
+          |> List.filter_map item_of_row_pg
+        else
+          Camavel_db.Query.On_pool.collect_list
+            ~name:"facture.list_sub_items_for_customer" pool
+            list_sub_items_for_customer_sqlite_req customer_id
+          |> List.filter_map item_of_row_sqlite
+      in
+      let by_sub = group_items_by_sub all_items in
+      List.map
+        (fun (sub : Subscription.t) ->
+          let items =
+            Option.value ~default:[] (Hashtbl.find_opt by_sub sub.id)
+          in
+          { sub with items })
+        subs
 
 let list_subscriptions_for_customer_tx tx ~customer_id =
   let subs =
@@ -1620,10 +1772,29 @@ let list_subscriptions_for_customer_tx tx ~customer_id =
         list_subs_for_customer_sqlite_req customer_id
       |> List.filter_map (sub_of_row_sqlite ~items:[])
   in
-  List.map
-    (fun (sub : Subscription.t) ->
-      { sub with items = list_items_tx tx ~subscription_id:sub.id })
-    subs
+  match subs with
+  | [] -> []
+  | _ ->
+      let all_items =
+        if is_pg_tx tx then
+          Camavel_db.Query.collect_list
+            ~name:"facture.list_sub_items_for_customer" tx
+            list_sub_items_for_customer_pg_req customer_id
+          |> List.filter_map item_of_row_pg
+        else
+          Camavel_db.Query.collect_list
+            ~name:"facture.list_sub_items_for_customer" tx
+            list_sub_items_for_customer_sqlite_req customer_id
+          |> List.filter_map item_of_row_sqlite
+      in
+      let by_sub = group_items_by_sub all_items in
+      List.map
+        (fun (sub : Subscription.t) ->
+          let items =
+            Option.value ~default:[] (Hashtbl.find_opt by_sub sub.id)
+          in
+          { sub with items })
+        subs
 
 let list_subscriptions_for_owner pool owner =
   match find_customer_by_owner pool owner with
@@ -1829,6 +2000,28 @@ let find_active_checkout_for_customer_sqlite_req =
          request_fingerprint = ?) AND status IN ('reserved', 'open') AND \
          expires_at > ? ORDER BY created_at DESC LIMIT 1")
 
+let find_latest_open_checkout_pg_req =
+  Camavel_db.Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel_facture.Store.find_latest_open_checkout_pg"
+    ~module_path:"packages/camavel_facture/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t2 string ptime) ->? cs_row_pg)
+      @@ "SELECT " ^ cs_cols_pg
+      ^ " FROM billing_checkout_sessions WHERE customer_id = ?::text::uuid AND \
+         status IN ('reserved', 'open') AND expires_at > ?::timestamptz ORDER \
+         BY created_at DESC LIMIT 1")
+
+let find_latest_open_checkout_sqlite_req =
+  Camavel_db.Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Camavel_facture.Store.find_latest_open_checkout_sqlite"
+    ~module_path:"packages/camavel_facture/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t2 string string) ->? cs_row_sqlite)
+      @@ "SELECT " ^ cs_cols_sqlite
+      ^ " FROM billing_checkout_sessions WHERE customer_id = ? AND status IN \
+         ('reserved', 'open') AND expires_at > ? ORDER BY created_at DESC \
+         LIMIT 1")
+
 let find_checkout_by_idempotency_key_pg_req =
   Camavel_db.Query_registry.register ~dialects:`Postgres_only
     ~name:"Camavel_facture.Store.find_checkout_by_idempotency_key_pg"
@@ -2005,6 +2198,17 @@ let find_active_checkout_for_customer_tx tx ~customer_id ~mode
       find_active_checkout_for_customer_sqlite_req
       ( (customer_id, mode_s, subscription_name, subscription_name),
         (request_fingerprint, request_fingerprint, rfc3339 now) )
+    |> fun opt -> Option.bind opt checkout_of_row_sqlite
+
+let find_latest_open_checkout_for_customer pool ~customer_id ~now =
+  if is_pg_pool pool then
+    Camavel_db.Query.On_pool.find_opt ~name:"facture.find_latest_open_checkout"
+      pool find_latest_open_checkout_pg_req (customer_id, now)
+    |> fun opt -> Option.bind opt checkout_of_row_pg
+  else
+    Camavel_db.Query.On_pool.find_opt ~name:"facture.find_latest_open_checkout"
+      pool find_latest_open_checkout_sqlite_req
+      (customer_id, rfc3339 now)
     |> fun opt -> Option.bind opt checkout_of_row_sqlite
 
 let find_checkout_by_idempotency_key_tx tx key =

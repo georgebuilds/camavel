@@ -21,5 +21,6 @@ val make_handler :
   ?on_error_log:(Camavel.Error_boundary.scrubbed_log_entry -> unit) ->
   ?web_rate_limits:Camavel_http.Rate_limit.Rule.t list ->
   ?api_rate_limits:Camavel_http.Rate_limit.Rule.t list ->
+  ?billing:Camavel_facture.Stripe.service ->
   Camavel.Env.t ->
   Camavel_http.Middleware.handler

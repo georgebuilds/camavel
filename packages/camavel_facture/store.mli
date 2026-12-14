@@ -437,5 +437,7 @@ val find_webhook_event_by_stripe_id_tx :
   Camavel_db.Tx.t -> Ids.Event_id.t -> webhook_event option
 
 val ensure_registered : unit -> unit
-(** Forces module initialization so all Caqti queries are registered in
-    [Camavel_db.Query_registry]. *)
+(** Registers all [Camavel_facture.Store] Caqti queries in
+    [Camavel_db.Query_registry] for [camavel db:check]. Call this in
+    applications or tests that have applied {!Migration} tables so applications
+    without billing migrations do not fail [db:check]. *)

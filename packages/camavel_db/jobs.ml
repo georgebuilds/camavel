@@ -360,8 +360,9 @@ let insert_failed_sqlite_req =
     Caqti_request.Infix.(
       Caqti_type.(t6 int64 string string int32 string string)
       ->. Caqti_type.unit
-      @@ "INSERT OR IGNORE INTO failed_jobs (original_job_id, queue, job_name, \
-          payload_version, payload, last_error) VALUES (?, ?, ?, ?, ?, ?)")
+      @@ "INSERT INTO failed_jobs (original_job_id, queue, job_name, \
+          payload_version, payload, last_error) VALUES (?, ?, ?, ?, ?, ?) ON \
+          CONFLICT (original_job_id) DO NOTHING")
 
 let delete_job_req =
   Query_registry.register ~dialects:`Both ~name:"Camavel_db.Jobs.delete_job"

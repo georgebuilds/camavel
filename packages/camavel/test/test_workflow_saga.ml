@@ -306,7 +306,60 @@ let run_saga_scenarios ~db_url =
           Alcotest.(check (list string))
             "cancel reverse rollback order"
             [ "step_2:reserve_2"; "step_1:charge_1" ]
-            (read_lines log2)))
+            (read_lines log2);
+
+          (* Scenario 3: cancel requested while a resumed Sleeping run is
+             finishing after its last step must trigger compensation and end
+             cancelled rather than overwriting with completed. *)
+          let log3 = Filename.concat tmp "comp3.log" in
+          let sleep_wf =
+            Wf.define ~name:"saga_sleep_cancel" ~version:1 ~input:Wf.Codec.unit
+              ~output:Wf.Codec.string
+              ~run:(fun ctx () ->
+                let r1 =
+                  Wf.Step.run ctx ~name:"step_1" ~codec:Wf.Codec.string
+                    ~compensate:(fun v ->
+                      append_line log3 ("step_1:" ^ v);
+                      Ok ())
+                    (fun () -> Ok "charge_sleep")
+                in
+                Wf.Step.sleep ctx ~name:"nap" ~duration_s:0.01;
+                (* Simulate concurrent cancel arriving after wake before return *)
+                ignore
+                  (Result.get_ok
+                     (Tx.transaction (Wf.Context.pool ctx) (fun tx ->
+                          Ok
+                            (Result.get_ok
+                               (Wf.cancel tx ~run_id:(Wf.Context.run_id ctx)
+                                  ~reason:"late_cancel" ())))));
+                r1)
+              ()
+          in
+          Wf.Registry.register wf_reg sleep_wf;
+          let run_id_3 =
+            Result.get_ok
+              (Tx.transaction pool (fun tx ->
+                   match
+                     Result.get_ok
+                       (Wf.start tx sleep_wf
+                          ~idempotency_key:"saga-sleep-cancel-3" ())
+                   with
+                   | Wf.Started r | Wf.Already_started r -> Ok r.id))
+          in
+          ignore (Worker.run ~sw ~clock ~pool ~registry:jobs_reg ~config:cfg ());
+          let sleeping = Option.get (Ws.find_run pool ~id:run_id_3) in
+          Alcotest.(check string)
+            "parked sleeping" "sleeping"
+            (Ws.run_status_to_string sleeping.status);
+          Eio.Time.sleep clock 0.03;
+          ignore (Worker.run ~sw ~clock ~pool ~registry:jobs_reg ~config:cfg ());
+          let done_sleep = Option.get (Ws.find_run pool ~id:run_id_3) in
+          Alcotest.(check string)
+            "resumed sleep run honours late cancel" "cancelled"
+            (Ws.run_status_to_string done_sleep.status);
+          Alcotest.(check (list string))
+            "resumed sleep cancel ran compensator" [ "step_1:charge_sleep" ]
+            (read_lines log3)))
 
 let test_sqlite_saga () =
   let combined = build_combined_migrations_dir () in

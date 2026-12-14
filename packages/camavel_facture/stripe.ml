@@ -70,6 +70,8 @@ module Hooks = struct
       (Camavel_db.Tx.t -> Subscription.t -> (unit, string) result) option;
     on_invoice_paid :
       (Camavel_db.Tx.t -> Store.invoice -> (unit, string) result) option;
+    on_payment_recovered :
+      (Camavel_db.Tx.t -> Store.invoice -> (unit, string) result) option;
     on_payment_failed :
       (Camavel_db.Tx.t -> Store.invoice -> (unit, string) result) option;
     on_payment_action_required :
@@ -83,6 +85,7 @@ module Hooks = struct
       on_checkout_payment_succeeded = None;
       on_subscription_synced = None;
       on_invoice_paid = None;
+      on_payment_recovered = None;
       on_payment_failed = None;
       on_payment_action_required = None;
       on_subscription_canceled = None;
@@ -390,6 +393,29 @@ end
 module Checkout = struct
   type tax_setting = Disabled | Enabled
 
+  type tax_policy = {
+    automatic_tax : tax_setting;
+    tax_id_collection : tax_setting;
+    customer_update_address : bool;
+    customer_update_name : bool;
+  }
+
+  let tax_policy_disabled =
+    {
+      automatic_tax = Disabled;
+      tax_id_collection = Disabled;
+      customer_update_address = false;
+      customer_update_name = false;
+    }
+
+  let tax_policy_automatic ?(collect_tax_id = false) ?(update_name = false) () =
+    {
+      automatic_tax = Enabled;
+      tax_id_collection = (if collect_tax_id then Enabled else Disabled);
+      customer_update_address = true;
+      customer_update_name = update_name;
+    }
+
   type line_item =
     | Price of { price : Ids.Price_id.t; quantity : int option }
     | Inline_price_data of {
@@ -488,6 +514,7 @@ module Checkout = struct
 
   let compute_request_fingerprint ~mode ~subscription_name ~items
       ~expected_amount ~trial_days ~automatic_tax ~tax_id_collection
+      ~customer_update_address ~customer_update_name
       ~payment_method_configuration ~client_reference_id ~success_url
       ~cancel_url =
     let opt_s = function Some s -> `String s | None -> `Null in
@@ -517,27 +544,33 @@ module Checkout = struct
     let canonical =
       Yojson.Safe.to_string
         (`Assoc
-           [
-             ("mode", `String (Store.checkout_mode_to_string mode));
-             ("subscription_name", opt_s subscription_name);
-             ("items", `List (List.map item_json items));
-             ( "expected_amount_minor",
-               match expected_amount with
-               | Some m -> `Intlit (Int64.to_string (Money.amount_minor m))
-               | None -> `Null );
-             ( "currency",
-               opt_s
-                 (Option.map
-                    (fun m -> Money.Currency.to_string (Money.currency m))
-                    expected_amount) );
-             ("trial_days", opt_i trial_days);
-             ("automatic_tax", `String (tax_s automatic_tax));
-             ("tax_id_collection", `String (tax_s tax_id_collection));
-             ("pmc", opt_s payment_method_configuration);
-             ("client_reference_id", opt_s client_reference_id);
-             ("success_url", `String success_url);
-             ("cancel_url", `String cancel_url);
-           ])
+           ([
+              ("mode", `String (Store.checkout_mode_to_string mode));
+              ("subscription_name", opt_s subscription_name);
+              ("items", `List (List.map item_json items));
+              ( "expected_amount_minor",
+                match expected_amount with
+                | Some m -> `Intlit (Int64.to_string (Money.amount_minor m))
+                | None -> `Null );
+              ( "currency",
+                opt_s
+                  (Option.map
+                     (fun m -> Money.Currency.to_string (Money.currency m))
+                     expected_amount) );
+              ("trial_days", opt_i trial_days);
+              ("automatic_tax", `String (tax_s automatic_tax));
+              ("tax_id_collection", `String (tax_s tax_id_collection));
+              ("pmc", opt_s payment_method_configuration);
+              ("client_reference_id", opt_s client_reference_id);
+              ("success_url", `String success_url);
+              ("cancel_url", `String cancel_url);
+            ]
+           @ (if customer_update_address then
+                [ ("customer_update_address", `Bool true) ]
+              else [])
+           @
+           if customer_update_name then [ ("customer_update_name", `Bool true) ]
+           else []))
     in
     Camavel_http.Session.sha256_token canonical
 
@@ -567,10 +600,24 @@ module Checkout = struct
         | _ -> Ok `Unavailable)
 
   let start_common service ~owner ?customer_email ~mode ?subscription_name
-      ~items ?expected_amount ?trial_days ?(automatic_tax = Disabled)
-      ?(tax_id_collection = Disabled) ?payment_method_configuration
-      ?client_reference_id ?idempotency_key ?(reuse_open_session = true)
-      ?(ttl_s = default_session_ttl_s) ~success_url ~cancel_url () =
+      ~items ?expected_amount ?trial_days ?tax_policy
+      ?(automatic_tax = Disabled) ?(tax_id_collection = Disabled)
+      ?payment_method_configuration ?client_reference_id ?idempotency_key
+      ?(reuse_open_session = true) ?(ttl_s = default_session_ttl_s) ~success_url
+      ~cancel_url () =
+    let ( automatic_tax,
+          tax_id_collection,
+          customer_update_address,
+          customer_update_name ) =
+      match tax_policy with
+      | Some p ->
+          ( p.automatic_tax,
+            p.tax_id_collection,
+            p.customer_update_address || p.automatic_tax = Enabled,
+            p.customer_update_name )
+      | None ->
+          (automatic_tax, tax_id_collection, automatic_tax = Enabled, false)
+    in
     if ttl_s < 60 || ttl_s > 86_400 then
       Error (Invalid_input "ttl_s must be between 60 and 86400 seconds")
     else
@@ -600,7 +647,8 @@ module Checkout = struct
                   let request_fingerprint =
                     compute_request_fingerprint ~mode ~subscription_name ~items
                       ~expected_amount ~trial_days ~automatic_tax
-                      ~tax_id_collection ~payment_method_configuration
+                      ~tax_id_collection ~customer_update_address
+                      ~customer_update_name ~payment_method_configuration
                       ~client_reference_id ~success_url ~cancel_url
                   in
                   let reservation_step =
@@ -833,11 +881,14 @@ module Checkout = struct
                               | _ -> [])
                             @ (match automatic_tax with
                               | Enabled ->
-                                  [
-                                    ("automatic_tax[enabled]", "true");
-                                    ("customer_update[address]", "auto");
-                                  ]
+                                  [ ("automatic_tax[enabled]", "true") ]
                               | Disabled -> [])
+                            @ (if customer_update_address then
+                                 [ ("customer_update[address]", "auto") ]
+                               else [])
+                            @ (if customer_update_name then
+                                 [ ("customer_update[name]", "auto") ]
+                               else [])
                             @ (match tax_id_collection with
                               | Enabled ->
                                   [ ("tax_id_collection[enabled]", "true") ]
@@ -906,9 +957,9 @@ module Checkout = struct
 
   let start_subscription service ~owner ?customer_email
       ?(subscription_name = Subscription.default_name) ~items ?trial_days
-      ?automatic_tax ?tax_id_collection ?payment_method_configuration
-      ?client_reference_id ?idempotency_key ?reuse_open_session ?ttl_s
-      ~success_url ~cancel_url () =
+      ?tax_policy ?automatic_tax ?tax_id_collection
+      ?payment_method_configuration ?client_reference_id ?idempotency_key
+      ?reuse_open_session ?ttl_s ~success_url ~cancel_url () =
     match validate_subscription_name subscription_name with
     | Error msg -> Error (Invalid_input msg)
     | Ok subscription_name -> (
@@ -917,21 +968,21 @@ module Checkout = struct
             Error (Invalid_input "trial_days must be positive when provided")
         | _ ->
             start_common service ~owner ?customer_email ~mode:Store.Subscription
-              ~subscription_name ~items ?trial_days ?automatic_tax
+              ~subscription_name ~items ?trial_days ?tax_policy ?automatic_tax
               ?tax_id_collection ?payment_method_configuration
               ?client_reference_id ?idempotency_key ?reuse_open_session ?ttl_s
               ~success_url ~cancel_url ())
 
   let start_payment service ~owner ?customer_email ~items ?expected_amount
-      ?automatic_tax ?tax_id_collection ?payment_method_configuration
-      ?client_reference_id ?idempotency_key ?reuse_open_session ?ttl_s
-      ~success_url ~cancel_url () =
+      ?tax_policy ?automatic_tax ?tax_id_collection
+      ?payment_method_configuration ?client_reference_id ?idempotency_key
+      ?reuse_open_session ?ttl_s ~success_url ~cancel_url () =
     match expected_amount with
     | Some m when Money.is_negative m ->
         Error (Invalid_input "expected_amount must not be negative")
     | _ ->
         start_common service ~owner ?customer_email ~mode:Store.Payment ~items
-          ?expected_amount ?automatic_tax ?tax_id_collection
+          ?expected_amount ?tax_policy ?automatic_tax ?tax_id_collection
           ?payment_method_configuration ?client_reference_id ?idempotency_key
           ?reuse_open_session ?ttl_s ~success_url ~cancel_url ()
 
@@ -1184,6 +1235,11 @@ module Reconcile = struct
                       | _ -> Ok sub))))
       | _ -> Error "invalid_subscription_payload"
 
+  let current_event_id_key : Ids.Event_id.t Eio.Fiber.key =
+    Eio.Fiber.create_key ()
+
+  let current_event_id () = Eio.Fiber.get current_event_id_key
+
   let is_terminal_webhook_status = function
     | Store.Processed | Store.Ignored -> true
     | Store.Pending | Store.Processing | Store.Webhook_failed -> false
@@ -1194,7 +1250,9 @@ module Reconcile = struct
         | None -> Ok Ignored
         | Some locked when is_terminal_webhook_status locked.status ->
             Ok Processed
-        | Some _locked -> f tx)
+        | Some locked ->
+            Eio.Fiber.with_binding current_event_id_key locked.stripe_event_id
+              (fun () -> f tx))
 
   let reconcile_checkout_event service (evt : Store.webhook_event) =
     match evt.stripe_object_id with
@@ -1592,13 +1650,149 @@ module Reconcile = struct
                   | Ok outcome -> Ok outcome
                   | Error err -> Error err)))
 
+  let invoice_tax_minor json =
+    match json_int64 "tax" json with
+    | Some n -> n
+    | None ->
+        let total_taxes = json_list "total_taxes" json in
+        List.fold_left
+          (fun acc item ->
+            match json_int64 "amount" item with
+            | Some amt -> Int64.add acc amt
+            | None -> acc)
+          0L total_taxes
+
+  let invoice_subscription_id json =
+    match json_string_or_id "subscription" json with
+    | Some s -> Result.to_option (Ids.Subscription_id.of_string s)
+    | None ->
+        Option.bind (json_member "parent" json) (fun parent ->
+            Option.bind (json_member "subscription_details" parent) (fun sd ->
+                Option.bind (json_string_or_id "subscription" sd) (fun s ->
+                    Result.to_option (Ids.Subscription_id.of_string s))))
+
+  let parse_invoice_json service json =
+    let expected_livemode = Config.livemode (config service) in
+    let obj_livemode =
+      Option.value ~default:expected_livemode (json_bool "livemode" json)
+    in
+    if obj_livemode <> expected_livemode then Error "livemode_mismatch"
+    else
+      let inv_id_opt =
+        Option.bind (json_string "id" json) (fun s ->
+            Result.to_option (Ids.Invoice_id.of_string s))
+      in
+      let cust_id_opt =
+        Option.bind (json_string_or_id "customer" json) (fun s ->
+            Result.to_option (Ids.Customer_id.of_string s))
+      in
+      let status_opt =
+        Option.bind (json_string "status" json) Store.invoice_status_of_string
+      in
+      let currency_opt =
+        Option.bind (json_string "currency" json) (fun s ->
+            Result.to_option (Money.Currency.of_string s))
+      in
+      match (inv_id_opt, cust_id_opt, status_opt, currency_opt) with
+      | Some stripe_invoice_id, Some scid, Some status, Some currency ->
+          let subtotal_minor =
+            Option.value ~default:0L (json_int64 "subtotal" json)
+          in
+          let tax_minor = invoice_tax_minor json in
+          let total_minor =
+            Option.value ~default:0L (json_int64 "total" json)
+          in
+          let amount_due_minor =
+            Option.value ~default:0L (json_int64 "amount_due" json)
+          in
+          let amount_paid_minor =
+            Option.value ~default:0L (json_int64 "amount_paid" json)
+          in
+          let number = json_string "number" json in
+          let stripe_payment_intent_id =
+            Option.bind (json_string_or_id "payment_intent" json) (fun s ->
+                Result.to_option (Ids.Payment_intent_id.of_string s))
+          in
+          let stripe_sub_id = invoice_subscription_id json in
+          let period_start = json_ptime "period_start" json in
+          let period_end = json_ptime "period_end" json in
+          let due_at = json_ptime "due_date" json in
+          let paid_at =
+            Option.bind
+              (json_member "status_transitions" json)
+              (json_ptime "paid_at")
+          in
+          let now = now_ptime service.clock in
+          let created_at =
+            Option.value ~default:now (json_ptime "created" json)
+          in
+          Ok
+            ( stripe_invoice_id,
+              scid,
+              status,
+              currency,
+              subtotal_minor,
+              tax_minor,
+              total_minor,
+              amount_due_minor,
+              amount_paid_minor,
+              number,
+              stripe_payment_intent_id,
+              stripe_sub_id,
+              period_start,
+              period_end,
+              due_at,
+              paid_at,
+              created_at )
+      | _ -> Error "invalid_invoice_payload"
+
+  let sync_invoice_json_tx service tx ~customer_id json =
+    match parse_invoice_json service json with
+    | Error code -> Error code
+    | Ok
+        ( stripe_invoice_id,
+          _scid,
+          status,
+          currency,
+          subtotal_minor,
+          tax_minor,
+          total_minor,
+          amount_due_minor,
+          amount_paid_minor,
+          number,
+          stripe_payment_intent_id,
+          stripe_sub_id,
+          period_start,
+          period_end,
+          due_at,
+          paid_at,
+          created_at ) ->
+        let prev_inv =
+          Store.find_invoice_by_stripe_id_tx tx stripe_invoice_id
+        in
+        let sub_opt =
+          Option.bind stripe_sub_id (Store.find_subscription_by_stripe_id_tx tx)
+        in
+        let subscription_id =
+          Option.map (fun (s : Subscription.t) -> s.id) sub_opt
+        in
+        let id = Camavel.Uuid_v7.generate_string ~clock:service.clock () in
+        let inv =
+          Store.upsert_invoice tx ~id ~customer_id ?subscription_id
+            ~stripe_invoice_id ?stripe_payment_intent_id ?number ~status
+            ~currency ~subtotal_minor ~tax_minor ~total_minor ~amount_due_minor
+            ~amount_paid_minor ?period_start ?period_end ?due_at ?paid_at
+            ~created_at ()
+        in
+        Ok (inv, prev_inv, sub_opt)
+
   let reconcile_invoice_event service (evt : Store.webhook_event) =
     match evt.stripe_object_id with
     | None -> Ok Ignored
     | Some obj_id -> (
         match Ids.Invoice_id.of_string obj_id with
         | Error _ -> Ok (Failed "invalid_invoice_id")
-        | Ok stripe_invoice_id -> (
+        | Ok _ -> (
             match
               Client.get service.client ("/v1/invoices/" ^ Uri.pct_encode obj_id)
             with
@@ -1607,122 +1801,136 @@ module Reconcile = struct
                   ( failure_code_of_api_error api_err,
                     Client.api_error_to_string api_err )
             | Ok json -> (
-                let expected_livemode = Config.livemode (config service) in
-                let obj_livemode =
-                  Option.value ~default:expected_livemode
-                    (json_bool "livemode" json)
-                in
-                if obj_livemode <> expected_livemode then
-                  Ok (Failed "livemode_mismatch")
-                else
-                  let cust_id_opt =
-                    Option.bind (json_string_or_id "customer" json) (fun s ->
-                        Result.to_option (Ids.Customer_id.of_string s))
-                  in
-                  let status_opt =
-                    Option.bind
-                      (json_string "status" json)
-                      Store.invoice_status_of_string
-                  in
-                  let currency_opt =
-                    Option.bind (json_string "currency" json) (fun s ->
-                        Result.to_option (Money.Currency.of_string s))
-                  in
-                  match (cust_id_opt, status_opt, currency_opt) with
-                  | Some scid, Some status, Some currency -> (
-                      let subtotal_minor =
-                        Option.value ~default:0L (json_int64 "subtotal" json)
-                      in
-                      let tax_minor =
-                        Option.value ~default:0L (json_int64 "tax" json)
-                      in
-                      let total_minor =
-                        Option.value ~default:0L (json_int64 "total" json)
-                      in
-                      let amount_due_minor =
-                        Option.value ~default:0L (json_int64 "amount_due" json)
-                      in
-                      let amount_paid_minor =
-                        Option.value ~default:0L (json_int64 "amount_paid" json)
-                      in
-                      let number = json_string "number" json in
-                      let stripe_payment_intent_id =
-                        Option.bind (json_string_or_id "payment_intent" json)
-                          (fun s ->
-                            Result.to_option (Ids.Payment_intent_id.of_string s))
-                      in
-                      let stripe_sub_id =
-                        Option.bind (json_string_or_id "subscription" json)
-                          (fun s ->
-                            Result.to_option (Ids.Subscription_id.of_string s))
-                      in
-                      let period_start = json_ptime "period_start" json in
-                      let period_end = json_ptime "period_end" json in
-                      let due_at = json_ptime "due_date" json in
-                      let paid_at =
-                        Option.bind
-                          (json_member "status_transitions" json)
-                          (json_ptime "paid_at")
-                      in
-                      let now = now_ptime service.clock in
-                      let created_at =
-                        Option.value ~default:now (json_ptime "created" json)
-                      in
-                      match
-                        with_locked_webhook_tx service.pool ~event_id:evt.id
-                          (fun tx ->
-                            match
-                              Store.lock_customer_by_stripe_id_tx tx scid
-                            with
-                            | None ->
-                                Store.mark_webhook_ignored tx ~id:evt.id ~now;
-                                Ok Ignored
-                            | Some cust -> (
-                                let subscription_id =
-                                  Option.bind stripe_sub_id (fun sid ->
-                                      Option.map
-                                        (fun (s : Subscription.t) -> s.id)
-                                        (Store.find_subscription_by_stripe_id_tx
-                                           tx sid))
-                                in
-                                let id =
-                                  Camavel.Uuid_v7.generate_string
-                                    ~clock:service.clock ()
-                                in
-                                let inv =
-                                  Store.upsert_invoice tx ~id
-                                    ~customer_id:cust.id ?subscription_id
-                                    ~stripe_invoice_id ?stripe_payment_intent_id
-                                    ?number ~status ~currency ~subtotal_minor
-                                    ~tax_minor ~total_minor ~amount_due_minor
-                                    ~amount_paid_minor ?period_start ?period_end
-                                    ?due_at ?paid_at ~created_at ()
-                                in
-                                let hook_opt =
-                                  match evt.event_type with
-                                  | "invoice.paid" ->
-                                      service.hooks.on_invoice_paid
-                                  | "invoice.payment_failed" ->
-                                      service.hooks.on_payment_failed
-                                  | "invoice.payment_action_required" ->
-                                      service.hooks.on_payment_action_required
-                                  | _ -> None
-                                in
-                                let hook_res =
-                                  match hook_opt with
-                                  | None -> Ok ()
-                                  | Some fn -> fn tx inv
-                                in
-                                match hook_res with
-                                | Error msg -> Error ("hook_failed", msg)
-                                | Ok () ->
-                                    Store.mark_webhook_processed tx ~id:evt.id
-                                      ~now;
-                                    Ok Processed))
-                      with
-                      | Ok outcome -> Ok outcome
-                      | Error err -> Error err)
-                  | _ -> Ok (Failed "invalid_invoice_payload"))))
+                match parse_invoice_json service json with
+                | Error code -> Ok (Failed code)
+                | Ok
+                    ( _stripe_invoice_id,
+                      scid,
+                      _status,
+                      _currency,
+                      _subtotal_minor,
+                      _tax_minor,
+                      _total_minor,
+                      _amount_due_minor,
+                      _amount_paid_minor,
+                      _number,
+                      _stripe_payment_intent_id,
+                      _stripe_sub_id,
+                      _period_start,
+                      _period_end,
+                      _due_at,
+                      _paid_at,
+                      _created_at ) -> (
+                    let now = now_ptime service.clock in
+                    match
+                      with_locked_webhook_tx service.pool ~event_id:evt.id
+                        (fun tx ->
+                          match Store.lock_customer_by_stripe_id_tx tx scid with
+                          | None ->
+                              Store.mark_webhook_ignored tx ~id:evt.id ~now;
+                              Ok Ignored
+                          | Some cust -> (
+                              match
+                                sync_invoice_json_tx service tx
+                                  ~customer_id:cust.id json
+                              with
+                              | Error code ->
+                                  Store.mark_webhook_failed tx ~id:evt.id
+                                    ~failure_code:code ~now;
+                                  Ok (Failed code)
+                              | Ok (inv, prev_inv_opt, sub_opt) -> (
+                                  let prev_status =
+                                    Option.map
+                                      (fun (p : Store.invoice) -> p.status)
+                                      prev_inv_opt
+                                  in
+                                  let is_anonymized =
+                                    Option.is_some cust.anonymized_at
+                                  in
+                                  let run_opt fn_opt =
+                                    match fn_opt with
+                                    | None -> Ok ()
+                                    | Some fn -> fn tx inv
+                                  in
+                                  let hook_res =
+                                    if is_anonymized then Ok ()
+                                    else
+                                      match evt.event_type with
+                                      | "invoice.paid" ->
+                                          if
+                                            inv.status = Store.Invoice_paid
+                                            && prev_status
+                                               <> Some Store.Invoice_paid
+                                          then
+                                            match
+                                              run_opt
+                                                service.hooks.on_invoice_paid
+                                            with
+                                            | Error _ as err -> err
+                                            | Ok () ->
+                                                let was_recovery =
+                                                  prev_status
+                                                  = Some Store.Invoice_open
+                                                  || prev_status
+                                                     = Some Store.Uncollectible
+                                                  ||
+                                                  match sub_opt with
+                                                  | Some (s : Subscription.t) ->
+                                                      s.stripe_status
+                                                      = Subscription.Past_due
+                                                      || s.stripe_status
+                                                         = Subscription
+                                                           .Incomplete
+                                                  | None -> false
+                                                in
+                                                if was_recovery then
+                                                  run_opt
+                                                    service.hooks
+                                                      .on_payment_recovered
+                                                else Ok ()
+                                          else Ok ()
+                                      | "invoice.payment_failed" ->
+                                          let valid_dunning =
+                                            (inv.status = Store.Invoice_open
+                                            || inv.status = Store.Uncollectible
+                                            )
+                                            && Int64.compare
+                                                 inv.amount_due_minor 0L
+                                               > 0
+                                            && prev_status
+                                               <> Some Store.Invoice_paid
+                                            && prev_status <> Some Store.Void
+                                          in
+                                          if valid_dunning then
+                                            run_opt
+                                              service.hooks.on_payment_failed
+                                          else Ok ()
+                                      | "invoice.payment_action_required" ->
+                                          let valid_sca =
+                                            inv.status = Store.Invoice_open
+                                            && Int64.compare
+                                                 inv.amount_due_minor 0L
+                                               > 0
+                                            && prev_status
+                                               <> Some Store.Invoice_paid
+                                            && prev_status <> Some Store.Void
+                                          in
+                                          if valid_sca then
+                                            run_opt
+                                              service.hooks
+                                                .on_payment_action_required
+                                          else Ok ()
+                                      | _ -> Ok ()
+                                  in
+                                  match hook_res with
+                                  | Error msg -> Error ("hook_failed", msg)
+                                  | Ok () ->
+                                      Store.mark_webhook_processed tx ~id:evt.id
+                                        ~now;
+                                      Ok Processed)))
+                    with
+                    | Ok outcome -> Ok outcome
+                    | Error err -> Error err))))
 
   let reconcile_event service (evt : Store.webhook_event) =
     let claimed =
@@ -1780,6 +1988,275 @@ module Reconcile = struct
     match Store.find_webhook_event_by_stripe_id service.pool event_id with
     | None -> Error "webhook_event_not_found"
     | Some evt -> reconcile_event service evt
+
+  type customer_reconcile_report = {
+    stripe_customer_id : Ids.Customer_id.t;
+    livemode : bool;
+    subscriptions_updated : int;
+    items_synced : int;
+    invoices_synced : int;
+    active_status : Subscription.status option;
+    current_period_end : Ptime.t option;
+  }
+
+  type reconcile_customer_error =
+    | Customer_not_found
+    | Customer_anonymized
+    | Stripe_api of Client.api_error
+    | Decode_failed of string
+
+  let reconcile_customer_error_to_string = function
+    | Customer_not_found -> "No active billing customer found"
+    | Customer_anonymized -> "Cannot reconcile an anonymized billing customer"
+    | Stripe_api err -> Client.api_error_to_string err
+    | Decode_failed msg -> "Failed to decode Stripe reconciliation data: " ^ msg
+
+  let pp_reconcile_customer_error fmt err =
+    Format.pp_print_string fmt (reconcile_customer_error_to_string err)
+
+  let reconcile_customer_record service ~(cust : Store.customer)
+      ?(invoice_limit = 50) () =
+    if Option.is_some cust.anonymized_at then Error Customer_anonymized
+    else
+      let invoice_limit = max 1 (min 100 invoice_limit) in
+      let scid = cust.stripe_customer_id in
+      let scid_s = Ids.Customer_id.to_string scid in
+      let expected_livemode = Config.livemode (config service) in
+      match
+        Client.get service.client
+          ~query:[ ("expand[]", "invoice_settings.default_payment_method") ]
+          ("/v1/customers/" ^ Uri.pct_encode scid_s)
+      with
+      | Error err -> Error (Stripe_api err)
+      | Ok cust_json -> (
+          let cust_livemode =
+            Option.value ~default:expected_livemode
+              (json_bool "livemode" cust_json)
+          in
+          if cust_livemode <> expected_livemode then
+            Error (Decode_failed "livemode_mismatch")
+          else
+            match
+              Client.get service.client
+                ~query:
+                  [
+                    ("customer", scid_s);
+                    ("status", "all");
+                    ("limit", "100");
+                    ("expand[]", "data.default_payment_method");
+                    ("expand[]", "data.latest_invoice");
+                  ]
+                "/v1/subscriptions"
+            with
+            | Error err -> Error (Stripe_api err)
+            | Ok subs_list_json -> (
+                match
+                  Client.get service.client
+                    ~query:
+                      [
+                        ("customer", scid_s);
+                        ("limit", string_of_int invoice_limit);
+                      ]
+                    "/v1/invoices"
+                with
+                | Error err -> Error (Stripe_api err)
+                | Ok invs_list_json ->
+                    let subs_json = json_list "data" subs_list_json in
+                    let invs_json = json_list "data" invs_list_json in
+                    let tax_exempt =
+                      Option.bind
+                        (json_string "tax_exempt" cust_json)
+                        Store.tax_exempt_of_string
+                      |> Option.value ~default:cust.tax_exempt
+                    in
+                    let pm_obj =
+                      Option.bind (json_member "invoice_settings" cust_json)
+                        (fun is ->
+                          match json_member "default_payment_method" is with
+                          | Some (`Assoc _ as pm) -> Some pm
+                          | _ -> None)
+                    in
+                    let pm_kind, pm_brand, pm_last4, pm_exp_month, pm_exp_year =
+                      match pm_obj with
+                      | Some pm -> extract_pm_summary_from_pm_obj pm
+                      | None ->
+                          ( cust.pm_kind,
+                            cust.pm_brand,
+                            cust.pm_last4,
+                            cust.pm_exp_month,
+                            cust.pm_exp_year )
+                    in
+                    let now = now_ptime service.clock in
+                    Camavel_db.Tx.transaction service.pool (fun tx ->
+                        match Store.lock_customer_by_stripe_id_tx tx scid with
+                        | None -> Error Customer_not_found
+                        | Some locked when Option.is_some locked.anonymized_at
+                          ->
+                            Error Customer_anonymized
+                        | Some locked -> (
+                            match
+                              Billable.of_columns ~owner_kind:locked.owner_kind
+                                ~owner_id:locked.owner_id
+                            with
+                            | Error msg -> Error (Decode_failed msg)
+                            | Ok owner -> (
+                                match
+                                  Store.upsert_customer tx ~id:locked.id ~owner
+                                    ~stripe_customer_id:scid
+                                    ~livemode:cust_livemode ?pm_kind ?pm_brand
+                                    ?pm_last4 ?pm_exp_month ?pm_exp_year
+                                    ~tax_exempt
+                                    ?trial_ends_at:locked.trial_ends_at ~now ()
+                                with
+                                | Error `Customer_anonymized ->
+                                    Error Customer_anonymized
+                                | Ok _ -> (
+                                    let rec sync_subs acc = function
+                                      | [] -> Ok (List.rev acc)
+                                      | sub_json :: rest -> (
+                                          let owner_ok =
+                                            match
+                                              Option.bind
+                                                (json_string_or_id "customer"
+                                                   sub_json) (fun s ->
+                                                  Result.to_option
+                                                    (Ids.Customer_id.of_string s))
+                                            with
+                                            | None -> true
+                                            | Some cid ->
+                                                Ids.Customer_id.equal cid scid
+                                          in
+                                          if not owner_ok then
+                                            Error
+                                              (Decode_failed
+                                                 "subscription_customer_mismatch")
+                                          else
+                                            match
+                                              sync_subscription_json service tx
+                                                ~customer_id:locked.id sub_json
+                                            with
+                                            | Ok sub ->
+                                                sync_subs (sub :: acc) rest
+                                            | Error msg ->
+                                                Error (Decode_failed msg))
+                                    in
+                                    match sync_subs [] subs_json with
+                                    | Error _ as err -> err
+                                    | Ok synced_subs -> (
+                                        let rec sync_invs count = function
+                                          | [] -> Ok count
+                                          | inv_json :: rest -> (
+                                              match
+                                                parse_invoice_json service
+                                                  inv_json
+                                              with
+                                              | Error msg ->
+                                                  Error (Decode_failed msg)
+                                              | Ok
+                                                  ( _,
+                                                    inv_scid,
+                                                    _,
+                                                    _,
+                                                    _,
+                                                    _,
+                                                    _,
+                                                    _,
+                                                    _,
+                                                    _,
+                                                    _,
+                                                    _,
+                                                    _,
+                                                    _,
+                                                    _,
+                                                    _,
+                                                    _ ) -> (
+                                                  if
+                                                    not
+                                                      (Ids.Customer_id.equal
+                                                         inv_scid scid)
+                                                  then
+                                                    Error
+                                                      (Decode_failed
+                                                         "invoice_customer_mismatch")
+                                                  else
+                                                    match
+                                                      sync_invoice_json_tx
+                                                        service tx
+                                                        ~customer_id:locked.id
+                                                        inv_json
+                                                    with
+                                                    | Ok _ ->
+                                                        sync_invs (count + 1)
+                                                          rest
+                                                    | Error msg ->
+                                                        Error
+                                                          (Decode_failed msg)))
+                                        in
+                                        match sync_invs 0 invs_json with
+                                        | Error _ as err -> err
+                                        | Ok invoices_synced ->
+                                            let items_synced =
+                                              List.fold_left
+                                                (fun n (s : Subscription.t) ->
+                                                  n + List.length s.items)
+                                                0 synced_subs
+                                            in
+                                            let primary =
+                                              let non_terminal =
+                                                List.filter
+                                                  (fun (s : Subscription.t) ->
+                                                    s.stripe_status
+                                                    <> Subscription.Canceled
+                                                    && s.stripe_status
+                                                       <> Subscription
+                                                          .Incomplete_expired)
+                                                  synced_subs
+                                              in
+                                              match
+                                                List.find_opt
+                                                  (fun (s : Subscription.t) ->
+                                                    String.equal
+                                                      s.subscription_name
+                                                      Subscription.default_name)
+                                                  non_terminal
+                                              with
+                                              | Some s -> Some s
+                                              | None -> (
+                                                  match non_terminal with
+                                                  | first :: _ -> Some first
+                                                  | [] ->
+                                                      List.nth_opt synced_subs 0
+                                                  )
+                                            in
+                                            Ok
+                                              {
+                                                stripe_customer_id = scid;
+                                                livemode = cust_livemode;
+                                                subscriptions_updated =
+                                                  List.length synced_subs;
+                                                items_synced;
+                                                invoices_synced;
+                                                active_status =
+                                                  Option.map
+                                                    (fun (s : Subscription.t) ->
+                                                      s.stripe_status)
+                                                    primary;
+                                                current_period_end =
+                                                  Option.bind primary
+                                                    (fun (s : Subscription.t) ->
+                                                      s.current_period_end);
+                                              })))))))
+
+  let reconcile_customer service ~owner ?invoice_limit () =
+    match Store.find_customer_by_owner service.pool owner with
+    | None -> Error Customer_not_found
+    | Some cust -> reconcile_customer_record service ~cust ?invoice_limit ()
+
+  let reconcile_customer_by_stripe_id service ~stripe_customer_id ?invoice_limit
+      () =
+    match Store.find_customer_by_stripe_id service.pool stripe_customer_id with
+    | None -> Error Customer_not_found
+    | Some cust -> reconcile_customer_record service ~cust ?invoice_limit ()
 end
 
 (* === Multi-Item Subscription Mutations & Lifecycle === *)
@@ -2676,6 +3153,782 @@ module Portal = struct
         | Ok sess -> Ok (redirect_response ?req sess))
 end
 
+(* === Hosted Invoices & Receipts === *)
+
+module Invoices = struct
+  type link_target = Hosted_invoice | Invoice_pdf | Receipt
+
+  let link_target_to_string = function
+    | Hosted_invoice -> "hosted_invoice"
+    | Invoice_pdf -> "invoice_pdf"
+    | Receipt -> "receipt"
+
+  let equal_link_target a b = a = b
+
+  let pp_link_target fmt v =
+    Format.pp_print_string fmt (link_target_to_string v)
+
+  type hosted_links = {
+    invoice_id : Ids.Invoice_id.t;
+    hosted_invoice_url : string option;
+    invoice_pdf_url : string option;
+    receipt_url : string option;
+    status : Store.invoice_status;
+    livemode : bool;
+  }
+
+  type error =
+    | Invalid_input of string
+    | Customer_not_found
+    | Customer_anonymized
+    | Invoice_not_found
+    | Owner_mismatch
+    | Link_unavailable of link_target
+    | Stripe_api of Client.api_error
+
+  let error_to_string = function
+    | Invalid_input msg -> "Invalid invoice request: " ^ msg
+    | Customer_not_found -> "No active billing customer found for owner"
+    | Customer_anonymized ->
+        "Cannot access invoices for an anonymized billing customer"
+    | Invoice_not_found -> "Invoice not found"
+    | Owner_mismatch -> "Invoice does not belong to billable owner"
+    | Link_unavailable target ->
+        Printf.sprintf "Stripe %s link is not available for this invoice"
+          (link_target_to_string target)
+    | Stripe_api err -> Client.api_error_to_string err
+
+  let pp_error fmt err = Format.pp_print_string fmt (error_to_string err)
+
+  let load_active_customer service ~owner =
+    Camavel_db.Tx.transaction service.pool (fun tx ->
+        match Store.find_customer_by_owner_tx tx owner with
+        | None -> Error Customer_not_found
+        | Some cust when Option.is_some cust.anonymized_at ->
+            Error Customer_anonymized
+        | Some cust -> Ok cust)
+
+  let verify_local_invoice_ownership service ~owner ~invoice_id =
+    Camavel_db.Tx.transaction service.pool (fun tx ->
+        match Store.find_customer_by_owner_tx tx owner with
+        | None -> Error Customer_not_found
+        | Some cust when Option.is_some cust.anonymized_at ->
+            Error Customer_anonymized
+        | Some cust -> (
+            match Store.find_invoice_by_stripe_id_tx tx invoice_id with
+            | Some inv when not (String.equal inv.customer_id cust.id) ->
+                Error Owner_mismatch
+            | _ -> Ok cust))
+
+  let extract_receipt_url json =
+    match json_string "receipt_url" json with
+    | Some _ as u -> u
+    | None -> (
+        match
+          Option.bind (json_member "charge" json) (json_string "receipt_url")
+        with
+        | Some _ as u -> u
+        | None ->
+            Option.bind (json_member "payment_intent" json) (fun pi ->
+                Option.bind
+                  (json_member "latest_charge" pi)
+                  (json_string "receipt_url")))
+
+  let validate_optional_hosted_url ~environment ~label = function
+    | None -> Ok None
+    | Some raw when String.length (String.trim raw) = 0 -> Ok None
+    | Some raw -> (
+        match validate_redirect_url ~environment ~label raw with
+        | Ok valid -> Ok (Some valid)
+        | Error msg -> Error (Stripe_api (Client.Decode_error msg)))
+
+  let sync service ~owner ~invoice_id =
+    match verify_local_invoice_ownership service ~owner ~invoice_id with
+    | Error e -> Error e
+    | Ok cust -> (
+        let inv_s = Ids.Invoice_id.to_string invoice_id in
+        match
+          Client.get service.client ("/v1/invoices/" ^ Uri.pct_encode inv_s)
+        with
+        | Error (Client.Http_error { status = 404; _ }) ->
+            Error Invoice_not_found
+        | Error err -> Error (Stripe_api err)
+        | Ok json -> (
+            match Reconcile.parse_invoice_json service json with
+            | Error msg -> Error (Stripe_api (Client.Decode_error msg))
+            | Ok (_, resp_scid, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) ->
+                if not (Ids.Customer_id.equal resp_scid cust.stripe_customer_id)
+                then Error Owner_mismatch
+                else
+                  Camavel_db.Tx.transaction service.pool (fun tx ->
+                      match
+                        Store.lock_customer_by_stripe_id_tx tx
+                          cust.stripe_customer_id
+                      with
+                      | None -> Error Customer_not_found
+                      | Some locked when Option.is_some locked.anonymized_at ->
+                          Error Customer_anonymized
+                      | Some locked -> (
+                          match
+                            Reconcile.sync_invoice_json_tx service tx
+                              ~customer_id:locked.id json
+                          with
+                          | Ok (inv, _, _) -> Ok inv
+                          | Error msg ->
+                              Error (Stripe_api (Client.Decode_error msg))))))
+
+  let sync_customer_invoices service ~owner ?(limit = 25) () =
+    if limit < 1 || limit > 100 then
+      Error (Invalid_input "limit must be between 1 and 100")
+    else
+      match load_active_customer service ~owner with
+      | Error e -> Error e
+      | Ok cust -> (
+          let scid_s = Ids.Customer_id.to_string cust.stripe_customer_id in
+          match
+            Client.get service.client
+              ~query:[ ("customer", scid_s); ("limit", string_of_int limit) ]
+              "/v1/invoices"
+          with
+          | Error err -> Error (Stripe_api err)
+          | Ok list_json ->
+              let items = json_list "data" list_json in
+              Camavel_db.Tx.transaction service.pool (fun tx ->
+                  match
+                    Store.lock_customer_by_stripe_id_tx tx
+                      cust.stripe_customer_id
+                  with
+                  | None -> Error Customer_not_found
+                  | Some locked when Option.is_some locked.anonymized_at ->
+                      Error Customer_anonymized
+                  | Some locked ->
+                      let rec loop acc = function
+                        | [] -> Ok (List.rev acc)
+                        | inv_json :: rest -> (
+                            match
+                              Reconcile.parse_invoice_json service inv_json
+                            with
+                            | Error msg ->
+                                Error (Stripe_api (Client.Decode_error msg))
+                            | Ok
+                                ( _,
+                                  resp_scid,
+                                  _,
+                                  _,
+                                  _,
+                                  _,
+                                  _,
+                                  _,
+                                  _,
+                                  _,
+                                  _,
+                                  _,
+                                  _,
+                                  _,
+                                  _,
+                                  _,
+                                  _ ) -> (
+                                if
+                                  not
+                                    (Ids.Customer_id.equal resp_scid
+                                       cust.stripe_customer_id)
+                                then Error Owner_mismatch
+                                else
+                                  match
+                                    Reconcile.sync_invoice_json_tx service tx
+                                      ~customer_id:locked.id inv_json
+                                  with
+                                  | Ok (inv, _, _) -> loop (inv :: acc) rest
+                                  | Error msg ->
+                                      Error
+                                        (Stripe_api (Client.Decode_error msg))))
+                      in
+                      loop [] items))
+
+  let fetch_hosted_links service ~owner ~invoice_id =
+    match verify_local_invoice_ownership service ~owner ~invoice_id with
+    | Error e -> Error e
+    | Ok cust -> (
+        let inv_s = Ids.Invoice_id.to_string invoice_id in
+        match
+          Client.get service.client ("/v1/invoices/" ^ Uri.pct_encode inv_s)
+        with
+        | Error (Client.Http_error { status = 404; _ }) ->
+            Error Invoice_not_found
+        | Error err -> Error (Stripe_api err)
+        | Ok json -> (
+            match Reconcile.parse_invoice_json service json with
+            | Error msg -> Error (Stripe_api (Client.Decode_error msg))
+            | Ok
+                ( parsed_id,
+                  resp_scid,
+                  status,
+                  _,
+                  _,
+                  _,
+                  _,
+                  _,
+                  _,
+                  _,
+                  _,
+                  _,
+                  _,
+                  _,
+                  _,
+                  _,
+                  _ ) -> (
+                if not (Ids.Customer_id.equal resp_scid cust.stripe_customer_id)
+                then Error Owner_mismatch
+                else
+                  let environment = Config.environment (config service) in
+                  match
+                    ( validate_optional_hosted_url ~environment
+                        ~label:"hosted_invoice_url"
+                        (json_string "hosted_invoice_url" json),
+                      validate_optional_hosted_url ~environment
+                        ~label:"invoice_pdf"
+                        (json_string "invoice_pdf" json),
+                      validate_optional_hosted_url ~environment
+                        ~label:"receipt_url" (extract_receipt_url json) )
+                  with
+                  | Error e, _, _ | _, Error e, _ | _, _, Error e -> Error e
+                  | Ok hosted_invoice_url, Ok invoice_pdf_url, Ok receipt_url ->
+                      let livemode =
+                        Option.value
+                          ~default:(Config.livemode (config service))
+                          (json_bool "livemode" json)
+                      in
+                      (* Refresh non-PII invoice totals locally while never
+                         caching expiring hosted/PDF URLs in PostgreSQL/SQLite. *)
+                      ignore
+                        (Camavel_db.Tx.transaction service.pool (fun tx ->
+                             match
+                               Store.lock_customer_by_stripe_id_tx tx
+                                 cust.stripe_customer_id
+                             with
+                             | Some locked
+                               when Option.is_none locked.anonymized_at ->
+                                 ignore
+                                   (Reconcile.sync_invoice_json_tx service tx
+                                      ~customer_id:locked.id json);
+                                 Ok ()
+                             | _ -> Ok ()));
+                      Ok
+                        {
+                          invoice_id = parsed_id;
+                          hosted_invoice_url;
+                          invoice_pdf_url;
+                          receipt_url;
+                          status;
+                          livemode;
+                        })))
+
+  let redirect_response ?req url =
+    match req with
+    | Some r when Portal.header_is_true r "X-Inertia" ->
+        Camavel_http.Response.empty Camavel_http.Status.conflict
+        |> Camavel_http.Response.with_header "X-Inertia-Location" url
+        |> Camavel_http.Response.add_vary "X-Inertia"
+        |> Camavel_http.Response.with_header "Cache-Control" "no-store, private"
+    | Some r when Portal.header_is_true r "HX-Request" ->
+        Camavel_http.Response.empty Camavel_http.Status.ok
+        |> Camavel_http.Response.with_header "HX-Redirect" url
+        |> Camavel_http.Response.with_header "Cache-Control" "no-store, private"
+    | _ ->
+        Camavel_http.Response.redirect ~status:Camavel_http.Status.see_other url
+        |> Camavel_http.Response.with_header "Cache-Control" "no-store, private"
+
+  let redirect_hosted service ~owner ~invoice_id ?(target = Hosted_invoice) ?req
+      () =
+    match fetch_hosted_links service ~owner ~invoice_id with
+    | Error e -> Error e
+    | Ok links -> (
+        let chosen =
+          match target with
+          | Hosted_invoice -> links.hosted_invoice_url
+          | Invoice_pdf -> links.invoice_pdf_url
+          | Receipt -> links.receipt_url
+        in
+        match chosen with
+        | Some url -> Ok (redirect_response ?req url)
+        | None -> Error (Link_unavailable target))
+end
+
+(* === Stripe Tax & Customer Tax IDs === *)
+
+module Tax = struct
+  type verification_status = Pending | Verified | Unverified | Unavailable
+
+  let verification_status_to_string = function
+    | Pending -> "pending"
+    | Verified -> "verified"
+    | Unverified -> "unverified"
+    | Unavailable -> "unavailable"
+
+  let verification_status_of_string = function
+    | "pending" -> Some Pending
+    | "verified" -> Some Verified
+    | "unverified" -> Some Unverified
+    | "unavailable" -> Some Unavailable
+    | _ -> None
+
+  let equal_verification_status a b = a = b
+
+  let pp_verification_status fmt v =
+    Format.pp_print_string fmt (verification_status_to_string v)
+
+  type tax_id = {
+    id : Ids.Tax_id_id.t;
+    customer_id : Ids.Customer_id.t;
+    tax_type : string;
+    value : string;
+    country : string option;
+    verification_status : verification_status option;
+    livemode : bool;
+  }
+
+  type error =
+    | Invalid_input of string
+    | Customer_not_found
+    | Customer_anonymized
+    | Tax_id_not_found
+    | Owner_mismatch
+    | Stripe_api of Client.api_error
+
+  let error_to_string = function
+    | Invalid_input msg -> "Invalid tax request: " ^ msg
+    | Customer_not_found -> "No active billing customer found for owner"
+    | Customer_anonymized ->
+        "Cannot manage tax settings for an anonymized billing customer"
+    | Tax_id_not_found -> "Customer Tax ID not found"
+    | Owner_mismatch -> "Tax ID does not belong to billable owner"
+    | Stripe_api err -> Client.api_error_to_string err
+
+  let pp_error fmt err = Format.pp_print_string fmt (error_to_string err)
+
+  let is_valid_tax_type raw =
+    let len = String.length raw in
+    len >= 2 && len <= 64
+    && String.for_all
+         (function 'a' .. 'z' | '0' .. '9' | '_' -> true | _ -> false)
+         raw
+
+  let is_valid_tax_value raw =
+    let trimmed = String.trim raw in
+    let len = String.length trimmed in
+    len >= 1 && len <= 128 && not (has_control_char trimmed)
+
+  let load_active_customer service ~owner =
+    Camavel_db.Tx.transaction service.pool (fun tx ->
+        match Store.find_customer_by_owner_tx tx owner with
+        | None -> Error Customer_not_found
+        | Some cust when Option.is_some cust.anonymized_at ->
+            Error Customer_anonymized
+        | Some cust -> Ok cust)
+
+  let decode_tax_id service ~expected_customer json =
+    let expected_livemode = Config.livemode (config service) in
+    let obj_livemode =
+      Option.value ~default:expected_livemode (json_bool "livemode" json)
+    in
+    if obj_livemode <> expected_livemode then
+      Error (Stripe_api (Client.Decode_error "Stripe Tax ID livemode mismatch"))
+    else
+      match
+        ( Option.bind (json_string "id" json) (fun s ->
+              Result.to_option (Ids.Tax_id_id.of_string s)),
+          json_string "type" json,
+          json_string "value" json )
+      with
+      | Some id, Some tax_type, Some value ->
+          let resp_cust_opt =
+            Option.bind (json_string_or_id "customer" json) (fun s ->
+                Result.to_option (Ids.Customer_id.of_string s))
+          in
+          let owner_ok =
+            match resp_cust_opt with
+            | None -> true
+            | Some cid -> Ids.Customer_id.equal cid expected_customer
+          in
+          if not owner_ok then Error Owner_mismatch
+          else
+            let country = json_string "country" json in
+            let verification_status =
+              Option.bind (json_member "verification" json) (fun ver ->
+                  Option.bind (json_string "status" ver)
+                    verification_status_of_string)
+            in
+            Ok
+              {
+                id;
+                customer_id = expected_customer;
+                tax_type;
+                value;
+                country;
+                verification_status;
+                livemode = obj_livemode;
+              }
+      | _ ->
+          Error
+            (Stripe_api
+               (Client.Decode_error
+                  "Stripe Tax ID response missing required fields"))
+
+  let update_customer_tax_exempt service ~owner ~tax_exempt ?idempotency_key ()
+      =
+    match load_active_customer service ~owner with
+    | Error e -> Error e
+    | Ok cust -> (
+        let scid_s = Ids.Customer_id.to_string cust.stripe_customer_id in
+        let tax_s = Store.tax_exempt_to_string tax_exempt in
+        let idem =
+          match idempotency_key with
+          | Some k -> k
+          | None ->
+              derive_idempotency_key ~clock:service.clock ~scope:"tax_exempt"
+                ~parts:[ scid_s; tax_s ]
+        in
+        let path = "/v1/customers/" ^ Uri.pct_encode scid_s in
+        match
+          Client.post_form service.client ~idempotency_key:idem path
+            [ ("tax_exempt", tax_s) ]
+        with
+        | Error err -> Error (Stripe_api err)
+        | Ok json ->
+            let expected_livemode = Config.livemode (config service) in
+            let obj_livemode =
+              Option.value ~default:expected_livemode
+                (json_bool "livemode" json)
+            in
+            if obj_livemode <> expected_livemode then
+              Error
+                (Stripe_api
+                   (Client.Decode_error
+                      "Stripe customer response livemode mismatch"))
+            else
+              let returned_tax_exempt =
+                Option.bind
+                  (json_string "tax_exempt" json)
+                  Store.tax_exempt_of_string
+                |> Option.value ~default:tax_exempt
+              in
+              let now = now_ptime service.clock in
+              Camavel_db.Tx.transaction service.pool (fun tx ->
+                  match
+                    Store.lock_customer_by_stripe_id_tx tx
+                      cust.stripe_customer_id
+                  with
+                  | None -> Error Customer_not_found
+                  | Some locked when Option.is_some locked.anonymized_at ->
+                      Error Customer_anonymized
+                  | Some locked -> (
+                      match
+                        Store.upsert_customer tx ~id:locked.id ~owner
+                          ~stripe_customer_id:locked.stripe_customer_id
+                          ~livemode:obj_livemode ?pm_kind:locked.pm_kind
+                          ?pm_brand:locked.pm_brand ?pm_last4:locked.pm_last4
+                          ?pm_exp_month:locked.pm_exp_month
+                          ?pm_exp_year:locked.pm_exp_year
+                          ~tax_exempt:returned_tax_exempt
+                          ?trial_ends_at:locked.trial_ends_at ~now ()
+                      with
+                      | Ok updated -> Ok updated
+                      | Error `Customer_anonymized -> Error Customer_anonymized))
+        )
+
+  let create_tax_id service ~owner ~tax_type ~value ?idempotency_key () =
+    let tax_type = String.trim tax_type in
+    let value = String.trim value in
+    if not (is_valid_tax_type tax_type) then
+      Error
+        (Invalid_input
+           "tax_type must be 2..64 lowercase ASCII letters, digits, or \
+            underscores")
+    else if not (is_valid_tax_value value) then
+      Error
+        (Invalid_input
+           "tax_id value must be 1..128 printable characters without control \
+            bytes")
+    else
+      match load_active_customer service ~owner with
+      | Error e -> Error e
+      | Ok cust -> (
+          let scid_s = Ids.Customer_id.to_string cust.stripe_customer_id in
+          let idem =
+            match idempotency_key with
+            | Some k -> k
+            | None ->
+                derive_idempotency_key ~clock:service.clock
+                  ~scope:"tax_id_create"
+                  ~parts:[ scid_s; tax_type; value ]
+          in
+          let path = "/v1/customers/" ^ Uri.pct_encode scid_s ^ "/tax_ids" in
+          match
+            Client.post_form service.client ~idempotency_key:idem path
+              [ ("type", tax_type); ("value", value) ]
+          with
+          | Error err -> Error (Stripe_api err)
+          | Ok json ->
+              decode_tax_id service ~expected_customer:cust.stripe_customer_id
+                json)
+
+  let list_customer_tax_ids service ~owner ?(limit = 25) () =
+    if limit < 1 || limit > 100 then
+      Error (Invalid_input "limit must be between 1 and 100")
+    else
+      match load_active_customer service ~owner with
+      | Error e -> Error e
+      | Ok cust -> (
+          let scid_s = Ids.Customer_id.to_string cust.stripe_customer_id in
+          let path = "/v1/customers/" ^ Uri.pct_encode scid_s ^ "/tax_ids" in
+          match
+            Client.get service.client
+              ~query:[ ("limit", string_of_int limit) ]
+              path
+          with
+          | Error err -> Error (Stripe_api err)
+          | Ok json ->
+              let items = json_list "data" json in
+              let rec loop acc = function
+                | [] -> Ok (List.rev acc)
+                | item :: rest -> (
+                    match
+                      decode_tax_id service
+                        ~expected_customer:cust.stripe_customer_id item
+                    with
+                    | Error e -> Error e
+                    | Ok tid -> loop (tid :: acc) rest)
+              in
+              loop [] items)
+
+  let delete_tax_id service ~owner ~tax_id () =
+    match load_active_customer service ~owner with
+    | Error e -> Error e
+    | Ok cust -> (
+        let scid_s = Ids.Customer_id.to_string cust.stripe_customer_id in
+        let txi_s = Ids.Tax_id_id.to_string tax_id in
+        let path =
+          "/v1/customers/" ^ Uri.pct_encode scid_s ^ "/tax_ids/"
+          ^ Uri.pct_encode txi_s
+        in
+        match Client.delete service.client path with
+        | Error (Client.Http_error { status = 404; _ }) ->
+            Error Tax_id_not_found
+        | Error err -> Error (Stripe_api err)
+        | Ok json ->
+            let deleted =
+              Option.value ~default:true (json_bool "deleted" json)
+            in
+            Ok deleted)
+end
+
+(* === Billing Meters Usage Reporting === *)
+
+module Meters = struct
+  let max_backdate_days = 35
+  let max_future_skew_s = 300
+
+  type recorded_event = {
+    identifier : string;
+    event_name : string;
+    stripe_customer_id : Ids.Customer_id.t;
+    value : int64;
+    timestamp : Ptime.t;
+    livemode : bool;
+  }
+
+  type error =
+    | Invalid_input of string
+    | Customer_not_found
+    | Customer_anonymized
+    | Duplicate_identifier of string
+    | Stripe_api of Client.api_error
+
+  let error_to_string = function
+    | Invalid_input msg -> "Invalid meter event: " ^ msg
+    | Customer_not_found -> "No active billing customer found for owner"
+    | Customer_anonymized ->
+        "Cannot report meter usage for an anonymized billing customer"
+    | Duplicate_identifier id ->
+        "Duplicate billing meter event identifier: " ^ id
+    | Stripe_api err -> Client.api_error_to_string err
+
+  let pp_error fmt err = Format.pp_print_string fmt (error_to_string err)
+
+  let is_valid_event_name s =
+    let len = String.length s in
+    len >= 1 && len <= 100
+    && String.for_all
+         (function
+           | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_' | '-' | '.' -> true
+           | _ -> false)
+         s
+
+  let is_valid_identifier s =
+    let len = String.length s in
+    len >= 1 && len <= 100
+    && String.for_all
+         (fun ch ->
+           let code = Char.code ch in
+           code > 0x20 && code < 0x7f)
+         s
+
+  let is_valid_payload_key s =
+    let len = String.length s in
+    len >= 1 && len <= 64
+    && (not (String.equal s "stripe_customer_id"))
+    && (not (String.equal s "value"))
+    && String.for_all
+         (function
+           | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_' | '-' -> true
+           | _ -> false)
+         s
+
+  let validate_extra_payload pairs =
+    let rec loop acc = function
+      | [] -> Ok (List.rev acc)
+      | (k, v) :: rest ->
+          if not (is_valid_payload_key k) then
+            Error
+              (Invalid_input
+                 ("Invalid extra_payload key: " ^ k
+                ^ " (reserved or non-identifier characters)"))
+          else if has_control_char v || String.length v > 255 then
+            Error (Invalid_input ("Invalid extra_payload value for key " ^ k))
+          else loop ((Printf.sprintf "payload[%s]" k, v) :: acc) rest
+    in
+    loop [] pairs
+
+  let is_duplicate_identifier_error = function
+    | Client.Http_error { status = 400; code; message; _ } -> (
+        match code with
+        | Some "meter_event_duplicate_identifier" -> true
+        | _ ->
+            let lower = String.lowercase_ascii message in
+            let contains needle =
+              let hlen = String.length lower and nlen = String.length needle in
+              let rec scan i =
+                if i + nlen > hlen then false
+                else if String.sub lower i nlen = needle then true
+                else scan (i + 1)
+              in
+              scan 0
+            in
+            contains "already exists" && contains "identifier")
+    | _ -> false
+
+  let record_event service ~owner ~event_name ~value ~identifier ?timestamp
+      ?(extra_payload = []) ?idempotency_key () =
+    let event_name = String.trim event_name in
+    let identifier = String.trim identifier in
+    if not (is_valid_event_name event_name) then
+      Error
+        (Invalid_input
+           "event_name must be 1..100 ASCII letters, digits, '_', '-', or '.'")
+    else if Int64.compare value 0L < 0 then
+      Error (Invalid_input "meter event value must be non-negative")
+    else if not (is_valid_identifier identifier) then
+      Error
+        (Invalid_input
+           "identifier must be 1..100 printable non-whitespace ASCII characters")
+    else
+      match validate_extra_payload extra_payload with
+      | Error e -> Error e
+      | Ok extra_fields -> (
+          let now = now_ptime service.clock in
+          let ts = Option.value ~default:now timestamp in
+          let now_s = ptime_to_unix_s now in
+          let ts_s = ptime_to_unix_s ts in
+          let min_allowed_s =
+            Int64.sub now_s (Int64.of_int (max_backdate_days * 86_400))
+          in
+          let max_allowed_s =
+            Int64.add now_s (Int64.of_int max_future_skew_s)
+          in
+          if Int64.compare ts_s min_allowed_s < 0 then
+            Error
+              (Invalid_input
+                 "timestamp exceeds Stripe Billing Meters 35-day backdate \
+                  window")
+          else if Int64.compare ts_s max_allowed_s > 0 then
+            Error
+              (Invalid_input
+                 "timestamp exceeds Stripe Billing Meters 5-minute future skew \
+                  window")
+          else
+            let cust_res =
+              Camavel_db.Tx.transaction service.pool (fun tx ->
+                  match Store.find_customer_by_owner_tx tx owner with
+                  | None -> Error Customer_not_found
+                  | Some cust when Option.is_some cust.anonymized_at ->
+                      Error Customer_anonymized
+                  | Some cust -> Ok cust)
+            in
+            match cust_res with
+            | Error e -> Error e
+            | Ok cust -> (
+                let scid_s =
+                  Ids.Customer_id.to_string cust.stripe_customer_id
+                in
+                let idem =
+                  match idempotency_key with
+                  | Some k -> k
+                  | None ->
+                      derive_idempotency_key ~clock:service.clock
+                        ~scope:"meter_event"
+                        ~parts:[ scid_s; event_name; identifier ]
+                in
+                let fields =
+                  [
+                    ("event_name", event_name);
+                    ("identifier", identifier);
+                    ("payload[stripe_customer_id]", scid_s);
+                    ("payload[value]", Int64.to_string value);
+                    ("timestamp", Int64.to_string ts_s);
+                  ]
+                  @ extra_fields
+                in
+                match
+                  Client.post_form service.client ~idempotency_key:idem
+                    "/v1/billing/meter_events" fields
+                with
+                | Error err when is_duplicate_identifier_error err ->
+                    Error (Duplicate_identifier identifier)
+                | Error err -> Error (Stripe_api err)
+                | Ok json ->
+                    let expected_livemode = Config.livemode (config service) in
+                    let obj_livemode =
+                      Option.value ~default:expected_livemode
+                        (json_bool "livemode" json)
+                    in
+                    if obj_livemode <> expected_livemode then
+                      Error
+                        (Stripe_api
+                           (Client.Decode_error
+                              "Stripe Billing Meter event livemode mismatch"))
+                    else
+                      let returned_id =
+                        Option.value ~default:identifier
+                          (json_string "identifier" json)
+                      in
+                      let returned_event_name =
+                        Option.value ~default:event_name
+                          (json_string "event_name" json)
+                      in
+                      let returned_ts =
+                        Option.value ~default:ts (json_ptime "timestamp" json)
+                      in
+                      Ok
+                        {
+                          identifier = returned_id;
+                          event_name = returned_event_name;
+                          stripe_customer_id = cust.stripe_customer_id;
+                          value;
+                          timestamp = returned_ts;
+                          livemode = obj_livemode;
+                        }))
+end
+
 (* === Signed Webhooks & Durable Jobs Queueing === *)
 
 module Webhook = struct
@@ -2906,14 +4159,5 @@ end
 
 module Privacy = struct
   let unlink_billable service ~owner =
-    let now = now_ptime service.clock in
-    let tombstone =
-      "erased:" ^ Camavel.Uuid_v7.generate_string ~clock:service.clock ()
-    in
-    match
-      Camavel_db.Tx.transaction service.pool (fun tx ->
-          Ok (Store.unlink_billable tx ~owner ~tombstone ~now))
-    with
-    | Ok changed -> changed
-    | Error () -> false
+    Privacy.unlink_billable ~pool:service.pool ~clock:service.clock ~owner
 end

@@ -462,7 +462,23 @@ let render_invoices_card (props : C.billing_settings_props) =
                                inv.total_formatted tax_part inv.status);
                         ];
                     ];
-                  H.span [ H.class_ "cm-badge" ] [ H.txt inv.status ];
+                  H.div
+                    [ H.class_ "cm-actions" ]
+                    [
+                      H.span [ H.class_ "cm-badge" ] [ H.txt inv.status ];
+                      H.a
+                        [
+                          H.attr "href"
+                            (Camavel_shared.Route.url
+                               Web_paths.billing_invoice_hosted ()
+                            ^ "?invoice_id="
+                            ^ Uri.pct_encode inv.stripe_invoice_id);
+                          H.class_ "cm-btn cm-btn-secondary";
+                          H.data "testid"
+                            ("billing-invoice-hosted-" ^ inv.stripe_invoice_id);
+                        ]
+                        [ H.txt "Hosted invoice" ];
+                    ];
                 ])
             props.invoices
       in

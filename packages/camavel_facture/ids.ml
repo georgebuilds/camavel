@@ -144,6 +144,12 @@ module Portal_configuration_id = Make_prefixed (struct
   let max_length = 255
 end)
 
+module Tax_id_id = Make_prefixed (struct
+  let brand = "TaxIdId"
+  let prefix = Some "txi_"
+  let max_length = 255
+end)
+
 module Idempotency_key = Make_prefixed (struct
   let brand = "IdempotencyKey"
   let prefix = None

@@ -1,0 +1,17 @@
+(executable
+ (name main)
+ (public_name camavel-facture)
+ (package camavel_facture)
+ (libraries
+  camavel
+  camavel_facture
+  camavel_shared
+  camavel_db
+  camavel_http
+  cmdliner
+  eio
+  eio_main
+  mirage-crypto-rng.unix
+  ptime
+  unix
+  yojson))

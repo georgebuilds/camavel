@@ -49,5 +49,8 @@ module Portal_session_id : S
 module Portal_configuration_id : S
 (** Stripe Billing Portal configuration identifier prefixed with ["bpc_"]. *)
 
+module Tax_id_id : S
+(** Stripe customer Tax ID identifier prefixed with ["txi_"]. *)
+
 module Idempotency_key : S
 (** Non-empty printable ASCII Stripe [Idempotency-Key] value (max 255 bytes). *)

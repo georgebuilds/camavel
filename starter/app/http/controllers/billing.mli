@@ -58,5 +58,12 @@ val resume :
   Camavel_http.Request.t ->
   Camavel_http.Response.t
 
+val hosted_invoice :
+  Context.t ->
+  Camavel_http.Session.Principal.t ->
+  unit ->
+  Camavel_http.Request.t ->
+  Camavel_http.Response.t
+
 val webhook :
   Context.t -> unit -> Camavel_http.Request.t -> Camavel_http.Response.t

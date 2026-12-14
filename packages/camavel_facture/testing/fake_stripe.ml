@@ -27,12 +27,17 @@ type t = {
   checkout_items : (string, (string * int option) list) Hashtbl.t;
   subscriptions : (string, Yojson.Safe.t) Hashtbl.t;
   invoices : (string, Yojson.Safe.t) Hashtbl.t;
+  tax_ids : (string, (string * Yojson.Safe.t) list) Hashtbl.t;
+  meter_identifiers : (string, unit) Hashtbl.t;
+  meter_events_rev : Yojson.Safe.t list ref;
   portal_sessions_rev : Yojson.Safe.t list ref;
   next_checkout_failure : Camavel_http.Client.Fake.stub_outcome option ref;
   next_get_failure : Camavel_http.Client.Fake.stub_outcome option ref;
   next_sub_update_failure : Camavel_http.Client.Fake.stub_outcome option ref;
   next_sub_delete_failure : Camavel_http.Client.Fake.stub_outcome option ref;
   next_portal_failure : Camavel_http.Client.Fake.stub_outcome option ref;
+  next_meter_failure : Camavel_http.Client.Fake.stub_outcome option ref;
+  next_tax_failure : Camavel_http.Client.Fake.stub_outcome option ref;
   pending_update_next_swap : Ids.Invoice_id.t option option ref;
 }
 
@@ -187,7 +192,67 @@ let respond_not_found msg =
                 ] );
           ]))
 
-let respond_invalid_request msg =
+let invoice_json ~id ~customer_id ?subscription_id ?payment_intent_id
+    ?(livemode = false) ?number ~status ?(currency = "usd")
+    ?(subtotal_minor = 2900L) ?(tax_minor = 0L) ?total_minor ?amount_due_minor
+    ?amount_paid_minor ?hosted_invoice_url ?invoice_pdf ?receipt_url
+    ?period_start_s ?period_end_s ?due_date_s ?paid_at_s ?created_s () =
+  let total_minor =
+    Option.value ~default:(Int64.add subtotal_minor tax_minor) total_minor
+  in
+  let amount_due_minor =
+    Option.value
+      ~default:(if String.equal status "paid" then 0L else total_minor)
+      amount_due_minor
+  in
+  let amount_paid_minor =
+    Option.value
+      ~default:(if String.equal status "paid" then total_minor else 0L)
+      amount_paid_minor
+  in
+  let opt_int64 k = function
+    | Some n -> [ (k, `Intlit (Int64.to_string n)) ]
+    | None -> []
+  in
+  let opt_str k = function Some s -> [ (k, `String s) ] | None -> [] in
+  `Assoc
+    ([
+       ("id", `String (Ids.Invoice_id.to_string id));
+       ("object", `String "invoice");
+       ("customer", `String (Ids.Customer_id.to_string customer_id));
+       ("livemode", `Bool livemode);
+       ("status", `String status);
+       ("currency", `String currency);
+       ("subtotal", `Intlit (Int64.to_string subtotal_minor));
+       ("tax", `Intlit (Int64.to_string tax_minor));
+       ("total", `Intlit (Int64.to_string total_minor));
+       ("amount_due", `Intlit (Int64.to_string amount_due_minor));
+       ("amount_paid", `Intlit (Int64.to_string amount_paid_minor));
+     ]
+    @ opt_str "number" number
+    @ opt_str "subscription"
+        (Option.map Ids.Subscription_id.to_string subscription_id)
+    @ opt_str "payment_intent"
+        (Option.map Ids.Payment_intent_id.to_string payment_intent_id)
+    @ opt_str "hosted_invoice_url" hosted_invoice_url
+    @ opt_str "invoice_pdf" invoice_pdf
+    @ (match receipt_url with
+      | Some u -> [ ("charge", `Assoc [ ("receipt_url", `String u) ]) ]
+      | None -> [])
+    @ opt_int64 "period_start" period_start_s
+    @ opt_int64 "period_end" period_end_s
+    @ opt_int64 "due_date" due_date_s
+    @ opt_int64 "created" created_s
+    @
+    match paid_at_s with
+    | Some ts ->
+        [
+          ( "status_transitions",
+            `Assoc [ ("paid_at", `Intlit (Int64.to_string ts)) ] );
+        ]
+    | None -> [])
+
+let respond_invalid_request ?(code = "parameter_invalid_empty") msg =
   Camavel_http.Client.Fake.Respond
     (Camavel_http.Client.Fake.json_response
        ~status:Camavel_http.Status.bad_request
@@ -197,7 +262,7 @@ let respond_invalid_request msg =
               `Assoc
                 [
                   ("type", `String "invalid_request_error");
-                  ("code", `String "parameter_invalid_empty");
+                  ("code", `String code);
                   ("message", `String msg);
                 ] );
           ]))
@@ -724,10 +789,314 @@ let handle_request t (req : Camavel_http.Client.recorded_request) =
               Camavel_http.Client.Fake.Respond
                 (Camavel_http.Client.Fake.json_response json)
           | None -> respond_not_found ("No such subscription: " ^ id))
+  | Camavel_http.Method.GET, "/v1/subscriptions" ->
+      maybe_fail_get (fun () ->
+          let cust_filter = Uri.get_query_param uri "customer" in
+          let limit =
+            Option.bind (Uri.get_query_param uri "limit") int_of_string_opt
+            |> Option.value ~default:100
+          in
+          let matching =
+            Hashtbl.fold
+              (fun _id json acc ->
+                match cust_filter with
+                | None -> json :: acc
+                | Some cid ->
+                    if json_string "customer" json = Some cid then json :: acc
+                    else acc)
+              t.subscriptions []
+            |> List.sort (fun a b ->
+                String.compare
+                  (Option.value ~default:"" (json_string "id" a))
+                  (Option.value ~default:"" (json_string "id" b)))
+          in
+          let rec take n acc = function
+            | [] -> List.rev acc
+            | _ when n <= 0 -> List.rev acc
+            | x :: xs -> take (n - 1) (x :: acc) xs
+          in
+          Camavel_http.Client.Fake.Respond
+            (Camavel_http.Client.Fake.json_response
+               (`Assoc
+                  [
+                    ("object", `String "list");
+                    ("data", `List (take limit [] matching));
+                  ])))
+  | Camavel_http.Method.GET, "/v1/invoices" ->
+      maybe_fail_get (fun () ->
+          let cust_filter = Uri.get_query_param uri "customer" in
+          let limit =
+            Option.bind (Uri.get_query_param uri "limit") int_of_string_opt
+            |> Option.value ~default:25
+          in
+          let matching =
+            Hashtbl.fold
+              (fun _id json acc ->
+                match cust_filter with
+                | None -> json :: acc
+                | Some cid ->
+                    if json_string "customer" json = Some cid then json :: acc
+                    else acc)
+              t.invoices []
+            |> List.sort (fun a b ->
+                String.compare
+                  (Option.value ~default:"" (json_string "id" a))
+                  (Option.value ~default:"" (json_string "id" b)))
+          in
+          let rec take n acc = function
+            | [] -> List.rev acc
+            | _ when n <= 0 -> List.rev acc
+            | x :: xs -> take (n - 1) (x :: acc) xs
+          in
+          Camavel_http.Client.Fake.Respond
+            (Camavel_http.Client.Fake.json_response
+               (`Assoc
+                  [
+                    ("object", `String "list");
+                    ("data", `List (take limit [] matching));
+                  ])))
+  | Camavel_http.Method.POST, "/v1/billing/meter_events" -> (
+      match !(t.next_meter_failure) with
+      | Some outcome ->
+          t.next_meter_failure := None;
+          outcome
+      | None -> (
+          match cache_lookup () with
+          | Some resp -> Camavel_http.Client.Fake.Respond resp
+          | None -> (
+              let fields = parse_form req.body in
+              let event_name =
+                Option.map String.trim (form_opt "event_name" fields)
+              in
+              let identifier =
+                Option.map String.trim (form_opt "identifier" fields)
+              in
+              let cust_id = form_opt "payload[stripe_customer_id]" fields in
+              let raw_value = form_opt "payload[value]" fields in
+              let raw_ts = form_opt "timestamp" fields in
+              let now_s = now_unix_s t in
+              match (event_name, identifier, cust_id, raw_value) with
+              | Some en, Some ident, Some cid, Some v_str
+                when String.length en > 0
+                     && String.length ident > 0
+                     && String.length cid > 0 -> (
+                  if Hashtbl.mem t.meter_identifiers ident then
+                    respond_invalid_request
+                      ~code:"meter_event_duplicate_identifier"
+                      ("An event with identifier " ^ ident ^ " already exists.")
+                  else if not (Hashtbl.mem t.customers cid) then
+                    respond_not_found ("No such customer: " ^ cid)
+                  else
+                    match Int64.of_string_opt v_str with
+                    | None ->
+                        respond_invalid_request
+                          "payload[value] must be a valid integer"
+                    | Some v when Int64.compare v 0L < 0 ->
+                        respond_invalid_request
+                          "payload[value] must be non-negative"
+                    | Some v -> (
+                        let ts_res =
+                          match raw_ts with
+                          | None -> Ok now_s
+                          | Some s -> (
+                              match Int64.of_string_opt s with
+                              | None -> Error "timestamp must be a unix integer"
+                              | Some ts_s ->
+                                  let min_s =
+                                    Int64.sub now_s (Int64.of_int (35 * 86_400))
+                                  in
+                                  let max_s = Int64.add now_s 300L in
+                                  if
+                                    Int64.compare ts_s min_s < 0
+                                    || Int64.compare ts_s max_s > 0
+                                  then
+                                    Error
+                                      "timestamp outside 35-day backdate or \
+                                       5-minute future window"
+                                  else Ok ts_s)
+                        in
+                        match ts_res with
+                        | Error msg -> respond_invalid_request msg
+                        | Ok ts_s ->
+                            let json =
+                              `Assoc
+                                [
+                                  ("object", `String "billing.meter_event");
+                                  ("event_name", `String en);
+                                  ("identifier", `String ident);
+                                  ("livemode", `Bool t.livemode);
+                                  ("timestamp", `Intlit (Int64.to_string ts_s));
+                                  ( "payload",
+                                    `Assoc
+                                      [
+                                        ("stripe_customer_id", `String cid);
+                                        ("value", `String (Int64.to_string v));
+                                      ] );
+                                ]
+                            in
+                            Hashtbl.replace t.meter_identifiers ident ();
+                            t.meter_events_rev := json :: !(t.meter_events_rev);
+                            cache_store
+                              (Camavel_http.Client.Fake.json_response json)))
+              | _ ->
+                  respond_invalid_request
+                    "Missing required meter event fields (event_name, \
+                     identifier, payload[stripe_customer_id], payload[value])"))
+      )
+  | Camavel_http.Method.POST, p
+    when String.starts_with ~prefix:"/v1/customers/" p
+         && String.ends_with ~suffix:"/tax_ids" p -> (
+      match !(t.next_tax_failure) with
+      | Some outcome ->
+          t.next_tax_failure := None;
+          outcome
+      | None -> (
+          match cache_lookup () with
+          | Some resp -> Camavel_http.Client.Fake.Respond resp
+          | None -> (
+              let cid =
+                Uri.pct_decode (String.sub p 14 (String.length p - 14 - 8))
+              in
+              if not (Hashtbl.mem t.customers cid) then
+                respond_not_found ("No such customer: " ^ cid)
+              else
+                let fields = parse_form req.body in
+                match (form_opt "type" fields, form_opt "value" fields) with
+                | Some tax_type, Some value
+                  when String.length (String.trim tax_type) > 0
+                       && String.length (String.trim value) > 0 ->
+                    let txi = Printf.sprintf "txi_fake_%04d" (next_seq t) in
+                    let country =
+                      if String.length value >= 2 then
+                        Some (String.uppercase_ascii (String.sub value 0 2))
+                      else None
+                    in
+                    let json =
+                      `Assoc
+                        ([
+                           ("id", `String txi);
+                           ("object", `String "tax_id");
+                           ("customer", `String cid);
+                           ("livemode", `Bool t.livemode);
+                           ("type", `String tax_type);
+                           ("value", `String value);
+                           ( "verification",
+                             `Assoc [ ("status", `String "pending") ] );
+                         ]
+                        @
+                        match country with
+                        | Some c -> [ ("country", `String c) ]
+                        | None -> [])
+                    in
+                    let prev =
+                      Option.value ~default:[] (Hashtbl.find_opt t.tax_ids cid)
+                    in
+                    Hashtbl.replace t.tax_ids cid (prev @ [ (txi, json) ]);
+                    cache_store (Camavel_http.Client.Fake.json_response json)
+                | _ ->
+                    respond_invalid_request
+                      "Missing required Tax ID fields: type and value")))
+  | Camavel_http.Method.GET, p
+    when String.starts_with ~prefix:"/v1/customers/" p
+         && String.ends_with ~suffix:"/tax_ids" p -> (
+      match !(t.next_tax_failure) with
+      | Some outcome ->
+          t.next_tax_failure := None;
+          outcome
+      | None ->
+          maybe_fail_get (fun () ->
+              let cid =
+                Uri.pct_decode (String.sub p 14 (String.length p - 14 - 8))
+              in
+              if not (Hashtbl.mem t.customers cid) then
+                respond_not_found ("No such customer: " ^ cid)
+              else
+                let limit =
+                  Option.bind
+                    (Uri.get_query_param uri "limit")
+                    int_of_string_opt
+                  |> Option.value ~default:25
+                in
+                let rows =
+                  Option.value ~default:[] (Hashtbl.find_opt t.tax_ids cid)
+                  |> List.map snd
+                in
+                let rec take n acc = function
+                  | [] -> List.rev acc
+                  | _ when n <= 0 -> List.rev acc
+                  | x :: xs -> take (n - 1) (x :: acc) xs
+                in
+                Camavel_http.Client.Fake.Respond
+                  (Camavel_http.Client.Fake.json_response
+                     (`Assoc
+                        [
+                          ("object", `String "list");
+                          ("data", `List (take limit [] rows));
+                        ]))))
+  | Camavel_http.Method.DELETE, p
+    when String.starts_with ~prefix:"/v1/customers/" p -> (
+      match !(t.next_tax_failure) with
+      | Some outcome ->
+          t.next_tax_failure := None;
+          outcome
+      | None -> (
+          let rest = String.sub p 14 (String.length p - 14) in
+          match String.split_on_char '/' rest with
+          | [ cid_enc; "tax_ids"; txi_enc ] ->
+              let cid = Uri.pct_decode cid_enc in
+              let txi = Uri.pct_decode txi_enc in
+              let rows =
+                Option.value ~default:[] (Hashtbl.find_opt t.tax_ids cid)
+              in
+              if not (List.exists (fun (id, _) -> String.equal id txi) rows)
+              then respond_not_found ("No such tax_id: " ^ txi)
+              else (
+                Hashtbl.replace t.tax_ids cid
+                  (List.filter (fun (id, _) -> not (String.equal id txi)) rows);
+                Camavel_http.Client.Fake.Respond
+                  (Camavel_http.Client.Fake.json_response
+                     (`Assoc
+                        [
+                          ("id", `String txi);
+                          ("object", `String "tax_id");
+                          ("deleted", `Bool true);
+                        ])))
+          | _ -> respond_not_found ("Unhandled fake Stripe endpoint: " ^ path)))
+  | Camavel_http.Method.POST, p
+    when String.starts_with ~prefix:"/v1/customers/" p -> (
+      match !(t.next_tax_failure) with
+      | Some outcome ->
+          t.next_tax_failure := None;
+          outcome
+      | None -> (
+          match cache_lookup () with
+          | Some resp -> Camavel_http.Client.Fake.Respond resp
+          | None -> (
+              let cid =
+                Uri.pct_decode (String.sub p 14 (String.length p - 14))
+              in
+              match Hashtbl.find_opt t.customers cid with
+              | None -> respond_not_found ("No such customer: " ^ cid)
+              | Some existing -> (
+                  let fields = parse_form req.body in
+                  match form_opt "tax_exempt" fields with
+                  | Some (("none" | "exempt" | "reverse") as te) ->
+                      let updated =
+                        json_assoc_replace "tax_exempt" (`String te) existing
+                      in
+                      Hashtbl.replace t.customers cid updated;
+                      cache_store
+                        (Camavel_http.Client.Fake.json_response updated)
+                  | Some other ->
+                      respond_invalid_request
+                        ("Invalid tax_exempt value: " ^ other)
+                  | None ->
+                      cache_store
+                        (Camavel_http.Client.Fake.json_response existing)))))
   | Camavel_http.Method.GET, p
     when String.starts_with ~prefix:"/v1/customers/" p ->
       maybe_fail_get (fun () ->
-          let id = String.sub p 14 (String.length p - 14) in
+          let id = Uri.pct_decode (String.sub p 14 (String.length p - 14)) in
           match Hashtbl.find_opt t.customers id with
           | Some json ->
               Camavel_http.Client.Fake.Respond
@@ -736,7 +1105,7 @@ let handle_request t (req : Camavel_http.Client.recorded_request) =
   | Camavel_http.Method.GET, p when String.starts_with ~prefix:"/v1/invoices/" p
     ->
       maybe_fail_get (fun () ->
-          let id = String.sub p 13 (String.length p - 13) in
+          let id = Uri.pct_decode (String.sub p 13 (String.length p - 13)) in
           match Hashtbl.find_opt t.invoices id with
           | Some json ->
               Camavel_http.Client.Fake.Respond
@@ -778,12 +1147,17 @@ let create ~clock ?(livemode = false) ?secret_key ?webhook_secret () =
       checkout_items = Hashtbl.create 16;
       subscriptions = Hashtbl.create 16;
       invoices = Hashtbl.create 16;
+      tax_ids = Hashtbl.create 16;
+      meter_identifiers = Hashtbl.create 32;
+      meter_events_rev = ref [];
       portal_sessions_rev = ref [];
       next_checkout_failure = ref None;
       next_get_failure = ref None;
       next_sub_update_failure = ref None;
       next_sub_delete_failure = ref None;
       next_portal_failure = ref None;
+      next_meter_failure = ref None;
+      next_tax_failure = ref None;
       pending_update_next_swap = ref None;
     }
   in
@@ -810,6 +1184,8 @@ let fail_next_subscription_delete t outcome =
   t.next_sub_delete_failure := Some outcome
 
 let fail_next_portal_create t outcome = t.next_portal_failure := Some outcome
+let fail_next_meter_event t outcome = t.next_meter_failure := Some outcome
+let fail_next_tax_request t outcome = t.next_tax_failure := Some outcome
 
 let simulate_pending_update_on_next_swap t ?latest_invoice_id () =
   t.pending_update_next_swap := Some latest_invoice_id
@@ -818,6 +1194,12 @@ let get_subscription_json t ~id =
   Hashtbl.find_opt t.subscriptions (Ids.Subscription_id.to_string id)
 
 let portal_sessions t = List.rev !(t.portal_sessions_rev)
+let meter_events t = List.rev !(t.meter_events_rev)
+
+let tax_ids_for_customer t ~customer_id =
+  Option.value ~default:[]
+    (Hashtbl.find_opt t.tax_ids (Ids.Customer_id.to_string customer_id))
+  |> List.map snd
 
 let set_checkout_json t ~id json =
   Hashtbl.replace t.checkouts (Ids.Checkout_session_id.to_string id) json

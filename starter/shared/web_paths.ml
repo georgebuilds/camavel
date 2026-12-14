@@ -206,6 +206,11 @@ let billing_resume =
     ~access:Auth.Authenticated
     Path.(s "settings" / "billing" / "resume")
 
+let billing_invoice_hosted =
+  make ~name:"settings.billing.invoice_hosted" ~group:Group.Web ~meth:Method.GET
+    ~access:Auth.Authenticated
+    Path.(s "settings" / "billing" / "invoices" / "hosted")
+
 let html_billing_settings =
   make ~name:"html.settings.billing" ~group:Group.Web ~meth:Method.GET
     ~access:Auth.Authenticated
@@ -263,6 +268,7 @@ let all_meta =
     meta billing_quantity;
     meta billing_cancel;
     meta billing_resume;
+    meta billing_invoice_hosted;
     meta html_billing_settings;
     meta stripe_webhook;
   ]

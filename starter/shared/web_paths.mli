@@ -51,6 +51,7 @@ val billing_swap : (unit, Auth.authenticated) t
 val billing_quantity : (unit, Auth.authenticated) t
 val billing_cancel : (unit, Auth.authenticated) t
 val billing_resume : (unit, Auth.authenticated) t
+val billing_invoice_hosted : (unit, Auth.authenticated) t
 val html_billing_settings : (unit, Auth.authenticated) t
 val stripe_webhook : (unit, Auth.public) t
 val healthz : (unit, Auth.public) t

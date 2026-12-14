@@ -491,7 +491,51 @@ let test_all_six_billing_states_and_actions _dialect pool =
   Alcotest.(check string)
     "selected subscription is addon" "addon"
     Yojson.Safe.Util.(
-      member "subscription" p_addon |> member "subscription_name" |> to_string)
+      member "subscription" p_addon |> member "subscription_name" |> to_string);
+
+  (* Authenticated hosted invoice redirect + cross-user IDOR rejection *)
+  let inv_id = Facture.Ids.Invoice_id.of_string_exn "in_starter_hosted_1" in
+  Fake_stripe.set_invoice_json fake ~id:inv_id
+    (Fake_stripe.invoice_json ~id:inv_id ~customer_id:cust.stripe_customer_id
+       ~subscription_id:addon_sub_id ~number:"INV-STARTER-01" ~status:"paid"
+       ~subtotal_minor:2900L ~tax_minor:290L
+       ~hosted_invoice_url:"https://invoice.stripe.com/i/s1"
+       ~invoice_pdf:"https://pay.stripe.com/invoice/s1/pdf"
+       ~receipt_url:"https://pay.stripe.com/receipts/s1"
+       ~created_s:1_800_000_000L ());
+  ignore
+    (Result.get_ok
+       (Facture.Stripe.Invoices.sync billing ~owner ~invoice_id:inv_id));
+  let html_with_inv = Client.get client "/html/settings/billing" in
+  Client.assert_status 200 html_with_inv;
+  Alcotest.(check bool)
+    "HTML billing view renders Hosted invoice link" true
+    (contains "/settings/billing/invoices/hosted?invoice_id=in_starter_hosted_1"
+       html_with_inv.body);
+  let hosted_resp =
+    Client.get client
+      "/settings/billing/invoices/hosted?invoice_id=in_starter_hosted_1"
+  in
+  Client.assert_status 303 hosted_resp;
+  Alcotest.(check (option string))
+    "hosted invoice redirect Location" (Some "https://invoice.stripe.com/i/s1")
+    (header_opt hosted_resp.headers "location");
+  Alcotest.(check (option string))
+    "hosted invoice Cache-Control" (Some "no-store, private")
+    (header_opt hosted_resp.headers "cache-control");
+  let _other_user, other_client =
+    create_acting_client ~sw ~env ~pool ~clock ~handler
+      ~email:"other-billing@example.test"
+  in
+  let idor_resp =
+    Client.get other_client
+      "/settings/billing/invoices/hosted?invoice_id=in_starter_hosted_1"
+  in
+  Alcotest.(check bool)
+    "cross-user hosted invoice redirect rejected (does not redirect to Stripe)"
+    true
+    (header_opt idor_resp.headers "location"
+    <> Some "https://invoice.stripe.com/i/s1")
 
 let test_billing_disabled_graceful_fallback _dialect pool =
   Eio_main.run @@ fun stdenv ->

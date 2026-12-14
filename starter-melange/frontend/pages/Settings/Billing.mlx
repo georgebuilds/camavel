@@ -372,9 +372,21 @@ let render ~(props : C.billing_settings_props)
                                      inv.total_formatted tax_part inv.status))
                              </div>
                            </div>
-                           <span className="cm-badge">
-                             (React.string inv.status)
-                           </span>
+                           <div className="cm-actions">
+                             <span className="cm-badge">
+                               (React.string inv.status)
+                             </span>
+                             (Dom_attrs.with_testid
+                                ("billing-invoice-hosted-" ^ inv.stripe_invoice_id)
+                                <a
+                                  href=(Camavel_shared.Route.url
+                                          Starter_shared.Web_paths
+                                          .billing_invoice_hosted ()
+                                       ^ "?invoice_id=" ^ inv.stripe_invoice_id)
+                                  className="cm-btn cm-btn-secondary">
+                                  (React.string "Hosted invoice")
+                                </a>)
+                           </div>
                          </li>)
                   |> Array.of_list |> React.array)
             </ul>

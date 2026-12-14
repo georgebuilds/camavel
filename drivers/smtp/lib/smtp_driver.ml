@@ -559,7 +559,10 @@ let send t (msg : Camavel.Mail.message) =
                                         (try
                                            send_line flow "QUIT";
                                            ignore (read_reply br)
-                                         with _ -> ());
+                                         with
+                                        | Eio.Cancel.Cancelled _ as exn ->
+                                            raise exn
+                                        | _ -> ());
                                         Ok
                                           {
                                             Camavel.Mail.message_id =

@@ -357,8 +357,9 @@ let send t (msg : Camavel.Mail.message) =
         in
         let status_code = Http.Status.to_int (Http.Response.status resp) in
         let resp_body =
-          try Eio.Buf_read.(parse_exn take_all) body ~max_size:65_536
-          with _ -> ""
+          try Eio.Buf_read.(parse_exn take_all) body ~max_size:65_536 with
+          | Eio.Cancel.Cancelled _ as exn -> raise exn
+          | _ -> ""
         in
         let clean_detail =
           redact_token ~token:cfg.api_token
@@ -411,11 +412,16 @@ let send t (msg : Camavel.Mail.message) =
                     driver = drv_label;
                     sent_at_s = Eio.Time.now t.clock;
                   }
-          with exn ->
-            Error
-              (`Transport_failed
-                 (Printf.sprintf "Failed to parse %s JSON response: %s"
-                    drv_label (Printexc.to_string exn)))
+          with
+          | Eio.Cancel.Cancelled _ as exn -> raise exn
+          | exn ->
+              let clean_exn =
+                redact_token ~token:cfg.api_token (Printexc.to_string exn)
+              in
+              Error
+                (`Transport_failed
+                   (Printf.sprintf "Failed to parse %s JSON response: %s"
+                      drv_label clean_exn))
         else if status_code = 422 then
           Error
             (`Invalid_recipient

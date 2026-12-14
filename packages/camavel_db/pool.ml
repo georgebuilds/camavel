@@ -450,7 +450,7 @@ let drain pool ~timeout_s =
       (try
          ignore
            (Eio.Time.with_timeout st.clock timeout_s (fun () ->
-                Eio.Mutex.use_rw ~protect:false st.mu (fun () ->
+                Eio.Mutex.use_ro st.mu (fun () ->
                     while st.in_use > 0 do
                       Eio.Condition.await st.drain_cond st.mu
                     done);

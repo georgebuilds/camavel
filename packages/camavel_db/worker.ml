@@ -443,7 +443,10 @@ let run ~sw ~clock ?stop ?wakeup_hook ~pool ~registry ~(config : config) () =
   in
 
   let release_unclaimed_slot ~gen_before =
-    Eio.Mutex.use_rw ~protect:true mu (fun () ->
+    Eio.Mutex.lock mu;
+    Fun.protect
+      ~finally:(fun () -> Eio.Mutex.unlock mu)
+      (fun () ->
         reserved_claims := max 0 (!reserved_claims - 1);
         if config.once then `Once_empty
         else if Atomic.get stopping then `Stop

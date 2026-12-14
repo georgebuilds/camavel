@@ -449,13 +449,17 @@ let serve_socket ~sw:_ ~clock ~(config : Config.t) ~socket ~stop
                         write_response ~output ~keep_alive:false
                           (Response.text Status.request_timeout
                              "408 Request Timeout")
-                      with _ -> ())
+                      with
+                      | Eio.Cancel.Cancelled _ as exn -> raise exn
+                      | _ -> ())
                   | Ok `Eof -> ()
                   | Ok (`Invalid _) -> (
                       try
                         write_response ~output ~keep_alive:false
                           (Response.empty Status.bad_request)
-                      with _ -> ())
+                      with
+                      | Eio.Cancel.Cancelled _ as exn -> raise exn
+                      | _ -> ())
                   | Ok (`Ok cohttp_req) -> (
                       match
                         try

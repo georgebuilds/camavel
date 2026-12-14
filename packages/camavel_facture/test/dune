@@ -16,6 +16,7 @@
   caqti-eio
   eio
   eio_main
+  eio.mock
   unix
   mirage-crypto-rng.unix
   ptime

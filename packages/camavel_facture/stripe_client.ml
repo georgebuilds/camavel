@@ -104,13 +104,21 @@ let has_control_char s =
   done;
   !found
 
-let validate_api_base raw =
+let validate_api_base ~environment raw =
   if String.length raw = 0 || has_control_char raw then
     Error (Invalid_api_base raw)
   else
     let uri = Uri.of_string raw in
     match (Uri.scheme uri, Uri.host uri, Uri.userinfo uri) with
-    | Some ("https" | "http"), Some host, None when String.length host > 0 ->
+    | Some "https", Some host, None when String.length host > 0 ->
+        let trimmed =
+          if String.ends_with ~suffix:"/" raw then
+            String.sub raw 0 (String.length raw - 1)
+          else raw
+        in
+        Ok trimmed
+    | Some "http", Some host, None
+      when environment <> Production && String.length host > 0 ->
         let trimmed =
           if String.ends_with ~suffix:"/" raw then
             String.sub raw 0 (String.length raw - 1)
@@ -147,7 +155,7 @@ let make_config ~secret_key ~webhook_secret ?(api_version = default_api_version)
         || has_control_char api_version
       then Error (Invalid_api_version api_version)
       else
-        match validate_api_base api_base with
+        match validate_api_base ~environment api_base with
         | Error e -> Error e
         | Ok api_base -> (
             let queue_check =
@@ -256,10 +264,10 @@ let url_of t ?(query = []) path =
 
 let parse_stripe_error t (resp : Camavel_http.Client.response) =
   let request_id = Camavel_http.Headers.get resp.headers "request-id" in
+  let scrubbed_body = scrub t resp.body in
   let fallback_msg =
-    scrub t
-      (if String.length resp.body > 300 then String.sub resp.body 0 300
-       else resp.body)
+    if String.length scrubbed_body > 300 then String.sub scrubbed_body 0 300
+    else scrubbed_body
   in
   let code, error_type, message =
     try

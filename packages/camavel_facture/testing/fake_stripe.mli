@@ -31,6 +31,9 @@ val fail_next_checkout_create :
 (** Injects a one-shot failure (timeout, HTTP error, or exception) for the next
     [POST /v1/checkout/sessions] request. *)
 
+val fail_next_get : t -> Camavel_http.Client.Fake.stub_outcome -> unit
+(** Injects a one-shot failure for the next Stripe [GET] request. *)
+
 val set_checkout_json :
   t -> id:Camavel_facture.Ids.Checkout_session_id.t -> Yojson.Safe.t -> unit
 

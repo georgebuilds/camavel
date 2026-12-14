@@ -154,18 +154,28 @@ let test_dual_owners_and_gdpr_unlink _dialect pool =
   let org_owner = Billable.org_exn "org_acme_42" in
   let cust_user =
     tx pool (fun tx ->
-        Store.upsert_customer tx ~id:"0194e7c2-5b1a-7c3e-9d40-000000000001"
-          ~owner:user_owner
-          ~stripe_customer_id:(Ids.Customer_id.of_string_exn "cus_user_1")
-          ~livemode:false ~pm_kind:"card" ~pm_brand:"visa" ~pm_last4:"4242"
-          ~pm_exp_month:8 ~pm_exp_year:2029 ~now ())
+        Result.get_ok
+          (Store.upsert_customer tx ~id:"0194e7c2-5b1a-7c3e-9d40-000000000001"
+             ~owner:user_owner
+             ~stripe_customer_id:(Ids.Customer_id.of_string_exn "cus_user_1")
+             ~livemode:false ~pm_kind:"card" ~pm_brand:"visa" ~pm_last4:"4242"
+             ~pm_exp_month:8 ~pm_exp_year:2029 ~now ()))
   in
   let cust_org =
     tx pool (fun tx ->
-        Store.upsert_customer tx ~id:"0194e7c2-5b1a-7c3e-9d40-000000000002"
-          ~owner:org_owner
-          ~stripe_customer_id:(Ids.Customer_id.of_string_exn "cus_org_1")
-          ~livemode:false ~tax_exempt:Store.Reverse ~now ())
+        Result.get_ok
+          (Store.upsert_customer tx ~id:"0194e7c2-5b1a-7c3e-9d40-000000000002"
+             ~owner:org_owner
+             ~stripe_customer_id:(Ids.Customer_id.of_string_exn "cus_org_1")
+             ~livemode:false ~tax_exempt:Store.Reverse ~now ()))
+  in
+  let _cs_user =
+    tx pool (fun tx ->
+        Store.reserve_checkout tx ~id:"0194e7c2-5b1a-7c3e-9d40-000000000099"
+          ~customer_id:cust_user.id ~user_id ~mode:Store.Payment
+          ~idempotency_key:
+            (Ids.Idempotency_key.of_string_exn "checkout:gdpr-cs-1")
+          ~expires_at:(add_seconds now 1800) ~now ())
   in
   Alcotest.(check bool)
     "user customer has user_id" true
@@ -215,14 +225,35 @@ let test_dual_owners_and_gdpr_unlink _dialect pool =
   Alcotest.(check bool)
     "anonymized_at recorded" true
     (Option.is_some erased_row.anonymized_at);
+  let unlinked_cs =
+    tx pool (fun tx ->
+        Option.get
+          (Store.find_checkout_by_id_tx tx
+             "0194e7c2-5b1a-7c3e-9d40-000000000099"))
+  in
+  Alcotest.(check bool)
+    "checkout user_id cleared on unlink" true
+    (Option.is_none unlinked_cs.user_id);
+  let upsert_res =
+    tx pool (fun tx ->
+        Store.upsert_customer tx ~id:"0194e7c2-5b1a-7c3e-9d40-000000000098"
+          ~owner:user_owner
+          ~stripe_customer_id:(Ids.Customer_id.of_string_exn "cus_user_1")
+          ~livemode:false ~pm_brand:"visa" ~pm_last4:"4242"
+          ~now:(add_seconds now 90) ())
+  in
+  Alcotest.(check bool)
+    "upsert_customer rejects anonymized customer" true
+    (upsert_res = Error `Customer_anonymized);
   (* Partial unique index allows re-registering the same owner_kind + owner_id *)
   insert_user pool;
   let reregistered =
     tx pool (fun tx ->
-        Store.upsert_customer tx ~id:"0194e7c2-5b1a-7c3e-9d40-000000000003"
-          ~owner:user_owner
-          ~stripe_customer_id:(Ids.Customer_id.of_string_exn "cus_user_2")
-          ~livemode:false ~now:(add_seconds now 120) ())
+        Result.get_ok
+          (Store.upsert_customer tx ~id:"0194e7c2-5b1a-7c3e-9d40-000000000003"
+             ~owner:user_owner
+             ~stripe_customer_id:(Ids.Customer_id.of_string_exn "cus_user_2")
+             ~livemode:false ~now:(add_seconds now 120) ()))
   in
   Alcotest.(check string)
     "new stripe_customer_id after re-register" "cus_user_2"
@@ -233,10 +264,11 @@ let test_subscriptions_checkouts_invoices_and_webhooks _dialect pool =
   let owner = Billable.user user_id in
   let cust =
     tx pool (fun tx ->
-        Store.upsert_customer tx ~id:"0194e7c2-5b1a-7c3e-9d40-000000000010"
-          ~owner
-          ~stripe_customer_id:(Ids.Customer_id.of_string_exn "cus_full_1")
-          ~livemode:false ~now ())
+        Result.get_ok
+          (Store.upsert_customer tx ~id:"0194e7c2-5b1a-7c3e-9d40-000000000010"
+             ~owner
+             ~stripe_customer_id:(Ids.Customer_id.of_string_exn "cus_full_1")
+             ~livemode:false ~now ()))
   in
   let price_pro = Ids.Price_id.of_string_exn "price_pro_monthly" in
   let sub =
@@ -290,6 +322,33 @@ let test_subscriptions_checkouts_invoices_and_webhooks _dialect pool =
           ~now:(add_seconds now 5))
   in
   Alcotest.(check bool) "status open" true (opened.status = Store.Open);
+  let completed =
+    tx pool (fun tx ->
+        Store.mark_checkout_completed tx ~id:reserved.id
+          ~payment_status:Store.Paid ~now:(add_seconds now 10) ())
+  in
+  Alcotest.(check bool)
+    "status complete" true
+    (completed.status = Store.Complete);
+  let after_open =
+    tx pool (fun tx ->
+        Store.mark_checkout_open tx ~id:reserved.id
+          ~stripe_session_id:
+            (Ids.Checkout_session_id.of_string_exn "cs_test_99")
+          ~now:(add_seconds now 15))
+  in
+  Alcotest.(check bool)
+    "mark_checkout_open does not regress complete" true
+    (after_open.status = Store.Complete);
+  tx pool (fun tx ->
+      Store.mark_checkout_status tx ~id:reserved.id ~status:Store.Expired
+        ~now:(add_seconds now 20) ());
+  let after_expired =
+    tx pool (fun tx -> Option.get (Store.find_checkout_by_id_tx tx reserved.id))
+  in
+  Alcotest.(check bool)
+    "mark_checkout_status does not regress complete to expired" true
+    (after_expired.status = Store.Complete);
 
   (* Invoice round-trip *)
   let inv =

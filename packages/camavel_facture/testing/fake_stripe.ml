@@ -16,6 +16,7 @@ type t = {
   subscriptions : (string, Yojson.Safe.t) Hashtbl.t;
   invoices : (string, Yojson.Safe.t) Hashtbl.t;
   next_checkout_failure : Camavel_http.Client.Fake.stub_outcome option ref;
+  next_get_failure : Camavel_http.Client.Fake.stub_outcome option ref;
 }
 
 let next_seq t =
@@ -131,6 +132,13 @@ let handle_request t (req : Camavel_http.Client.recorded_request) =
       (fun k -> Hashtbl.replace t.idempotency_cache (path ^ ":" ^ k) resp)
       idem_key;
     Camavel_http.Client.Fake.Respond resp
+  in
+  let maybe_fail_get f =
+    match !(t.next_get_failure) with
+    | Some outcome ->
+        t.next_get_failure := None;
+        outcome
+    | None -> f ()
   in
   match (req.meth, path) with
   | Camavel_http.Method.POST, "/v1/customers" -> (
@@ -249,37 +257,41 @@ let handle_request t (req : Camavel_http.Client.recorded_request) =
               Hashtbl.replace t.checkouts csid json;
               cache_store (Camavel_http.Client.Fake.json_response json)))
   | Camavel_http.Method.GET, p
-    when String.starts_with ~prefix:"/v1/checkout/sessions/" p -> (
-      let id = String.sub p 22 (String.length p - 22) in
-      match Hashtbl.find_opt t.checkouts id with
-      | Some json ->
-          Camavel_http.Client.Fake.Respond
-            (Camavel_http.Client.Fake.json_response json)
-      | None -> respond_not_found ("No such checkout.session: " ^ id))
+    when String.starts_with ~prefix:"/v1/checkout/sessions/" p ->
+      maybe_fail_get (fun () ->
+          let id = String.sub p 22 (String.length p - 22) in
+          match Hashtbl.find_opt t.checkouts id with
+          | Some json ->
+              Camavel_http.Client.Fake.Respond
+                (Camavel_http.Client.Fake.json_response json)
+          | None -> respond_not_found ("No such checkout.session: " ^ id))
   | Camavel_http.Method.GET, p
-    when String.starts_with ~prefix:"/v1/subscriptions/" p -> (
-      let id = String.sub p 18 (String.length p - 18) in
-      match Hashtbl.find_opt t.subscriptions id with
-      | Some json ->
-          Camavel_http.Client.Fake.Respond
-            (Camavel_http.Client.Fake.json_response json)
-      | None -> respond_not_found ("No such subscription: " ^ id))
+    when String.starts_with ~prefix:"/v1/subscriptions/" p ->
+      maybe_fail_get (fun () ->
+          let id = String.sub p 18 (String.length p - 18) in
+          match Hashtbl.find_opt t.subscriptions id with
+          | Some json ->
+              Camavel_http.Client.Fake.Respond
+                (Camavel_http.Client.Fake.json_response json)
+          | None -> respond_not_found ("No such subscription: " ^ id))
   | Camavel_http.Method.GET, p
-    when String.starts_with ~prefix:"/v1/customers/" p -> (
-      let id = String.sub p 14 (String.length p - 14) in
-      match Hashtbl.find_opt t.customers id with
-      | Some json ->
-          Camavel_http.Client.Fake.Respond
-            (Camavel_http.Client.Fake.json_response json)
-      | None -> respond_not_found ("No such customer: " ^ id))
+    when String.starts_with ~prefix:"/v1/customers/" p ->
+      maybe_fail_get (fun () ->
+          let id = String.sub p 14 (String.length p - 14) in
+          match Hashtbl.find_opt t.customers id with
+          | Some json ->
+              Camavel_http.Client.Fake.Respond
+                (Camavel_http.Client.Fake.json_response json)
+          | None -> respond_not_found ("No such customer: " ^ id))
   | Camavel_http.Method.GET, p when String.starts_with ~prefix:"/v1/invoices/" p
-    -> (
-      let id = String.sub p 13 (String.length p - 13) in
-      match Hashtbl.find_opt t.invoices id with
-      | Some json ->
-          Camavel_http.Client.Fake.Respond
-            (Camavel_http.Client.Fake.json_response json)
-      | None -> respond_not_found ("No such invoice: " ^ id))
+    ->
+      maybe_fail_get (fun () ->
+          let id = String.sub p 13 (String.length p - 13) in
+          match Hashtbl.find_opt t.invoices id with
+          | Some json ->
+              Camavel_http.Client.Fake.Respond
+                (Camavel_http.Client.Fake.json_response json)
+          | None -> respond_not_found ("No such invoice: " ^ id))
   | _ -> respond_not_found ("Unhandled fake Stripe endpoint: " ^ path)
 
 let create ~clock ?(livemode = false) ?secret_key ?webhook_secret () =
@@ -316,6 +328,7 @@ let create ~clock ?(livemode = false) ?secret_key ?webhook_secret () =
       subscriptions = Hashtbl.create 16;
       invoices = Hashtbl.create 16;
       next_checkout_failure = ref None;
+      next_get_failure = ref None;
     }
   in
   Camavel_http.Client.Fake.stub fake ~url_prefix:"https://api.stripe.com"
@@ -331,6 +344,8 @@ let clear_recorded t = Camavel_http.Client.Fake.clear_recorded t.fake
 
 let fail_next_checkout_create t outcome =
   t.next_checkout_failure := Some outcome
+
+let fail_next_get t outcome = t.next_get_failure := Some outcome
 
 let set_checkout_json t ~id json =
   Hashtbl.replace t.checkouts (Ids.Checkout_session_id.to_string id) json

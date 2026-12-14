@@ -165,6 +165,7 @@ type checkout_session = {
   subscription_name : string option;
   client_reference_id : string option;
   idempotency_key : Ids.Idempotency_key.t;
+  request_fingerprint : string option;
   stripe_session_id : Ids.Checkout_session_id.t option;
   stripe_payment_intent_id : Ids.Payment_intent_id.t option;
   status : checkout_status;
@@ -362,6 +363,7 @@ CREATE TABLE billing_checkout_sessions (
   client_reference_id      TEXT,
   idempotency_key          TEXT NOT NULL
                              CONSTRAINT billing_checkout_sessions_idempotency_key_key UNIQUE,
+  request_fingerprint      TEXT,
   stripe_session_id        TEXT
                              CONSTRAINT billing_checkout_sessions_stripe_id_key UNIQUE,
   stripe_payment_intent_id TEXT,
@@ -569,6 +571,7 @@ CREATE TABLE billing_checkout_sessions (
   client_reference_id      TEXT,
   idempotency_key          TEXT NOT NULL
                              CONSTRAINT billing_checkout_sessions_idempotency_key_key UNIQUE,
+  request_fingerprint      TEXT,
   stripe_session_id        TEXT
                              CONSTRAINT billing_checkout_sessions_stripe_id_key UNIQUE,
   stripe_payment_intent_id TEXT,
@@ -770,7 +773,7 @@ let upsert_customer_pg_req =
           (t6 (option string) (option string) (option string) (option int)
              (option int) string)
           (t4 (option ptime) ptime ptime ptime))
-      ->! cust_row_pg
+      ->? cust_row_pg
       @@ "INSERT INTO billing_customers (id, user_id, owner_kind, owner_id, \
           stripe_customer_id, livemode, pm_kind, pm_brand, pm_last4, \
           pm_exp_month, pm_exp_year, tax_exempt, trial_ends_at, \
@@ -787,7 +790,8 @@ let upsert_customer_pg_req =
           tax_exempt = EXCLUDED.tax_exempt, trial_ends_at = \
           COALESCE(EXCLUDED.trial_ends_at, billing_customers.trial_ends_at), \
           last_stripe_sync_at = EXCLUDED.last_stripe_sync_at, updated_at = \
-          EXCLUDED.updated_at RETURNING " ^ cust_cols_pg)
+          EXCLUDED.updated_at WHERE billing_customers.anonymized_at IS NULL \
+          RETURNING " ^ cust_cols_pg)
 
 let upsert_customer_sqlite_req =
   Camavel_db.Query_registry.register ~dialects:`Sqlite_only
@@ -800,7 +804,7 @@ let upsert_customer_sqlite_req =
           (t6 (option string) (option string) (option string) (option int)
              (option int) string)
           (t4 (option string) string string string))
-      ->! cust_row_sqlite
+      ->? cust_row_sqlite
       @@ "INSERT INTO billing_customers (id, user_id, owner_kind, owner_id, \
           stripe_customer_id, livemode, pm_kind, pm_brand, pm_last4, \
           pm_exp_month, pm_exp_year, tax_exempt, trial_ends_at, \
@@ -815,8 +819,8 @@ let upsert_customer_sqlite_req =
           billing_customers.pm_exp_year), tax_exempt = EXCLUDED.tax_exempt, \
           trial_ends_at = COALESCE(EXCLUDED.trial_ends_at, \
           billing_customers.trial_ends_at), last_stripe_sync_at = \
-          EXCLUDED.last_stripe_sync_at, updated_at = EXCLUDED.updated_at \
-          RETURNING " ^ cust_cols_sqlite)
+          EXCLUDED.last_stripe_sync_at, updated_at = EXCLUDED.updated_at WHERE \
+          billing_customers.anonymized_at IS NULL RETURNING " ^ cust_cols_sqlite)
 
 let find_customer_by_owner_pg_req =
   Camavel_db.Query_registry.register ~dialects:`Postgres_only
@@ -906,6 +910,43 @@ let unlink_billable_sqlite_req =
           owner_kind = ? AND owner_id = ? AND anonymized_at IS NULL RETURNING \
           id")
 
+let unlink_checkouts_by_customer_pg_req =
+  Camavel_db.Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel_facture.Store.unlink_checkouts_by_customer_pg"
+    ~module_path:"packages/camavel_facture/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t2 ptime string) ->. Caqti_type.unit)
+      @@ "UPDATE billing_checkout_sessions SET user_id = NULL, updated_at = \
+          ?::timestamptz WHERE customer_id = ?::text::uuid AND user_id IS NOT \
+          NULL")
+
+let unlink_checkouts_by_customer_sqlite_req =
+  Camavel_db.Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Camavel_facture.Store.unlink_checkouts_by_customer_sqlite"
+    ~module_path:"packages/camavel_facture/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t2 string string) ->. Caqti_type.unit)
+      @@ "UPDATE billing_checkout_sessions SET user_id = NULL, updated_at = ? \
+          WHERE customer_id = ? AND user_id IS NOT NULL")
+
+let unlink_checkouts_by_user_pg_req =
+  Camavel_db.Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel_facture.Store.unlink_checkouts_by_user_pg"
+    ~module_path:"packages/camavel_facture/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t2 ptime string) ->. Caqti_type.unit)
+      @@ "UPDATE billing_checkout_sessions SET user_id = NULL, updated_at = \
+          ?::timestamptz WHERE user_id = ?::text::uuid")
+
+let unlink_checkouts_by_user_sqlite_req =
+  Camavel_db.Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Camavel_facture.Store.unlink_checkouts_by_user_sqlite"
+    ~module_path:"packages/camavel_facture/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t2 string string) ->. Caqti_type.unit)
+      @@ "UPDATE billing_checkout_sessions SET user_id = NULL, updated_at = ? \
+          WHERE user_id = ?")
+
 let upsert_customer tx ~id ~owner ~stripe_customer_id ~livemode ?pm_kind
     ?pm_brand ?pm_last4 ?pm_exp_month ?pm_exp_year ?(tax_exempt = None_exempt)
     ?trial_ends_at ~now () =
@@ -916,26 +957,38 @@ let upsert_customer tx ~id ~owner ~stripe_customer_id ~livemode ?pm_kind
   let oid = Billable.owner_id owner in
   let scid = Ids.Customer_id.to_string stripe_customer_id in
   let tex = tax_exempt_to_string tax_exempt in
-  let row_opt =
+  let raw_opt =
     if is_pg_tx tx then
-      Camavel_db.Query.find ~name:"facture.upsert_customer" tx
+      Camavel_db.Query.find_opt ~name:"facture.upsert_customer" tx
         upsert_customer_pg_req
         ( (id, uid, okind, oid, scid, livemode),
           (pm_kind, pm_brand, pm_last4, pm_exp_month, pm_exp_year, tex),
           (trial_ends_at, now, now, now) )
-      |> customer_of_row_pg
+      |> fun opt ->
+      Option.map
+        (fun row ->
+          match customer_of_row_pg row with
+          | Some c -> c
+          | None ->
+              failwith "Camavel_facture.Store.upsert_customer: invalid row")
+        opt
     else
       let now_s = rfc3339 now in
-      Camavel_db.Query.find ~name:"facture.upsert_customer" tx
+      Camavel_db.Query.find_opt ~name:"facture.upsert_customer" tx
         upsert_customer_sqlite_req
         ( (id, uid, okind, oid, scid, bool_to_sqlite livemode),
           (pm_kind, pm_brand, pm_last4, pm_exp_month, pm_exp_year, tex),
           (Option.map rfc3339 trial_ends_at, now_s, now_s, now_s) )
-      |> customer_of_row_sqlite
+      |> fun opt ->
+      Option.map
+        (fun row ->
+          match customer_of_row_sqlite row with
+          | Some c -> c
+          | None ->
+              failwith "Camavel_facture.Store.upsert_customer: invalid row")
+        opt
   in
-  match row_opt with
-  | Some c -> c
-  | None -> failwith "Camavel_facture.Store.upsert_customer: invalid stored row"
+  match raw_opt with Some c -> Ok c | None -> Error `Customer_anonymized
 
 let find_customer_by_owner pool owner =
   let params = (Billable.owner_kind owner, Billable.owner_id owner) in
@@ -1006,15 +1059,43 @@ let unlink_billable tx ~owner ~tombstone ~now =
   let okind = Billable.owner_kind owner in
   let oid = Billable.owner_id owner in
   let changed =
-    if is_pg_tx tx then
-      Camavel_db.Query.collect_list ~name:"facture.unlink_billable" tx
-        unlink_billable_pg_req
-        (tombstone, now, now, okind, oid)
+    if is_pg_tx tx then (
+      let ids =
+        Camavel_db.Query.collect_list ~name:"facture.unlink_billable" tx
+          unlink_billable_pg_req
+          (tombstone, now, now, okind, oid)
+      in
+      List.iter
+        (fun cid ->
+          Camavel_db.Query.exec ~name:"facture.unlink_checkouts_by_customer" tx
+            unlink_checkouts_by_customer_pg_req (now, cid))
+        ids;
+      Option.iter
+        (fun uid ->
+          Camavel_db.Query.exec ~name:"facture.unlink_checkouts_by_user" tx
+            unlink_checkouts_by_user_pg_req
+            (now, Camavel_shared.Ids.User_id.to_string uid))
+        (Billable.user_id_opt owner);
+      ids)
     else
       let now_s = rfc3339 now in
-      Camavel_db.Query.collect_list ~name:"facture.unlink_billable" tx
-        unlink_billable_sqlite_req
-        (tombstone, now_s, now_s, okind, oid)
+      let ids =
+        Camavel_db.Query.collect_list ~name:"facture.unlink_billable" tx
+          unlink_billable_sqlite_req
+          (tombstone, now_s, now_s, okind, oid)
+      in
+      List.iter
+        (fun cid ->
+          Camavel_db.Query.exec ~name:"facture.unlink_checkouts_by_customer" tx
+            unlink_checkouts_by_customer_sqlite_req (now_s, cid))
+        ids;
+      Option.iter
+        (fun uid ->
+          Camavel_db.Query.exec ~name:"facture.unlink_checkouts_by_user" tx
+            unlink_checkouts_by_user_sqlite_req
+            (now_s, Camavel_shared.Ids.User_id.to_string uid))
+        (Billable.user_id_opt owner);
+      ids
   in
   changed <> []
 
@@ -1553,31 +1634,32 @@ let list_subscriptions_for_owner pool owner =
 
 let cs_cols_pg =
   "id::text, customer_id::text, user_id::text, mode, subscription_name, \
-   client_reference_id, idempotency_key, stripe_session_id, \
-   stripe_payment_intent_id, status, payment_status, expected_amount_minor, \
-   currency, expires_at, completed_at, created_at, updated_at"
+   client_reference_id, idempotency_key, request_fingerprint, \
+   stripe_session_id, stripe_payment_intent_id, status, payment_status, \
+   expected_amount_minor, currency, expires_at, completed_at, created_at, \
+   updated_at"
 
 let cs_cols_sqlite =
   "id, customer_id, user_id, mode, subscription_name, client_reference_id, \
-   idempotency_key, stripe_session_id, stripe_payment_intent_id, status, \
-   payment_status, expected_amount_minor, currency, expires_at, completed_at, \
-   created_at, updated_at"
+   idempotency_key, request_fingerprint, stripe_session_id, \
+   stripe_payment_intent_id, status, payment_status, expected_amount_minor, \
+   currency, expires_at, completed_at, created_at, updated_at"
 
 let cs_row_pg =
   Caqti_type.(
     t3
       (t6 string (option string) (option string) string (option string)
          (option string))
-      (t6 string (option string) (option string) string string (option int64))
-      (t5 (option string) ptime (option ptime) ptime ptime))
+      (t6 string (option string) (option string) (option string) string string)
+      (t6 (option int64) (option string) ptime (option ptime) ptime ptime))
 
 let cs_row_sqlite =
   Caqti_type.(
     t3
       (t6 string (option string) (option string) string (option string)
          (option string))
-      (t6 string (option string) (option string) string string (option int64))
-      (t5 (option string) string (option string) string string))
+      (t6 string (option string) (option string) (option string) string string)
+      (t6 (option int64) (option string) string (option string) string string))
 
 let checkout_of_row_pg
     ( ( id,
@@ -1587,12 +1669,17 @@ let checkout_of_row_pg
         subscription_name,
         client_reference_id ),
       ( idem_s,
+        request_fingerprint,
         stripe_sess_s,
         stripe_pi_s,
         status_s,
-        payment_status_s,
-        expected_amount_minor ),
-      (currency_s, expires_at, completed_at, created_at, updated_at) ) =
+        payment_status_s ),
+      ( expected_amount_minor,
+        currency_s,
+        expires_at,
+        completed_at,
+        created_at,
+        updated_at ) ) =
   match
     ( parse_opt_result Camavel_shared.Ids.User_id.of_string user_id_s,
       checkout_mode_of_string mode_s,
@@ -1620,6 +1707,7 @@ let checkout_of_row_pg
           subscription_name;
           client_reference_id;
           idempotency_key;
+          request_fingerprint;
           stripe_session_id;
           stripe_payment_intent_id;
           status;
@@ -1641,12 +1729,17 @@ let checkout_of_row_sqlite
         subscription_name,
         client_reference_id ),
       ( idem_s,
+        request_fingerprint,
         stripe_sess_s,
         stripe_pi_s,
         status_s,
-        payment_status_s,
-        expected_amount_minor ),
-      (currency_s, expires_s, completed_s, created_s, updated_s) ) =
+        payment_status_s ),
+      ( expected_amount_minor,
+        currency_s,
+        expires_s,
+        completed_s,
+        created_s,
+        updated_s ) ) =
   match
     ( ptime_of_string expires_s,
       parse_opt_option ptime_of_string completed_s,
@@ -1662,12 +1755,17 @@ let checkout_of_row_sqlite
             subscription_name,
             client_reference_id ),
           ( idem_s,
+            request_fingerprint,
             stripe_sess_s,
             stripe_pi_s,
             status_s,
-            payment_status_s,
-            expected_amount_minor ),
-          (currency_s, expires_at, completed_at, created_at, updated_at) )
+            payment_status_s ),
+          ( expected_amount_minor,
+            currency_s,
+            expires_at,
+            completed_at,
+            created_at,
+            updated_at ) )
   | _ -> None
 
 let reserve_checkout_pg_req =
@@ -1678,12 +1776,12 @@ let reserve_checkout_pg_req =
       (cs_row_pg ->! cs_row_pg)
       @@ "INSERT INTO billing_checkout_sessions (id, customer_id, user_id, \
           mode, subscription_name, client_reference_id, idempotency_key, \
-          stripe_session_id, stripe_payment_intent_id, status, payment_status, \
-          expected_amount_minor, currency, expires_at, completed_at, \
-          created_at, updated_at) VALUES (?::text::uuid, ?::text::uuid, \
-          ?::text::uuid, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::timestamptz, \
-          ?::timestamptz, ?::timestamptz, ?::timestamptz) RETURNING "
-      ^ cs_cols_pg)
+          request_fingerprint, stripe_session_id, stripe_payment_intent_id, \
+          status, payment_status, expected_amount_minor, currency, expires_at, \
+          completed_at, created_at, updated_at) VALUES (?::text::uuid, \
+          ?::text::uuid, ?::text::uuid, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \
+          ?::timestamptz, ?::timestamptz, ?::timestamptz, ?::timestamptz) \
+          RETURNING " ^ cs_cols_pg)
 
 let reserve_checkout_sqlite_req =
   Camavel_db.Query_registry.register ~dialects:`Sqlite_only
@@ -1693,35 +1791,61 @@ let reserve_checkout_sqlite_req =
       (cs_row_sqlite ->! cs_row_sqlite)
       @@ "INSERT INTO billing_checkout_sessions (id, customer_id, user_id, \
           mode, subscription_name, client_reference_id, idempotency_key, \
-          stripe_session_id, stripe_payment_intent_id, status, payment_status, \
-          expected_amount_minor, currency, expires_at, completed_at, \
-          created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \
-          ?, ?, ?, ?, ?) RETURNING " ^ cs_cols_sqlite)
+          request_fingerprint, stripe_session_id, stripe_payment_intent_id, \
+          status, payment_status, expected_amount_minor, currency, expires_at, \
+          completed_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, \
+          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " ^ cs_cols_sqlite)
 
 let find_active_checkout_for_customer_pg_req =
   Camavel_db.Query_registry.register ~dialects:`Postgres_only
     ~name:"Camavel_facture.Store.find_active_checkout_for_customer_pg"
     ~module_path:"packages/camavel_facture/store.ml"
     Caqti_request.Infix.(
-      Caqti_type.(t5 string string (option string) (option string) ptime)
+      Caqti_type.(
+        t2
+          (t4 string string (option string) (option string))
+          (t3 (option string) (option string) ptime))
       ->? cs_row_pg
       @@ "SELECT " ^ cs_cols_pg
       ^ " FROM billing_checkout_sessions WHERE customer_id = ?::text::uuid AND \
-         mode = ? AND (?::text IS NULL OR subscription_name = ?) AND status IN \
-         ('reserved', 'open') AND expires_at > ?::timestamptz ORDER BY \
-         created_at DESC LIMIT 1")
+         mode = ? AND (?::text IS NULL OR subscription_name = ?) AND (?::text \
+         IS NULL OR request_fingerprint = ?) AND status IN ('reserved', \
+         'open') AND expires_at > ?::timestamptz ORDER BY created_at DESC \
+         LIMIT 1")
 
 let find_active_checkout_for_customer_sqlite_req =
   Camavel_db.Query_registry.register ~dialects:`Sqlite_only
     ~name:"Camavel_facture.Store.find_active_checkout_for_customer_sqlite"
     ~module_path:"packages/camavel_facture/store.ml"
     Caqti_request.Infix.(
-      Caqti_type.(t5 string string (option string) (option string) string)
+      Caqti_type.(
+        t2
+          (t4 string string (option string) (option string))
+          (t3 (option string) (option string) string))
       ->? cs_row_sqlite
       @@ "SELECT " ^ cs_cols_sqlite
       ^ " FROM billing_checkout_sessions WHERE customer_id = ? AND mode = ? \
-         AND (? IS NULL OR subscription_name = ?) AND status IN ('reserved', \
-         'open') AND expires_at > ? ORDER BY created_at DESC LIMIT 1")
+         AND (? IS NULL OR subscription_name = ?) AND (? IS NULL OR \
+         request_fingerprint = ?) AND status IN ('reserved', 'open') AND \
+         expires_at > ? ORDER BY created_at DESC LIMIT 1")
+
+let find_checkout_by_idempotency_key_pg_req =
+  Camavel_db.Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel_facture.Store.find_checkout_by_idempotency_key_pg"
+    ~module_path:"packages/camavel_facture/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.string ->? cs_row_pg)
+      @@ "SELECT " ^ cs_cols_pg
+      ^ " FROM billing_checkout_sessions WHERE idempotency_key = ?")
+
+let find_checkout_by_idempotency_key_sqlite_req =
+  Camavel_db.Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Camavel_facture.Store.find_checkout_by_idempotency_key_sqlite"
+    ~module_path:"packages/camavel_facture/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.string ->? cs_row_sqlite)
+      @@ "SELECT " ^ cs_cols_sqlite
+      ^ " FROM billing_checkout_sessions WHERE idempotency_key = ?")
 
 let find_checkout_by_id_pg_req =
   Camavel_db.Query_registry.register ~dialects:`Postgres_only
@@ -1764,9 +1888,10 @@ let mark_checkout_open_pg_req =
     ~name:"Camavel_facture.Store.mark_checkout_open_pg"
     ~module_path:"packages/camavel_facture/store.ml"
     Caqti_request.Infix.(
-      (Caqti_type.(t3 string ptime string) ->! cs_row_pg)
-      @@ "UPDATE billing_checkout_sessions SET stripe_session_id = ?, status = \
-          'open', updated_at = ?::timestamptz WHERE id = ?::text::uuid \
+      (Caqti_type.(t3 string ptime string) ->? cs_row_pg)
+      @@ "UPDATE billing_checkout_sessions SET stripe_session_id = \
+          COALESCE(stripe_session_id, ?), status = 'open', updated_at = \
+          ?::timestamptz WHERE id = ?::text::uuid AND status = 'reserved' \
           RETURNING " ^ cs_cols_pg)
 
 let mark_checkout_open_sqlite_req =
@@ -1774,9 +1899,10 @@ let mark_checkout_open_sqlite_req =
     ~name:"Camavel_facture.Store.mark_checkout_open_sqlite"
     ~module_path:"packages/camavel_facture/store.ml"
     Caqti_request.Infix.(
-      (Caqti_type.(t3 string string string) ->! cs_row_sqlite)
-      @@ "UPDATE billing_checkout_sessions SET stripe_session_id = ?, status = \
-          'open', updated_at = ? WHERE id = ? RETURNING " ^ cs_cols_sqlite)
+      (Caqti_type.(t3 string string string) ->? cs_row_sqlite)
+      @@ "UPDATE billing_checkout_sessions SET stripe_session_id = \
+          COALESCE(stripe_session_id, ?), status = 'open', updated_at = ? \
+          WHERE id = ? AND status = 'reserved' RETURNING " ^ cs_cols_sqlite)
 
 let mark_checkout_completed_pg_req =
   Camavel_db.Query_registry.register ~dialects:`Postgres_only
@@ -1813,7 +1939,7 @@ let mark_checkout_status_pg_req =
       (Caqti_type.(t4 string (option string) ptime string) ->. Caqti_type.unit)
       @@ "UPDATE billing_checkout_sessions SET status = ?, payment_status = \
           COALESCE(?, payment_status), updated_at = ?::timestamptz WHERE id = \
-          ?::text::uuid")
+          ?::text::uuid AND status <> 'complete'")
 
 let mark_checkout_status_sqlite_req =
   Camavel_db.Query_registry.register ~dialects:`Sqlite_only
@@ -1822,11 +1948,12 @@ let mark_checkout_status_sqlite_req =
     Caqti_request.Infix.(
       (Caqti_type.(t4 string (option string) string string) ->. Caqti_type.unit)
       @@ "UPDATE billing_checkout_sessions SET status = ?, payment_status = \
-          COALESCE(?, payment_status), updated_at = ? WHERE id = ?")
+          COALESCE(?, payment_status), updated_at = ? WHERE id = ? AND status \
+          <> 'complete'")
 
 let reserve_checkout tx ~id ?customer_id ?user_id ~mode ?subscription_name
-    ?client_reference_id ~idempotency_key ?expected_amount_minor ?currency
-    ~expires_at ~now () =
+    ?client_reference_id ~idempotency_key ?request_fingerprint
+    ?expected_amount_minor ?currency ~expires_at ~now () =
   let uid_s = Option.map Camavel_shared.Ids.User_id.to_string user_id in
   let mode_s = checkout_mode_to_string mode in
   let idem_s = Ids.Idempotency_key.to_string idempotency_key in
@@ -1841,8 +1968,8 @@ let reserve_checkout tx ~id ?customer_id ?user_id ~mode ?subscription_name
             mode_s,
             subscription_name,
             client_reference_id ),
-          (idem_s, None, None, "reserved", "unpaid", expected_amount_minor),
-          (curr_s, expires_at, None, now, now) )
+          (idem_s, request_fingerprint, None, None, "reserved", "unpaid"),
+          (expected_amount_minor, curr_s, expires_at, None, now, now) )
       |> checkout_of_row_pg
     else
       let now_s = rfc3339 now in
@@ -1854,8 +1981,9 @@ let reserve_checkout tx ~id ?customer_id ?user_id ~mode ?subscription_name
             mode_s,
             subscription_name,
             client_reference_id ),
-          (idem_s, None, None, "reserved", "unpaid", expected_amount_minor),
-          (curr_s, rfc3339 expires_at, None, now_s, now_s) )
+          (idem_s, request_fingerprint, None, None, "reserved", "unpaid"),
+          (expected_amount_minor, curr_s, rfc3339 expires_at, None, now_s, now_s)
+        )
       |> checkout_of_row_sqlite
   in
   match row_opt with
@@ -1864,17 +1992,30 @@ let reserve_checkout tx ~id ?customer_id ?user_id ~mode ?subscription_name
       failwith "Camavel_facture.Store.reserve_checkout: invalid stored row"
 
 let find_active_checkout_for_customer_tx tx ~customer_id ~mode
-    ?subscription_name ~now () =
+    ?subscription_name ?request_fingerprint ~now () =
   let mode_s = checkout_mode_to_string mode in
   if is_pg_tx tx then
     Camavel_db.Query.find_opt ~name:"facture.find_active_checkout" tx
       find_active_checkout_for_customer_pg_req
-      (customer_id, mode_s, subscription_name, subscription_name, now)
+      ( (customer_id, mode_s, subscription_name, subscription_name),
+        (request_fingerprint, request_fingerprint, now) )
     |> fun opt -> Option.bind opt checkout_of_row_pg
   else
     Camavel_db.Query.find_opt ~name:"facture.find_active_checkout" tx
       find_active_checkout_for_customer_sqlite_req
-      (customer_id, mode_s, subscription_name, subscription_name, rfc3339 now)
+      ( (customer_id, mode_s, subscription_name, subscription_name),
+        (request_fingerprint, request_fingerprint, rfc3339 now) )
+    |> fun opt -> Option.bind opt checkout_of_row_sqlite
+
+let find_checkout_by_idempotency_key_tx tx key =
+  let s = Ids.Idempotency_key.to_string key in
+  if is_pg_tx tx then
+    Camavel_db.Query.find_opt ~name:"facture.find_checkout_by_idempotency_key"
+      tx find_checkout_by_idempotency_key_pg_req s
+    |> fun opt -> Option.bind opt checkout_of_row_pg
+  else
+    Camavel_db.Query.find_opt ~name:"facture.find_checkout_by_idempotency_key"
+      tx find_checkout_by_idempotency_key_sqlite_req s
     |> fun opt -> Option.bind opt checkout_of_row_sqlite
 
 let find_checkout_by_id_tx tx id =
@@ -1913,19 +2054,22 @@ let mark_checkout_open tx ~id ~stripe_session_id ~now =
   let s = Ids.Checkout_session_id.to_string stripe_session_id in
   let opt =
     if is_pg_tx tx then
-      Camavel_db.Query.find ~name:"facture.mark_checkout_open" tx
+      Camavel_db.Query.find_opt ~name:"facture.mark_checkout_open" tx
         mark_checkout_open_pg_req (s, now, id)
-      |> checkout_of_row_pg
+      |> fun o -> Option.bind o checkout_of_row_pg
     else
-      Camavel_db.Query.find ~name:"facture.mark_checkout_open" tx
+      Camavel_db.Query.find_opt ~name:"facture.mark_checkout_open" tx
         mark_checkout_open_sqlite_req
         (s, rfc3339 now, id)
-      |> checkout_of_row_sqlite
+      |> fun o -> Option.bind o checkout_of_row_sqlite
   in
   match opt with
   | Some cs -> cs
-  | None ->
-      failwith "Camavel_facture.Store.mark_checkout_open: invalid stored row"
+  | None -> (
+      match find_checkout_by_id_tx tx id with
+      | Some existing -> existing
+      | None -> failwith "Camavel_facture.Store.mark_checkout_open: missing row"
+      )
 
 let mark_checkout_completed tx ~id ?stripe_session_id ?stripe_payment_intent_id
     ~payment_status ~now () =
@@ -2353,6 +2497,23 @@ let find_webhook_by_stripe_id_sqlite_req =
       @@ "SELECT " ^ wh_cols
       ^ " FROM billing_webhook_events WHERE stripe_event_id = ?")
 
+let lock_webhook_by_id_pg_req =
+  Camavel_db.Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel_facture.Store.lock_webhook_by_id_pg"
+    ~module_path:"packages/camavel_facture/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.int64 ->? wh_row_pg)
+      @@ "SELECT " ^ wh_cols
+      ^ " FROM billing_webhook_events WHERE id = ? FOR UPDATE")
+
+let lock_webhook_by_id_sqlite_req =
+  Camavel_db.Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Camavel_facture.Store.lock_webhook_by_id_sqlite"
+    ~module_path:"packages/camavel_facture/store.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.int64 ->? wh_row_sqlite)
+      @@ "SELECT " ^ wh_cols ^ " FROM billing_webhook_events WHERE id = ?")
+
 let set_webhook_job_id_req =
   Camavel_db.Query_registry.register ~dialects:`Both
     ~name:"Camavel_facture.Store.set_webhook_job_id"
@@ -2366,9 +2527,10 @@ let mark_webhook_processing_req =
     ~name:"Camavel_facture.Store.mark_webhook_processing"
     ~module_path:"packages/camavel_facture/store.ml"
     Caqti_request.Infix.(
-      (Caqti_type.int64 ->. Caqti_type.unit)
+      (Caqti_type.int64 ->? Caqti_type.int64)
       @@ "UPDATE billing_webhook_events SET status = 'processing', attempts = \
-          attempts + 1 WHERE id = ?")
+          attempts + 1 WHERE id = ? AND status NOT IN ('processed', 'ignored') \
+          RETURNING id")
 
 let mark_webhook_processed_pg_req =
   Camavel_db.Query_registry.register ~dialects:`Postgres_only
@@ -2476,13 +2638,24 @@ let record_webhook_event tx ~stripe_event_id ~event_type ?api_version ~livemode
           failwith
             "Camavel_facture.Store.record_webhook_event: conflict row missing")
 
+let lock_webhook_event_by_id_tx tx ~id =
+  if is_pg_tx tx then
+    Camavel_db.Query.find_opt ~name:"facture.lock_webhook_event_by_id" tx
+      lock_webhook_by_id_pg_req id
+    |> fun opt -> Option.bind opt webhook_of_row_pg
+  else
+    Camavel_db.Query.find_opt ~name:"facture.lock_webhook_event_by_id" tx
+      lock_webhook_by_id_sqlite_req id
+    |> fun opt -> Option.bind opt webhook_of_row_sqlite
+
 let set_webhook_job_id tx ~id ~job_id =
   Camavel_db.Query.exec ~name:"facture.set_webhook_job_id" tx
     set_webhook_job_id_req (job_id, id)
 
 let mark_webhook_processing tx ~id =
-  Camavel_db.Query.exec ~name:"facture.mark_webhook_processing" tx
-    mark_webhook_processing_req id
+  Option.is_some
+    (Camavel_db.Query.find_opt ~name:"facture.mark_webhook_processing" tx
+       mark_webhook_processing_req id)
 
 let mark_webhook_processed tx ~id ~now =
   if is_pg_tx tx then

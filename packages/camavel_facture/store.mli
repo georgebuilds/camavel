@@ -95,6 +95,7 @@ type checkout_session = {
   subscription_name : string option;
   client_reference_id : string option;
   idempotency_key : Ids.Idempotency_key.t;
+  request_fingerprint : string option;
   stripe_session_id : Ids.Checkout_session_id.t option;
   stripe_payment_intent_id : Ids.Payment_intent_id.t option;
   status : checkout_status;
@@ -170,7 +171,10 @@ val upsert_customer :
   ?trial_ends_at:Ptime.t ->
   now:Ptime.t ->
   unit ->
-  customer
+  (customer, [ `Customer_anonymized ]) result
+(** Inserts or updates an active [billing_customers] row. On conflict with an
+    already-anonymized [stripe_customer_id], leaves the tombstone untouched and
+    returns [Error `Customer_anonymized]. *)
 
 val find_customer_by_owner :
   Camavel_db.Pool.t -> Billable.owner -> customer option
@@ -199,9 +203,10 @@ val unlink_billable :
   now:Ptime.t ->
   bool
 (** Anonymizes the active customer row for [owner]: clears [user_id] and cached
-    display payment-method fields ([pm_*]), replaces [owner_id] with
-    [tombstone], and records [anonymized_at = now]. Preserves non-PII financial
-    references and allows the original owner to re-register later. *)
+    display payment-method fields ([pm_*]), clears [user_id] on associated
+    [billing_checkout_sessions], replaces [owner_id] with [tombstone], and
+    records [anonymized_at = now]. Preserves non-PII financial references and
+    allows the original owner to re-register later. *)
 
 (** {1 Subscription operations} *)
 
@@ -263,6 +268,7 @@ val reserve_checkout :
   ?subscription_name:string ->
   ?client_reference_id:string ->
   idempotency_key:Ids.Idempotency_key.t ->
+  ?request_fingerprint:string ->
   ?expected_amount_minor:int64 ->
   ?currency:Money.Currency.t ->
   expires_at:Ptime.t ->
@@ -275,9 +281,13 @@ val find_active_checkout_for_customer_tx :
   customer_id:string ->
   mode:checkout_mode ->
   ?subscription_name:string ->
+  ?request_fingerprint:string ->
   now:Ptime.t ->
   unit ->
   checkout_session option
+
+val find_checkout_by_idempotency_key_tx :
+  Camavel_db.Tx.t -> Ids.Idempotency_key.t -> checkout_session option
 
 val find_checkout_by_id_tx :
   Camavel_db.Tx.t -> string -> checkout_session option
@@ -294,6 +304,10 @@ val mark_checkout_open :
   stripe_session_id:Ids.Checkout_session_id.t ->
   now:Ptime.t ->
   checkout_session
+(** Transitions a [Reserved] checkout row to [Open] and records
+    [stripe_session_id]. If a concurrent webhook already transitioned the row to
+    [Complete] or another non-[Reserved] state, returns the current row without
+    regressing its status. *)
 
 val mark_checkout_completed :
   Camavel_db.Tx.t ->
@@ -313,6 +327,7 @@ val mark_checkout_status :
   now:Ptime.t ->
   unit ->
   unit
+(** Updates checkout status unless the row is already [Complete]. *)
 
 (** {1 Invoice operations} *)
 
@@ -360,8 +375,19 @@ val record_webhook_event :
   unit ->
   [ `Recorded of webhook_event | `Duplicate of webhook_event ]
 
+val lock_webhook_event_by_id_tx :
+  Camavel_db.Tx.t -> id:int64 -> webhook_event option
+(** Locks the [billing_webhook_events] row ([FOR UPDATE] on PostgreSQL, inside
+    [BEGIN IMMEDIATE] on SQLite) so concurrent workers cannot double-apply
+    reconciliation or double-fire transactional hooks. *)
+
 val set_webhook_job_id : Camavel_db.Tx.t -> id:int64 -> job_id:int64 -> unit
-val mark_webhook_processing : Camavel_db.Tx.t -> id:int64 -> unit
+
+val mark_webhook_processing : Camavel_db.Tx.t -> id:int64 -> bool
+(** Atomically marks the row [Processing] and increments [attempts] only when
+    [status NOT IN ('processed', 'ignored')]. Returns [false] when already
+    processed or ignored. *)
+
 val mark_webhook_processed : Camavel_db.Tx.t -> id:int64 -> now:Ptime.t -> unit
 val mark_webhook_ignored : Camavel_db.Tx.t -> id:int64 -> now:Ptime.t -> unit
 

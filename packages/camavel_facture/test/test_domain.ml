@@ -28,7 +28,19 @@ let test_branded_ids () =
     (Result.is_error (Ids.Price_id.of_string "prod_123"));
   Alcotest.(check bool)
     "reject whitespace in id" true
-    (Result.is_error (Ids.Event_id.of_string "evt_bad id"))
+    (Result.is_error (Ids.Event_id.of_string "evt_bad id"));
+  Alcotest.(check bool)
+    "reject ? in stripe id" true
+    (Result.is_error (Ids.Customer_id.of_string "cus_abc?expand=1"));
+  Alcotest.(check bool)
+    "reject # in stripe id" true
+    (Result.is_error (Ids.Subscription_id.of_string "sub_abc#frag"));
+  Alcotest.(check bool)
+    "reject % in stripe id" true
+    (Result.is_error (Ids.Checkout_session_id.of_string "cs_abc%2fdef"));
+  Alcotest.(check bool)
+    "reject / in stripe id" true
+    (Result.is_error (Ids.Invoice_id.of_string "in_abc/def"))
 
 let test_money_and_currency () =
   let usd = Money.Currency.of_string_exn "USD" in
@@ -53,7 +65,23 @@ let test_money_and_currency () =
   | _ -> Alcotest.fail "expected int64 overflow detection");
   let jpy = Money.make ~amount_minor:500L ~currency:Money.Currency.jpy in
   Alcotest.(check string)
-    "jpy zero-decimal format" "500 JPY" (Money.format_display jpy)
+    "jpy zero-decimal format" "500 JPY" (Money.format_display jpy);
+  Alcotest.(check string)
+    "eur format does not duplicate prefix" "10.00 EUR"
+    (Money.format_display eur);
+  let gbp = Money.make ~amount_minor:2550L ~currency:Money.Currency.gbp in
+  Alcotest.(check string)
+    "gbp format consistent" "25.50 GBP" (Money.format_display gbp);
+  let min_usd = Money.usd_cents Int64.min_int in
+  Alcotest.(check string)
+    "Int64.min_int usd exact" "-$92233720368547758.08 USD"
+    (Money.format_display min_usd);
+  let min_jpy =
+    Money.make ~amount_minor:Int64.min_int ~currency:Money.Currency.jpy
+  in
+  Alcotest.(check string)
+    "Int64.min_int jpy exact" "-9223372036854775808 JPY"
+    (Money.format_display min_jpy)
 
 let test_billable_owners () =
   let uid =
@@ -181,6 +209,18 @@ let test_stripe_config_guardrails_and_redaction () =
        ~environment:Stripe.Config.Production
        ~execution_mode:Stripe.Config.Inline_in_request ()
     = Error Stripe.Config.Inline_execution_forbidden_in_production);
+  Alcotest.(check bool)
+    "reject http:// api_base in production" true
+    (Stripe.Config.make ~secret_key:live_sk ~webhook_secret:whsec
+       ~environment:Stripe.Config.Production ~api_base:"http://api.stripe.com"
+       ()
+    = Error (Stripe.Config.Invalid_api_base "http://api.stripe.com"));
+  Alcotest.(check bool)
+    "allow http:// api_base in development" true
+    (Result.is_ok
+       (Stripe.Config.make ~secret_key:test_sk ~webhook_secret:whsec
+          ~environment:Stripe.Config.Development
+          ~api_base:"http://127.0.0.1:12111" ()));
   let live_cfg =
     Result.get_ok
       (Stripe.Config.make ~secret_key:live_sk ~webhook_secret:whsec

@@ -21,6 +21,7 @@ const EXPECTED_API_PACKAGES = [
   'camavel_inertia_melange',
   'camavel_socialite',
   'camavel_sanctum',
+  'camavel_facture',
   'camavel',
   'camavel_test',
   'camavel_cli',

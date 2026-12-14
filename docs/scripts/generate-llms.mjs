@@ -446,7 +446,11 @@ function parseDuneProjectPackages(projectText, defaultPlan, workspaceLabel, path
     const name = match[1]
     const synopsis = match[2]
     const pkgPath = pathForPkg(name)
-    const isOfficialAddon = name === 'camavel_socialite' || name === 'camavel_sanctum' || name === 'camavel_inertia_melange'
+    const isOfficialAddon =
+      name === 'camavel_socialite' ||
+      name === 'camavel_sanctum' ||
+      name === 'camavel_facture' ||
+      name === 'camavel_inertia_melange'
     packages.push({
       name,
       path: pkgPath,

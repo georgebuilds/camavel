@@ -1,4 +1,4 @@
-(* MIT License. Runtime tests for Camavel_facture.Middleware.billing_scope. *)
+(* MIT License. Dual-dialect runtime tests for Camavel_facture.Middleware.billing_scope. *)
 
 open Camavel_facture
 open Camavel_facture_testing
@@ -51,129 +51,118 @@ let webhook_route =
     ~access:Camavel_shared.Route.Auth.Public
     Camavel_shared.Route.Path.(s "webhooks" / "stripe")
 
-let test_billing_scope_and_webhook_route () =
-  Eio_main.run @@ fun env ->
-  let clock = Eio.Stdenv.clock env in
-  Db_harness.with_sqlite_pool ~migrations_dir (fun pool _uri ->
-      Camavel_db.Pool.with_connection pool (fun conn ->
-          ignore
-            (Camavel_db.Pool.Internal.exec_oneshot conn
-               (Printf.sprintf
-                  "INSERT INTO users (id, email, password_hash) VALUES ('%s', \
-                   'pro@example.test', 'x')"
-                  user_id_s)));
-      let fake = Fake_stripe.create ~clock ~livemode:false () in
-      let service =
-        Stripe.create_for_test ~pool ~clock ~client:(Fake_stripe.client fake)
-          ~secret_key:(Fake_stripe.secret_key fake)
-          ~webhook_secret:(Fake_stripe.webhook_secret fake)
-          ~execution_mode:Stripe.Config.Inline_in_request ()
-      in
-      let current_principal = ref None in
-      let load_principal _req = !current_principal in
-      let entries =
+let test_billing_scope_and_webhook_route _dialect pool =
+  let mock_clock = Eio_mock.Clock.make () in
+  Eio_mock.Clock.set_time mock_clock 1_800_000_000.0;
+  let clock = (mock_clock :> float Eio.Time.clock_ty Eio.Resource.t) in
+  Camavel_db.Pool.with_connection pool (fun conn ->
+      ignore
+        (Camavel_db.Pool.Internal.exec_oneshot conn
+           (Printf.sprintf
+              "INSERT INTO users (id, email, password_hash) VALUES ('%s', \
+               'pro@example.test', 'x')"
+              user_id_s)));
+  let fake = Fake_stripe.create ~clock ~livemode:false () in
+  let service =
+    Stripe.create_for_test ~pool ~clock ~client:(Fake_stripe.client fake)
+      ~secret_key:(Fake_stripe.secret_key fake)
+      ~webhook_secret:(Fake_stripe.webhook_secret fake)
+      ~execution_mode:Stripe.Config.Inline_in_request ()
+  in
+  let current_principal = ref None in
+  let load_principal _req = !current_principal in
+  let entries =
+    [
+      Stripe.Webhook.route ~service webhook_route;
+      Middleware.billing_scope ~service ~load_principal
+        ~owner_of_principal:Billable.of_principal
+        ~on_unentitled:
+          (Middleware.redirect_to_upgrade ~path:"/settings/billing")
         [
-          Stripe.Webhook.route ~service webhook_route;
-          Middleware.billing_scope ~service ~load_principal
-            ~owner_of_principal:Billable.of_principal
-            ~on_unentitled:
-              (Middleware.redirect_to_upgrade ~path:"/settings/billing")
-            [
-              Middleware.requires
-                (Entitlement.subscribed ~allow_grace:true ())
-                (Camavel_http.Router.verified pro_route (fun () _vp () _req ->
-                     Camavel_http.Response.text Camavel_http.Status.ok
-                       "analytics-unlocked"));
-            ];
-        ]
-      in
-      let handler =
-        Camavel_http.Router.dispatch ~env:() ~load_principal
-          ~on_unauthenticated:(fun _ _ ->
-            Camavel_http.Response.empty Camavel_http.Status.unauthorized)
-          ~on_unverified:(fun _ _ ->
-            Camavel_http.Response.empty Camavel_http.Status.forbidden)
-          entries
-      in
+          Middleware.requires
+            (Entitlement.subscribed ~allow_grace:true ())
+            (Camavel_http.Router.verified pro_route (fun () _vp () _req ->
+                 Camavel_http.Response.text Camavel_http.Status.ok
+                   "analytics-unlocked"));
+        ];
+    ]
+  in
+  let handler =
+    Camavel_http.Router.dispatch ~env:() ~load_principal
+      ~on_unauthenticated:(fun _ _ ->
+        Camavel_http.Response.empty Camavel_http.Status.unauthorized)
+      ~on_unverified:(fun _ _ ->
+        Camavel_http.Response.empty Camavel_http.Status.forbidden)
+      entries
+  in
 
-      (* Verify webhook route is Csrf.Exempt_stateless *)
-      let wh_req =
-        Camavel_http.Request.make_test Camavel_http.Method.POST
-          "/webhooks/stripe"
-      in
-      Alcotest.(check bool)
-        "webhook route is Csrf.Exempt_stateless" true
-        (Camavel_http.Router.csrf_policy_for_request entries wh_req
-        = Camavel_http.Csrf.Exempt_stateless);
+  let wh_req =
+    Camavel_http.Request.make_test Camavel_http.Method.POST "/webhooks/stripe"
+  in
+  Alcotest.(check bool)
+    "webhook route is Csrf.Exempt_stateless" true
+    (Camavel_http.Router.csrf_policy_for_request entries wh_req
+    = Camavel_http.Csrf.Exempt_stateless);
 
-      (* 1. Unauthenticated request blocked with 401 *)
-      let req_html =
-        Camavel_http.Request.make_test Camavel_http.Method.GET "/analytics"
-      in
-      Alcotest.(check int)
-        "unauthenticated blocked" 401
-        (Camavel_http.Response.status (handler req_html));
+  let req_html =
+    Camavel_http.Request.make_test Camavel_http.Method.GET "/analytics"
+  in
+  Alcotest.(check int)
+    "unauthenticated blocked" 401
+    (Camavel_http.Response.status (handler req_html));
 
-      (* 2. Authenticated but unsubscribed -> redirected 303 to /settings/billing *)
-      current_principal := Some principal;
-      let resp_unentitled = handler req_html in
-      Alcotest.(check int)
-        "unsubscribed redirected" 303
-        (Camavel_http.Response.status resp_unentitled);
-      Alcotest.(check (option string))
-        "Location is /settings/billing" (Some "/settings/billing")
-        (Camavel_http.Response.header resp_unentitled "Location");
+  current_principal := Some principal;
+  let resp_unentitled = handler req_html in
+  Alcotest.(check int)
+    "unsubscribed redirected" 303
+    (Camavel_http.Response.status resp_unentitled);
+  Alcotest.(check (option string))
+    "Location is /settings/billing" (Some "/settings/billing")
+    (Camavel_http.Response.header resp_unentitled "Location");
 
-      (* JSON client receives 403 instead of redirect *)
-      let req_json =
-        Camavel_http.Request.make_test
-          ~headers:[ ("Accept", "application/json") ]
-          Camavel_http.Method.GET "/analytics"
-      in
-      Alcotest.(check int)
-        "unsubscribed JSON gets 403" 403
-        (Camavel_http.Response.status (handler req_json));
+  let req_json =
+    Camavel_http.Request.make_test
+      ~headers:[ ("Accept", "application/json") ]
+      Camavel_http.Method.GET "/analytics"
+  in
+  Alcotest.(check int)
+    "unsubscribed JSON gets 403" 403
+    (Camavel_http.Response.status (handler req_json));
 
-      (* 3. Subscribe via Checkout + webhook -> analytics route unlocks with 200 *)
-      let price = Ids.Price_id.of_string_exn "price_pro_1" in
-      let started =
-        Result.get_ok
-          (Stripe.Checkout.start_subscription service
-             ~owner:(Billable.user user_id)
-             ~items:[ Stripe.Checkout.Price { price; quantity = Some 1 } ]
-             ~success_url:"https://app.example.test/ok"
-             ~cancel_url:"https://app.example.test/cancel" ())
-      in
-      let wh_resp =
-        Fake_stripe.deliver_checkout_completed fake ~service
-          ~session_id:started.stripe_id ()
-      in
-      Alcotest.(check int)
-        "webhook ok" 200
-        (Camavel_http.Response.status wh_resp);
-      let resp_ok = handler req_html in
-      Alcotest.(check int)
-        "entitled user gets 200" 200
-        (Camavel_http.Response.status resp_ok);
-      Alcotest.(check string)
-        "handler body" "analytics-unlocked"
-        (Camavel_http.Response.body_string resp_ok);
+  let price = Ids.Price_id.of_string_exn "price_pro_1" in
+  let started =
+    Result.get_ok
+      (Stripe.Checkout.start_subscription service ~owner:(Billable.user user_id)
+         ~items:[ Stripe.Checkout.Price { price; quantity = Some 1 } ]
+         ~success_url:"https://app.example.test/ok"
+         ~cancel_url:"https://app.example.test/cancel" ())
+  in
+  let wh_resp =
+    Fake_stripe.deliver_checkout_completed fake ~service
+      ~session_id:started.stripe_id ()
+  in
+  Alcotest.(check int) "webhook ok" 200 (Camavel_http.Response.status wh_resp);
+  let resp_ok = handler req_html in
+  Alcotest.(check int)
+    "entitled user gets 200" 200
+    (Camavel_http.Response.status resp_ok);
+  Alcotest.(check string)
+    "handler body" "analytics-unlocked"
+    (Camavel_http.Response.body_string resp_ok);
 
-      (* 4. GDPR Privacy.unlink_billable removes active entitlement immediately *)
-      Alcotest.(check bool)
-        "unlink_billable succeeded" true
-        (Stripe.Privacy.unlink_billable service ~owner:(Billable.user user_id));
-      Alcotest.(check int)
-        "unlinked user loses access" 303
-        (Camavel_http.Response.status (handler req_html)))
+  Alcotest.(check bool)
+    "unlink_billable succeeded" true
+    (Stripe.Privacy.unlink_billable service ~owner:(Billable.user user_id));
+  Alcotest.(check int)
+    "unlinked user loses access" 303
+    (Camavel_http.Response.status (handler req_html))
 
 let () =
   Mirage_crypto_rng_unix.use_default ();
   Alcotest.run "camavel_facture_middleware"
     [
       ( "middleware",
-        [
-          Alcotest.test_case "billing_scope entitlement gating & webhook route"
-            `Quick test_billing_scope_and_webhook_route;
-        ] );
+        Db_harness.dual_dialect_cases ~migrations_dir
+          "billing_scope entitlement gating & webhook route"
+          test_billing_scope_and_webhook_route );
     ]

@@ -114,6 +114,7 @@ CREATE TABLE billing_checkout_sessions (
   client_reference_id      TEXT,
   idempotency_key          TEXT NOT NULL
                              CONSTRAINT billing_checkout_sessions_idempotency_key_key UNIQUE,
+  request_fingerprint      TEXT,
   stripe_session_id        TEXT
                              CONSTRAINT billing_checkout_sessions_stripe_id_key UNIQUE,
   stripe_payment_intent_id TEXT,

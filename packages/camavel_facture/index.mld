@@ -14,8 +14,9 @@ Holdings Inc.
 
 {1 Security and PCI-DSS posture}
 
-Payment collection uses hosted Stripe Checkout and Billing Portal redirects so
-host applications stay inside PCI-DSS v4.0.1 SAQ A without handling raw card
+Payment collection uses hosted Stripe Checkout redirects in Phase 1 (with
+hosted Stripe Billing Portal session creation planned for Phase 2) so host
+applications stay inside PCI-DSS v4.0.1 SAQ A without handling raw card
 numbers (PAN) or CVC values. API keys and webhook secrets remain wrapped in
 [Camavel.Secret.t] and are scrubbed from error messages. The
 [billing_webhook_events] table records non-PII operational metadata only and

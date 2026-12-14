@@ -7,7 +7,7 @@
 
 (** {1 Types and constructors} *)
 
-type owner =
+type owner = private
   | User of Camavel_shared.Ids.User_id.t
   | Org of { kind : string; id : string }
 

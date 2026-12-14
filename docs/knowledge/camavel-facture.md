@@ -14,7 +14,7 @@ Not affiliated with, endorsed by, or sponsored by Stripe, Inc. or Laravel Holdin
 ## Locked Phase 1 invariants
 
 - **Dual billable owners**: `Billable.owner` supports both `User` and `Organization` accounts from Phase 1 via `(owner_kind, owner_id)` and nullable `user_id REFERENCES users(id) ON DELETE SET NULL` in `billing_customers` for GDPR erasure.
-- **PCI-DSS v4.0.1 SAQ A boundary**: Payment collection in v1 uses hosted Stripe Checkout and Billing Portal redirects only. No API or schema column accepts raw card numbers (PAN) or CVC values.
+- **PCI-DSS v4.0.1 SAQ A boundary**: Payment collection in v1 uses hosted Stripe Checkout (shipped in Phase 1) and Stripe Billing Portal session redirects (planned for Phase 2). No API or schema column accepts raw card numbers (PAN) or CVC values.
 - **Stripe client and idempotency**: `Camavel_facture.Stripe` uses an injected `Camavel_http.Client.t`, pins `Stripe-Version` to `2026-09-30.endive`, wraps credentials in `Camavel.Secret.t`, enforces `sk_test_` versus `sk_live_` livemode parity, and persists `billing_checkout_sessions` reservations with `Idempotency-Key` inside `Camavel_db.Tx.t` before outbound HTTP calls.
 - **PII-minimized webhooks and execution**: `Stripe.Webhook` verifies signatures with `Camavel_http.Webhook_sig`, records only non-PII metadata in `billing_webhook_events` (without archiving raw JSON payloads), and defaults to transactional `Camavel_db.Jobs` queueing on the `"billing"` queue with an opt-in `Inline_in_request` mode for local development and tests.
 - **Compile-time route gating**: `Middleware.billing_scope` accepts only `Middleware.requires`-wrapped entries so a bare `Camavel_http.Router.entry` fails at compile time.

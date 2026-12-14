@@ -7,8 +7,9 @@
     for local development and tests), and compile-time fail-closed route
     entitlement gating via {!Middleware.billing_scope}.
 
-    Payment collection in v1 uses hosted Stripe Checkout and Billing Portal
-    redirects so host applications remain in PCI-DSS v4.0.1 SAQ A posture.
+    Payment collection in v1 uses hosted Stripe Checkout redirects (shipped in
+    Phase 1) and hosted Stripe Billing Portal redirects (planned for Phase 2) so
+    host applications remain in PCI-DSS v4.0.1 SAQ A posture.
 
     Not affiliated with, endorsed by, or sponsored by Stripe, Inc. or Laravel
     Holdings Inc. *)

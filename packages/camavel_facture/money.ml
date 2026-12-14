@@ -92,23 +92,16 @@ let compare a b =
 let format_display t =
   let code = String.uppercase_ascii (Currency.to_string t.currency) in
   let sign = if Int64.compare t.amount_minor 0L < 0 then "-" else "" in
-  let abs_val =
-    if Int64.equal t.amount_minor Int64.min_int then Int64.max_int
-    else Int64.abs t.amount_minor
-  in
-  let symbol =
-    match Currency.to_string t.currency with
-    | "usd" -> "$"
-    | "eur" -> "EUR "
-    | "gbp" -> "GBP "
-    | _ -> ""
-  in
   if Currency.is_zero_decimal t.currency then
-    Printf.sprintf "%s%s%Ld %s" sign symbol abs_val code
+    let mag_str =
+      if Int64.equal t.amount_minor Int64.min_int then "9223372036854775808"
+      else Int64.to_string (Int64.abs t.amount_minor)
+    in
+    Printf.sprintf "%s%s %s" sign mag_str code
   else
-    let major = Int64.div abs_val 100L in
-    let minor = Int64.rem abs_val 100L in
-    if String.equal symbol "$" then
+    let major = Int64.abs (Int64.div t.amount_minor 100L) in
+    let minor = Int64.abs (Int64.rem t.amount_minor 100L) in
+    if String.equal (Currency.to_string t.currency) "usd" then
       Printf.sprintf "%s$%Ld.%02Ld %s" sign major minor code
     else Printf.sprintf "%s%Ld.%02Ld %s" sign major minor code
 

@@ -17,3 +17,11 @@ Update affected concepts in the [Camavel Knowledge Bundle](docs/knowledge/index.
 Run package and starter token tests on SQLite 3 and PostgreSQL 16 with `TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/postgres opam exec -- dune runtest packages/camavel_sanctum starter/test/feature --force`, and keep the compile-fail proof in `starter/test/security/route_policy_compile_fail.t` passing when `requires` or `token_scope` changes.
 
 The `camavel_sanctum` package installs the standalone `camavel-sanctum` executable with `token:create`, `token:list`, `token:show`, `token:revoke`, `token:revoke-user`, and `token:prune`. Keep its CLI modules out of the server libraries. Creation prints the secret once on stdout. All other commands and errors must keep it out of their output. `starter/test/feature/test_sanctum_operator.ml` exercises the installed entry point with isolated SQLite and PostgreSQL fixtures.
+
+## Facture Stripe billing
+
+`packages/camavel_facture` is an optional add-on, so do not add it to `camavel`, `camavel_test`, or `camavel_cli` dependencies. Keep `Camavel_facture.Store.ensure_registered ()` strictly opt-in so applications without billing tables still pass `camavel db:check`. Billing routes must be declared through `Camavel_facture.Middleware.requires` and mounted with `Camavel_facture.Middleware.billing_scope`; a bare `Router.entry` must not typecheck there.
+
+Run package and starter billing tests on SQLite 3 and PostgreSQL 16 with `TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/postgres opam exec -- dune runtest packages/camavel_facture starter/test/feature --force`.
+
+The `camavel_facture` package installs the standalone `camavel-facture` executable with `config:check`, `customer:reconcile`, `webhook:status`, `prune`, and `privacy:unlink`. Keep its CLI modules out of the server libraries, and keep Stripe secret keys, webhook secrets, and raw `Authorization` headers out of stdout, stderr, logs, and errors. `starter/test/feature/test_facture_operator.ml` exercises the installed entry point with isolated SQLite and PostgreSQL fixtures.

@@ -419,7 +419,16 @@ export default function SettingsBilling(props: BillingSettingsProps) {
                         {inv.status}
                       </div>
                     </div>
-                    <span className="cm-badge">{inv.status}</span>
+                    <div className="cm-actions">
+                      <span className="cm-badge">{inv.status}</span>
+                      <a
+                        href={`${routes.settingsBillingInvoiceHosted()}?invoice_id=${encodeURIComponent(inv.stripe_invoice_id)}`}
+                        className="cm-btn cm-btn-secondary"
+                        data-testid={`billing-invoice-hosted-${inv.stripe_invoice_id}`}
+                      >
+                        Hosted invoice
+                      </a>
+                    </div>
                   </li>
                 ))
               )}

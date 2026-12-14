@@ -93,6 +93,8 @@ module Hooks : sig
       (Camavel_db.Tx.t -> Subscription.t -> (unit, string) result) option;
     on_invoice_paid :
       (Camavel_db.Tx.t -> Store.invoice -> (unit, string) result) option;
+    on_payment_recovered :
+      (Camavel_db.Tx.t -> Store.invoice -> (unit, string) result) option;
     on_payment_failed :
       (Camavel_db.Tx.t -> Store.invoice -> (unit, string) result) option;
     on_payment_action_required :
@@ -165,6 +167,21 @@ end
 module Checkout : sig
   type tax_setting = Disabled | Enabled
 
+  type tax_policy = {
+    automatic_tax : tax_setting;
+    tax_id_collection : tax_setting;
+    customer_update_address : bool;
+    customer_update_name : bool;
+  }
+
+  val tax_policy_disabled : tax_policy
+
+  val tax_policy_automatic :
+    ?collect_tax_id:bool -> ?update_name:bool -> unit -> tax_policy
+  (** Convenience builder enabling [automatic_tax] and
+      [customer_update[address]=auto], optionally enabling [tax_id_collection]
+      and [customer_update[name]=auto]. *)
+
   type line_item =
     | Price of { price : Ids.Price_id.t; quantity : int option }
     | Inline_price_data of {
@@ -202,6 +219,7 @@ module Checkout : sig
     ?subscription_name:string ->
     items:line_item list ->
     ?trial_days:int ->
+    ?tax_policy:tax_policy ->
     ?automatic_tax:tax_setting ->
     ?tax_id_collection:tax_setting ->
     ?payment_method_configuration:string ->
@@ -223,6 +241,7 @@ module Checkout : sig
     ?customer_email:string ->
     items:line_item list ->
     ?expected_amount:Money.t ->
+    ?tax_policy:tax_policy ->
     ?automatic_tax:tax_setting ->
     ?tax_id_collection:tax_setting ->
     ?payment_method_configuration:string ->
@@ -566,19 +585,269 @@ module Portal : sig
       returns {!redirect_response}. *)
 end
 
+(** {1 Hosted invoices and receipts} *)
+
+module Invoices : sig
+  type link_target = Hosted_invoice | Invoice_pdf | Receipt
+
+  val link_target_to_string : link_target -> string
+  val equal_link_target : link_target -> link_target -> bool
+  val pp_link_target : Format.formatter -> link_target -> unit
+
+  type hosted_links = {
+    invoice_id : Ids.Invoice_id.t;
+    hosted_invoice_url : string option;
+    invoice_pdf_url : string option;
+    receipt_url : string option;
+    status : Store.invoice_status;
+    livemode : bool;
+  }
+
+  type error =
+    | Invalid_input of string
+    | Customer_not_found
+    | Customer_anonymized
+    | Invoice_not_found
+    | Owner_mismatch
+    | Link_unavailable of link_target
+    | Stripe_api of Client.api_error
+
+  val pp_error : Format.formatter -> error -> unit
+  val error_to_string : error -> string
+
+  val sync :
+    service ->
+    owner:Billable.owner ->
+    invoice_id:Ids.Invoice_id.t ->
+    (Store.invoice, error) result
+  (** Fetches the authoritative invoice snapshot from Stripe via
+      [GET /v1/invoices/{id}], verifies livemode and customer ownership, and
+      upserts the non-PII summary into [billing_invoices] under a customer row
+      lock. *)
+
+  val sync_customer_invoices :
+    service ->
+    owner:Billable.owner ->
+    ?limit:int ->
+    unit ->
+    (Store.invoice list, error) result
+  (** Lists and synchronizes up to [limit] (1..100, default 25) invoices for
+      [owner] via [GET /v1/invoices?customer=...], preserving Stripe as the
+      system of record for tax totals and hosted PDFs. *)
+
+  val fetch_hosted_links :
+    service ->
+    owner:Billable.owner ->
+    invoice_id:Ids.Invoice_id.t ->
+    (hosted_links, error) result
+  (** Verifies ownership of [invoice_id] for [owner], retrieves fresh
+      non-expired hosted invoice, PDF, and receipt URLs from Stripe (without
+      persisting expiring signed URLs locally), and validates every URL against
+      control characters and [Production] [https://] rules. *)
+
+  val redirect_response :
+    ?req:Camavel_http.Request.t -> string -> Camavel_http.Response.t
+  (** Converts a validated hosted URL into a redirect response with
+      [Cache-Control: no-store, private]: [409 X-Inertia-Location],
+      [200 HX-Redirect], or [303 See Other Location]. *)
+
+  val redirect_hosted :
+    service ->
+    owner:Billable.owner ->
+    invoice_id:Ids.Invoice_id.t ->
+    ?target:link_target ->
+    ?req:Camavel_http.Request.t ->
+    unit ->
+    (Camavel_http.Response.t, error) result
+  (** Verifies ownership, fetches fresh hosted URLs via {!fetch_hosted_links},
+      and responds with {!redirect_response} for [target] (default
+      [Hosted_invoice]). *)
+end
+
+(** {1 Stripe Tax and customer Tax IDs} *)
+
+module Tax : sig
+  (** Technical integration helpers for Stripe Tax customer exemption flags and
+      customer Tax IDs ([/v1/customers/{id}/tax_ids]). Provides integration
+      tooling only and does not provide legal, tax, or statutory e-invoicing
+      compliance advice. *)
+
+  type verification_status = Pending | Verified | Unverified | Unavailable
+
+  val verification_status_to_string : verification_status -> string
+  val verification_status_of_string : string -> verification_status option
+
+  val equal_verification_status :
+    verification_status -> verification_status -> bool
+
+  val pp_verification_status : Format.formatter -> verification_status -> unit
+
+  type tax_id = {
+    id : Ids.Tax_id_id.t;
+    customer_id : Ids.Customer_id.t;
+    tax_type : string;
+    value : string;
+    country : string option;
+    verification_status : verification_status option;
+    livemode : bool;
+  }
+
+  type error =
+    | Invalid_input of string
+    | Customer_not_found
+    | Customer_anonymized
+    | Tax_id_not_found
+    | Owner_mismatch
+    | Stripe_api of Client.api_error
+
+  val pp_error : Format.formatter -> error -> unit
+  val error_to_string : error -> string
+
+  val update_customer_tax_exempt :
+    service ->
+    owner:Billable.owner ->
+    tax_exempt:Store.tax_exempt ->
+    ?idempotency_key:Ids.Idempotency_key.t ->
+    unit ->
+    (Store.customer, error) result
+  (** Updates [tax_exempt] ([none], [exempt], or [reverse]) on Stripe via
+      [POST /v1/customers/{id}] with a bounded salted [Idempotency-Key] and
+      persists the updated status under a customer row lock. *)
+
+  val create_tax_id :
+    service ->
+    owner:Billable.owner ->
+    tax_type:string ->
+    value:string ->
+    ?idempotency_key:Ids.Idempotency_key.t ->
+    unit ->
+    (tax_id, error) result
+  (** Creates a customer Tax ID via [POST /v1/customers/{id}/tax_ids] with a
+      bounded salted [Idempotency-Key] and URL-encoded customer ID. *)
+
+  val list_customer_tax_ids :
+    service ->
+    owner:Billable.owner ->
+    ?limit:int ->
+    unit ->
+    (tax_id list, error) result
+  (** Lists customer Tax IDs via [GET /v1/customers/{id}/tax_ids]. *)
+
+  val delete_tax_id :
+    service ->
+    owner:Billable.owner ->
+    tax_id:Ids.Tax_id_id.t ->
+    unit ->
+    (bool, error) result
+  (** Deletes a customer Tax ID via
+      [DELETE /v1/customers/{id}/tax_ids/{tax_id}]. *)
+end
+
+(** {1 Billing Meters usage reporting} *)
+
+module Meters : sig
+  val max_backdate_days : int
+  (** Maximum allowed backdated event age ([35] days per Stripe Billing Meters).
+  *)
+
+  val max_future_skew_s : int
+  (** Maximum allowed future timestamp skew ([300] seconds / 5 minutes). *)
+
+  type recorded_event = {
+    identifier : string;
+    event_name : string;
+    stripe_customer_id : Ids.Customer_id.t;
+    value : int64;
+    timestamp : Ptime.t;
+    livemode : bool;
+  }
+
+  type error =
+    | Invalid_input of string
+    | Customer_not_found
+    | Customer_anonymized
+    | Duplicate_identifier of string
+    | Stripe_api of Client.api_error
+
+  val pp_error : Format.formatter -> error -> unit
+  val error_to_string : error -> string
+
+  val record_event :
+    service ->
+    owner:Billable.owner ->
+    event_name:string ->
+    value:int64 ->
+    identifier:string ->
+    ?timestamp:Ptime.t ->
+    ?extra_payload:(string * string) list ->
+    ?idempotency_key:Ids.Idempotency_key.t ->
+    unit ->
+    (recorded_event, error) result
+  (** Reports a metered usage event via [POST /v1/billing/meter_events] with
+      [event_name], [payload[stripe_customer_id]], non-negative [int64]
+      [payload[value]], validated UTC [timestamp] within Stripe's 35-day
+      backdate and 5-minute future window, and mandatory caller [identifier]. *)
+end
+
 (** {1 Canonical Stripe pull reconciliation} *)
 
 module Reconcile : sig
   type outcome = Processed | Ignored | Failed of string
 
+  type customer_reconcile_report = {
+    stripe_customer_id : Ids.Customer_id.t;
+    livemode : bool;
+    subscriptions_updated : int;
+    items_synced : int;
+    invoices_synced : int;
+    active_status : Subscription.status option;
+    current_period_end : Ptime.t option;
+  }
+
+  type reconcile_customer_error =
+    | Customer_not_found
+    | Customer_anonymized
+    | Stripe_api of Client.api_error
+    | Decode_failed of string
+
+  val pp_reconcile_customer_error :
+    Format.formatter -> reconcile_customer_error -> unit
+
+  val reconcile_customer_error_to_string : reconcile_customer_error -> string
+
+  val current_event_id : unit -> Ids.Event_id.t option
+  (** Returns the Stripe webhook [Event_id.t] currently executing inside
+      transactional reconciliation hooks, suitable for constructing idempotency
+      keys in {!Mailables}. *)
+
   val reconcile_event :
     service -> Store.webhook_event -> (outcome, string) result
   (** Fetches the authoritative object from Stripe for [event], locks the
       customer row, verifies livemode and expected payment totals, upserts local
-      tables, invokes transactional {!Hooks}, and updates the webhook ledger. *)
+      tables, invokes transactional {!Hooks} strictly on valid state
+      transitions, and updates the webhook ledger. *)
 
   val reconcile_event_by_stripe_id :
     service -> Ids.Event_id.t -> (outcome, string) result
+
+  val reconcile_customer :
+    service ->
+    owner:Billable.owner ->
+    ?invoice_limit:int ->
+    unit ->
+    (customer_reconcile_report, reconcile_customer_error) result
+  (** Performs a full canonical pull of the customer, all subscriptions/items,
+      and recent invoices from Stripe for [owner], updating local tables under
+      customer row locks. *)
+
+  val reconcile_customer_by_stripe_id :
+    service ->
+    stripe_customer_id:Ids.Customer_id.t ->
+    ?invoice_limit:int ->
+    unit ->
+    (customer_reconcile_report, reconcile_customer_error) result
+  (** Like {!reconcile_customer}, resolving the local customer by Stripe [cus_*]
+      identifier. *)
 end
 
 (** {1 Signed webhooks and durable Jobs queueing} *)

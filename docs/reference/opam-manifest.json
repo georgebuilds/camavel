@@ -2248,7 +2248,7 @@
         {
           "module": "Camavel_facture",
           "mliPath": "packages/camavel_facture/camavel_facture.mli",
-          "normalizedSha256": "b396af08c6ff52e051f80d6a116950a119276e8ccbd86be1bfdad2adcffc0171",
+          "normalizedSha256": "0adcf0775c93c62e08b2b08e19529725618ae055f94d2e127b88b9ec72d92ebc",
           "declarations": [
             "module Ids = Ids",
             "module Money = Money",
@@ -2256,6 +2256,9 @@
             "module Subscription = Subscription",
             "module Store = Store",
             "module Entitlement = Entitlement",
+            "module Privacy = Privacy",
+            "module Prune = Prune",
+            "module Mailables = Mailables",
             "module Stripe_client = Stripe_client",
             "module Stripe = Stripe",
             "module Middleware = Middleware",
@@ -2281,7 +2284,7 @@
         {
           "module": "Camavel_facture.Ids",
           "mliPath": "packages/camavel_facture/ids.mli",
-          "normalizedSha256": "1349f65b21afb7e87b81456ae8029837ec9a52f506865d8ec1790b52dccda016",
+          "normalizedSha256": "94d41310921276b1670b067440c8b4c76324ffb4c8758b9e0a8cb66da8217df8",
           "declarations": [
             "module type S = sig ... end",
             "module Customer_id : S",
@@ -2295,7 +2298,28 @@
             "module Price_id : S",
             "module Portal_session_id : S",
             "module Portal_configuration_id : S",
+            "module Tax_id_id : S",
             "module Idempotency_key : S"
+          ]
+        },
+        {
+          "module": "Camavel_facture.Mailables",
+          "mliPath": "packages/camavel_facture/mailables.mli",
+          "normalizedSha256": "870641dc115f23cda95cd6361266e6602d00434faa0650e554dfa8444770294f",
+          "declarations": [
+            "type receipt_payload = { recipient_email : string; recipient_name : string option; invoice_id : Ids.Invoice_id.t; invoice_number : string option; amount_formatted : string; tax_formatted : string option; currency : string; billing_url : string; event_id : string; }",
+            "val receipt_contract : receipt_payload Camavel_shared.Contract.t",
+            "val receipt_payload_of_invoice : recipient_email:string -> ?recipient_name:string -> billing_url:string -> event_id:string -> Store.invoice -> receipt_payload",
+            "val payment_receipt : receipt_payload Camavel.Mail.Mailable.t",
+            "type payment_failed_payload = { recipient_email : string; recipient_name : string option; invoice_id : Ids.Invoice_id.t; invoice_number : string option; amount_due_formatted : string; billing_url : string; portal_url : string option; event_id : string; }",
+            "val payment_failed_contract : payment_failed_payload Camavel_shared.Contract.t",
+            "val payment_failed_payload_of_invoice : recipient_email:string -> ?recipient_name:string -> billing_url:string -> ?portal_url:string -> event_id:string -> Store.invoice -> payment_failed_payload",
+            "val payment_failed : payment_failed_payload Camavel.Mail.Mailable.t",
+            "type payment_action_required_payload = { recipient_email : string; recipient_name : string option; invoice_id : Ids.Invoice_id.t; invoice_number : string option; amount_due_formatted : string; action_url : string; billing_url : string; event_id : string; }",
+            "val payment_action_required_contract : payment_action_required_payload Camavel_shared.Contract.t",
+            "val payment_action_required_payload_of_invoice : recipient_email:string -> ?recipient_name:string -> action_url:string -> billing_url:string -> event_id:string -> Store.invoice -> payment_action_required_payload",
+            "val payment_action_required : payment_action_required_payload Camavel.Mail.Mailable.t",
+            "val register_all : Camavel_db.Jobs.Registry.t -> config:Camavel.Config.t -> mail:Camavel.Mail.t -> ?claim_stale_after_s:float -> unit -> unit"
           ]
         },
         {
@@ -2337,9 +2361,40 @@
           ]
         },
         {
+          "module": "Camavel_facture.Privacy",
+          "mliPath": "packages/camavel_facture/privacy.mli",
+          "normalizedSha256": "46fc2cc20e787e57b08fce3837a445c3ce3feb9539c389be5a46de8a4307ee1a",
+          "declarations": [
+            "type unlink_report = { unlinked : bool; owner_kind : string; owner_id : string; tombstone : string option; anonymized_at : Ptime.t; }",
+            "val unlink_billable_tx : Camavel_db.Tx.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> owner:Billable.owner -> unlink_report",
+            "val unlink_billable_with_report : pool:Camavel_db.Pool.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> owner:Billable.owner -> unlink_report",
+            "val unlink_billable : pool:Camavel_db.Pool.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> owner:Billable.owner -> bool",
+            "val unlink_report_to_yojson : unlink_report -> Yojson.Safe.t",
+            "val pp_unlink_report : Format.formatter -> unlink_report -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_facture.Prune",
+          "mliPath": "packages/camavel_facture/prune.mli",
+          "normalizedSha256": "21a659707550a39c27371cfd3dbd9686977e4bf1ee3a316a42b673c7e94ba637",
+          "declarations": [
+            "val default_webhook_retention_days : int",
+            "val default_checkout_retention_days : int",
+            "val webhook_retention_days_from_env : unit -> int",
+            "val checkout_retention_days_from_env : unit -> int",
+            "type report = { dry_run : bool; webhook_days : int; checkout_days : int; webhook_cutoff : Ptime.t; checkout_cutoff : Ptime.t; webhook_events : int; expired_checkouts : int; preserved_paid_history : bool; }",
+            "val report_to_yojson : report -> Yojson.Safe.t",
+            "val pp_report : Format.formatter -> report -> unit",
+            "val prune_webhook_events : Camavel_db.Tx.t -> now:Ptime.t -> retention_days:int -> (int, [ `Invalid_retention of string ]) result",
+            "val prune_expired_checkouts : Camavel_db.Tx.t -> now:Ptime.t -> retention_days:int -> (int, [ `Invalid_retention of string ]) result",
+            "val run : pool:Camavel_db.Pool.t -> now:Ptime.t -> ?webhook_days:int -> ?checkout_days:int -> dry_run:bool -> unit -> (report, [ `Invalid_retention of string | `Transaction_failed ]) result",
+            "val schedule_task : ?name:string -> ?schedule:Camavel.Schedule.Cron.t -> ?webhook_days:int -> ?checkout_days:int -> unit -> Camavel.Schedule.Task.t"
+          ]
+        },
+        {
           "module": "Camavel_facture.Store",
           "mliPath": "packages/camavel_facture/store.mli",
-          "normalizedSha256": "d9761bf9342882416b9003e811f2c87c502cae8d87127a0008b71958da1f9d32",
+          "normalizedSha256": "07a714c5604f4820ef49f82a824b2b6bffca4c3daa2cf40bd66c67fd82a8e0d3",
           "declarations": [
             "type tax_exempt = None_exempt | Exempt | Reverse",
             "val tax_exempt_to_string : tax_exempt -> string",
@@ -2406,7 +2461,10 @@
             "val mark_checkout_status : Camavel_db.Tx.t -> id:string -> status:checkout_status -> ?payment_status:payment_status -> now:Ptime.t -> unit -> unit",
             "val upsert_invoice : Camavel_db.Tx.t -> id:string -> customer_id:string -> ?subscription_id:string -> stripe_invoice_id:Ids.Invoice_id.t -> ?stripe_payment_intent_id:Ids.Payment_intent_id.t -> ?number:string -> status:invoice_status -> currency:Money.Currency.t -> subtotal_minor:int64 -> tax_minor:int64 -> total_minor:int64 -> amount_due_minor:int64 -> amount_paid_minor:int64 -> ?period_start:Ptime.t -> ?period_end:Ptime.t -> ?due_at:Ptime.t -> ?paid_at:Ptime.t -> created_at:Ptime.t -> unit -> invoice",
             "val find_invoice_by_stripe_id : Camavel_db.Pool.t -> Ids.Invoice_id.t -> invoice option",
+            "val find_invoice_by_stripe_id_tx : Camavel_db.Tx.t -> Ids.Invoice_id.t -> invoice option",
             "val list_invoices_for_customer : Camavel_db.Pool.t -> customer_id:string -> ?limit:int -> unit -> invoice list",
+            "val list_invoices_for_owner : Camavel_db.Pool.t -> Billable.owner -> ?limit:int -> unit -> invoice list",
+            "type webhook_ledger_stats = { pending : int; processing : int; processed_since : int; ignored_since : int; failed_since : int; total : int; }",
             "val record_webhook_event : Camavel_db.Tx.t -> stripe_event_id:Ids.Event_id.t -> event_type:string -> ?api_version:string -> livemode:bool -> ?stripe_object_id:string -> ?stripe_customer_id:Ids.Customer_id.t -> stripe_created_at:Ptime.t -> received_at:Ptime.t -> unit -> [ `Recorded of webhook_event | `Duplicate of webhook_event ]",
             "val lock_webhook_event_by_id_tx : Camavel_db.Tx.t -> id:int64 -> webhook_event option",
             "val set_webhook_job_id : Camavel_db.Tx.t -> id:int64 -> job_id:int64 -> unit",
@@ -2416,13 +2474,20 @@
             "val mark_webhook_failed : Camavel_db.Tx.t -> id:int64 -> failure_code:string -> now:Ptime.t -> unit",
             "val find_webhook_event_by_stripe_id : Camavel_db.Pool.t -> Ids.Event_id.t -> webhook_event option",
             "val find_webhook_event_by_stripe_id_tx : Camavel_db.Tx.t -> Ids.Event_id.t -> webhook_event option",
+            "val has_prior_dunning_webhook_for_invoice_tx : Camavel_db.Tx.t -> Ids.Invoice_id.t -> bool",
+            "val webhook_ledger_stats : Camavel_db.Pool.t -> since:Ptime.t -> webhook_ledger_stats",
+            "val retention_cutoff : now:Ptime.t -> retention_days:int -> Ptime.t option",
+            "val count_prunable_webhook_events : Camavel_db.Pool.t -> cutoff:Ptime.t -> int",
+            "val prune_webhook_events_tx : Camavel_db.Tx.t -> cutoff:Ptime.t -> int",
+            "val count_prunable_expired_checkouts : Camavel_db.Pool.t -> cutoff:Ptime.t -> int",
+            "val prune_expired_checkouts_tx : Camavel_db.Tx.t -> cutoff:Ptime.t -> int",
             "val ensure_registered : unit -> unit"
           ]
         },
         {
           "module": "Camavel_facture.Stripe",
           "mliPath": "packages/camavel_facture/stripe.mli",
-          "normalizedSha256": "78514d7adf69791417fda890dbc33703837bc133b2228e9c853f9898080c3175",
+          "normalizedSha256": "3f7704b987163384e38c7c0dcad6100bf52f1aeecd2f49b36dd9cfcf4f62a138",
           "declarations": [
             "module Config : sig ... end",
             "module Client = Stripe_client",
@@ -2438,6 +2503,9 @@
             "module Checkout : sig ... end",
             "module Subscriptions : sig ... end",
             "module Portal : sig ... end",
+            "module Invoices : sig ... end",
+            "module Tax : sig ... end",
+            "module Meters : sig ... end",
             "module Reconcile : sig ... end",
             "module Webhook : sig ... end",
             "module Privacy : sig ... end"
@@ -2541,7 +2609,7 @@
         {
           "module": "Camavel_facture.Testing.Fake_stripe",
           "mliPath": "packages/camavel_facture/testing/fake_stripe.mli",
-          "normalizedSha256": "a58921d50e88922538580eca88bc86bb0840a07fcf6d24d412ac92b6e2b994c4",
+          "normalizedSha256": "0146febd0332612d4999c9b43948260f7e67a90d4a6d842ad641a0dedcf98c41",
           "declarations": [
             "type t",
             "val create : clock:float Eio.Time.clock_ty Eio.Resource.t -> ?livemode:bool -> ?secret_key:Camavel.Secret.t -> ?webhook_secret:Camavel.Secret.t -> unit -> t",
@@ -2557,9 +2625,14 @@
             "val fail_next_subscription_update : t -> Camavel_http.Client.Fake.stub_outcome -> unit",
             "val fail_next_subscription_delete : t -> Camavel_http.Client.Fake.stub_outcome -> unit",
             "val fail_next_portal_create : t -> Camavel_http.Client.Fake.stub_outcome -> unit",
+            "val fail_next_meter_event : t -> Camavel_http.Client.Fake.stub_outcome -> unit",
+            "val fail_next_tax_request : t -> Camavel_http.Client.Fake.stub_outcome -> unit",
             "val simulate_pending_update_on_next_swap : t -> ?latest_invoice_id:Camavel_facture.Ids.Invoice_id.t -> unit -> unit",
             "val get_subscription_json : t -> id:Camavel_facture.Ids.Subscription_id.t -> Yojson.Safe.t option",
             "val portal_sessions : t -> Yojson.Safe.t list",
+            "val meter_events : t -> Yojson.Safe.t list",
+            "val tax_ids_for_customer : t -> customer_id:Camavel_facture.Ids.Customer_id.t -> Yojson.Safe.t list",
+            "val invoice_json : id:Camavel_facture.Ids.Invoice_id.t -> customer_id:Camavel_facture.Ids.Customer_id.t -> ?subscription_id:Camavel_facture.Ids.Subscription_id.t -> ?payment_intent_id:Camavel_facture.Ids.Payment_intent_id.t -> ?livemode:bool -> ?number:string -> status:string -> ?currency:string -> ?subtotal_minor:int64 -> ?tax_minor:int64 -> ?total_minor:int64 -> ?amount_due_minor:int64 -> ?amount_paid_minor:int64 -> ?hosted_invoice_url:string -> ?invoice_pdf:string -> ?receipt_url:string -> ?period_start_s:int64 -> ?period_end_s:int64 -> ?due_date_s:int64 -> ?paid_at_s:int64 -> ?created_s:int64 -> unit -> Yojson.Safe.t",
             "val set_checkout_json : t -> id:Camavel_facture.Ids.Checkout_session_id.t -> Yojson.Safe.t -> unit",
             "val set_subscription_json : t -> id:Camavel_facture.Ids.Subscription_id.t -> Yojson.Safe.t -> unit",
             "val set_customer_json : t -> id:Camavel_facture.Ids.Customer_id.t -> Yojson.Safe.t -> unit",

@@ -48,6 +48,13 @@ val fail_next_portal_create : t -> Camavel_http.Client.Fake.stub_outcome -> unit
 (** Injects a one-shot failure for the next [POST /v1/billing_portal/sessions]
     request. *)
 
+val fail_next_meter_event : t -> Camavel_http.Client.Fake.stub_outcome -> unit
+(** Injects a one-shot failure for the next [POST /v1/billing/meter_events]
+    request. *)
+
+val fail_next_tax_request : t -> Camavel_http.Client.Fake.stub_outcome -> unit
+(** Injects a one-shot failure for the next Stripe Tax / Tax ID request. *)
+
 val simulate_pending_update_on_next_swap :
   t -> ?latest_invoice_id:Camavel_facture.Ids.Invoice_id.t -> unit -> unit
 (** Causes the next [POST /v1/subscriptions/{id}] with
@@ -60,6 +67,37 @@ val get_subscription_json :
   t -> id:Camavel_facture.Ids.Subscription_id.t -> Yojson.Safe.t option
 
 val portal_sessions : t -> Yojson.Safe.t list
+val meter_events : t -> Yojson.Safe.t list
+
+val tax_ids_for_customer :
+  t -> customer_id:Camavel_facture.Ids.Customer_id.t -> Yojson.Safe.t list
+
+val invoice_json :
+  id:Camavel_facture.Ids.Invoice_id.t ->
+  customer_id:Camavel_facture.Ids.Customer_id.t ->
+  ?subscription_id:Camavel_facture.Ids.Subscription_id.t ->
+  ?payment_intent_id:Camavel_facture.Ids.Payment_intent_id.t ->
+  ?livemode:bool ->
+  ?number:string ->
+  status:string ->
+  ?currency:string ->
+  ?subtotal_minor:int64 ->
+  ?tax_minor:int64 ->
+  ?total_minor:int64 ->
+  ?amount_due_minor:int64 ->
+  ?amount_paid_minor:int64 ->
+  ?hosted_invoice_url:string ->
+  ?invoice_pdf:string ->
+  ?receipt_url:string ->
+  ?period_start_s:int64 ->
+  ?period_end_s:int64 ->
+  ?due_date_s:int64 ->
+  ?paid_at_s:int64 ->
+  ?created_s:int64 ->
+  unit ->
+  Yojson.Safe.t
+(** Constructs a canonical Stripe Invoice JSON payload including hosted invoice,
+    PDF, and receipt URLs for deterministic offline tests. *)
 
 val set_checkout_json :
   t -> id:Camavel_facture.Ids.Checkout_session_id.t -> Yojson.Safe.t -> unit

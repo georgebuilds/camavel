@@ -454,7 +454,16 @@ function refreshStatus(): void {
                 {{ inv.status }}
               </div>
             </div>
-            <span class="cm-badge">{{ inv.status }}</span>
+            <div class="cm-actions">
+              <span class="cm-badge">{{ inv.status }}</span>
+              <a
+                :href="`${routes.settingsBillingInvoiceHosted()}?invoice_id=${encodeURIComponent(inv.stripe_invoice_id)}`"
+                class="cm-btn cm-btn-secondary"
+                :data-testid="`billing-invoice-hosted-${inv.stripe_invoice_id}`"
+              >
+                Hosted invoice
+              </a>
+            </div>
           </li>
         </ul>
       </section>

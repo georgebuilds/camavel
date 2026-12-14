@@ -77,6 +77,7 @@ let bindings =
       B.cancel;
     R.authenticated ~max_body_bytes:max_billing_body_bytes W.billing_resume
       B.resume;
+    R.authenticated W.billing_invoice_hosted B.hosted_invoice;
     R.authenticated W.html_billing_settings B.html_show;
     R.public ~max_body_bytes:max_webhook_body_bytes
       ~csrf_policy:Camavel_http.Csrf.Exempt_stateless W.stripe_webhook B.webhook;

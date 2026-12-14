@@ -4,11 +4,19 @@
 providing Stripe billing for Camavel applications: hosted Checkout
 reservations, hosted Stripe Billing Portal redirects, dual-owner ([User] and
 [Organization]) customers, multi-item subscriptions with proration swaps,
-seat quantities, trials, and grace-period resume, PII-minimized webhook
-deduplication, transactional [Camavel_db.Jobs] reconciliation, and compile-time
-route entitlement scopes. It is opt-in: applications that do not bill customers
-do not depend on it, and it stays outside the dependency closures of [camavel],
-[camavel_test], and [camavel_cli].
+seat quantities, trials, and grace-period resume, invoice retrieval and
+on-demand hosted invoice redirects, Stripe Tax and customer Tax ID management,
+Billing Meters event reporting, transactional dunning hooks and mailables,
+GDPR unlink and retention pruning, PII-minimized webhook deduplication,
+transactional [Camavel_db.Jobs] reconciliation, compile-time route entitlement
+scopes, and the standalone [camavel-facture] operator CLI. It is opt-in:
+applications that do not bill customers do not depend on it, and it stays
+outside the dependency closures of [camavel], [camavel_test], and
+[camavel_cli].
+
+Camavel Facture is integration tooling only; it does not provide statutory
+e-invoicing, accounting, or legal and tax compliance advice. Stripe remains the
+system of record for tax calculation, hosted invoices, PDFs, and receipts.
 
 Not affiliated with, endorsed by, or sponsored by Stripe, Inc. or Laravel
 Holdings Inc.
@@ -19,11 +27,13 @@ Payment collection and billing self-service use hosted Stripe Checkout and
 hosted Stripe Billing Portal redirects so host applications stay inside
 PCI-DSS v4.0.1 SAQ A without handling raw card numbers (PAN) or CVC values.
 API keys and webhook secrets remain wrapped in [Camavel.Secret.t] and are
-scrubbed from error messages before truncation. Every Billing Portal and
-Checkout redirect validates return URLs against open-redirect attacks and
-enforces [https://] in [Production]. The [billing_webhook_events] table records
-non-PII operational metadata only and does not archive raw webhook JSON
-payloads by default.
+scrubbed from error messages before truncation. Every Billing Portal,
+Checkout, and hosted invoice redirect validates return URLs against
+open-redirect attacks, emits [Cache-Control: no-store, private], and enforces
+[https://] in [Production]. Expiring Stripe hosted invoice URLs, PDF links,
+and receipt links are fetched on demand and are not persisted in the database.
+The [billing_webhook_events] table records non-PII operational metadata only
+and does not archive raw webhook JSON payloads by default.
 
 {1 Core entry points}
 
@@ -32,8 +42,8 @@ payloads by default.
 {1 Key subsystems}
 
 - {!Camavel_facture.Ids} and {!Camavel_facture.Money}: branded Stripe entity
-  identifiers (including [Portal_session_id] and [Portal_configuration_id]) and
-  exact minor-unit [int64] currency amounts.
+  identifiers (including [Portal_session_id], [Portal_configuration_id], and
+  [Tax_id_id]) and exact minor-unit [int64] currency amounts.
 - {!Camavel_facture.Billable}: dual [User] and [Organization] billable owner
   keys backed by [(owner_kind, owner_id)] and nullable [user_id ON DELETE SET
   NULL].
@@ -42,16 +52,36 @@ payloads by default.
   eligibility.
 - {!Camavel_facture.Store}: six-table dual-dialect PostgreSQL 16 and SQLite 3
   WAL storage with batched item loading (zero N+1 queries), customer row locks
-  ([FOR UPDATE]), terminal-state monotonic SQL guards, GDPR [anonymized_at IS
-  NULL] filters, and embedded migrations.
+  ([FOR UPDATE]), terminal-state monotonic SQL guards for subscriptions and
+  invoices, GDPR [anonymized_at IS NULL] filters, retention pruning queries,
+  opt-in [Store.ensure_registered ()], and embedded migrations.
 - {!Camavel_facture.Stripe}: Stripe HTTP transport pinned to
-  [2026-09-30.endive], persisted Checkout reservations, multi-item subscription
-  lifecycle mutations ([Subscriptions.swap], [swap_and_invoice], [add_price],
-  [remove_item], [update_quantity], [cancel], [cancel_at], [cancel_now],
-  [resume], [end_trial_now]), hosted Billing Portal session creation and
-  Inertia/HTMX redirect negotiation ([Portal]), signed webhooks via
-  [Camavel_http.Webhook_sig], durable [Camavel_db.Jobs] reconciliation on the
-  ["billing"] queue (plus opt-in [Inline_in_request] dev/test mode), and GDPR
-  unlink helpers.
+  [2026-09-30.endive], persisted Checkout reservations with optional Stripe Tax
+  policy ([Checkout.tax_policy]), multi-item subscription lifecycle mutations
+  ([Subscriptions]), hosted Billing Portal session creation and Inertia/HTMX
+  redirect negotiation ([Portal]), on-demand hosted invoice redirects and sync
+  ([Invoices]), customer tax-exempt updates and Tax ID management ([Tax]),
+  usage-based Billing Meters event reporting ([Meters]), signed webhooks via
+  [Camavel_http.Webhook_sig], durable [Camavel_db.Jobs] reconciliation with
+  transition-guarded dunning hooks ([Reconcile]), and full customer
+  reconciliation pulls.
+- {!Camavel_facture.Mailables}: zero-PPX [Camavel.Mail.Mailable.t] definitions
+  ([payment_receipt], [payment_failed], [payment_action_required]) marked
+  [sensitive = true] with Stripe [event_id]-keyed idempotency and HTML bodies
+  built via [Camavel_html].
+- {!Camavel_facture.Privacy} and {!Camavel_facture.Prune}: transactional GDPR
+  billable unlink ([Privacy.unlink_billable]) that clears [user_id] and sets
+  [anonymized_at] while preserving non-PII financial and invoice records, plus
+  retention pruning for terminal webhook rows and unpaid expired checkout
+  reservations with a non-overlapping [Camavel.Schedule.Task.t].
 - {!Camavel_facture.Middleware}: compile-time fail-closed
   [Middleware.billing_scope] entitlement gates.
+
+{1 Standalone operator CLI}
+
+The [camavel_facture] package installs the standalone [camavel-facture]
+executable ([config:check], [customer:reconcile], [webhook:status], [prune],
+and [privacy:unlink]) emitting structured [schemaVersion: 1] JSON envelopes.
+Its CLI modules remain outside the server libraries, and Stripe secret keys,
+webhook secrets, and raw [Authorization] headers are kept out of stdout,
+stderr, logs, and errors.

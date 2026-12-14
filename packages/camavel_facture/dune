@@ -10,6 +10,7 @@
   camavel_db
   camavel_migrations
   camavel_http
+  camavel_html
   eio
   caqti
   uri

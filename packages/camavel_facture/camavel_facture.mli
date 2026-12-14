@@ -2,14 +2,19 @@
 
     Provides dual-owner ([User] and [Organization]) customer storage, exact
     minor-unit {!Money}, branded Stripe {!Ids}, persisted Checkout reservation
-    idempotency, PII-minimized webhook deduplication, transactional
-    [Camavel_db.Jobs] reconciliation (with an opt-in [Inline_in_request] mode
-    for local development and tests), and compile-time fail-closed route
-    entitlement gating via {!Middleware.billing_scope}.
+    idempotency, multi-item subscription lifecycle mutations, hosted Stripe
+    Billing Portal redirects, hosted invoice and receipt links, Stripe Tax and
+    Tax ID management, Billing Meters usage ingestion, PII-minimized webhook
+    deduplication, transactional [Camavel_db.Jobs] reconciliation with dunning
+    hooks and typed {!Mailables}, GDPR {!Privacy} unlinking, retention {!Prune}
+    helpers, and compile-time fail-closed route entitlement gating via
+    {!Middleware.billing_scope}.
 
-    Payment collection in v1 uses hosted Stripe Checkout redirects (shipped in
-    Phase 1) and hosted Stripe Billing Portal redirects (planned for Phase 2) so
-    host applications remain in PCI-DSS v4.0.1 SAQ A posture.
+    Payment collection in v1 uses hosted Stripe Checkout and hosted Stripe
+    Billing Portal redirects so host applications remain in PCI-DSS v4.0.1 SAQ A
+    posture. This package provides technical integration tooling only and does
+    not provide legal, tax, accounting, or statutory e-invoicing compliance
+    advice.
 
     Not affiliated with, endorsed by, or sponsored by Stripe, Inc. or Laravel
     Holdings Inc. *)
@@ -22,6 +27,9 @@ module Billable = Billable
 module Subscription = Subscription
 module Store = Store
 module Entitlement = Entitlement
+module Privacy = Privacy
+module Prune = Prune
+module Mailables = Mailables
 module Stripe_client = Stripe_client
 module Stripe = Stripe
 module Middleware = Middleware

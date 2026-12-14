@@ -2,9 +2,9 @@
 opam-version: "2.0"
 version: "0.2.0"
 synopsis:
-  "First-party Stripe billing, checkout reservations, webhooks, and entitlements for Camavel"
+  "First-party Stripe billing, subscriptions, invoices, tax, meters, and webhooks for Camavel"
 description:
-  "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (optional Camavel Facture Stripe billing add-on: hosted Checkout reservations, dual-owner customers, PII-minimized webhook ledger, transactional Jobs reconciliation, compile-time entitlement scopes, and offline test doubles). Not affiliated with, endorsed by, or sponsored by Stripe, Inc. or Laravel Holdings Inc."
+  "An MIT-licensed, Laravel-inspired full-stack web framework for OCaml (optional Camavel Facture Stripe billing add-on: hosted Checkout reservations, multi-item subscriptions, Billing Portal redirects, hosted invoices and receipts, Stripe Tax and Tax IDs, Billing Meters, PII-minimized webhook ledger, transactional Jobs reconciliation, dunning hooks and mailables, GDPR privacy helpers, standalone camavel-facture operator CLI, compile-time entitlement scopes, and offline test doubles). Not affiliated with, endorsed by, or sponsored by Stripe, Inc. or Laravel Holdings Inc."
 maintainer: ["opensource@georgebuilds.com"]
 authors: ["George Fernandez and contributors"]
 license: "MIT"
@@ -20,14 +20,16 @@ depends: [
   "camavel_db" {= version}
   "camavel_migrations" {= version}
   "camavel_http" {= version}
+  "camavel_html" {= version}
+  "cmdliner" {>= "2.0.0"}
   "caqti" {>= "3.1.0"}
   "eio" {>= "1.6"}
+  "eio_main" {>= "1.6"}
+  "mirage-crypto-rng" {>= "2.0.0"}
   "uri" {>= "4.4.0"}
   "ptime" {>= "1.2.0"}
   "yojson" {>= "2.2.0"}
-  "eio_main" {with-test & >= "1.6"}
   "caqti-eio" {with-test & >= "3.1.0"}
-  "mirage-crypto-rng" {with-test & >= "2.0.0"}
   "alcotest" {with-test & >= "1.8.0"}
   "qcheck-core" {with-test & >= "0.27"}
   "camavel_test" {with-test & = version}

@@ -393,10 +393,27 @@ val upsert_invoice :
 val find_invoice_by_stripe_id :
   Camavel_db.Pool.t -> Ids.Invoice_id.t -> invoice option
 
+val find_invoice_by_stripe_id_tx :
+  Camavel_db.Tx.t -> Ids.Invoice_id.t -> invoice option
+
 val list_invoices_for_customer :
   Camavel_db.Pool.t -> customer_id:string -> ?limit:int -> unit -> invoice list
 
+val list_invoices_for_owner :
+  Camavel_db.Pool.t -> Billable.owner -> ?limit:int -> unit -> invoice list
+(** Lists invoices for the active ([anonymized_at IS NULL]) customer row of
+    [owner]. Returns [[]] if the owner has no active billing customer. *)
+
 (** {1 PII-minimized webhook ledger operations} *)
+
+type webhook_ledger_stats = {
+  pending : int;
+  processing : int;
+  processed_since : int;
+  ignored_since : int;
+  failed_since : int;
+  total : int;
+}
 
 val record_webhook_event :
   Camavel_db.Tx.t ->
@@ -435,6 +452,42 @@ val find_webhook_event_by_stripe_id :
 
 val find_webhook_event_by_stripe_id_tx :
   Camavel_db.Tx.t -> Ids.Event_id.t -> webhook_event option
+
+val has_prior_dunning_webhook_for_invoice_tx :
+  Camavel_db.Tx.t -> Ids.Invoice_id.t -> bool
+(** Returns [true] when [billing_webhook_events] already contains a processed
+    [invoice.payment_failed] or [invoice.payment_action_required] event for the
+    given [stripe_invoice_id]. Used by reconciliation to detect payment recovery
+    accurately without false-firing on normal renewals. *)
+
+val webhook_ledger_stats :
+  Camavel_db.Pool.t -> since:Ptime.t -> webhook_ledger_stats
+(** Aggregates current pending/processing counts and processed/ignored/failed
+    counts since [since] in a single dual-dialect SQL query. *)
+
+(** {1 Retention pruning} *)
+
+val retention_cutoff : now:Ptime.t -> retention_days:int -> Ptime.t option
+(** Computes [now - retention_days * 86400s], returning [None] for non-positive
+    or overflowing [retention_days]. *)
+
+val count_prunable_webhook_events : Camavel_db.Pool.t -> cutoff:Ptime.t -> int
+(** Counts terminal ([processed] or [ignored]) webhook ledger rows older than
+    [cutoff]. *)
+
+val prune_webhook_events_tx : Camavel_db.Tx.t -> cutoff:Ptime.t -> int
+(** Deletes terminal ([processed] or [ignored]) webhook ledger rows older than
+    [cutoff], leaving [pending], [processing], and [failed] rows untouched. *)
+
+val count_prunable_expired_checkouts :
+  Camavel_db.Pool.t -> cutoff:Ptime.t -> int
+(** Counts unpaid checkout reservations ([payment_status = 'unpaid'] and
+    [status IN ('reserved', 'open', 'expired', 'failed')]) whose [expires_at] is
+    older than [cutoff]. Paid or completed checkout rows are never eligible. *)
+
+val prune_expired_checkouts_tx : Camavel_db.Tx.t -> cutoff:Ptime.t -> int
+(** Deletes unpaid expired checkout reservations older than [cutoff], preserving
+    all paid and completed order audit rows. *)
 
 val ensure_registered : unit -> unit
 (** Registers all [Camavel_facture.Store] Caqti queries in

@@ -126,6 +126,9 @@ export const routes = {
   settingsBillingResume(): string {
     return `/settings/billing/resume`;
   },
+  settingsBillingInvoiceHosted(): string {
+    return `/settings/billing/invoices/hosted`;
+  },
   htmlSettingsBilling(): string {
     return `/html/settings/billing`;
   },

@@ -380,7 +380,7 @@ def audit_naming_license_hygiene(
         )
 
     public_exes = discover_public_executables(src_dir)
-    expected_exes = ["camavel", "camavel-sanctum"]
+    expected_exes = ["camavel", "camavel-facture", "camavel-sanctum"]
     if public_exes != expected_exes:
         naming_violations += 1
         errors.append(
@@ -1393,6 +1393,7 @@ def stage_selftest_fixture(src_repo: pathlib.Path, dst_repo: pathlib.Path) -> No
     # Copy CLI stanzas for the public_name audit and version.ml for dune subst.
     for rel in (
         "packages/camavel_cli/bin/dune",
+        "packages/camavel_facture/bin/dune",
         "packages/camavel_sanctum/bin/dune",
         "packages/camavel/version.ml",
         "drivers/s3/dune-project",

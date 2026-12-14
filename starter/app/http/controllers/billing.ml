@@ -717,6 +717,37 @@ let resume (ctx : Context.t) (principal : Http.Session.Principal.t) () req =
             (Facture.Stripe.Subscriptions.error_to_string err);
           redirect_back ~req ~return_path)
 
+let hosted_invoice (ctx : Context.t) (principal : Http.Session.Principal.t) ()
+    req =
+  let session = Context.session_exn req in
+  let return_path = Route.url Web_paths.billing_settings () in
+  require_billing_service ctx session req ~return_path (fun svc ->
+      match
+        Option.bind (Http.Request.query_param req "invoice_id") (fun raw ->
+            Result.to_option (Facture.Ids.Invoice_id.of_string raw))
+      with
+      | None ->
+          Http.Session.put_flash_message session ~level:`Error
+            "Invalid or missing invoice identifier.";
+          redirect_back ~req ~return_path
+      | Some invoice_id -> (
+          let target =
+            match Http.Request.query_param req "target" with
+            | Some "pdf" -> Facture.Stripe.Invoices.Invoice_pdf
+            | Some "receipt" -> Facture.Stripe.Invoices.Receipt
+            | _ -> Facture.Stripe.Invoices.Hosted_invoice
+          in
+          let owner = Facture.Billable.of_principal principal in
+          match
+            Facture.Stripe.Invoices.redirect_hosted svc ~owner ~invoice_id
+              ~target ~req ()
+          with
+          | Ok resp -> resp
+          | Error err ->
+              Http.Session.put_flash_message session ~level:`Error
+                (Facture.Stripe.Invoices.error_to_string err);
+              redirect_back ~req ~return_path))
+
 let webhook (ctx : Context.t) () req =
   match ctx.billing with
   | None ->

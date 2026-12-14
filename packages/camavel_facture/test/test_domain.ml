@@ -52,7 +52,16 @@ let test_branded_ids () =
     (Result.is_ok (Ids.Portal_configuration_id.of_string "bpc_live_5678"));
   Alcotest.(check bool)
     "reject wrong prefix for bpc_" true
-    (Result.is_error (Ids.Portal_configuration_id.of_string "bps_live_5678"))
+    (Result.is_error (Ids.Portal_configuration_id.of_string "bps_live_5678"));
+  Alcotest.(check bool)
+    "valid txi_" true
+    (Result.is_ok (Ids.Tax_id_id.of_string "txi_123456"));
+  Alcotest.(check bool)
+    "reject wrong prefix for txi_" true
+    (Result.is_error (Ids.Tax_id_id.of_string "cus_123456"));
+  Alcotest.(check bool)
+    "reject slash in txi_" true
+    (Result.is_error (Ids.Tax_id_id.of_string "txi_abc/def"))
 
 let test_money_and_currency () =
   let usd = Money.Currency.of_string_exn "USD" in

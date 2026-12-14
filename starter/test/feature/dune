@@ -408,3 +408,30 @@
   unix
   yojson
   alcotest))
+
+(test
+ (name test_facture_operator)
+ (modules test_facture_operator)
+ (deps
+  (source_tree ../../database/migrations))
+ (action
+  (run %{test} %{bin:camavel-facture}))
+ (libraries
+  starter_app
+  starter_test_support
+  camavel
+  camavel_shared
+  camavel_db
+  camavel_http
+  camavel_facture
+  camavel_facture.testing
+  camavel_test
+  caqti
+  eio
+  eio_main
+  mirage-crypto-rng.unix
+  ptime
+  uri
+  unix
+  yojson
+  alcotest))

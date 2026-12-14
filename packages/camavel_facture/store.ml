@@ -2261,7 +2261,7 @@ let invoice_of_row_sqlite
 
 let upsert_invoice_pg_req =
   Caqti_request.Infix.(
-    (inv_row_pg ->! inv_row_pg)
+    (inv_row_pg ->? inv_row_pg)
     @@ "INSERT INTO billing_invoices (id, customer_id, subscription_id, \
         stripe_invoice_id, stripe_payment_intent_id, number, status, currency, \
         subtotal_minor, tax_minor, total_minor, amount_due_minor, \
@@ -2279,12 +2279,15 @@ let upsert_invoice_pg_req =
         amount_due_minor = EXCLUDED.amount_due_minor, amount_paid_minor = \
         EXCLUDED.amount_paid_minor, period_start = EXCLUDED.period_start, \
         period_end = EXCLUDED.period_end, due_at = EXCLUDED.due_at, paid_at = \
-        COALESCE(EXCLUDED.paid_at, billing_invoices.paid_at) RETURNING "
-    ^ inv_cols_pg)
+        COALESCE(EXCLUDED.paid_at, billing_invoices.paid_at) WHERE \
+        billing_invoices.status NOT IN ('paid', 'void') AND NOT \
+        (billing_invoices.status = 'uncollectible' AND EXCLUDED.status IN \
+        ('draft', 'open')) AND NOT (billing_invoices.status = 'open' AND \
+        EXCLUDED.status = 'draft') RETURNING " ^ inv_cols_pg)
 
 let upsert_invoice_sqlite_req =
   Caqti_request.Infix.(
-    (inv_row_sqlite ->! inv_row_sqlite)
+    (inv_row_sqlite ->? inv_row_sqlite)
     @@ "INSERT INTO billing_invoices (id, customer_id, subscription_id, \
         stripe_invoice_id, stripe_payment_intent_id, number, status, currency, \
         subtotal_minor, tax_minor, total_minor, amount_due_minor, \
@@ -2300,8 +2303,11 @@ let upsert_invoice_sqlite_req =
         amount_due_minor = EXCLUDED.amount_due_minor, amount_paid_minor = \
         EXCLUDED.amount_paid_minor, period_start = EXCLUDED.period_start, \
         period_end = EXCLUDED.period_end, due_at = EXCLUDED.due_at, paid_at = \
-        COALESCE(EXCLUDED.paid_at, billing_invoices.paid_at) RETURNING "
-    ^ inv_cols_sqlite)
+        COALESCE(EXCLUDED.paid_at, billing_invoices.paid_at) WHERE \
+        billing_invoices.status NOT IN ('paid', 'void') AND NOT \
+        (billing_invoices.status = 'uncollectible' AND EXCLUDED.status IN \
+        ('draft', 'open')) AND NOT (billing_invoices.status = 'open' AND \
+        EXCLUDED.status = 'draft') RETURNING " ^ inv_cols_sqlite)
 
 let find_invoice_by_stripe_id_pg_req =
   Caqti_request.Infix.(
@@ -2329,6 +2335,17 @@ let list_invoices_for_customer_sqlite_req =
     ^ " FROM billing_invoices WHERE customer_id = ? ORDER BY created_at DESC \
        LIMIT ?")
 
+let find_invoice_by_stripe_id_tx tx iid =
+  let s = Ids.Invoice_id.to_string iid in
+  if is_pg_tx tx then
+    Camavel_db.Query.find_opt ~name:"facture.find_invoice_by_stripe_id" tx
+      find_invoice_by_stripe_id_pg_req s
+    |> fun opt -> Option.bind opt invoice_of_row_pg
+  else
+    Camavel_db.Query.find_opt ~name:"facture.find_invoice_by_stripe_id" tx
+      find_invoice_by_stripe_id_sqlite_req s
+    |> fun opt -> Option.bind opt invoice_of_row_sqlite
+
 let upsert_invoice tx ~id ~customer_id ?subscription_id ~stripe_invoice_id
     ?stripe_payment_intent_id ?number ~status ~currency ~subtotal_minor
     ~tax_minor ~total_minor ~amount_due_minor ~amount_paid_minor ?period_start
@@ -2341,7 +2358,7 @@ let upsert_invoice tx ~id ~customer_id ?subscription_id ~stripe_invoice_id
   let curr_s = Money.Currency.to_string currency in
   let opt =
     if is_pg_tx tx then
-      Camavel_db.Query.find ~name:"facture.upsert_invoice" tx
+      Camavel_db.Query.find_opt ~name:"facture.upsert_invoice" tx
         upsert_invoice_pg_req
         ( (id, customer_id, subscription_id, inv_s, pi_s, number),
           ( st_s,
@@ -2356,9 +2373,9 @@ let upsert_invoice tx ~id ~customer_id ?subscription_id ~stripe_invoice_id
             due_at,
             paid_at,
             created_at ) )
-      |> invoice_of_row_pg
+      |> fun o -> Option.bind o invoice_of_row_pg
     else
-      Camavel_db.Query.find ~name:"facture.upsert_invoice" tx
+      Camavel_db.Query.find_opt ~name:"facture.upsert_invoice" tx
         upsert_invoice_sqlite_req
         ( (id, customer_id, subscription_id, inv_s, pi_s, number),
           ( st_s,
@@ -2373,11 +2390,15 @@ let upsert_invoice tx ~id ~customer_id ?subscription_id ~stripe_invoice_id
             Option.map rfc3339 due_at,
             Option.map rfc3339 paid_at,
             rfc3339 created_at ) )
-      |> invoice_of_row_sqlite
+      |> fun o -> Option.bind o invoice_of_row_sqlite
   in
   match opt with
   | Some inv -> inv
-  | None -> failwith "Camavel_facture.Store.upsert_invoice: invalid stored row"
+  | None -> (
+      match find_invoice_by_stripe_id_tx tx stripe_invoice_id with
+      | Some existing -> existing
+      | None ->
+          failwith "Camavel_facture.Store.upsert_invoice: invalid stored row")
 
 let find_invoice_by_stripe_id pool iid =
   let s = Ids.Invoice_id.to_string iid in
@@ -2403,7 +2424,21 @@ let list_invoices_for_customer pool ~customer_id ?(limit = 50) () =
       list_invoices_for_customer_sqlite_req (customer_id, limit)
     |> List.filter_map invoice_of_row_sqlite
 
+let list_invoices_for_owner pool owner ?(limit = 50) () =
+  match find_customer_by_owner pool owner with
+  | None -> []
+  | Some cust -> list_invoices_for_customer pool ~customer_id:cust.id ~limit ()
+
 (* === 5. billing_webhook_events (PII-minimized, zero raw JSON column) === *)
+
+type webhook_ledger_stats = {
+  pending : int;
+  processing : int;
+  processed_since : int;
+  ignored_since : int;
+  failed_since : int;
+  total : int;
+}
 
 let wh_cols =
   "id, stripe_event_id, event_type, api_version, livemode, stripe_object_id, \
@@ -2567,6 +2602,13 @@ let mark_webhook_failed_sqlite_req =
         processed_at = ? WHERE id = ? AND status NOT IN ('processed', \
         'ignored')")
 
+let has_prior_dunning_webhook_for_invoice_req =
+  Caqti_request.Infix.(
+    (Caqti_type.string ->! Caqti_type.int64)
+    @@ "SELECT COUNT(*) FROM billing_webhook_events WHERE stripe_object_id = ? \
+        AND status = 'processed' AND event_type IN ('invoice.payment_failed', \
+        'invoice.payment_action_required')")
+
 let find_webhook_event_by_stripe_id pool eid =
   let s = Ids.Event_id.to_string eid in
   if is_pg_pool pool then
@@ -2588,6 +2630,14 @@ let find_webhook_event_by_stripe_id_tx tx eid =
     Camavel_db.Query.find_opt ~name:"facture.find_webhook_event" tx
       find_webhook_by_stripe_id_sqlite_req s
     |> fun opt -> Option.bind opt webhook_of_row_sqlite
+
+let has_prior_dunning_webhook_for_invoice_tx tx invoice_id =
+  let count =
+    Camavel_db.Query.find ~name:"facture.has_prior_dunning_webhook_for_invoice"
+      tx has_prior_dunning_webhook_for_invoice_req
+      (Ids.Invoice_id.to_string invoice_id)
+  in
+  Int64.compare count 0L > 0
 
 let record_webhook_event tx ~stripe_event_id ~event_type ?api_version ~livemode
     ?stripe_object_id ?stripe_customer_id ~stripe_created_at ~received_at () =
@@ -2664,6 +2714,160 @@ let mark_webhook_failed tx ~id ~failure_code ~now =
     Camavel_db.Query.exec ~name:"facture.mark_webhook_failed" tx
       mark_webhook_failed_sqlite_req
       (failure_code, rfc3339 now, id)
+
+let webhook_stats_row = Caqti_type.(t6 int64 int64 int64 int64 int64 int64)
+
+let webhook_ledger_stats_pg_req =
+  Caqti_request.Infix.(
+    (Caqti_type.(t3 ptime ptime ptime) ->! webhook_stats_row)
+    @@ "SELECT COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), \
+        0), COALESCE(SUM(CASE WHEN status = 'processing' THEN 1 ELSE 0 END), \
+        0), COALESCE(SUM(CASE WHEN status = 'processed' AND \
+        COALESCE(processed_at, received_at) >= ?::timestamptz THEN 1 ELSE 0 \
+        END), 0), COALESCE(SUM(CASE WHEN status = 'ignored' AND \
+        COALESCE(processed_at, received_at) >= ?::timestamptz THEN 1 ELSE 0 \
+        END), 0), COALESCE(SUM(CASE WHEN status = 'failed' AND \
+        COALESCE(processed_at, received_at) >= ?::timestamptz THEN 1 ELSE 0 \
+        END), 0), COUNT(*) FROM billing_webhook_events")
+
+let webhook_ledger_stats_sqlite_req =
+  Caqti_request.Infix.(
+    (Caqti_type.(t3 string string string) ->! webhook_stats_row)
+    @@ "SELECT COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), \
+        0), COALESCE(SUM(CASE WHEN status = 'processing' THEN 1 ELSE 0 END), \
+        0), COALESCE(SUM(CASE WHEN status = 'processed' AND \
+        COALESCE(processed_at, received_at) >= ? THEN 1 ELSE 0 END), 0), \
+        COALESCE(SUM(CASE WHEN status = 'ignored' AND COALESCE(processed_at, \
+        received_at) >= ? THEN 1 ELSE 0 END), 0), COALESCE(SUM(CASE WHEN \
+        status = 'failed' AND COALESCE(processed_at, received_at) >= ? THEN 1 \
+        ELSE 0 END), 0), COUNT(*) FROM billing_webhook_events")
+
+let webhook_ledger_stats pool ~since =
+  let pending, processing, processed_since, ignored_since, failed_since, total =
+    if is_pg_pool pool then
+      Camavel_db.Query.On_pool.find ~name:"facture.webhook_ledger_stats" pool
+        webhook_ledger_stats_pg_req (since, since, since)
+    else
+      let since_s = rfc3339 since in
+      Camavel_db.Query.On_pool.find ~name:"facture.webhook_ledger_stats" pool
+        webhook_ledger_stats_sqlite_req
+        (since_s, since_s, since_s)
+  in
+  {
+    pending = Int64.to_int pending;
+    processing = Int64.to_int processing;
+    processed_since = Int64.to_int processed_since;
+    ignored_since = Int64.to_int ignored_since;
+    failed_since = Int64.to_int failed_since;
+    total = Int64.to_int total;
+  }
+
+(* === 6. Retention pruning === *)
+
+let retention_cutoff ~now ~retention_days =
+  if retention_days < 1 || retention_days > 36_500 then None
+  else
+    let secs = retention_days * 86_400 in
+    Ptime.sub_span now (Ptime.Span.of_int_s secs)
+
+let webhook_prune_predicate cutoff =
+  " FROM billing_webhook_events WHERE status IN ('processed', 'ignored') AND \
+   COALESCE(processed_at, received_at) < " ^ cutoff
+
+let checkout_prune_predicate cutoff =
+  " FROM billing_checkout_sessions WHERE status IN ('reserved', 'open', \
+   'expired', 'failed') AND payment_status = 'unpaid' AND expires_at < "
+  ^ cutoff
+
+let count_prunable_webhooks_pg_req =
+  Caqti_request.Infix.(
+    (Caqti_type.ptime ->! Caqti_type.int64)
+    @@ "SELECT COUNT(*)"
+    ^ webhook_prune_predicate "?::timestamptz")
+
+let count_prunable_webhooks_sqlite_req =
+  Caqti_request.Infix.(
+    (Caqti_type.string ->! Caqti_type.int64)
+    @@ "SELECT COUNT(*)"
+    ^ webhook_prune_predicate "?")
+
+let prune_webhooks_pg_req =
+  Caqti_request.Infix.(
+    (Caqti_type.ptime ->* Caqti_type.int64)
+    @@ "DELETE"
+    ^ webhook_prune_predicate "?::timestamptz"
+    ^ " RETURNING id")
+
+let prune_webhooks_sqlite_req =
+  Caqti_request.Infix.(
+    (Caqti_type.string ->* Caqti_type.int64)
+    @@ "DELETE"
+    ^ webhook_prune_predicate "?"
+    ^ " RETURNING id")
+
+let count_prunable_checkouts_pg_req =
+  Caqti_request.Infix.(
+    (Caqti_type.ptime ->! Caqti_type.int64)
+    @@ "SELECT COUNT(*)"
+    ^ checkout_prune_predicate "?::timestamptz")
+
+let count_prunable_checkouts_sqlite_req =
+  Caqti_request.Infix.(
+    (Caqti_type.string ->! Caqti_type.int64)
+    @@ "SELECT COUNT(*)"
+    ^ checkout_prune_predicate "?")
+
+let prune_checkouts_pg_req =
+  Caqti_request.Infix.(
+    (Caqti_type.ptime ->* Caqti_type.string)
+    @@ "DELETE"
+    ^ checkout_prune_predicate "?::timestamptz"
+    ^ " RETURNING id::text")
+
+let prune_checkouts_sqlite_req =
+  Caqti_request.Infix.(
+    (Caqti_type.string ->* Caqti_type.string)
+    @@ "DELETE"
+    ^ checkout_prune_predicate "?"
+    ^ " RETURNING id")
+
+let count_prunable_webhook_events pool ~cutoff =
+  Int64.to_int
+    (if is_pg_pool pool then
+       Camavel_db.Query.On_pool.find ~name:"facture.count_prunable_webhooks"
+         pool count_prunable_webhooks_pg_req cutoff
+     else
+       Camavel_db.Query.On_pool.find ~name:"facture.count_prunable_webhooks"
+         pool count_prunable_webhooks_sqlite_req (rfc3339 cutoff))
+
+let prune_webhook_events_tx tx ~cutoff =
+  if is_pg_tx tx then
+    Camavel_db.Query.collect_list ~name:"facture.prune_webhook_events" tx
+      prune_webhooks_pg_req cutoff
+    |> List.length
+  else
+    Camavel_db.Query.collect_list ~name:"facture.prune_webhook_events" tx
+      prune_webhooks_sqlite_req (rfc3339 cutoff)
+    |> List.length
+
+let count_prunable_expired_checkouts pool ~cutoff =
+  Int64.to_int
+    (if is_pg_pool pool then
+       Camavel_db.Query.On_pool.find ~name:"facture.count_prunable_checkouts"
+         pool count_prunable_checkouts_pg_req cutoff
+     else
+       Camavel_db.Query.On_pool.find ~name:"facture.count_prunable_checkouts"
+         pool count_prunable_checkouts_sqlite_req (rfc3339 cutoff))
+
+let prune_expired_checkouts_tx tx ~cutoff =
+  if is_pg_tx tx then
+    Camavel_db.Query.collect_list ~name:"facture.prune_expired_checkouts" tx
+      prune_checkouts_pg_req cutoff
+    |> List.length
+  else
+    Camavel_db.Query.collect_list ~name:"facture.prune_expired_checkouts" tx
+      prune_checkouts_sqlite_req (rfc3339 cutoff)
+    |> List.length
 
 let ensure_registered () =
   let module_path = "packages/camavel_facture/store.ml" in
@@ -2815,4 +3019,26 @@ let ensure_registered () =
   reg `Postgres_only "Camavel_facture.Store.mark_webhook_failed_pg"
     mark_webhook_failed_pg_req;
   reg `Sqlite_only "Camavel_facture.Store.mark_webhook_failed_sqlite"
-    mark_webhook_failed_sqlite_req
+    mark_webhook_failed_sqlite_req;
+  reg `Both "Camavel_facture.Store.has_prior_dunning_webhook_for_invoice"
+    has_prior_dunning_webhook_for_invoice_req;
+  reg `Postgres_only "Camavel_facture.Store.webhook_ledger_stats_pg"
+    webhook_ledger_stats_pg_req;
+  reg `Sqlite_only "Camavel_facture.Store.webhook_ledger_stats_sqlite"
+    webhook_ledger_stats_sqlite_req;
+  reg `Postgres_only "Camavel_facture.Store.count_prunable_webhooks_pg"
+    count_prunable_webhooks_pg_req;
+  reg `Sqlite_only "Camavel_facture.Store.count_prunable_webhooks_sqlite"
+    count_prunable_webhooks_sqlite_req;
+  reg `Postgres_only "Camavel_facture.Store.prune_webhooks_pg"
+    prune_webhooks_pg_req;
+  reg `Sqlite_only "Camavel_facture.Store.prune_webhooks_sqlite"
+    prune_webhooks_sqlite_req;
+  reg `Postgres_only "Camavel_facture.Store.count_prunable_checkouts_pg"
+    count_prunable_checkouts_pg_req;
+  reg `Sqlite_only "Camavel_facture.Store.count_prunable_checkouts_sqlite"
+    count_prunable_checkouts_sqlite_req;
+  reg `Postgres_only "Camavel_facture.Store.prune_checkouts_pg"
+    prune_checkouts_pg_req;
+  reg `Sqlite_only "Camavel_facture.Store.prune_checkouts_sqlite"
+    prune_checkouts_sqlite_req

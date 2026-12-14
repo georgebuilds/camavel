@@ -89,18 +89,21 @@ let validate_key ?prefix key =
   combined
 
 module Single_flight = struct
-  type outcome =
-    | Ok_val of Obj.t
+  type 'a outcome =
+    | Ok_val of 'a
     | Failed of exn * Printexc.raw_backtrace
     | Leader_cancelled
 
-  type flight = {
-    promise : outcome Eio.Promise.t;
-    resolver : outcome Eio.Promise.u;
+  type 'a flight = {
+    promise : 'a outcome Eio.Promise.t;
+    resolver : 'a outcome Eio.Promise.u;
     mutable resolved : bool;
   }
 
-  type group = { mutex : Eio.Mutex.t; flights : (string, flight) Hashtbl.t }
+  type 'a group = {
+    mutex : Eio.Mutex.t;
+    flights : (string, 'a flight) Hashtbl.t;
+  }
 
   let create () = { mutex = Eio.Mutex.create (); flights = Hashtbl.create 32 }
 
@@ -119,7 +122,7 @@ module Single_flight = struct
       match role with
       | `Follower fl -> (
           match Eio.Promise.await fl.promise with
-          | Ok_val v -> (Obj.obj v : 'a)
+          | Ok_val v -> v
           | Failed (exn, bt) -> Printexc.raise_with_backtrace exn bt
           | Leader_cancelled -> attempt ())
       | `Leader fl -> (
@@ -136,7 +139,7 @@ module Single_flight = struct
           in
           match compute () with
           | v ->
-              finish (Ok_val (Obj.repr v));
+              finish (Ok_val v);
               v
           | exception (Eio.Cancel.Cancelled _ as exn) ->
               finish Leader_cancelled;
@@ -166,7 +169,7 @@ module Memory = struct
     max_entries : int;
     mutex : Eio.Mutex.t;
     table : (string, entry) Hashtbl.t;
-    flight : Single_flight.group;
+    flight : string Single_flight.group;
     mutable seq : int64;
     mutable hits : int64;
     mutable misses : int64;

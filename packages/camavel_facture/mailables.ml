@@ -13,28 +13,33 @@ let has_control_char s =
   !found
 
 let validate_http_url ~field raw =
-  let trimmed = String.trim raw in
-  if String.length trimmed = 0 || has_control_char trimmed then
+  if has_control_char raw then
     Error
       (`Invalid_header (field, "URL must be non-empty without control bytes"))
   else
-    let uri = Uri.of_string trimmed in
-    match (Uri.scheme uri, Uri.host uri, Uri.userinfo uri) with
-    | Some ("https" | "http"), Some host, None when String.length host > 0 ->
-        Ok trimmed
-    | _ -> Error (`Invalid_header (field, "URL must be a valid http(s) URL"))
+    let trimmed = String.trim raw in
+    if String.length trimmed = 0 then
+      Error
+        (`Invalid_header (field, "URL must be non-empty without control bytes"))
+    else
+      let uri = Uri.of_string trimmed in
+      match (Uri.scheme uri, Uri.host uri, Uri.userinfo uri) with
+      | Some ("https" | "http"), Some host, None when String.length host > 0 ->
+          Ok trimmed
+      | _ -> Error (`Invalid_header (field, "URL must be a valid http(s) URL"))
 
 let validate_event_id raw =
-  let trimmed = String.trim raw in
-  if
-    String.length trimmed = 0
-    || String.length trimmed > 128
-    || has_control_char trimmed
-  then
+  if has_control_char raw then
     Error
       (`Invalid_header
          ("X-Facture-Event-Id", "event_id must be 1..128 printable characters"))
-  else Ok trimmed
+  else
+    let trimmed = String.trim raw in
+    if String.length trimmed = 0 || String.length trimmed > 128 then
+      Error
+        (`Invalid_header
+           ("X-Facture-Event-Id", "event_id must be 1..128 printable characters"))
+    else Ok trimmed
 
 let invoice_label ~invoice_id ~invoice_number =
   match invoice_number with
@@ -229,7 +234,8 @@ let payment_receipt : receipt_payload Camavel.Mail.Mailable.t =
                      p.amount_formatted tax_line label);
               ];
           ]
-        ~cta_label:"View billing and hosted invoice" ~cta_href:p.billing_url
+        ~cta_label:"View billing and hosted invoice"
+        ~cta_href:(String.trim p.billing_url)
         ~secondary_note:
           "Stripe hosts your official invoice and tax receipt PDF. You can \
            view invoices or manage your subscription at any time from billing \
@@ -249,7 +255,8 @@ let payment_receipt : receipt_payload Camavel.Mail.Mailable.t =
          View billing and hosted invoice: %s\n\n\
          Stripe hosts your official invoice and tax receipt PDF. You can \
          manage or cancel your subscription at any time from billing settings.\n"
-        ctx.app_name p.amount_formatted tax_line label p.billing_url)
+        ctx.app_name p.amount_formatted tax_line label
+        (String.trim p.billing_url))
     ()
 
 (* === 2. Failed renewal / dunning notice === *)
@@ -361,7 +368,10 @@ let payment_failed : payment_failed_payload Camavel.Mail.Mailable.t =
       let label =
         invoice_label ~invoice_id:p.invoice_id ~invoice_number:p.invoice_number
       in
-      let cta_href = Option.value ~default:p.billing_url p.portal_url in
+      let billing_url = String.trim p.billing_url in
+      let cta_href =
+        Option.value ~default:billing_url (Option.map String.trim p.portal_url)
+      in
       render_mail_card ~app_name:ctx.app_name ~eyebrow:"Payment notice"
         ~heading:(Printf.sprintf "Renewal payment failed for %s" label)
         ~paragraphs:
@@ -381,19 +391,22 @@ let payment_failed : payment_failed_payload Camavel.Mail.Mailable.t =
           (Printf.sprintf
              "You can also review billing details or cancel your subscription \
               at any time at %s."
-             p.billing_url))
+             billing_url))
     ~render_text:(fun ctx p ->
       let label =
         invoice_label ~invoice_id:p.invoice_id ~invoice_number:p.invoice_number
       in
-      let cta_href = Option.value ~default:p.billing_url p.portal_url in
+      let billing_url = String.trim p.billing_url in
+      let cta_href =
+        Option.value ~default:billing_url (Option.map String.trim p.portal_url)
+      in
       Printf.sprintf
         "%s - Payment failed\n\n\
          We could not collect %s for invoice %s.\n\
          Update your payment method safely on Stripe: %s\n\n\
          You can also review billing details or cancel your subscription at \
          any time: %s\n"
-        ctx.app_name p.amount_due_formatted label cta_href p.billing_url)
+        ctx.app_name p.amount_due_formatted label cta_href billing_url)
     ()
 
 (* === 3. Payment action required (3DS / SCA) === *)
@@ -513,12 +526,13 @@ let payment_action_required :
                      p.amount_due_formatted label);
               ];
           ]
-        ~cta_label:"Confirm payment on Stripe" ~cta_href:p.action_url
+        ~cta_label:"Confirm payment on Stripe"
+        ~cta_href:(String.trim p.action_url)
         ~secondary_note:
           (Printf.sprintf
              "Or visit your billing settings to review or cancel your \
               subscription: %s"
-             p.billing_url))
+             (String.trim p.billing_url)))
     ~render_text:(fun ctx p ->
       let label =
         invoice_label ~invoice_id:p.invoice_id ~invoice_number:p.invoice_number
@@ -529,7 +543,8 @@ let payment_action_required :
          payment for invoice %s.\n\
          Confirm payment on Stripe: %s\n\n\
          Billing settings (manage or cancel anytime): %s\n"
-        ctx.app_name p.amount_due_formatted label p.action_url p.billing_url)
+        ctx.app_name p.amount_due_formatted label (String.trim p.action_url)
+        (String.trim p.billing_url))
     ()
 
 let register_all registry ~config ~mail ?claim_stale_after_s () =

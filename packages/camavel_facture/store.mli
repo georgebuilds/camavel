@@ -453,6 +453,13 @@ val find_webhook_event_by_stripe_id :
 val find_webhook_event_by_stripe_id_tx :
   Camavel_db.Tx.t -> Ids.Event_id.t -> webhook_event option
 
+val has_prior_dunning_webhook_for_invoice_tx :
+  Camavel_db.Tx.t -> Ids.Invoice_id.t -> bool
+(** Returns [true] when [billing_webhook_events] already contains a processed
+    [invoice.payment_failed] or [invoice.payment_action_required] event for the
+    given [stripe_invoice_id]. Used by reconciliation to detect payment recovery
+    accurately without false-firing on normal renewals. *)
+
 val webhook_ledger_stats :
   Camavel_db.Pool.t -> since:Ptime.t -> webhook_ledger_stats
 (** Aggregates current pending/processing counts and processed/ignored/failed

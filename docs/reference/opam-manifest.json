@@ -2394,7 +2394,7 @@
         {
           "module": "Camavel_facture.Store",
           "mliPath": "packages/camavel_facture/store.mli",
-          "normalizedSha256": "331548a0faa5aafca314c3e9f5d14ec8bae15d4d1fcad858cad2d38ac0444f64",
+          "normalizedSha256": "07a714c5604f4820ef49f82a824b2b6bffca4c3daa2cf40bd66c67fd82a8e0d3",
           "declarations": [
             "type tax_exempt = None_exempt | Exempt | Reverse",
             "val tax_exempt_to_string : tax_exempt -> string",
@@ -2474,6 +2474,7 @@
             "val mark_webhook_failed : Camavel_db.Tx.t -> id:int64 -> failure_code:string -> now:Ptime.t -> unit",
             "val find_webhook_event_by_stripe_id : Camavel_db.Pool.t -> Ids.Event_id.t -> webhook_event option",
             "val find_webhook_event_by_stripe_id_tx : Camavel_db.Tx.t -> Ids.Event_id.t -> webhook_event option",
+            "val has_prior_dunning_webhook_for_invoice_tx : Camavel_db.Tx.t -> Ids.Invoice_id.t -> bool",
             "val webhook_ledger_stats : Camavel_db.Pool.t -> since:Ptime.t -> webhook_ledger_stats",
             "val retention_cutoff : now:Ptime.t -> retention_days:int -> Ptime.t option",
             "val count_prunable_webhook_events : Camavel_db.Pool.t -> cutoff:Ptime.t -> int",

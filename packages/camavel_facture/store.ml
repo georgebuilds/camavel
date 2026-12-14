@@ -2280,8 +2280,10 @@ let upsert_invoice_pg_req =
         EXCLUDED.amount_paid_minor, period_start = EXCLUDED.period_start, \
         period_end = EXCLUDED.period_end, due_at = EXCLUDED.due_at, paid_at = \
         COALESCE(EXCLUDED.paid_at, billing_invoices.paid_at) WHERE \
-        billing_invoices.status NOT IN ('paid', 'void') RETURNING "
-    ^ inv_cols_pg)
+        billing_invoices.status NOT IN ('paid', 'void') AND NOT \
+        (billing_invoices.status = 'uncollectible' AND EXCLUDED.status IN \
+        ('draft', 'open')) AND NOT (billing_invoices.status = 'open' AND \
+        EXCLUDED.status = 'draft') RETURNING " ^ inv_cols_pg)
 
 let upsert_invoice_sqlite_req =
   Caqti_request.Infix.(
@@ -2302,8 +2304,10 @@ let upsert_invoice_sqlite_req =
         EXCLUDED.amount_paid_minor, period_start = EXCLUDED.period_start, \
         period_end = EXCLUDED.period_end, due_at = EXCLUDED.due_at, paid_at = \
         COALESCE(EXCLUDED.paid_at, billing_invoices.paid_at) WHERE \
-        billing_invoices.status NOT IN ('paid', 'void') RETURNING "
-    ^ inv_cols_sqlite)
+        billing_invoices.status NOT IN ('paid', 'void') AND NOT \
+        (billing_invoices.status = 'uncollectible' AND EXCLUDED.status IN \
+        ('draft', 'open')) AND NOT (billing_invoices.status = 'open' AND \
+        EXCLUDED.status = 'draft') RETURNING " ^ inv_cols_sqlite)
 
 let find_invoice_by_stripe_id_pg_req =
   Caqti_request.Infix.(
@@ -2598,6 +2602,13 @@ let mark_webhook_failed_sqlite_req =
         processed_at = ? WHERE id = ? AND status NOT IN ('processed', \
         'ignored')")
 
+let has_prior_dunning_webhook_for_invoice_req =
+  Caqti_request.Infix.(
+    (Caqti_type.string ->! Caqti_type.int64)
+    @@ "SELECT COUNT(*) FROM billing_webhook_events WHERE stripe_object_id = ? \
+        AND status = 'processed' AND event_type IN ('invoice.payment_failed', \
+        'invoice.payment_action_required')")
+
 let find_webhook_event_by_stripe_id pool eid =
   let s = Ids.Event_id.to_string eid in
   if is_pg_pool pool then
@@ -2619,6 +2630,14 @@ let find_webhook_event_by_stripe_id_tx tx eid =
     Camavel_db.Query.find_opt ~name:"facture.find_webhook_event" tx
       find_webhook_by_stripe_id_sqlite_req s
     |> fun opt -> Option.bind opt webhook_of_row_sqlite
+
+let has_prior_dunning_webhook_for_invoice_tx tx invoice_id =
+  let count =
+    Camavel_db.Query.find ~name:"facture.has_prior_dunning_webhook_for_invoice"
+      tx has_prior_dunning_webhook_for_invoice_req
+      (Ids.Invoice_id.to_string invoice_id)
+  in
+  Int64.compare count 0L > 0
 
 let record_webhook_event tx ~stripe_event_id ~event_type ?api_version ~livemode
     ?stripe_object_id ?stripe_customer_id ~stripe_created_at ~received_at () =
@@ -3001,6 +3020,8 @@ let ensure_registered () =
     mark_webhook_failed_pg_req;
   reg `Sqlite_only "Camavel_facture.Store.mark_webhook_failed_sqlite"
     mark_webhook_failed_sqlite_req;
+  reg `Both "Camavel_facture.Store.has_prior_dunning_webhook_for_invoice"
+    has_prior_dunning_webhook_for_invoice_req;
   reg `Postgres_only "Camavel_facture.Store.webhook_ledger_stats_pg"
     webhook_ledger_stats_pg_req;
   reg `Sqlite_only "Camavel_facture.Store.webhook_ledger_stats_sqlite"

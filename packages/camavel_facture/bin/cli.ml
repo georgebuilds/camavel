@@ -422,8 +422,7 @@ let reconcile_action db_url_opt owner_opt stripe_customer_opt invoice_limit
         let env_raw =
           match env_opt with
           | Some s -> s
-          | None ->
-              Option.value ~default:"development" (env_or_dotenv "APP_ENV")
+          | None -> Option.value ~default:"production" (env_or_dotenv "APP_ENV")
         in
         match parse_environment env_raw with
         | Error msg -> invalid_usage ~secrets ~command msg

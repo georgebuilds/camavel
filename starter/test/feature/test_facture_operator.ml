@@ -59,11 +59,13 @@ let read_all channel =
    with End_of_file -> ());
   Buffer.contents buffer
 
-let run_cli ~database_url ?(extra_env = []) args =
+let run_cli ~database_url ?(include_app_env = true) ?(extra_env = []) args =
   let bin = Sys.argv.(1) in
   let argv = Array.of_list (bin :: args) in
   let overrides =
-    ("DATABASE_URL", database_url) :: ("APP_ENV", "test") :: extra_env
+    ("DATABASE_URL", database_url)
+    :: (if include_app_env then [ ("APP_ENV", "test") ] else [])
+    @ extra_env
   in
   let keys = List.map fst overrides in
   let base_env =
@@ -74,6 +76,7 @@ let run_cli ~database_url ?(extra_env = []) args =
         | Some index ->
             let key = String.sub entry 0 index in
             (not (List.mem key keys))
+            && (not (String.equal key "APP_ENV"))
             && (not (String.equal key "STRIPE_SECRET_KEY"))
             && (not (String.equal key "STRIPE_WEBHOOK_SECRET"))
             && (not (String.equal key "STRIPE_API_BASE"))
@@ -449,7 +452,26 @@ let run_e2e ~sw ~stdenv ~pool ~database_url =
       assert_no_secrets
         ~secrets:("sk_test_wrong_key_for_redaction_check" :: all_secrets)
         bad_auth_out bad_auth_err;
-      Alcotest.(check int) "upstream 401 exit 4" 4 bad_auth_code);
+      Alcotest.(check int) "upstream 401 exit 4" 4 bad_auth_code;
+
+      (* Omitting --env / APP_ENV defaults to production and rejects sk_test_ *)
+      let prod_default_code, prod_default_out, prod_default_err =
+        run_cli ~database_url ~include_app_env:false
+          ~extra_env:
+            [ ("STRIPE_SECRET_KEY", test_sk); ("STRIPE_WEBHOOK_SECRET", whsec) ]
+          [
+            "customer:reconcile";
+            "--stripe-customer";
+            "cus_operator_e2e_1";
+            "--api-base";
+            api_base;
+            "--json";
+          ]
+      in
+      assert_no_secrets ~secrets:all_secrets prod_default_out prod_default_err;
+      Alcotest.(check bool)
+        "customer:reconcile defaults to production and rejects sk_test_" true
+        (prod_default_code <> 0));
 
   (* 3. webhook:status --queue billing --json *)
   let ws_code, ws_out, ws_err =

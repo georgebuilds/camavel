@@ -315,7 +315,7 @@ let test_invoices_and_hosted_redirects _dialect pool =
   | Error Stripe.Invoices.Owner_mismatch -> ()
   | _ -> Alcotest.fail "expected Owner_mismatch on cross-tenant invoice");
 
-  (* Monotonic invoice guard: stale open payload cannot regress paid invoice *)
+  (* Monotonic invoice guards: paid, void, uncollectible, and open->draft *)
   Fake_stripe.set_invoice_json fake ~id:inv1
     (Fake_stripe.invoice_json ~id:inv1 ~customer_id:cust_a.stripe_customer_id
        ~number:"INV-2026-0001" ~status:"open" ~subtotal_minor:2900L
@@ -327,7 +327,126 @@ let test_invoices_and_hosted_redirects _dialect pool =
     "paid invoice cannot regress to open" true
     (after_stale.status = Store.Invoice_paid);
 
-  (* Production https:// enforcement on hosted URLs *)
+  (* open -> draft must not regress *)
+  Fake_stripe.set_invoice_json fake ~id:inv2
+    (Fake_stripe.invoice_json ~id:inv2 ~customer_id:cust_a.stripe_customer_id
+       ~number:"INV-2026-0002" ~status:"draft" ~subtotal_minor:5000L
+       ~created_s:now_s ());
+  let after_open_to_draft =
+    Result.get_ok (Stripe.Invoices.sync service ~owner:owner_a ~invoice_id:inv2)
+  in
+  Alcotest.(check bool)
+    "open invoice cannot regress to draft" true
+    (after_open_to_draft.status = Store.Invoice_open);
+
+  (* void -> open/uncollectible must not regress *)
+  let inv_void = Ids.Invoice_id.of_string_exn "in_mono_void" in
+  Fake_stripe.set_invoice_json fake ~id:inv_void
+    (Fake_stripe.invoice_json ~id:inv_void
+       ~customer_id:cust_a.stripe_customer_id ~status:"void"
+       ~subtotal_minor:1000L ~created_s:now_s ());
+  ignore
+    (Result.get_ok
+       (Stripe.Invoices.sync service ~owner:owner_a ~invoice_id:inv_void));
+  Fake_stripe.set_invoice_json fake ~id:inv_void
+    (Fake_stripe.invoice_json ~id:inv_void
+       ~customer_id:cust_a.stripe_customer_id ~status:"open"
+       ~subtotal_minor:1000L ~created_s:now_s ());
+  let after_void_stale =
+    Result.get_ok
+      (Stripe.Invoices.sync service ~owner:owner_a ~invoice_id:inv_void)
+  in
+  Alcotest.(check bool)
+    "void invoice cannot regress to open" true
+    (after_void_stale.status = Store.Void);
+
+  (* uncollectible blocks open/draft regressions while permitting paid and void *)
+  let inv_uncol_paid = Ids.Invoice_id.of_string_exn "in_mono_uncol_paid" in
+  Fake_stripe.set_invoice_json fake ~id:inv_uncol_paid
+    (Fake_stripe.invoice_json ~id:inv_uncol_paid
+       ~customer_id:cust_a.stripe_customer_id ~status:"uncollectible"
+       ~subtotal_minor:1500L ~created_s:now_s ());
+  ignore
+    (Result.get_ok
+       (Stripe.Invoices.sync service ~owner:owner_a ~invoice_id:inv_uncol_paid));
+  List.iter
+    (fun regressive ->
+      Fake_stripe.set_invoice_json fake ~id:inv_uncol_paid
+        (Fake_stripe.invoice_json ~id:inv_uncol_paid
+           ~customer_id:cust_a.stripe_customer_id ~status:regressive
+           ~subtotal_minor:1500L ~created_s:now_s ());
+      let kept =
+        Result.get_ok
+          (Stripe.Invoices.sync service ~owner:owner_a
+             ~invoice_id:inv_uncol_paid)
+      in
+      Alcotest.(check bool)
+        ("uncollectible invoice cannot regress to " ^ regressive)
+        true
+        (kept.status = Store.Uncollectible))
+    [ "open"; "draft" ];
+  Fake_stripe.set_invoice_json fake ~id:inv_uncol_paid
+    (Fake_stripe.invoice_json ~id:inv_uncol_paid
+       ~customer_id:cust_a.stripe_customer_id ~status:"paid"
+       ~subtotal_minor:1500L ~paid_at_s:now_s ~created_s:now_s ());
+  let after_uncol_paid =
+    Result.get_ok
+      (Stripe.Invoices.sync service ~owner:owner_a ~invoice_id:inv_uncol_paid)
+  in
+  Alcotest.(check bool)
+    "uncollectible invoice can advance to paid" true
+    (after_uncol_paid.status = Store.Invoice_paid);
+
+  let inv_uncol_void = Ids.Invoice_id.of_string_exn "in_mono_uncol_void" in
+  Fake_stripe.set_invoice_json fake ~id:inv_uncol_void
+    (Fake_stripe.invoice_json ~id:inv_uncol_void
+       ~customer_id:cust_a.stripe_customer_id ~status:"uncollectible"
+       ~subtotal_minor:1500L ~created_s:now_s ());
+  ignore
+    (Result.get_ok
+       (Stripe.Invoices.sync service ~owner:owner_a ~invoice_id:inv_uncol_void));
+  Fake_stripe.set_invoice_json fake ~id:inv_uncol_void
+    (Fake_stripe.invoice_json ~id:inv_uncol_void
+       ~customer_id:cust_a.stripe_customer_id ~status:"void"
+       ~subtotal_minor:1500L ~created_s:now_s ());
+  let after_uncol_void =
+    Result.get_ok
+      (Stripe.Invoices.sync service ~owner:owner_a ~invoice_id:inv_uncol_void)
+  in
+  Alcotest.(check bool)
+    "uncollectible invoice can advance to void" true
+    (after_uncol_void.status = Store.Void);
+
+  (* Stripe host allowlist for stripe.com subdomains and https:// enforcement on hosted URLs *)
+  List.iter
+    (fun (label, bad_url) ->
+      let inv_bad = Ids.Invoice_id.of_string_exn ("in_bad_" ^ label) in
+      Fake_stripe.set_invoice_json fake ~id:inv_bad
+        (Fake_stripe.invoice_json ~id:inv_bad
+           ~customer_id:cust_a.stripe_customer_id ~status:"paid"
+           ~hosted_invoice_url:bad_url ~created_s:now_s ());
+      match
+        Stripe.Invoices.fetch_hosted_links service ~owner:owner_a
+          ~invoice_id:inv_bad
+      with
+      | Error (Stripe.Invoices.Stripe_api (Stripe.Client.Decode_error _)) -> ()
+      | Ok _ ->
+          Alcotest.fail
+            ("expected hosted URL validation to reject " ^ label ^ ": "
+           ^ bad_url)
+      | Error err ->
+          Alcotest.fail
+            ("unexpected error for " ^ label ^ ": "
+            ^ Stripe.Invoices.error_to_string err))
+    [
+      ("attacker_host", "https://attacker.example/phish");
+      ("suffix_spoof", "https://stripe.com.attacker.example/phish");
+      ("http_stripe", "http://invoice.stripe.com/i/insecure");
+      ("javascript_uri", "javascript:alert(1)");
+      ("control_chars", "https://invoice.stripe.com/i/ok\r\n");
+    ];
+
+  (* Production https:// + stripe.com subdomain enforcement on hosted URLs *)
   let prod_fake = Fake_stripe.create ~clock ~livemode:true () in
   let prod_cfg =
     Result.get_ok
@@ -355,8 +474,7 @@ let test_invoices_and_hosted_redirects _dialect pool =
   Fake_stripe.set_invoice_json prod_fake ~id:inv_http
     (Fake_stripe.invoice_json ~id:inv_http ~customer_id:prod_cus_id
        ~livemode:true ~status:"paid"
-       ~hosted_invoice_url:"http://insecure.example.test/inv" ~created_s:now_s
-       ());
+       ~hosted_invoice_url:"http://invoice.stripe.com/i/inv" ~created_s:now_s ());
   match
     Stripe.Invoices.fetch_hosted_links prod_svc ~owner:prod_owner
       ~invoice_id:inv_http
@@ -384,12 +502,11 @@ let test_stripe_tax_and_tax_ids _dialect pool =
     Result.get_ok
       (Stripe.Customers.ensure service ~owner ~email:"eu@example.test" ())
   in
-  (* Checkout with tax_policy_automatic sends automatic_tax + customer_update *)
+  (* Checkout with tax_policy_automatic ~collect_tax_id:true automatically sets
+     customer_update[address]=auto AND customer_update[name]=auto even without
+     passing ~update_name:true *)
   let price = Ids.Price_id.of_string_exn "price_team_monthly" in
-  let policy =
-    Stripe.Checkout.tax_policy_automatic ~collect_tax_id:true ~update_name:true
-      ()
-  in
+  let policy = Stripe.Checkout.tax_policy_automatic ~collect_tax_id:true () in
   let _cs =
     Result.get_ok
       (Stripe.Checkout.start_subscription service ~owner ~tax_policy:policy
@@ -412,8 +529,75 @@ let test_stripe_tax_and_tax_ids _dialect pool =
     "customer_update[address]=auto" (Some "auto")
     (field "customer_update[address]");
   Alcotest.(check (option string))
-    "customer_update[name]=auto" (Some "auto")
+    "customer_update[name]=auto implied by collect_tax_id" (Some "auto")
     (field "customer_update[name]");
+
+  (* Direct ~tax_id_collection:Enabled (without ~tax_policy) also sends
+     customer_update[name]=auto *)
+  let _cs_direct =
+    Result.get_ok
+      (Stripe.Checkout.start_subscription service ~owner
+         ~subscription_name:"secondary"
+         ~tax_id_collection:Stripe.Checkout.Enabled ~reuse_open_session:false
+         ~items:[ Stripe.Checkout.Price { price; quantity = Some 1 } ]
+         ~success_url:"https://app.example.test/ok"
+         ~cancel_url:"https://app.example.test/cancel" ())
+  in
+  let direct_req = List.rev (Fake_stripe.recorded_requests fake) |> List.hd in
+  let direct_form = Uri.query_of_encoded direct_req.body in
+  let direct_field k =
+    match List.assoc_opt k direct_form with
+    | Some (v :: _) -> Some v
+    | _ -> None
+  in
+  Alcotest.(check (option string))
+    "direct tax_id_collection sends customer_update[name]=auto" (Some "auto")
+    (direct_field "customer_update[name]");
+
+  (* Fake_stripe enforces customer_update[address]=auto and customer_update[name]=auto *)
+  let raw_client =
+    Stripe.Client.create ~client:(Fake_stripe.client fake)
+      ~config:
+        (Result.get_ok
+           (Stripe.Config.make
+              ~secret_key:(Fake_stripe.secret_key fake)
+              ~webhook_secret:(Fake_stripe.webhook_secret fake)
+              ~environment:Stripe.Config.Test_env ()))
+  in
+  (match
+     Stripe.Client.post_form raw_client
+       ~idempotency_key:
+         (Ids.Idempotency_key.of_string_exn "idem_missing_addr_update")
+       "/v1/checkout/sessions"
+       [
+         ("mode", "subscription");
+         ("customer", Ids.Customer_id.to_string cust.stripe_customer_id);
+         ("automatic_tax[enabled]", "true");
+         ("line_items[0][price]", "price_team_monthly");
+       ]
+   with
+  | Error (Stripe.Client.Http_error { status = 400; _ }) -> ()
+  | _ ->
+      Alcotest.fail
+        "expected Fake_stripe 400 when automatic_tax lacks \
+         customer_update[address]=auto");
+  (match
+     Stripe.Client.post_form raw_client
+       ~idempotency_key:
+         (Ids.Idempotency_key.of_string_exn "idem_missing_name_update")
+       "/v1/checkout/sessions"
+       [
+         ("mode", "subscription");
+         ("customer", Ids.Customer_id.to_string cust.stripe_customer_id);
+         ("tax_id_collection[enabled]", "true");
+         ("line_items[0][price]", "price_team_monthly");
+       ]
+   with
+  | Error (Stripe.Client.Http_error { status = 400; _ }) -> ()
+  | _ ->
+      Alcotest.fail
+        "expected Fake_stripe 400 when tax_id_collection lacks \
+         customer_update[name]=auto");
 
   (* Update tax_exempt and verify local persistence *)
   let updated =
@@ -761,7 +945,153 @@ let test_dunning_hooks_mailables_and_deduplication _dialect pool =
     "late fail did not fire on_payment_failed" 1 !failed_count;
   Alcotest.(check int)
     "late paid did not double-fire on_invoice_paid" 1 !paid_count;
-  Mail_assertions.assert_sent_count 3 mail_fake
+  Mail_assertions.assert_sent_count 3 mail_fake;
+
+  (* 5. Normal renewal: active sub + invoice.finalized (open) -> invoice.paid
+     must fire on_invoice_paid and must NOT false-fire on_payment_recovered *)
+  Fake_stripe.set_subscription_json fake ~id:sub_id
+    (Fake_stripe.subscription_json ~id:sub_id
+       ~customer_id:cust.stripe_customer_id ~status:"active" ());
+  ignore
+    (Fake_stripe.deliver_event fake ~service
+       ~event_id:(Ids.Event_id.of_string_exn "evt_sub_active_001")
+       ~event_type:"customer.subscription.updated"
+       ~object_id:(Ids.Subscription_id.to_string sub_id)
+       ~customer_id:cust.stripe_customer_id ());
+  drain_jobs ~pool ~clock ~registry ~queues:[ "billing" ];
+
+  let inv_normal = Ids.Invoice_id.of_string_exn "in_normal_renewal_1" in
+  Fake_stripe.set_invoice_json fake ~id:inv_normal
+    (Fake_stripe.invoice_json ~id:inv_normal
+       ~customer_id:cust.stripe_customer_id ~subscription_id:sub_id
+       ~number:"INV-NORM-001" ~status:"open" ~subtotal_minor:2900L
+       ~amount_due_minor:2900L ~amount_paid_minor:0L ~created_s:now_s ());
+  ignore
+    (Fake_stripe.deliver_event fake ~service
+       ~event_id:(Ids.Event_id.of_string_exn "evt_norm_fin_001")
+       ~event_type:"invoice.finalized" ~object_id:"in_normal_renewal_1"
+       ~customer_id:cust.stripe_customer_id ());
+  drain_jobs ~pool ~clock ~registry ~queues:[ "billing"; "mail" ];
+  Fake_stripe.set_invoice_json fake ~id:inv_normal
+    (Fake_stripe.invoice_json ~id:inv_normal
+       ~customer_id:cust.stripe_customer_id ~subscription_id:sub_id
+       ~number:"INV-NORM-001" ~status:"paid" ~subtotal_minor:2900L
+       ~amount_due_minor:0L ~amount_paid_minor:2900L ~paid_at_s:now_s
+       ~created_s:now_s ());
+  ignore
+    (Fake_stripe.deliver_event fake ~service
+       ~event_id:(Ids.Event_id.of_string_exn "evt_norm_paid_001")
+       ~event_type:"invoice.paid" ~object_id:"in_normal_renewal_1"
+       ~customer_id:cust.stripe_customer_id ());
+  drain_jobs ~pool ~clock ~registry ~queues:[ "billing"; "mail" ];
+  Alcotest.(check int) "normal renewal fired on_invoice_paid" 2 !paid_count;
+  Alcotest.(check int)
+    "normal renewal did NOT fire on_payment_recovered" 1 !recovered_count;
+
+  (* 6. Recovery after sub already flipped active before invoice.paid arrives:
+     invoice.payment_failed -> sub active -> invoice.paid MUST fire recovery *)
+  let inv_recov = Ids.Invoice_id.of_string_exn "in_recov_after_active_1" in
+  Fake_stripe.set_invoice_json fake ~id:inv_recov
+    (Fake_stripe.invoice_json ~id:inv_recov ~customer_id:cust.stripe_customer_id
+       ~subscription_id:sub_id ~number:"INV-RECOV-001" ~status:"open"
+       ~subtotal_minor:2900L ~amount_due_minor:2900L ~amount_paid_minor:0L
+       ~created_s:now_s ());
+  ignore
+    (Fake_stripe.deliver_event fake ~service
+       ~event_id:(Ids.Event_id.of_string_exn "evt_recov_fail_001")
+       ~event_type:"invoice.payment_failed" ~object_id:"in_recov_after_active_1"
+       ~customer_id:cust.stripe_customer_id ());
+  drain_jobs ~pool ~clock ~registry ~queues:[ "billing"; "mail" ];
+  Alcotest.(check int) "second payment_failed fired" 2 !failed_count;
+  Fake_stripe.set_invoice_json fake ~id:inv_recov
+    (Fake_stripe.invoice_json ~id:inv_recov ~customer_id:cust.stripe_customer_id
+       ~subscription_id:sub_id ~number:"INV-RECOV-001" ~status:"paid"
+       ~subtotal_minor:2900L ~amount_due_minor:0L ~amount_paid_minor:2900L
+       ~paid_at_s:now_s ~created_s:now_s ());
+  ignore
+    (Fake_stripe.deliver_event fake ~service
+       ~event_id:(Ids.Event_id.of_string_exn "evt_recov_paid_001")
+       ~event_type:"invoice.paid" ~object_id:"in_recov_after_active_1"
+       ~customer_id:cust.stripe_customer_id ());
+  drain_jobs ~pool ~clock ~registry ~queues:[ "billing"; "mail" ];
+  Alcotest.(check int) "recovery invoice paid count" 3 !paid_count;
+  Alcotest.(check int)
+    "recovery fired via prior dunning ledger even with active sub" 2
+    !recovered_count;
+
+  (* 7. Delayed invoice.payment_failed and invoice.payment_action_required after
+     subscription is canceled must be suppressed *)
+  Fake_stripe.set_subscription_json fake ~id:sub_id
+    (Fake_stripe.subscription_json ~id:sub_id
+       ~customer_id:cust.stripe_customer_id ~status:"canceled"
+       ~canceled_at_s:now_s ~ended_at_s:now_s ());
+  ignore
+    (Fake_stripe.deliver_event fake ~service
+       ~event_id:(Ids.Event_id.of_string_exn "evt_sub_canceled_001")
+       ~event_type:"customer.subscription.deleted"
+       ~object_id:(Ids.Subscription_id.to_string sub_id)
+       ~customer_id:cust.stripe_customer_id ());
+  drain_jobs ~pool ~clock ~registry ~queues:[ "billing" ];
+
+  let inv_after_cancel = Ids.Invoice_id.of_string_exn "in_after_cancel_1" in
+  Fake_stripe.set_invoice_json fake ~id:inv_after_cancel
+    (Fake_stripe.invoice_json ~id:inv_after_cancel
+       ~customer_id:cust.stripe_customer_id ~subscription_id:sub_id
+       ~number:"INV-CANC-001" ~status:"open" ~subtotal_minor:2900L
+       ~amount_due_minor:2900L ~amount_paid_minor:0L ~created_s:now_s ());
+  ignore
+    (Fake_stripe.deliver_event fake ~service
+       ~event_id:(Ids.Event_id.of_string_exn "evt_cancel_fail_001")
+       ~event_type:"invoice.payment_failed" ~object_id:"in_after_cancel_1"
+       ~customer_id:cust.stripe_customer_id ());
+  ignore
+    (Fake_stripe.deliver_event fake ~service
+       ~event_id:(Ids.Event_id.of_string_exn "evt_cancel_sca_001")
+       ~event_type:"invoice.payment_action_required"
+       ~object_id:"in_after_cancel_1" ~customer_id:cust.stripe_customer_id ());
+  drain_jobs ~pool ~clock ~registry ~queues:[ "billing"; "mail" ];
+  Alcotest.(check int)
+    "delayed payment_failed suppressed on canceled sub" 2 !failed_count;
+  Alcotest.(check int)
+    "delayed payment_action_required suppressed on canceled sub" 1 !sca_count;
+
+  (* 8. Mailables control-char rejection before trim and trimmed rendering *)
+  let stored_inv_normal =
+    Option.get (Store.find_invoice_by_stripe_id pool inv_normal)
+  in
+  let bad_crlf_payload =
+    Mailables.receipt_payload_of_invoice ~recipient_email:"user@example.test"
+      ~billing_url:"https://app.example.test/settings/billing\r\n"
+      ~event_id:"evt_crlf_test" stored_inv_normal
+  in
+  (match Mailables.payment_receipt.envelope bad_crlf_payload with
+  | Error (`Invalid_header _) -> ()
+  | _ -> Alcotest.fail "expected Mailables to reject trailing CRLF in URL");
+  let padded_payload =
+    Mailables.receipt_payload_of_invoice ~recipient_email:"user@example.test"
+      ~billing_url:"  https://app.example.test/settings/billing  "
+      ~event_id:"evt_padded_test" stored_inv_normal
+  in
+  let rendered_text =
+    Mailables.payment_receipt.render_text
+      Camavel.Mail.Render_context.default_for_validation padded_payload
+  in
+  Alcotest.(check bool)
+    "trimmed billing_url rendered without padding spaces" true
+    (not
+       (String.length rendered_text > 0 && String.contains rendered_text '\r'));
+  Alcotest.(check bool)
+    "trimmed URL present cleanly" true
+    (let needle =
+       "hosted invoice: https://app.example.test/settings/billing\n"
+     in
+     let nlen = String.length needle and hlen = String.length rendered_text in
+     let rec loop i =
+       if i + nlen > hlen then false
+       else if String.sub rendered_text i nlen = needle then true
+       else loop (i + 1)
+     in
+     loop 0)
 
 let test_gdpr_privacy_and_retention_prune _dialect pool =
   setup_schema pool;

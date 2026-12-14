@@ -382,7 +382,9 @@ let render ~(props : C.billing_settings_props)
                                   href=(Camavel_shared.Route.url
                                           Starter_shared.Web_paths
                                           .billing_invoice_hosted ()
-                                       ^ "?invoice_id=" ^ inv.stripe_invoice_id)
+                                       ^ "?invoice_id="
+                                       ^ Js.Global.encodeURIComponent
+                                           inv.stripe_invoice_id)
                                   className="cm-btn cm-btn-secondary">
                                   (React.string "Hosted invoice")
                                 </a>)

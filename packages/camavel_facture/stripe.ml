@@ -208,6 +208,33 @@ let validate_redirect_url ~environment ~label raw =
         Error (label ^ " must use https:// in production")
     | _ -> Error (label ^ " must be a valid http(s) URL without userinfo")
 
+let is_stripe_hosted_host host =
+  let h = String.lowercase_ascii host in
+  let labels_valid =
+    String.length h > 0
+    && (not (String.contains h ' '))
+    && List.for_all
+         (fun lbl -> String.length lbl > 0)
+         (String.split_on_char '.' h)
+  in
+  labels_valid
+  && (String.equal h "stripe.com" || String.ends_with ~suffix:".stripe.com" h)
+
+let validate_stripe_hosted_url ~label raw =
+  if String.length raw = 0 || has_control_char raw then
+    Error (label ^ " must be a valid URL without control characters")
+  else
+    let uri = Uri.of_string raw in
+    match (Uri.scheme uri, Uri.host uri, Uri.userinfo uri) with
+    | Some scheme, Some host, None
+      when String.equal (String.lowercase_ascii scheme) "https"
+           && is_stripe_hosted_host host ->
+        Ok raw
+    | Some scheme, _, _
+      when not (String.equal (String.lowercase_ascii scheme) "https") ->
+        Error (label ^ " must use https:// on a stripe.com host")
+    | _ -> Error (label ^ " must point to a valid https://*.stripe.com host")
+
 let normalized_origin raw =
   let uri = Uri.of_string raw in
   match (Uri.scheme uri, Uri.host uri, Uri.userinfo uri) with
@@ -413,7 +440,7 @@ module Checkout = struct
       automatic_tax = Enabled;
       tax_id_collection = (if collect_tax_id then Enabled else Disabled);
       customer_update_address = true;
-      customer_update_name = update_name;
+      customer_update_name = update_name || collect_tax_id;
     }
 
   type line_item =
@@ -614,9 +641,12 @@ module Checkout = struct
           ( p.automatic_tax,
             p.tax_id_collection,
             p.customer_update_address || p.automatic_tax = Enabled,
-            p.customer_update_name )
+            p.customer_update_name || p.tax_id_collection = Enabled )
       | None ->
-          (automatic_tax, tax_id_collection, automatic_tax = Enabled, false)
+          ( automatic_tax,
+            tax_id_collection,
+            automatic_tax = Enabled,
+            tax_id_collection = Enabled )
     in
     if ttl_s < 60 || ttl_s > 86_400 then
       Error (Invalid_input "ttl_s must be between 60 and 86400 seconds")
@@ -1870,18 +1900,21 @@ module Reconcile = struct
                                             | Ok () ->
                                                 let was_recovery =
                                                   prev_status
-                                                  = Some Store.Invoice_open
-                                                  || prev_status
-                                                     = Some Store.Uncollectible
-                                                  ||
-                                                  match sub_opt with
-                                                  | Some (s : Subscription.t) ->
-                                                      s.stripe_status
-                                                      = Subscription.Past_due
-                                                      || s.stripe_status
-                                                         = Subscription
-                                                           .Incomplete
-                                                  | None -> false
+                                                  = Some Store.Uncollectible
+                                                  || (match sub_opt with
+                                                    | Some (s : Subscription.t)
+                                                      ->
+                                                        s.stripe_status
+                                                        = Subscription.Past_due
+                                                        || s.stripe_status
+                                                           = Subscription
+                                                             .Incomplete
+                                                        || s.stripe_status
+                                                           = Subscription.Unpaid
+                                                    | None -> false)
+                                                  || Store
+                                                     .has_prior_dunning_webhook_for_invoice_tx
+                                                       tx inv.stripe_invoice_id
                                                 in
                                                 if was_recovery then
                                                   run_opt
@@ -1890,10 +1923,21 @@ module Reconcile = struct
                                                 else Ok ()
                                           else Ok ()
                                       | "invoice.payment_failed" ->
+                                          let sub_is_terminal =
+                                            match sub_opt with
+                                            | Some (s : Subscription.t) ->
+                                                s.stripe_status
+                                                = Subscription.Canceled
+                                                || s.stripe_status
+                                                   = Subscription
+                                                     .Incomplete_expired
+                                            | None -> false
+                                          in
                                           let valid_dunning =
-                                            (inv.status = Store.Invoice_open
-                                            || inv.status = Store.Uncollectible
-                                            )
+                                            (not sub_is_terminal)
+                                            && (inv.status = Store.Invoice_open
+                                               || inv.status
+                                                  = Store.Uncollectible)
                                             && Int64.compare
                                                  inv.amount_due_minor 0L
                                                > 0
@@ -1906,8 +1950,19 @@ module Reconcile = struct
                                               service.hooks.on_payment_failed
                                           else Ok ()
                                       | "invoice.payment_action_required" ->
+                                          let sub_is_terminal =
+                                            match sub_opt with
+                                            | Some (s : Subscription.t) ->
+                                                s.stripe_status
+                                                = Subscription.Canceled
+                                                || s.stripe_status
+                                                   = Subscription
+                                                     .Incomplete_expired
+                                            | None -> false
+                                          in
                                           let valid_sca =
-                                            inv.status = Store.Invoice_open
+                                            (not sub_is_terminal)
+                                            && inv.status = Store.Invoice_open
                                             && Int64.compare
                                                  inv.amount_due_minor 0L
                                                > 0
@@ -3221,24 +3276,47 @@ module Invoices = struct
             | _ -> Ok cust))
 
   let extract_receipt_url json =
-    match json_string "receipt_url" json with
+    let from_basil_payments =
+      match json_member "payments" json with
+      | Some payments ->
+          let data = json_list "data" payments in
+          List.find_map
+            (fun item ->
+              Option.bind (json_member "payment" item) (fun payment ->
+                  Option.bind
+                    (json_member "charge" payment)
+                    (json_string "receipt_url")))
+            data
+      | None -> None
+    in
+    match from_basil_payments with
     | Some _ as u -> u
     | None -> (
-        match
-          Option.bind (json_member "charge" json) (json_string "receipt_url")
-        with
+        match json_string "receipt_url" json with
         | Some _ as u -> u
-        | None ->
-            Option.bind (json_member "payment_intent" json) (fun pi ->
-                Option.bind
-                  (json_member "latest_charge" pi)
-                  (json_string "receipt_url")))
+        | None -> (
+            match
+              Option.bind
+                (json_member "charge" json)
+                (json_string "receipt_url")
+            with
+            | Some _ as u -> u
+            | None ->
+                Option.bind (json_member "payment_intent" json) (fun pi ->
+                    Option.bind
+                      (json_member "latest_charge" pi)
+                      (json_string "receipt_url"))))
 
-  let validate_optional_hosted_url ~environment ~label = function
+  let validate_optional_hosted_url ~label = function
     | None -> Ok None
+    | Some raw when has_control_char raw ->
+        Error
+          (Stripe_api
+             (Client.Decode_error
+                (label ^ " must be a valid URL without control characters")))
     | Some raw when String.length (String.trim raw) = 0 -> Ok None
     | Some raw -> (
-        match validate_redirect_url ~environment ~label raw with
+        match validate_stripe_hosted_url ~label (String.trim raw) with
         | Ok valid -> Ok (Some valid)
         | Error msg -> Error (Stripe_api (Client.Decode_error msg)))
 
@@ -3351,7 +3429,9 @@ module Invoices = struct
     | Ok cust -> (
         let inv_s = Ids.Invoice_id.to_string invoice_id in
         match
-          Client.get service.client ("/v1/invoices/" ^ Uri.pct_encode inv_s)
+          Client.get service.client
+            ~query:[ ("expand[]", "payments.data.payment.charge") ]
+            ("/v1/invoices/" ^ Uri.pct_encode inv_s)
         with
         | Error (Client.Http_error { status = 404; _ }) ->
             Error Invoice_not_found
@@ -3380,16 +3460,13 @@ module Invoices = struct
                 if not (Ids.Customer_id.equal resp_scid cust.stripe_customer_id)
                 then Error Owner_mismatch
                 else
-                  let environment = Config.environment (config service) in
                   match
-                    ( validate_optional_hosted_url ~environment
-                        ~label:"hosted_invoice_url"
+                    ( validate_optional_hosted_url ~label:"hosted_invoice_url"
                         (json_string "hosted_invoice_url" json),
-                      validate_optional_hosted_url ~environment
-                        ~label:"invoice_pdf"
+                      validate_optional_hosted_url ~label:"invoice_pdf"
                         (json_string "invoice_pdf" json),
-                      validate_optional_hosted_url ~environment
-                        ~label:"receipt_url" (extract_receipt_url json) )
+                      validate_optional_hosted_url ~label:"receipt_url"
+                        (extract_receipt_url json) )
                   with
                   | Error e, _, _ | _, Error e, _ | _, _, Error e -> Error e
                   | Ok hosted_invoice_url, Ok invoice_pdf_url, Ok receipt_url ->

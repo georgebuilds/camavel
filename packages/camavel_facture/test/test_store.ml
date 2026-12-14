@@ -442,10 +442,10 @@ let test_opt_in_query_registry () =
     "opt-in: 0 facture queries before ensure_registered" 0 (count_facture ());
   Store.ensure_registered ();
   Alcotest.(check int)
-    "82 facture queries registered after ensure_registered" 82
+    "83 facture queries registered after ensure_registered" 83
     (count_facture ());
   Store.ensure_registered ();
-  Alcotest.(check int) "ensure_registered is idempotent" 82 (count_facture ())
+  Alcotest.(check int) "ensure_registered is idempotent" 83 (count_facture ())
 
 let () =
   Alcotest.run "camavel_facture_store"

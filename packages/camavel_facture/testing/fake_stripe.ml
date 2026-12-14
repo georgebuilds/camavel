@@ -237,7 +237,34 @@ let invoice_json ~id ~customer_id ?subscription_id ?payment_intent_id
     @ opt_str "hosted_invoice_url" hosted_invoice_url
     @ opt_str "invoice_pdf" invoice_pdf
     @ (match receipt_url with
-      | Some u -> [ ("charge", `Assoc [ ("receipt_url", `String u) ]) ]
+      | Some u ->
+          [
+            ( "payments",
+              `Assoc
+                [
+                  ("object", `String "list");
+                  ( "data",
+                    `List
+                      [
+                        `Assoc
+                          [
+                            ("object", `String "invoice_payment");
+                            ( "payment",
+                              `Assoc
+                                [
+                                  ("type", `String "charge");
+                                  ( "charge",
+                                    `Assoc
+                                      [
+                                        ("id", `String "ch_fake_receipt");
+                                        ("object", `String "charge");
+                                        ("receipt_url", `String u);
+                                      ] );
+                                ] );
+                          ];
+                      ] );
+                ] );
+          ]
       | None -> [])
     @ opt_int64 "period_start" period_start_s
     @ opt_int64 "period_end" period_end_s
@@ -332,99 +359,131 @@ let handle_request t (req : Camavel_http.Client.recorded_request) =
               let customer =
                 Option.value ~default:"" (form_opt "customer" fields)
               in
-              let sub_name =
-                Option.value ~default:Subscription.default_name
-                  (form_opt "subscription_data[metadata][subscription_name]"
-                     fields)
+              let auto_tax_enabled =
+                form_opt "automatic_tax[enabled]" fields = Some "true"
               in
-              let line_items_parsed =
-                let rec collect idx acc =
-                  match
-                    form_opt (Printf.sprintf "line_items[%d][price]" idx) fields
-                  with
-                  | Some p ->
-                      let q =
-                        Option.bind
-                          (form_opt
-                             (Printf.sprintf "line_items[%d][quantity]" idx)
-                             fields)
-                          int_of_string_opt
-                      in
-                      collect (idx + 1) ((p, q) :: acc)
-                  | None -> List.rev acc
+              let tax_id_enabled =
+                form_opt "tax_id_collection[enabled]" fields = Some "true"
+              in
+              let update_addr_auto =
+                form_opt "customer_update[address]" fields = Some "auto"
+              in
+              let update_name_auto =
+                form_opt "customer_update[name]" fields = Some "auto"
+              in
+              if
+                String.length customer > 0
+                && auto_tax_enabled && not update_addr_auto
+              then
+                respond_invalid_request
+                  "automatic_tax[enabled]=true with an existing customer \
+                   requires customer_update[address]=auto"
+              else if
+                String.length customer > 0
+                && tax_id_enabled && not update_name_auto
+              then
+                respond_invalid_request
+                  "tax_id_collection[enabled]=true with an existing customer \
+                   requires customer_update[name]=auto"
+              else
+                let sub_name =
+                  Option.value ~default:Subscription.default_name
+                    (form_opt "subscription_data[metadata][subscription_name]"
+                       fields)
                 in
-                collect 0 []
-              in
-              let price_s =
-                Option.value ~default:"price_default_monthly"
-                  (form_opt "line_items[0][price]" fields)
-              in
-              let qty =
-                Option.bind
-                  (form_opt "line_items[0][quantity]" fields)
-                  int_of_string_opt
-                |> Option.value ~default:1
-              in
-              let inline_unit =
-                Option.bind
-                  (form_opt "line_items[0][price_data][unit_amount]" fields)
-                  Int64.of_string_opt
-              in
-              let inline_curr =
-                Option.value ~default:"usd"
-                  (form_opt "line_items[0][price_data][currency]" fields)
-              in
-              let amount_total =
-                match inline_unit with
-                | Some u -> Int64.mul u (Int64.of_int qty)
-                | None -> Int64.mul 2900L (Int64.of_int qty)
-              in
-              let client_ref = form_opt "client_reference_id" fields in
-              let reservation_id = form_opt "metadata[reservation_id]" fields in
-              let trial_days =
-                Option.bind
-                  (form_opt "subscription_data[trial_period_days]" fields)
-                  int_of_string_opt
-              in
-              let json =
-                `Assoc
-                  ([
-                     ("id", `String csid);
-                     ("object", `String "checkout.session");
-                     ("livemode", `Bool t.livemode);
-                     ("mode", `String mode);
-                     ("status", `String "open");
-                     ("payment_status", `String "unpaid");
-                     ("customer", `String customer);
-                     ("currency", `String inline_curr);
-                     ("amount_total", `Intlit (Int64.to_string amount_total));
-                     ( "url",
-                       `String ("https://checkout.stripe.com/c/pay/" ^ csid) );
-                     ( "metadata",
-                       `Assoc
-                         ((match reservation_id with
-                            | Some r -> [ ("reservation_id", `String r) ]
-                            | None -> [])
-                         @ [
-                             ("subscription_name", `String sub_name);
-                             ("price_id", `String price_s);
-                             ("quantity", `String (string_of_int qty));
-                           ]
-                         @
-                         match trial_days with
-                         | Some d ->
-                             [ ("trial_days", `String (string_of_int d)) ]
-                         | None -> []) );
-                   ]
-                  @
-                  match client_ref with
-                  | Some r -> [ ("client_reference_id", `String r) ]
-                  | None -> [])
-              in
-              Hashtbl.replace t.checkouts csid json;
-              if line_items_parsed <> [] then
-                Hashtbl.replace t.checkout_items csid line_items_parsed;
-              cache_store (Camavel_http.Client.Fake.json_response json)))
+                let line_items_parsed =
+                  let rec collect idx acc =
+                    match
+                      form_opt
+                        (Printf.sprintf "line_items[%d][price]" idx)
+                        fields
+                    with
+                    | Some p ->
+                        let q =
+                          Option.bind
+                            (form_opt
+                               (Printf.sprintf "line_items[%d][quantity]" idx)
+                               fields)
+                            int_of_string_opt
+                        in
+                        collect (idx + 1) ((p, q) :: acc)
+                    | None -> List.rev acc
+                  in
+                  collect 0 []
+                in
+                let price_s =
+                  Option.value ~default:"price_default_monthly"
+                    (form_opt "line_items[0][price]" fields)
+                in
+                let qty =
+                  Option.bind
+                    (form_opt "line_items[0][quantity]" fields)
+                    int_of_string_opt
+                  |> Option.value ~default:1
+                in
+                let inline_unit =
+                  Option.bind
+                    (form_opt "line_items[0][price_data][unit_amount]" fields)
+                    Int64.of_string_opt
+                in
+                let inline_curr =
+                  Option.value ~default:"usd"
+                    (form_opt "line_items[0][price_data][currency]" fields)
+                in
+                let amount_total =
+                  match inline_unit with
+                  | Some u -> Int64.mul u (Int64.of_int qty)
+                  | None -> Int64.mul 2900L (Int64.of_int qty)
+                in
+                let client_ref = form_opt "client_reference_id" fields in
+                let reservation_id =
+                  form_opt "metadata[reservation_id]" fields
+                in
+                let trial_days =
+                  Option.bind
+                    (form_opt "subscription_data[trial_period_days]" fields)
+                    int_of_string_opt
+                in
+                let json =
+                  `Assoc
+                    ([
+                       ("id", `String csid);
+                       ("object", `String "checkout.session");
+                       ("livemode", `Bool t.livemode);
+                       ("mode", `String mode);
+                       ("status", `String "open");
+                       ("payment_status", `String "unpaid");
+                       ("customer", `String customer);
+                       ("currency", `String inline_curr);
+                       ("amount_total", `Intlit (Int64.to_string amount_total));
+                       ( "url",
+                         `String ("https://checkout.stripe.com/c/pay/" ^ csid)
+                       );
+                       ( "metadata",
+                         `Assoc
+                           ((match reservation_id with
+                              | Some r -> [ ("reservation_id", `String r) ]
+                              | None -> [])
+                           @ [
+                               ("subscription_name", `String sub_name);
+                               ("price_id", `String price_s);
+                               ("quantity", `String (string_of_int qty));
+                             ]
+                           @
+                           match trial_days with
+                           | Some d ->
+                               [ ("trial_days", `String (string_of_int d)) ]
+                           | None -> []) );
+                     ]
+                    @
+                    match client_ref with
+                    | Some r -> [ ("client_reference_id", `String r) ]
+                    | None -> [])
+                in
+                Hashtbl.replace t.checkouts csid json;
+                if line_items_parsed <> [] then
+                  Hashtbl.replace t.checkout_items csid line_items_parsed;
+                cache_store (Camavel_http.Client.Fake.json_response json)))
   | Camavel_http.Method.POST, "/v1/billing_portal/sessions" -> (
       match !(t.next_portal_failure) with
       | Some outcome ->
@@ -1108,8 +1167,67 @@ let handle_request t (req : Camavel_http.Client.recorded_request) =
           let id = Uri.pct_decode (String.sub p 13 (String.length p - 13)) in
           match Hashtbl.find_opt t.invoices id with
           | Some json ->
+              let expand_vals =
+                List.filter_map
+                  (fun (k, vs) ->
+                    if String.equal k "expand[]" then Some vs else None)
+                  (Uri.query uri)
+                |> List.concat
+              in
+              let expanded_charge =
+                List.mem "payments.data.payment.charge" expand_vals
+              in
+              let out_json =
+                if expanded_charge then json
+                else
+                  match json with
+                  | `Assoc fields ->
+                      let strip_payments = function
+                        | "payments", `Assoc pfields ->
+                            let data =
+                              match List.assoc_opt "data" pfields with
+                              | Some (`List items) ->
+                                  `List
+                                    (List.map
+                                       (function
+                                         | `Assoc ifields ->
+                                             `Assoc
+                                               (List.map
+                                                  (function
+                                                    | "payment", `Assoc payf ->
+                                                        ( "payment",
+                                                          `Assoc
+                                                            (List.map
+                                                               (function
+                                                                 | ( "charge",
+                                                                     `Assoc _ )
+                                                                   ->
+                                                                     ( "charge",
+                                                                       `String
+                                                                         "ch_fake_receipt"
+                                                                     )
+                                                                 | kv -> kv)
+                                                               payf) )
+                                                    | kv -> kv)
+                                                  ifields)
+                                         | other -> other)
+                                       items)
+                              | Some other -> other
+                              | None -> `List []
+                            in
+                            ( "payments",
+                              `Assoc
+                                (List.map
+                                   (function
+                                     | "data", _ -> ("data", data) | kv -> kv)
+                                   pfields) )
+                        | kv -> kv
+                      in
+                      `Assoc (List.map strip_payments fields)
+                  | other -> other
+              in
               Camavel_http.Client.Fake.Respond
-                (Camavel_http.Client.Fake.json_response json)
+                (Camavel_http.Client.Fake.json_response out_json)
           | None -> respond_not_found ("No such invoice: " ^ id))
   | _ -> respond_not_found ("Unhandled fake Stripe endpoint: " ^ path)
 

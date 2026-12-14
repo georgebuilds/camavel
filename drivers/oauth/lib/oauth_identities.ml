@@ -18,6 +18,7 @@ type link_outcome =
   | Provisioned_new_user of Camavel_http.Session.Principal.t
 
 type link_error =
+  | Session_required
   | Unverified_email_link_blocked of { provider : string; email : string }
   | Account_exists_requires_login_to_link of { email : string }
   | Already_linked_to_another_user of { provider : string }
@@ -25,6 +26,9 @@ type link_error =
   | Invalid_email of string
 
 let pp_link_error fmt = function
+  | Session_required ->
+      Format.pp_print_string fmt
+        "An authenticated session is required to link an OAuth identity"
   | Unverified_email_link_blocked { provider; email } ->
       Format.fprintf fmt "Refusing to link unverified email %S from provider %S"
         email provider
@@ -279,185 +283,201 @@ let sign_in_session session principal =
 let resolve_and_sign_in ~pool ~clock ~session ?(policy = Require_explicit_link)
     ?(allow_registration = true) ~new_user_id ~new_identity_id ~mode
     (profile : Oauth_client.profile) =
-  let now_str = rfc3339_now clock in
-  let tx_res =
-    Camavel_db.Tx.transaction pool (fun tx ->
-        let is_pg = Camavel_db.Tx.dialect tx = Camavel_db.Dialect.Postgres in
-        let find_id_req =
-          if is_pg then find_identity_pg_req else find_identity_sqlite_req
-        in
-        let insert_id_req =
-          if is_pg then insert_identity_pg_req else insert_identity_sqlite_req
-        in
-        let find_u_id_req =
-          if is_pg then find_user_by_id_pg_req else find_user_by_id_sqlite_req
-        in
-        let find_u_email_req =
-          if is_pg then find_user_by_email_pg_req
-          else find_user_by_email_sqlite_req
-        in
-        let insert_u_req =
-          if is_pg then insert_user_pg_req else insert_user_sqlite_req
-        in
-        let existing_identity =
-          Option.bind
-            (Camavel_db.Query.find_opt ~name:"oauth.tx.find_identity" tx
-               find_id_req
-               (profile.provider, profile.provider_user_id))
-            record_of_row
-        in
-        match existing_identity with
-        | Some rec_ -> (
-            match (mode, Camavel_http.Session.principal session) with
-            | Oauth_client.Link_existing_account, Some cur_p
-              when not
-                     (Camavel_shared.Ids.User_id.equal cur_p.user_id
-                        rec_.user_id) ->
-                Error
-                  (Already_linked_to_another_user
-                     { provider = profile.provider })
-            | _ -> (
-                let uid_str =
-                  Camavel_shared.Ids.User_id.to_string rec_.user_id
-                in
-                match
-                  Option.bind
-                    (Camavel_db.Query.find_opt ~name:"oauth.tx.find_user_id" tx
-                       find_u_id_req uid_str)
-                    principal_of_user_row
-                with
-                | None ->
+  match (mode, Camavel_http.Session.principal session) with
+  | Oauth_client.Link_existing_account, None -> Error Session_required
+  | Oauth_client.Link_existing_account, Some _ | Oauth_client.Login, _ -> (
+      let now_str = rfc3339_now clock in
+      let tx_res =
+        Camavel_db.Tx.transaction pool (fun tx ->
+            let is_pg =
+              Camavel_db.Tx.dialect tx = Camavel_db.Dialect.Postgres
+            in
+            let find_id_req =
+              if is_pg then find_identity_pg_req else find_identity_sqlite_req
+            in
+            let insert_id_req =
+              if is_pg then insert_identity_pg_req
+              else insert_identity_sqlite_req
+            in
+            let find_u_id_req =
+              if is_pg then find_user_by_id_pg_req
+              else find_user_by_id_sqlite_req
+            in
+            let find_u_email_req =
+              if is_pg then find_user_by_email_pg_req
+              else find_user_by_email_sqlite_req
+            in
+            let insert_u_req =
+              if is_pg then insert_user_pg_req else insert_user_sqlite_req
+            in
+            let existing_identity =
+              Option.bind
+                (Camavel_db.Query.find_opt ~name:"oauth.tx.find_identity" tx
+                   find_id_req
+                   (profile.provider, profile.provider_user_id))
+                record_of_row
+            in
+            match existing_identity with
+            | Some rec_ -> (
+                match (mode, Camavel_http.Session.principal session) with
+                | Oauth_client.Link_existing_account, None ->
+                    Error Session_required
+                | Oauth_client.Link_existing_account, Some cur_p
+                  when not
+                         (Camavel_shared.Ids.User_id.equal cur_p.user_id
+                            rec_.user_id) ->
                     Error
                       (Already_linked_to_another_user
                          { provider = profile.provider })
-                | Some principal ->
-                    let outcome =
-                      match mode with
-                      | Oauth_client.Link_existing_account ->
-                          Linked_to_current_user principal
-                      | Oauth_client.Login ->
-                          Logged_in_existing_identity principal
+                | Oauth_client.Link_existing_account, Some _
+                | Oauth_client.Login, _ -> (
+                    let uid_str =
+                      Camavel_shared.Ids.User_id.to_string rec_.user_id
                     in
-                    Ok (outcome, principal)))
-        | None -> (
-            match (mode, Camavel_http.Session.principal session) with
-            | Oauth_client.Link_existing_account, Some cur_p ->
-                let uid_str =
-                  Camavel_shared.Ids.User_id.to_string cur_p.user_id
-                in
-                let norm_email =
-                  Option.bind profile.email (fun em ->
-                      Result.to_option (Camavel.Auth.Email_norm.normalize em))
-                in
-                Camavel_db.Query.exec ~name:"oauth.tx.insert_identity" tx
-                  insert_id_req
-                  ( new_identity_id (),
-                    uid_str,
-                    profile.provider,
-                    profile.provider_user_id,
-                    norm_email,
-                    now_str );
-                Ok (Linked_to_current_user cur_p, cur_p)
-            | _ -> (
-                match profile.email with
-                | None ->
-                    Error
-                      (Missing_verified_email_for_registration
-                         { provider = profile.provider })
-                | Some raw_email -> (
-                    match Camavel.Auth.Email_norm.normalize raw_email with
-                    | Error e ->
+                    match
+                      Option.bind
+                        (Camavel_db.Query.find_opt ~name:"oauth.tx.find_user_id"
+                           tx find_u_id_req uid_str)
+                        principal_of_user_row
+                    with
+                    | None ->
                         Error
-                          (Invalid_email
-                             (Camavel.Auth.Email_norm.error_to_string e))
-                    | Ok norm_email -> (
-                        match
-                          Option.bind
-                            (Camavel_db.Query.find_opt
-                               ~name:"oauth.tx.find_user_email" tx
-                               find_u_email_req norm_email)
-                            principal_of_user_row
-                        with
-                        | Some existing_user -> (
-                            if not profile.email_verified then
-                              Error
-                                (Unverified_email_link_blocked
-                                   {
-                                     provider = profile.provider;
-                                     email = norm_email;
-                                   })
-                            else
-                              match policy with
-                              | Require_explicit_link ->
+                          (Already_linked_to_another_user
+                             { provider = profile.provider })
+                    | Some principal ->
+                        let outcome =
+                          match mode with
+                          | Oauth_client.Link_existing_account ->
+                              Linked_to_current_user principal
+                          | Oauth_client.Login ->
+                              Logged_in_existing_identity principal
+                        in
+                        Ok (outcome, principal)))
+            | None -> (
+                match (mode, Camavel_http.Session.principal session) with
+                | Oauth_client.Link_existing_account, None ->
+                    Error Session_required
+                | Oauth_client.Link_existing_account, Some cur_p ->
+                    let uid_str =
+                      Camavel_shared.Ids.User_id.to_string cur_p.user_id
+                    in
+                    let norm_email =
+                      Option.bind profile.email (fun em ->
+                          Result.to_option
+                            (Camavel.Auth.Email_norm.normalize em))
+                    in
+                    Camavel_db.Query.exec ~name:"oauth.tx.insert_identity" tx
+                      insert_id_req
+                      ( new_identity_id (),
+                        uid_str,
+                        profile.provider,
+                        profile.provider_user_id,
+                        norm_email,
+                        now_str );
+                    Ok (Linked_to_current_user cur_p, cur_p)
+                | Oauth_client.Login, _ -> (
+                    match profile.email with
+                    | None ->
+                        Error
+                          (Missing_verified_email_for_registration
+                             { provider = profile.provider })
+                    | Some raw_email -> (
+                        match Camavel.Auth.Email_norm.normalize raw_email with
+                        | Error e ->
+                            Error
+                              (Invalid_email
+                                 (Camavel.Auth.Email_norm.error_to_string e))
+                        | Ok norm_email -> (
+                            match
+                              Option.bind
+                                (Camavel_db.Query.find_opt
+                                   ~name:"oauth.tx.find_user_email" tx
+                                   find_u_email_req norm_email)
+                                principal_of_user_row
+                            with
+                            | Some existing_user -> (
+                                if not profile.email_verified then
+                                  Error
+                                    (Unverified_email_link_blocked
+                                       {
+                                         provider = profile.provider;
+                                         email = norm_email;
+                                       })
+                                else
+                                  match policy with
+                                  | Require_explicit_link ->
+                                      Error
+                                        (Account_exists_requires_login_to_link
+                                           { email = norm_email })
+                                  | Auto_link_verified_only -> (
+                                      match existing_user.email_verified_at with
+                                      | None ->
+                                          Error
+                                            (Unverified_email_link_blocked
+                                               {
+                                                 provider = profile.provider;
+                                                 email = norm_email;
+                                               })
+                                      | Some _ ->
+                                          let uid_str =
+                                            Camavel_shared.Ids.User_id.to_string
+                                              existing_user.user_id
+                                          in
+                                          Camavel_db.Query.exec
+                                            ~name:"oauth.tx.auto_link_identity"
+                                            tx insert_id_req
+                                            ( new_identity_id (),
+                                              uid_str,
+                                              profile.provider,
+                                              profile.provider_user_id,
+                                              Some norm_email,
+                                              now_str );
+                                          Ok
+                                            ( Auto_linked_verified_user
+                                                existing_user,
+                                              existing_user )))
+                            | None ->
+                                if not allow_registration then
                                   Error
                                     (Account_exists_requires_login_to_link
                                        { email = norm_email })
-                              | Auto_link_verified_only -> (
-                                  match existing_user.email_verified_at with
-                                  | None ->
-                                      Error
-                                        (Unverified_email_link_blocked
-                                           {
-                                             provider = profile.provider;
-                                             email = norm_email;
-                                           })
-                                  | Some _ ->
-                                      let uid_str =
-                                        Camavel_shared.Ids.User_id.to_string
-                                          existing_user.user_id
-                                      in
-                                      Camavel_db.Query.exec
-                                        ~name:"oauth.tx.auto_link_identity" tx
-                                        insert_id_req
-                                        ( new_identity_id (),
-                                          uid_str,
-                                          profile.provider,
-                                          profile.provider_user_id,
-                                          Some norm_email,
-                                          now_str );
-                                      Ok
-                                        ( Auto_linked_verified_user existing_user,
-                                          existing_user )))
-                        | None ->
-                            if not allow_registration then
-                              Error
-                                (Account_exists_requires_login_to_link
-                                   { email = norm_email })
-                            else if not profile.email_verified then
-                              Error
-                                (Missing_verified_email_for_registration
-                                   { provider = profile.provider })
-                            else
-                              let uid = new_user_id () in
-                              let uid_str =
-                                Camavel_shared.Ids.User_id.to_string uid
-                              in
-                              Camavel_db.Query.exec ~name:"oauth.tx.insert_user"
-                                tx insert_u_req
-                                ( uid_str,
-                                  norm_email,
-                                  locked_oauth_password_sentinel,
-                                  Some now_str );
-                              Camavel_db.Query.exec
-                                ~name:"oauth.tx.insert_identity" tx
-                                insert_id_req
-                                ( new_identity_id (),
-                                  uid_str,
-                                  profile.provider,
-                                  profile.provider_user_id,
-                                  Some norm_email,
-                                  now_str );
-                              let principal : Camavel_http.Session.Principal.t =
-                                {
-                                  user_id = uid;
-                                  email = norm_email;
-                                  email_verified_at = Some now_str;
-                                }
-                              in
-                              Ok (Provisioned_new_user principal, principal))))))
-  in
-  match tx_res with
-  | Error _ as err -> err
-  | Ok (outcome, principal) ->
-      sign_in_session session principal;
-      Ok outcome
+                                else if not profile.email_verified then
+                                  Error
+                                    (Missing_verified_email_for_registration
+                                       { provider = profile.provider })
+                                else
+                                  let uid = new_user_id () in
+                                  let uid_str =
+                                    Camavel_shared.Ids.User_id.to_string uid
+                                  in
+                                  Camavel_db.Query.exec
+                                    ~name:"oauth.tx.insert_user" tx insert_u_req
+                                    ( uid_str,
+                                      norm_email,
+                                      locked_oauth_password_sentinel,
+                                      Some now_str );
+                                  Camavel_db.Query.exec
+                                    ~name:"oauth.tx.insert_identity" tx
+                                    insert_id_req
+                                    ( new_identity_id (),
+                                      uid_str,
+                                      profile.provider,
+                                      profile.provider_user_id,
+                                      Some norm_email,
+                                      now_str );
+                                  let principal :
+                                      Camavel_http.Session.Principal.t =
+                                    {
+                                      user_id = uid;
+                                      email = norm_email;
+                                      email_verified_at = Some now_str;
+                                    }
+                                  in
+                                  Ok (Provisioned_new_user principal, principal)
+                            )))))
+      in
+      match tx_res with
+      | Error _ as err -> err
+      | Ok (outcome, principal) ->
+          sign_in_session session principal;
+          Ok outcome)

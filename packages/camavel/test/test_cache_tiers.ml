@@ -361,8 +361,8 @@ let test_typed_contract_and_schema_drift () =
       let l2 = Cache.in_memory ~clock:clock_res ~max_entries:64 () in
       let tiered = Cache.Tiered.make ~l1 ~l2 ~l1_max_ttl_s:5.0 in
       Alcotest.(check bool)
-        "tiered locality is Shared_multi_instance" true
-        (Cache.locality tiered = Cache.Shared_multi_instance);
+        "tiered over in_memory L2 inherits Process_local" true
+        (Cache.locality tiered = Cache.Process_local);
 
       let uid =
         Result.get_ok
@@ -739,7 +739,22 @@ let test_cache_validation_and_increment () =
   custom.flush ();
   Alcotest.(check int64)
     "custom increment" 0L
-    (custom.increment ~key:"x" ~by:1L ~ttl_s:1.0)
+    (custom.increment ~key:"x" ~by:1L ~ttl_s:1.0);
+
+  let local_l1 = Cache.in_memory ~clock () in
+  let local_l2 = Cache.in_memory ~clock () in
+  let tiered_local =
+    Cache.Tiered.make ~l1:local_l1 ~l2:local_l2 ~l1_max_ttl_s:5.0
+  in
+  Alcotest.(check bool)
+    "tiered over Process_local L2 inherits Process_local" true
+    (Cache.locality tiered_local = Cache.Process_local);
+  let tiered_shared =
+    Cache.Tiered.make ~l1:local_l1 ~l2:custom ~l1_max_ttl_s:5.0
+  in
+  Alcotest.(check bool)
+    "tiered over Shared_multi_instance L2 inherits Shared_multi_instance" true
+    (Cache.locality tiered_shared = Cache.Shared_multi_instance)
 
 let () =
   Alcotest.run "test_cache_tiers"

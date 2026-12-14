@@ -671,8 +671,7 @@ module Tiered = struct
     in
     Driver.make
       ~driver_name:("tiered_" ^ l2.driver_name)
-      ~locality:Shared_multi_instance ~get ~put ~remember ~forget ~flush
-      ~increment
+      ~locality:(locality l2) ~get ~put ~remember ~forget ~flush ~increment
 end
 
 module Typed = struct

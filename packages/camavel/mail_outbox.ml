@@ -195,7 +195,7 @@ let mark_failed_req =
     Caqti_request.Infix.(
       (Caqti_type.(t3 string string int64) ->. Caqti_type.unit)
       @@ "UPDATE mail_outbox_audit SET status = 'failed', driver = ?, \
-          last_error = ? WHERE job_id = ?")
+          last_error = ? WHERE job_id = ? AND status <> 'sent'")
 
 let format_decode_errors (errs : Camavel_http.Contract_yojson.decode_error list)
     =

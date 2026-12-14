@@ -450,19 +450,27 @@ let websocket ~hub ?(initial_channels = []) ~principal req =
                                   let seen : (string, unit) Hashtbl.t =
                                     Hashtbl.create 16
                                   in
+                                  let buffering = ref true in
+                                  let buffered_live : event Queue.t =
+                                    Queue.create ()
+                                  in
                                   let seen_mu = Stdlib.Mutex.create () in
                                   match
                                     broker.subscribe ~sw:conn_sw ~channel
                                       ~on_event:(fun ev ->
-                                        let skip =
+                                        let push_now =
                                           Stdlib.Mutex.protect seen_mu
                                             (fun () ->
-                                              if Hashtbl.mem seen ev.id then (
+                                              if !buffering then (
+                                                Queue.add ev buffered_live;
+                                                false)
+                                              else if Hashtbl.mem seen ev.id
+                                              then (
                                                 Hashtbl.remove seen ev.id;
-                                                true)
-                                              else false)
+                                                false)
+                                              else true)
                                         in
-                                        if not skip then
+                                        if push_now then
                                           Bounded_queue.push queue
                                             (ws_text_frame (ws_json_event ev)))
                                   with
@@ -472,7 +480,7 @@ let websocket ~hub ?(initial_channels = []) ~principal req =
                                            (ws_json_error ~channel
                                               ~code:"broker_error" ~message:msg
                                               ()))
-                                  | Ok sub -> (
+                                  | Ok sub ->
                                       Eio.Mutex.use_rw ~protect:true subs_mu
                                         (fun () ->
                                           Hashtbl.replace subs channel sub);
@@ -481,7 +489,7 @@ let websocket ~hub ?(initial_channels = []) ~principal req =
                                         (ws_text_frame
                                            (ws_json_ack ~typ:"subscribed"
                                               ~channel));
-                                      match last_event_id with
+                                      (match last_event_id with
                                       | Some lid
                                         when String.length (String.trim lid) > 0
                                         -> (
@@ -502,7 +510,43 @@ let websocket ~hub ?(initial_channels = []) ~principal req =
                                                        (ws_json_event ev)))
                                                 evs
                                           | Error _ -> ())
-                                      | _ -> ())
+                                      | _ -> ());
+                                      let rec drain_buffered () =
+                                        let batch =
+                                          Stdlib.Mutex.protect seen_mu
+                                            (fun () ->
+                                              if Queue.is_empty buffered_live
+                                              then (
+                                                buffering := false;
+                                                None)
+                                              else
+                                                let items = ref [] in
+                                                while
+                                                  not
+                                                    (Queue.is_empty
+                                                       buffered_live)
+                                                do
+                                                  let ev =
+                                                    Queue.take buffered_live
+                                                  in
+                                                  if Hashtbl.mem seen ev.id then
+                                                    Hashtbl.remove seen ev.id
+                                                  else items := ev :: !items
+                                                done;
+                                                Some (List.rev !items))
+                                        in
+                                        match batch with
+                                        | None -> ()
+                                        | Some evs ->
+                                            List.iter
+                                              (fun (ev : event) ->
+                                                Bounded_queue.push queue
+                                                  (ws_text_frame
+                                                     (ws_json_event ev)))
+                                              evs;
+                                            drain_buffered ()
+                                      in
+                                      drain_buffered ()
                             in
                             let unsubscribe_channel ~channel =
                               let removed_opt =

@@ -571,6 +571,14 @@ let run_e2e ~sw ~stdenv ~pool ~database_url =
       [ "privacy:unlink"; "--owner"; live_sk; "--json" ];
       [ "webhook:status"; "--database-url"; whsec; "--json" ];
       [ "customer:reconcile"; "--stripe-customer"; live_sk; "--json" ];
+      [
+        "config:check";
+        "--env";
+        "production";
+        "--api-base";
+        "https://" ^ live_sk ^ "@api.stripe.com?secret=" ^ whsec;
+        "--json";
+      ];
     ]
 
 let run_fixture pool uri =

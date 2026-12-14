@@ -341,7 +341,11 @@ let config_check_action env_opt api_base_opt =
                      ("version", `String (Stripe.Config.api_version cfg));
                    ])
           | Error err ->
-              let msg = Stripe.Config.error_to_string err in
+              let msg =
+                scrub_secrets
+                  ~secrets:[ secret_key; webhook_secret ]
+                  (Stripe.Config.error_to_string err)
+              in
               add_check
                 (`Assoc
                    [

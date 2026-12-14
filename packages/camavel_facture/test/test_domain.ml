@@ -309,7 +309,24 @@ let test_stripe_config_guardrails_and_redaction () =
     (contains "whsec_super_secret_webhook_signing_key" rendered);
   Alcotest.(check bool)
     "pp shows <REDACTED>" true
-    (contains "<REDACTED>" rendered)
+    (contains "<REDACTED>" rendered);
+  Alcotest.(check bool)
+    "Reconcile.current_event_id returns None outside Eio" true
+    (Option.is_none (Stripe.Reconcile.current_event_id ()));
+  match
+    Stripe.Config.make ~secret_key:live_sk ~webhook_secret:whsec
+      ~api_base:"https://user:secret_pass_token@api.stripe.com?key=secret_query"
+      ~environment:Stripe.Config.Production ()
+  with
+  | Ok _ -> Alcotest.fail "Expected Invalid_api_base for URL with userinfo"
+  | Error err ->
+      let msg = Stripe.Config.error_to_string err in
+      Alcotest.(check bool)
+        "userinfo secret absent from Invalid_api_base" false
+        (contains "secret_pass_token" msg);
+      Alcotest.(check bool)
+        "query secret absent from Invalid_api_base" false
+        (contains "secret_query" msg)
 
 let () =
   Alcotest.run "camavel_facture_domain"

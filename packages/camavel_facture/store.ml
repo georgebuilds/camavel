@@ -778,16 +778,19 @@ let upsert_customer_pg_req =
         ?::text::uuid, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::timestamptz, \
         ?::timestamptz, ?::timestamptz, ?::timestamptz) ON CONFLICT \
         (stripe_customer_id) DO UPDATE SET pm_kind = \
-        COALESCE(EXCLUDED.pm_kind, billing_customers.pm_kind), pm_brand = \
-        COALESCE(EXCLUDED.pm_brand, billing_customers.pm_brand), pm_last4 = \
-        COALESCE(EXCLUDED.pm_last4, billing_customers.pm_last4), pm_exp_month \
-        = COALESCE(EXCLUDED.pm_exp_month, billing_customers.pm_exp_month), \
-        pm_exp_year = COALESCE(EXCLUDED.pm_exp_year, \
-        billing_customers.pm_exp_year), tax_exempt = EXCLUDED.tax_exempt, \
-        trial_ends_at = COALESCE(EXCLUDED.trial_ends_at, \
-        billing_customers.trial_ends_at), last_stripe_sync_at = \
-        EXCLUDED.last_stripe_sync_at, updated_at = EXCLUDED.updated_at WHERE \
-        billing_customers.anonymized_at IS NULL RETURNING " ^ cust_cols_pg)
+        COALESCE(EXCLUDED.pm_kind, billing_customers.pm_kind), pm_brand = CASE \
+        WHEN EXCLUDED.pm_kind IS NOT NULL THEN EXCLUDED.pm_brand ELSE \
+        billing_customers.pm_brand END, pm_last4 = CASE WHEN EXCLUDED.pm_kind \
+        IS NOT NULL THEN EXCLUDED.pm_last4 ELSE billing_customers.pm_last4 \
+        END, pm_exp_month = CASE WHEN EXCLUDED.pm_kind IS NOT NULL THEN \
+        EXCLUDED.pm_exp_month ELSE billing_customers.pm_exp_month END, \
+        pm_exp_year = CASE WHEN EXCLUDED.pm_kind IS NOT NULL THEN \
+        EXCLUDED.pm_exp_year ELSE billing_customers.pm_exp_year END, \
+        tax_exempt = EXCLUDED.tax_exempt, trial_ends_at = \
+        COALESCE(EXCLUDED.trial_ends_at, billing_customers.trial_ends_at), \
+        last_stripe_sync_at = EXCLUDED.last_stripe_sync_at, updated_at = \
+        EXCLUDED.updated_at WHERE billing_customers.anonymized_at IS NULL \
+        RETURNING " ^ cust_cols_pg)
 
 let upsert_customer_sqlite_req =
   Caqti_request.Infix.(
@@ -804,12 +807,14 @@ let upsert_customer_sqlite_req =
         last_stripe_sync_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, \
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (stripe_customer_id) DO \
         UPDATE SET pm_kind = COALESCE(EXCLUDED.pm_kind, \
-        billing_customers.pm_kind), pm_brand = COALESCE(EXCLUDED.pm_brand, \
-        billing_customers.pm_brand), pm_last4 = COALESCE(EXCLUDED.pm_last4, \
-        billing_customers.pm_last4), pm_exp_month = \
-        COALESCE(EXCLUDED.pm_exp_month, billing_customers.pm_exp_month), \
-        pm_exp_year = COALESCE(EXCLUDED.pm_exp_year, \
-        billing_customers.pm_exp_year), tax_exempt = EXCLUDED.tax_exempt, \
+        billing_customers.pm_kind), pm_brand = CASE WHEN EXCLUDED.pm_kind IS \
+        NOT NULL THEN EXCLUDED.pm_brand ELSE billing_customers.pm_brand END, \
+        pm_last4 = CASE WHEN EXCLUDED.pm_kind IS NOT NULL THEN \
+        EXCLUDED.pm_last4 ELSE billing_customers.pm_last4 END, pm_exp_month = \
+        CASE WHEN EXCLUDED.pm_kind IS NOT NULL THEN EXCLUDED.pm_exp_month ELSE \
+        billing_customers.pm_exp_month END, pm_exp_year = CASE WHEN \
+        EXCLUDED.pm_kind IS NOT NULL THEN EXCLUDED.pm_exp_year ELSE \
+        billing_customers.pm_exp_year END, tax_exempt = EXCLUDED.tax_exempt, \
         trial_ends_at = COALESCE(EXCLUDED.trial_ends_at, \
         billing_customers.trial_ends_at), last_stripe_sync_at = \
         EXCLUDED.last_stripe_sync_at, updated_at = EXCLUDED.updated_at WHERE \

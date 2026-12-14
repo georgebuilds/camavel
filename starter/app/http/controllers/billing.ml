@@ -159,22 +159,21 @@ let pop_flashes session =
   in
   (find "success", find "error")
 
-let pick_primary_subscription (subs : Facture.Subscription.t list) =
-  let non_terminal =
+let pick_primary_subscription ~now (subs : Facture.Subscription.t list) =
+  let live =
     List.filter
       (fun (s : Facture.Subscription.t) ->
-        s.stripe_status <> Facture.Subscription.Canceled
-        && s.stripe_status <> Facture.Subscription.Incomplete_expired)
+        not (Facture.Subscription.has_ended ~now s))
       subs
   in
   match
     List.find_opt
       (fun (s : Facture.Subscription.t) ->
         String.equal s.subscription_name Facture.Subscription.default_name)
-      non_terminal
+      live
   with
   | Some s -> Some s
-  | None -> List.nth_opt non_terminal 0
+  | None -> List.nth_opt live 0
 
 let subscription_primary_price_string (sub : Facture.Subscription.t) =
   match sub.primary_price_id with
@@ -279,7 +278,7 @@ let build_props (ctx : Context.t) (principal : Http.Session.Principal.t) req =
         | Some "success", None -> open_checkout_opt
         | _ -> None
       in
-      let active_sub_opt = pick_primary_subscription subs in
+      let active_sub_opt = pick_primary_subscription ~now subs in
       let sub_summary_opt, swap_target_price, swap_target_label =
         match active_sub_opt with
         | None -> (None, None, None)
@@ -573,13 +572,14 @@ let open_portal (ctx : Context.t) (principal : Http.Session.Principal.t) () req
   let return_path = safe_return_path fields in
   require_billing_service ctx session req ~return_path (fun svc ->
       let owner = Facture.Billable.of_principal principal in
+      let now = now_ptime ctx in
       let flow =
         match field_opt fields "flow" with
         | Some "payment_method_update" ->
             Some Facture.Stripe.Portal.Payment_method_update
         | Some "subscription_cancel" -> (
             match
-              pick_primary_subscription
+              pick_primary_subscription ~now
                 (Facture.Store.list_subscriptions_for_owner ctx.env.db owner)
             with
             | Some sub ->
@@ -589,7 +589,7 @@ let open_portal (ctx : Context.t) (principal : Http.Session.Principal.t) () req
             | None -> None)
         | Some "subscription_update" -> (
             match
-              pick_primary_subscription
+              pick_primary_subscription ~now
                 (Facture.Store.list_subscriptions_for_owner ctx.env.db owner)
             with
             | Some sub ->
@@ -613,8 +613,9 @@ let with_active_sub (ctx : Context.t) (principal : Http.Session.Principal.t)
     session req ~return_path f =
   require_billing_service ctx session req ~return_path (fun svc ->
       let owner = Facture.Billable.of_principal principal in
+      let now = now_ptime ctx in
       match
-        pick_primary_subscription
+        pick_primary_subscription ~now
           (Facture.Store.list_subscriptions_for_owner ctx.env.db owner)
       with
       | None ->

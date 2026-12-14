@@ -1268,7 +1268,9 @@ module Reconcile = struct
   let current_event_id_key : Ids.Event_id.t Eio.Fiber.key =
     Eio.Fiber.create_key ()
 
-  let current_event_id () = Eio.Fiber.get current_event_id_key
+  let current_event_id () =
+    try Eio.Fiber.get current_event_id_key
+    with Stdlib.Effect.Unhandled _ -> None
 
   let is_terminal_webhook_status = function
     | Store.Processed | Store.Ignored -> true

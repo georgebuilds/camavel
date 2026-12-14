@@ -90,11 +90,20 @@ let serve ~sw ~env ~http_config ~tls_config ~bind ?redirect_http_port
               (`Unix path)
         | `Tcp (h, port) ->
             let ip =
-              let low = String.lowercase_ascii (String.trim h) in
+              let raw_host = String.trim h in
+              let host =
+                let len = String.length raw_host in
+                if len >= 2 && raw_host.[0] = '[' && raw_host.[len - 1] = ']'
+                then String.sub raw_host 1 (len - 2)
+                else raw_host
+              in
+              let low = String.lowercase_ascii host in
               if low = "localhost" || low = "127.0.0.1" then
                 Eio.Net.Ipaddr.V4.loopback
               else if low = "0.0.0.0" then Eio.Net.Ipaddr.V4.any
-              else Eio_unix.Net.Ipaddr.of_unix (Unix.inet_addr_of_string h)
+              else if low = "::1" then Eio.Net.Ipaddr.V6.loopback
+              else if low = "::" then Eio.Net.Ipaddr.V6.any
+              else Eio_unix.Net.Ipaddr.of_unix (Unix.inet_addr_of_string host)
             in
             Eio.Net.listen net ~sw:srv_sw ~backlog:128 ~reuse_addr:true
               (`Tcp (ip, port))

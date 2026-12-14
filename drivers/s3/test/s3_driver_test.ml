@@ -774,6 +774,53 @@ let test_presigned_urls_live_and_expiry () =
         "expired presigned GET returns 403" 403
         (Http.Status.to_int (Http.Response.status resp_expired)))
 
+let test_put_stream_mkdirs_returns_io_error () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net env in
+  let fs = Eio.Stdenv.fs env in
+  let clock = Eio.Stdenv.clock env in
+  let tmp_file =
+    Filename.concat
+      (Filename.get_temp_dir_name ())
+      (Printf.sprintf "camavel_s3_not_a_dir_%d" (Unix.getpid ()))
+  in
+  Out_channel.with_open_bin tmp_file (fun oc -> output_string oc "blocker");
+  Fun.protect
+    ~finally:(fun () -> try Unix.unlink tmp_file with Unix.Unix_error _ -> ())
+    (fun () ->
+      S3_mock_server.with_server ~sw ~net ~clock
+        ~credentials:aws_ref_credentials ~bucket:"err-bucket" (fun mock ->
+          let cfg =
+            Result.get_ok
+              (S3_driver.Config.minio
+                 ~endpoint:(Uri.to_string (S3_mock_server.endpoint_uri mock))
+                 ~bucket:"err-bucket" ~region:"us-east-1"
+                 ~access_key_id:aws_ref_credentials.access_key_id
+                 ~secret_access_key:aws_ref_credentials.secret_access_key ())
+          in
+          let bad_scratch = Eio.Path.(fs / tmp_file / "nested") in
+          let drv =
+            S3_driver.make ~config:cfg ~net ~fs ~clock ~scratch_dir:bad_scratch
+              ()
+          in
+          let storage = S3_driver.to_storage drv in
+          let src =
+            (Eio.Flow.string_source "payload"
+              :> Eio.Flow.source_ty Eio.Resource.t)
+          in
+          match
+            storage.put_stream ~key:"docs/fail.txt" ~content_type:"text/plain"
+              src
+          with
+          | Error (`Io_error _) -> ()
+          | Ok _ ->
+              Alcotest.fail
+                "expected Io_error when scratch_dir cannot be created"
+          | Error err ->
+              Alcotest.failf "expected Io_error, got %a"
+                Camavel.Storage.pp_error err))
+
 let () =
   Alcotest.run "camavel_driver_s3"
     [
@@ -803,6 +850,9 @@ let () =
             "16 MiB fixed-length streaming PUT/GET, RSS < 8 MiB, 0 scratch \
              files, quota overflow"
             `Quick test_streaming_16mib_put_get_and_quota;
+          Alcotest.test_case
+            "put_stream returns Error Io_error when scratch_dir mkdirs fails"
+            `Quick test_put_stream_mkdirs_returns_io_error;
         ] );
       ( "Head_delete_errors",
         [

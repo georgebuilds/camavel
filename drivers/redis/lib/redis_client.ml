@@ -155,41 +155,47 @@ let open_connection ~sw ~net ~clock ?tls_upgrader (cfg : Redis_config.t) =
                     Camavel.Secret.expose_for_crypto pass;
                   ]
             in
-            match
-              send_raw_on_conn ~clock ~timeout_s:cfg.connect_timeout_s ~cfg conn
-                hello_args
-            with
-            | Error _ as err ->
-                close_conn conn;
-                err
-            | Ok (Resp3.Simple_error { code; message })
-            | Ok (Resp3.Bulk_error { code; message }) ->
-                close_conn conn;
-                let clean = sanitize_error_msg cfg message in
-                if
-                  String.equal code "WRONGPASS"
-                  || String.equal code "NOAUTH" || String.equal code "NOPERM"
-                then Error (Auth_failed (code ^ ": " ^ clean))
-                else Error (Server_error { code; message = clean })
-            | Ok _ -> (
-                if cfg.database = 0 then Ok conn
-                else
-                  match
-                    send_raw_on_conn ~clock ~timeout_s:cfg.connect_timeout_s
-                      ~cfg conn
-                      [ "SELECT"; string_of_int cfg.database ]
-                  with
-                  | Ok (Resp3.Simple_string _) -> Ok conn
-                  | Ok (Resp3.Simple_error { code; message })
-                  | Ok (Resp3.Bulk_error { code; message }) ->
-                      close_conn conn;
-                      Error
-                        (Server_error
-                           { code; message = sanitize_error_msg cfg message })
-                  | Ok _ -> Ok conn
-                  | Error _ as err ->
-                      close_conn conn;
-                      err)))
+            let handshake () =
+              match
+                send_raw_on_conn ~clock ~timeout_s:cfg.connect_timeout_s ~cfg
+                  conn hello_args
+              with
+              | Error _ as err ->
+                  close_conn conn;
+                  err
+              | Ok (Resp3.Simple_error { code; message })
+              | Ok (Resp3.Bulk_error { code; message }) ->
+                  close_conn conn;
+                  let clean = sanitize_error_msg cfg message in
+                  if
+                    String.equal code "WRONGPASS"
+                    || String.equal code "NOAUTH" || String.equal code "NOPERM"
+                  then Error (Auth_failed (code ^ ": " ^ clean))
+                  else Error (Server_error { code; message = clean })
+              | Ok _ -> (
+                  if cfg.database = 0 then Ok conn
+                  else
+                    match
+                      send_raw_on_conn ~clock ~timeout_s:cfg.connect_timeout_s
+                        ~cfg conn
+                        [ "SELECT"; string_of_int cfg.database ]
+                    with
+                    | Ok (Resp3.Simple_string _) -> Ok conn
+                    | Ok (Resp3.Simple_error { code; message })
+                    | Ok (Resp3.Bulk_error { code; message }) ->
+                        close_conn conn;
+                        Error
+                          (Server_error
+                             { code; message = sanitize_error_msg cfg message })
+                    | Ok _ -> Ok conn
+                    | Error _ as err ->
+                        close_conn conn;
+                        err)
+            in
+            try handshake ()
+            with exn ->
+              Eio.Cancel.protect (fun () -> close_conn conn);
+              raise exn))
 
 type t = {
   sw : Eio.Switch.t;
@@ -530,39 +536,68 @@ module Subscriber = struct
                 match step with
                 | `Closed -> `Stop_daemon
                 | `Retry -> (
-                    match
-                      open_connection ~sw ~net:generic_net ~clock ?tls_upgrader
-                        config
-                    with
-                    | Error _ -> reconnect_loop (attempt + 1)
-                    | Ok new_conn ->
-                        Eio.Mutex.use_rw ~protect:true t.write_mu (fun () ->
-                            t.conn_ref := Some new_conn);
-                        let active =
-                          Eio.Mutex.use_rw ~protect:true t.channels_mu
-                            (fun () ->
-                              Hashtbl.fold
-                                (fun ch () acc -> ch :: acc)
-                                t.channels [])
-                        in
-                        let resub_ok =
-                          List.for_all
-                            (fun ch ->
-                              match send_on_sub t [ "SUBSCRIBE"; ch ] with
-                              | Ok () -> true
-                              | Error _ -> false)
-                            active
-                        in
-                        if not resub_ok then (
+                    let open_step =
+                      Eio.Fiber.first
+                        (fun () ->
+                          Eio.Promise.await t.stop_p;
+                          `Closed)
+                        (fun () ->
+                          `Opened
+                            (open_connection ~sw ~net:generic_net ~clock
+                               ?tls_upgrader config))
+                    in
+                    match open_step with
+                    | `Closed -> `Stop_daemon
+                    | `Opened (Error _) ->
+                        if Atomic.get t.closed then `Stop_daemon
+                        else reconnect_loop (attempt + 1)
+                    | `Opened (Ok new_conn) ->
+                        let installed =
                           Eio.Mutex.use_rw ~protect:true t.write_mu (fun () ->
-                              match !(t.conn_ref) with
-                              | Some c when c == new_conn -> t.conn_ref := None
-                              | _ -> ());
+                              if Atomic.get t.closed then false
+                              else (
+                                t.conn_ref := Some new_conn;
+                                true))
+                        in
+                        if not installed then (
                           close_conn new_conn;
-                          reconnect_loop (attempt + 1))
-                        else (
-                          Option.iter (fun f -> f ~attempt) on_reconnect;
-                          outer_loop 0 new_conn))
+                          `Stop_daemon)
+                        else
+                          let active =
+                            Eio.Mutex.use_rw ~protect:true t.channels_mu
+                              (fun () ->
+                                Hashtbl.fold
+                                  (fun ch () acc -> ch :: acc)
+                                  t.channels [])
+                          in
+                          let resub_ok =
+                            List.for_all
+                              (fun ch ->
+                                match send_on_sub t [ "SUBSCRIBE"; ch ] with
+                                | Ok () -> true
+                                | Error _ -> false)
+                              active
+                          in
+                          if not resub_ok then (
+                            Eio.Mutex.use_rw ~protect:true t.write_mu (fun () ->
+                                match !(t.conn_ref) with
+                                | Some c when c == new_conn ->
+                                    t.conn_ref := None
+                                | _ -> ());
+                            close_conn new_conn;
+                            if Atomic.get t.closed then `Stop_daemon
+                            else reconnect_loop (attempt + 1))
+                          else if Atomic.get t.closed then (
+                            Eio.Mutex.use_rw ~protect:true t.write_mu (fun () ->
+                                match !(t.conn_ref) with
+                                | Some c when c == new_conn ->
+                                    t.conn_ref := None
+                                | _ -> ());
+                            close_conn new_conn;
+                            `Stop_daemon)
+                          else (
+                            Option.iter (fun f -> f ~attempt) on_reconnect;
+                            outer_loop 0 new_conn))
             in
             outer_loop 0 first_conn);
         Ok t

@@ -538,6 +538,41 @@ let test_rate_limit_broker_and_wakeup () =
   Alcotest.(check bool) "allowed after sliding window" true d4.allowed;
   Alcotest.(check int) "remaining 3 after slide" 3 d4.remaining;
 
+  (* Multi-instance rate limiters hitting Redis in the exact same millisecond
+     with seq=0 must produce distinct ZADD members so ZCARD never undercounts. *)
+  let rl_inst_a =
+    Redis_rate_limit.create ~clock:mclock
+      ~hmac_subkey:"hmac-test-subkey-32bytes" client
+    |> Redis_rate_limit.to_store
+  in
+  let rl_inst_b =
+    Redis_rate_limit.create ~clock:mclock
+      ~hmac_subkey:"hmac-test-subkey-32bytes" client
+    |> Redis_rate_limit.to_store
+  in
+  let multi_rule =
+    Camavel_http.Rate_limit.Rule.fixed_window ~name:"api.multi_node" ~limit:2
+      ~window_s:10 ~cost:1
+      ~key_by:(Camavel_http.Rate_limit.Key_by.ip ())
+      ()
+  in
+  let ma =
+    Camavel_http.Rate_limit.Store.check rl_inst_a multi_rule
+      ~actor_key:"same-ip"
+  in
+  let mb =
+    Camavel_http.Rate_limit.Store.check rl_inst_b multi_rule
+      ~actor_key:"same-ip"
+  in
+  let mc =
+    Camavel_http.Rate_limit.Store.check rl_inst_b multi_rule
+      ~actor_key:"same-ip"
+  in
+  Alcotest.(check int) "instance A hit 1 remaining" 1 ma.remaining;
+  Alcotest.(check int)
+    "instance B hit 2 remaining (no nonce collision)" 0 mb.remaining;
+  Alcotest.(check bool) "third hit blocked across instances" false mc.allowed;
+
   (* 2. Cross-instance Redis_broker fanout across two independent Realtime.Hubs + reconnect *)
   let client2 = Result.get_ok (Redis_client.create ~sw ~net ~clock cfg) in
   let broker1 =
@@ -659,6 +694,36 @@ let test_rate_limit_broker_and_wakeup () =
                 "listen_wakeups >= 1" true (s.listen_wakeups >= 1);
               Alcotest.(check int) "succeeded 1 job" 1 s.succeeded))
 
+let test_subscriber_close_during_reconnect () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net env in
+  let clock = Eio.Stdenv.clock env in
+  let mock = Resp3_mock_server.start ~sw ~net ~clock () in
+  let cfg =
+    Result.get_ok
+      (Redis_config.of_uri ~key_prefix:"subclose" (Resp3_mock_server.uri mock))
+  in
+  let reconnected_after_close = Atomic.make false in
+  let closed_flag = Atomic.make false in
+  let sub =
+    Result.get_ok
+      (Redis_client.Subscriber.start ~sw ~net ~clock ~config:cfg
+         ~on_message:(fun ~channel:_ ~payload:_ -> ())
+         ~on_reconnect:(fun ~attempt:_ ->
+           if Atomic.get closed_flag then
+             Atomic.set reconnected_after_close true)
+         ())
+  in
+  (* Disconnect with zero active subscriptions, then close immediately *)
+  Resp3_mock_server.drop_subscribers mock;
+  Atomic.set closed_flag true;
+  Redis_client.Subscriber.close sub;
+  Eio.Time.sleep clock 0.08;
+  Alcotest.(check bool)
+    "on_reconnect never fired after close" false
+    (Atomic.get reconnected_after_close)
+
 let test_optional_live_redis () =
   match Sys.getenv_opt "REDIS_URL" with
   | None | Some "" -> ()
@@ -710,6 +775,9 @@ let () =
             "Lua EVALSHA rate limit, multi-hub Redis_broker fanout, and \
              Redis_wakeup"
             `Quick test_rate_limit_broker_and_wakeup;
+          Alcotest.test_case
+            "Subscriber close during reconnect never fires on_reconnect" `Quick
+            test_subscriber_close_during_reconnect;
           Alcotest.test_case "Optional live REDIS_URL smoke test" `Quick
             test_optional_live_redis;
         ] );

@@ -696,6 +696,7 @@
         "modules": [
           "Billable",
           "Camavel_facture",
+          "Config_check",
           "Entitlement",
           "Ids",
           "Mailables",
@@ -716,6 +717,10 @@
           {
             "name": "Camavel_facture",
             "apiHref": "/api/camavel_facture/Camavel_facture/index.html"
+          },
+          {
+            "name": "Config_check",
+            "apiHref": "/api/camavel_facture/Camavel_facture/Config_check/index.html"
           },
           {
             "name": "Entitlement",

@@ -249,6 +249,12 @@ const SECTIONS = [
           'Optional camavel_sanctum opam package for Sanctum-style personal access tokens: hashed 256-bit bearer secrets, strict Authorization parsing, registered fail-closed abilities, required expiry, dual-dialect storage, and an audit trail.',
       },
       {
+        rel: 'guide/facture.md',
+        title: 'Stripe billing (camavel_facture)',
+        description:
+          'Optional camavel_facture opam package for first-party Stripe billing: hosted Checkout reservations, multi-item subscriptions, Billing Portal redirects, on-demand hosted invoices, Stripe Tax and Tax IDs, Billing Meters, dunning hooks and mailables, GDPR privacy unlinking, retention pruning, Config_check preflight, incremental adoption hooks, compile-time billing_scope entitlement gates, and the standalone camavel-facture CLI.',
+      },
+      {
         rel: 'guide/realtime-channels.md',
         title: 'Realtime channels (SSE and WebSockets)',
         description:

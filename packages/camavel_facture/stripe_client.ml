@@ -51,21 +51,27 @@ let sanitize_api_base_for_error raw =
     String.map
       (fun c ->
         let code = Char.code c in
-        if code < 0x20 || code = 0x7f then '?' else c)
+        if code < 0x20 || code = 0x7f then '_' else c)
       raw
   in
   let uri = Uri.of_string cleaned in
-  let uri =
-    match Uri.userinfo uri with
-    | Some _ -> Uri.with_userinfo uri (Some "REDACTED")
-    | None -> uri
-  in
-  let uri =
-    match Uri.verbatim_query uri with
-    | Some _ -> Uri.with_query uri []
-    | None -> uri
-  in
-  Uri.to_string (Uri.with_fragment uri None)
+  match (Uri.scheme uri, Uri.host uri, Uri.userinfo uri) with
+  | None, _, _ | _, None, _ -> "<redacted>"
+  | Some _, Some host, None
+    when String.length host = 0 || String.contains cleaned '@' ->
+      "<redacted>"
+  | Some scheme, Some host, userinfo_opt ->
+      if
+        String.length host = 0
+        || String.contains host ' ' || String.contains host '@'
+      then "<redacted>"
+      else
+        let base =
+          Uri.make ~scheme
+            ?userinfo:(Option.map (fun _ -> "REDACTED") userinfo_opt)
+            ~host ?port:(Uri.port uri) ()
+        in
+        Uri.to_string base
 
 let config_error_to_string = function
   | Invalid_secret_key_prefix ->

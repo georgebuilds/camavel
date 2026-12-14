@@ -313,20 +313,35 @@ let test_stripe_config_guardrails_and_redaction () =
   Alcotest.(check bool)
     "Reconcile.current_event_id returns None outside Eio" true
     (Option.is_none (Stripe.Reconcile.current_event_id ()));
-  match
-    Stripe.Config.make ~secret_key:live_sk ~webhook_secret:whsec
-      ~api_base:"https://user:secret_pass_token@api.stripe.com?key=secret_query"
-      ~environment:Stripe.Config.Production ()
-  with
-  | Ok _ -> Alcotest.fail "Expected Invalid_api_base for URL with userinfo"
-  | Error err ->
-      let msg = Stripe.Config.error_to_string err in
-      Alcotest.(check bool)
-        "userinfo secret absent from Invalid_api_base" false
-        (contains "secret_pass_token" msg);
-      Alcotest.(check bool)
-        "query secret absent from Invalid_api_base" false
-        (contains "secret_query" msg)
+  let check_api_base_redacted ~label ~api_base ~forbidden =
+    match
+      Stripe.Config.make ~secret_key:live_sk ~webhook_secret:whsec ~api_base
+        ~environment:Stripe.Config.Production ()
+    with
+    | Ok _ -> Alcotest.fail ("Expected Invalid_api_base for " ^ label)
+    | Error err ->
+        let msg = Stripe.Config.error_to_string err in
+        List.iter
+          (fun secret_part ->
+            Alcotest.(check bool)
+              (Printf.sprintf "%s omits %s" label secret_part)
+              false (contains secret_part msg))
+          forbidden
+  in
+  check_api_base_redacted ~label:"userinfo+query+path"
+    ~api_base:
+      "https://user:secret_pass_token@api.stripe.com/secret_path?key=secret_query#frag_secret"
+    ~forbidden:
+      [ "secret_pass_token"; "secret_path"; "secret_query"; "frag_secret" ];
+  check_api_base_redacted ~label:"control-char-before-at"
+    ~api_base:"https://sk_live_secret\n@api.stripe.com"
+    ~forbidden:[ "sk_live_secret" ];
+  check_api_base_redacted ~label:"whitespace-userinfo"
+    ~api_base:"http://user:secret pass@api.stripe.com"
+    ~forbidden:[ "secret"; "pass" ];
+  check_api_base_redacted ~label:"bare-secret"
+    ~api_base:"sk_live_bare_secret_token"
+    ~forbidden:[ "sk_live_bare_secret_token" ]
 
 let () =
   Alcotest.run "camavel_facture_domain"

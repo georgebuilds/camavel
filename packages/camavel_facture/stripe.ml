@@ -537,56 +537,77 @@ module Checkout = struct
                              customer.stripe_customer_id);
                         match idempotency_key with
                         | Some explicit_key -> (
+                            let validate_existing
+                                (found : Store.checkout_session) =
+                              let owner_ok =
+                                found.customer_id = Some customer.id
+                              in
+                              let fp_ok =
+                                found.request_fingerprint
+                                = Some request_fingerprint
+                              in
+                              if not (owner_ok && fp_ok) then
+                                Error
+                                  (Invalid_input
+                                     "idempotency_key was already used for a \
+                                      different checkout request")
+                              else
+                                match found.status with
+                                | Store.Complete ->
+                                    Error
+                                      (Invalid_input
+                                         "Checkout session for idempotency_key \
+                                          is already complete")
+                                | Store.Expired | Store.Failed ->
+                                    Error
+                                      (Invalid_input
+                                         "Checkout session for idempotency_key \
+                                          is already terminal")
+                                | Store.Reserved | Store.Open ->
+                                    Ok (`Existing found)
+                            in
                             match
                               Store.find_checkout_by_idempotency_key_tx tx
                                 explicit_key
                             with
-                            | Some found -> (
-                                let owner_ok =
-                                  found.customer_id = Some customer.id
-                                in
-                                let fp_ok =
-                                  found.request_fingerprint
-                                  = Some request_fingerprint
-                                in
-                                if not (owner_ok && fp_ok) then
-                                  Error
-                                    (Invalid_input
-                                       "idempotency_key was already used for a \
-                                        different checkout request")
-                                else
-                                  match found.status with
-                                  | Store.Complete ->
-                                      Error
-                                        (Invalid_input
-                                           "Checkout session for \
-                                            idempotency_key is already \
-                                            complete")
-                                  | Store.Expired | Store.Failed ->
-                                      Error
-                                        (Invalid_input
-                                           "Checkout session for \
-                                            idempotency_key is already \
-                                            terminal")
-                                  | Store.Reserved | Store.Open ->
-                                      Ok (`Existing found))
-                            | None ->
+                            | Some found -> validate_existing found
+                            | None -> (
                                 let id =
                                   Camavel.Uuid_v7.generate_string
                                     ~clock:service.clock ()
                                 in
-                                let reserved =
-                                  Store.reserve_checkout tx ~id
-                                    ~customer_id:customer.id
-                                    ?user_id:(Billable.user_id_opt owner)
-                                    ~mode ?subscription_name
-                                    ?client_reference_id
-                                    ~idempotency_key:explicit_key
-                                    ~request_fingerprint ?expected_amount_minor
-                                    ?currency:expected_currency ~expires_at ~now
-                                    ()
-                                in
-                                Ok (`New reserved))
+                                match
+                                  Camavel_db.Tx.savepoint_on_unique tx
+                                    ~sqlite_columns:[ "idempotency_key" ]
+                                    ~constraint_:
+                                      "billing_checkout_sessions_idempotency_key_key"
+                                    (fun () -> `Idem_conflict)
+                                    (fun tx ->
+                                      Ok
+                                        (Store.reserve_checkout tx ~id
+                                           ~customer_id:customer.id
+                                           ?user_id:(Billable.user_id_opt owner)
+                                           ~mode ?subscription_name
+                                           ?client_reference_id
+                                           ~idempotency_key:explicit_key
+                                           ~request_fingerprint
+                                           ?expected_amount_minor
+                                           ?currency:expected_currency
+                                           ~expires_at ~now ()))
+                                with
+                                | Ok reserved -> Ok (`New reserved)
+                                | Error `Idem_conflict -> (
+                                    match
+                                      Store.find_checkout_by_idempotency_key_tx
+                                        tx explicit_key
+                                    with
+                                    | Some found -> validate_existing found
+                                    | None ->
+                                        Error
+                                          (Invalid_input
+                                             "idempotency_key was already used \
+                                              for a different checkout request")
+                                    )))
                         | None -> (
                             let existing_opt =
                               if reuse_open_session then

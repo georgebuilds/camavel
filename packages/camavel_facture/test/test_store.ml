@@ -385,10 +385,50 @@ let test_subscriptions_checkouts_invoices_and_webhooks _dialect pool =
           ~stripe_customer_id:cust.stripe_customer_id ~stripe_created_at:now
           ~received_at:now ())
   in
-  match (first, second) with
+  (match (first, second) with
   | `Recorded e1, `Duplicate e2 ->
-      Alcotest.(check int64) "duplicate returns same ledger id" e1.id e2.id
-  | _ -> Alcotest.fail "expected Recorded then Duplicate"
+      Alcotest.(check int64) "duplicate returns same ledger id" e1.id e2.id;
+      (* Terminal 'processed' event must not regress to 'failed' *)
+      tx pool (fun tx -> Store.mark_webhook_processed tx ~id:e1.id ~now);
+      tx pool (fun tx ->
+          Store.mark_webhook_failed tx ~id:e1.id
+            ~failure_code:"late_worker_error" ~now:(add_seconds now 5));
+      let after_proc =
+        Option.get (Store.find_webhook_event_by_stripe_id pool evt_id)
+      in
+      Alcotest.(check bool)
+        "mark_webhook_failed preserves processed status" true
+        (after_proc.status = Store.Processed);
+      Alcotest.(check (option string))
+        "mark_webhook_failed leaves processed failure_code None" None
+        after_proc.failure_code
+  | _ -> Alcotest.fail "expected Recorded then Duplicate");
+
+  (* Terminal 'ignored' event must not regress to 'failed' *)
+  let ign_evt_id = Ids.Event_id.of_string_exn "evt_ignored_terminal_1" in
+  match
+    tx pool (fun tx ->
+        Store.record_webhook_event tx ~stripe_event_id:ign_evt_id
+          ~event_type:"customer.updated" ~api_version:"2026-09-30.endive"
+          ~livemode:false ~stripe_object_id:"cus_full_1"
+          ~stripe_customer_id:cust.stripe_customer_id ~stripe_created_at:now
+          ~received_at:now ())
+  with
+  | `Recorded e_ign ->
+      tx pool (fun tx -> Store.mark_webhook_ignored tx ~id:e_ign.id ~now);
+      tx pool (fun tx ->
+          Store.mark_webhook_failed tx ~id:e_ign.id
+            ~failure_code:"late_worker_error" ~now:(add_seconds now 5));
+      let after_ign =
+        Option.get (Store.find_webhook_event_by_stripe_id pool ign_evt_id)
+      in
+      Alcotest.(check bool)
+        "mark_webhook_failed preserves ignored status" true
+        (after_ign.status = Store.Ignored);
+      Alcotest.(check (option string))
+        "mark_webhook_failed leaves ignored failure_code None" None
+        after_ign.failure_code
+  | `Duplicate _ -> Alcotest.fail "expected fresh ignored webhook event"
 
 let () =
   Store.ensure_registered ();

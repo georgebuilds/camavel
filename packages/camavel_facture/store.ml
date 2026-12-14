@@ -2575,7 +2575,8 @@ let mark_webhook_failed_pg_req =
     Caqti_request.Infix.(
       (Caqti_type.(t3 string ptime int64) ->. Caqti_type.unit)
       @@ "UPDATE billing_webhook_events SET status = 'failed', failure_code = \
-          ?, processed_at = ?::timestamptz WHERE id = ?")
+          ?, processed_at = ?::timestamptz WHERE id = ? AND status NOT IN \
+          ('processed', 'ignored')")
 
 let mark_webhook_failed_sqlite_req =
   Camavel_db.Query_registry.register ~dialects:`Sqlite_only
@@ -2584,7 +2585,8 @@ let mark_webhook_failed_sqlite_req =
     Caqti_request.Infix.(
       (Caqti_type.(t3 string string int64) ->. Caqti_type.unit)
       @@ "UPDATE billing_webhook_events SET status = 'failed', failure_code = \
-          ?, processed_at = ? WHERE id = ?")
+          ?, processed_at = ? WHERE id = ? AND status NOT IN ('processed', \
+          'ignored')")
 
 let find_webhook_event_by_stripe_id pool eid =
   let s = Ids.Event_id.to_string eid in

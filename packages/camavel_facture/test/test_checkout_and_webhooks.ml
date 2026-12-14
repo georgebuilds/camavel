@@ -294,6 +294,18 @@ let test_checkout_reservation_idempotency_and_jobs_queue _dialect pool =
     (match explicit_mismatch with
     | Error (Stripe.Checkout.Invalid_input _) -> true
     | _ -> false);
+  let explicit_cross_owner =
+    Stripe.Checkout.start_payment service ~owner:org_owner
+      ~items:[ Stripe.Checkout.Price { price; quantity = Some 1 } ]
+      ~expected_amount:(Money.usd_cents 2900L) ~idempotency_key:explicit_key
+      ~success_url:"https://app.example.test/ok"
+      ~cancel_url:"https://app.example.test/cancel" ()
+  in
+  Alcotest.(check bool)
+    "explicit key cross-customer collision returns Invalid_input" true
+    (match explicit_cross_owner with
+    | Error (Stripe.Checkout.Invalid_input _) -> true
+    | _ -> false);
 
   (* 7. Redirect-before-webhook return reports Pending_webhook *)
   (match

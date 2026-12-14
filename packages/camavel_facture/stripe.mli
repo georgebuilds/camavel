@@ -147,8 +147,8 @@ module Customers : sig
     unit ->
     (Store.customer, Client.api_error) result
   (** Returns the active local [billing_customers] row for [owner], or creates
-      one in Stripe with a deterministic [Idempotency-Key] and upserts it
-      locally. *)
+      one in Stripe with a per-attempt UUIDv7-salted SHA-256 [Idempotency-Key]
+      and upserts it locally. *)
 end
 
 (** {1 Hosted Stripe Checkout reservations} *)

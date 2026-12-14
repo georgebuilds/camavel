@@ -182,6 +182,7 @@ export interface BillingSettingsProps {
   flash_notice: string | null;
   flash_error: string | null;
   subscription: SubscriptionSummaryDto | null;
+  generic_trial_ends_at: string | null;
   payment_method: PaymentMethodDto | null;
   confirming: ConfirmingSessionDto | null;
   invoices: InvoiceRowDto[];

@@ -438,14 +438,30 @@ let test_trials_grace_boundary_resume_and_cancel_now _dialect pool =
   | Error Stripe.Subscriptions.Not_on_grace_period -> ()
   | _ -> Alcotest.fail "expected resume at exact cutoff to fail");
 
-  (* Rewind 10s before cutoff -> resume succeeds without Checkout *)
+  (* Rewind 10s before cutoff -> resume succeeds without Checkout, sending only cancel_at_period_end=false *)
   Eio_mock.Clock.set_time mock_clock
     (Ptime.to_float_s (add_seconds cutoff (-10)));
+  Fake_stripe.clear_recorded fake;
   let resumed =
     Result.get_ok
       (Stripe.Subscriptions.resume service ~owner:owner_a
          ~subscription_id:grace.stripe_subscription_id ())
   in
+  let resume_posts =
+    List.filter
+      (fun (r : Camavel_http.Client.recorded_request) ->
+        r.meth = Camavel_http.Method.POST)
+      (Fake_stripe.recorded_requests fake)
+  in
+  Alcotest.(check int)
+    "1 POST for cancel_at_period_end resume" 1 (List.length resume_posts);
+  let resume_body = (List.hd resume_posts).body in
+  Alcotest.(check bool)
+    "cancel_at_period_end resume sends cancel_at_period_end=false" true
+    (contains "cancel_at_period_end=false" resume_body);
+  Alcotest.(check bool)
+    "cancel_at_period_end resume does NOT send cancel_at" false
+    (contains "cancel_at=" resume_body);
   Alcotest.(check bool)
     "resumed cancel_at_period_end=false" false resumed.cancel_at_period_end;
   Alcotest.(check bool)
@@ -455,7 +471,29 @@ let test_trials_grace_boundary_resume_and_cancel_now _dialect pool =
     "resumed is_active" true
     (Subscription.is_active resumed);
 
-  (* Schedule cancel_at future timestamp, reject past *)
+  (* Verify Fake_stripe rejects mutually exclusive cancel_at + cancel_at_period_end with HTTP 400 *)
+  let bad_client =
+    Stripe.Client.create ~client:(Fake_stripe.client fake)
+      ~config:(Stripe.config service)
+  in
+  (match
+     Stripe.Client.post_form bad_client
+       ~idempotency_key:
+         (Ids.Idempotency_key.of_string_exn "bad-both-cancel-flags")
+       ("/v1/subscriptions/"
+       ^ Ids.Subscription_id.to_string resumed.stripe_subscription_id)
+       [ ("cancel_at_period_end", "false"); ("cancel_at", "") ]
+   with
+  | Error
+      (Stripe.Client.Http_error
+         { status = 400; error_type = Some "invalid_request_error"; _ }) ->
+      ()
+  | _ ->
+      Alcotest.fail
+        "expected Fake_stripe HTTP 400 invalid_request_error when both \
+         cancel_at and cancel_at_period_end are sent");
+
+  (* Schedule cancel_at future timestamp, reject past, then resume sending only cancel_at="" *)
   let now_resumed = Fake_stripe.now fake in
   Alcotest.(check bool)
     "cancel_at rejects past" true
@@ -476,18 +514,66 @@ let test_trials_grace_boundary_resume_and_cancel_now _dialect pool =
   Alcotest.(check bool)
     "cancel_at sets grace period" true
     (Subscription.on_grace_period ~now:now_resumed sched);
+  Fake_stripe.clear_recorded fake;
+  let resumed_from_cancel_at =
+    Result.get_ok
+      (Stripe.Subscriptions.resume service ~owner:owner_a
+         ~subscription_id:sched.stripe_subscription_id ())
+  in
+  let resume_at_posts =
+    List.filter
+      (fun (r : Camavel_http.Client.recorded_request) ->
+        r.meth = Camavel_http.Method.POST)
+      (Fake_stripe.recorded_requests fake)
+  in
+  Alcotest.(check int)
+    "1 POST for cancel_at resume" 1
+    (List.length resume_at_posts);
+  let resume_at_body = (List.hd resume_at_posts).body in
+  Alcotest.(check bool)
+    "cancel_at resume sends cancel_at=" true
+    (contains "cancel_at=" resume_at_body);
+  Alcotest.(check bool)
+    "cancel_at resume does NOT send cancel_at_period_end" false
+    (contains "cancel_at_period_end=" resume_at_body);
+  Alcotest.(check bool)
+    "resumed_from_cancel_at cancel_at_period_end=false" false
+    resumed_from_cancel_at.cancel_at_period_end;
+  Alcotest.(check bool)
+    "resumed_from_cancel_at ends_at=None" true
+    (Option.is_none resumed_from_cancel_at.ends_at);
+  Alcotest.(check bool)
+    "resumed_from_cancel_at is_active" true
+    (Subscription.is_active resumed_from_cancel_at);
 
-  (* Immediate cancel_now via DELETE + monotonic terminal SQL guard *)
+  (* Immediate cancel_now via DELETE + duplicate webhook/sync hook deduplication + monotonic SQL guard *)
   let canceled =
     Result.get_ok
       (Stripe.Subscriptions.cancel_now service ~owner:owner_a
-         ~subscription_id:sched.stripe_subscription_id ~prorate:true ())
+         ~subscription_id:resumed_from_cancel_at.stripe_subscription_id
+         ~prorate:true ())
   in
   Alcotest.(check bool)
     "canceled status" true
     (canceled.stripe_status = Subscription.Canceled);
   Alcotest.(check int)
-    "on_subscription_canceled hook fired" 1 !canceled_hook_count;
+    "on_subscription_canceled hook fired once on cancel_now" 1
+    !canceled_hook_count;
+  (* Follow-up customer.subscription.deleted webhook + explicit sync must NOT re-fire on_subscription_canceled *)
+  let cust_a = Option.get (Store.find_customer_by_owner pool owner_a) in
+  ignore
+    (Fake_stripe.deliver_event fake ~service
+       ~event_type:"customer.subscription.deleted"
+       ~object_id:
+         (Ids.Subscription_id.to_string canceled.stripe_subscription_id)
+       ~customer_id:cust_a.stripe_customer_id ());
+  ignore
+    (Result.get_ok
+       (Stripe.Subscriptions.sync service ~owner:owner_a
+          ~subscription_id:canceled.stripe_subscription_id));
+  Alcotest.(check int)
+    "on_subscription_canceled still fired exactly once after webhook + sync" 1
+    !canceled_hook_count;
   Alcotest.(check bool)
     "already canceled rejects further cancel" true
     (Stripe.Subscriptions.cancel service ~owner:owner_a
@@ -575,6 +661,15 @@ let test_billing_portal_redirects_and_security _dialect pool =
     (Stripe.Portal.create_session service ~owner:owner_a
        ~return_url:"https://app.example.test/settings/billing" ()
     = Error Stripe.Portal.Customer_not_found);
+
+  (* Empty allowed_return_origins allowlist fails closed *)
+  (match
+     Stripe.Portal.create_session service ~owner:owner_a
+       ~return_url:"https://app.example.test/settings/billing"
+       ~allowed_return_origins:[] ()
+   with
+  | Error (Stripe.Portal.Invalid_input _) -> ()
+  | _ -> Alcotest.fail "expected empty allowed_return_origins to fail closed");
 
   (* Seed alice and bob with subscriptions *)
   let cs_a =

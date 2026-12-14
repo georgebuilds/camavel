@@ -540,7 +540,9 @@ module Portal : sig
   (** Creates a hosted Stripe Billing Portal session via
       [POST /v1/billing_portal/sessions] with [Idempotency-Key], [return_url]
       hygiene, optional [configuration] override, and ownership-verified
-      deep-link [flow_data]. *)
+      deep-link [flow_data]. Omitting [allowed_return_origins] skips origin
+      allowlisting; passing an explicit empty list ([Some []]) fails closed with
+      [Error (Invalid_input _)]. *)
 
   val redirect_response :
     ?req:Camavel_http.Request.t -> session -> Camavel_http.Response.t

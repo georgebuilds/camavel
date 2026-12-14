@@ -75,6 +75,7 @@ type billing_settings_props = {
   flash_notice : string option;
   flash_error : string option;
   subscription : subscription_summary_dto option;
+  generic_trial_ends_at : string option;
   payment_method : payment_method_dto option;
   confirming : confirming_session_dto option;
   invoices : invoice_row_dto list;
@@ -297,6 +298,7 @@ let billing_settings_props =
          flash_notice
          flash_error
          subscription
+         generic_trial_ends_at
          payment_method
          confirming
          invoices
@@ -318,6 +320,7 @@ let billing_settings_props =
            flash_notice;
            flash_error;
            subscription;
+           generic_trial_ends_at;
            payment_method;
            confirming;
            invoices;
@@ -344,6 +347,9 @@ let billing_settings_props =
     |> Contract.Obj.field "subscription"
          (Contract.option subscription_summary_dto)
          (fun (p : billing_settings_props) -> p.subscription)
+    |> Contract.Obj.field "generic_trial_ends_at"
+         (Contract.option Contract.string) (fun (p : billing_settings_props) ->
+           p.generic_trial_ends_at)
     |> Contract.Obj.field "payment_method" (Contract.option payment_method_dto)
          (fun (p : billing_settings_props) -> p.payment_method)
     |> Contract.Obj.field "confirming" (Contract.option confirming_session_dto)

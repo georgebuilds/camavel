@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Head, Link, router } from "@inertiajs/react";
 import type { BillingSettingsProps } from "../../generated/types.ts";
 import { routes } from "../../generated/routes.ts";
@@ -24,6 +24,12 @@ function stateBadgeLabel(kind: BillingSettingsProps["state"]["kind"]): string {
 export default function SettingsBilling(props: BillingSettingsProps) {
   const [seatQuantity, setSeatQuantity] = useState<number>(props.subscription?.quantity ?? 1);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (typeof props.subscription?.quantity === "number" && props.subscription.quantity >= 1) {
+      setSeatQuantity(props.subscription.quantity);
+    }
+  }, [props.subscription?.quantity]);
 
   const stateKind = props.state.kind;
   const pm = props.payment_method;
@@ -86,7 +92,8 @@ export default function SettingsBilling(props: BillingSettingsProps) {
         <div className="cm-header-row">
           <h1>Billing and Subscription</h1>
 
-          {props.billing_enabled && (stateKind === "active" || stateKind === "trialing") && (
+          {props.billing_enabled &&
+            (stateKind === "active" || (stateKind === "trialing" && props.subscription)) && (
             <div className="cm-actions">
               <button
                 type="button"
@@ -163,8 +170,9 @@ export default function SettingsBilling(props: BillingSettingsProps) {
 
         {stateKind === "trialing" && (
           <div role="status" className="cm-flash cm-flash-success" data-testid="billing-banner-trialing">
-            Free trial active through {props.subscription?.trial_ends_at ?? "end of trial"}. You can
-            cancel in one click before renewal with zero charge.
+            {props.subscription
+              ? `Free trial active through ${props.subscription.trial_ends_at ?? "end of trial"}. You can cancel in one click before renewal with zero charge.`
+              : `Free workspace trial active through ${props.generic_trial_ends_at ?? "end of trial"}. No card is on file yet; choose a plan below before your trial ends to keep full access.`}
           </div>
         )}
 
@@ -215,12 +223,41 @@ export default function SettingsBilling(props: BillingSettingsProps) {
                 </span>
               </div>
 
-              <p className="cm-post-meta">
-                {props.subscription.price_formatted}
-                {paymentMethodLabel ? ` | Default payment: ${paymentMethodLabel}` : ""}
-              </p>
+              {stateKind === "active" && (
+                <p className="cm-post-meta">
+                  {props.subscription.price_formatted}
+                  {props.subscription.current_period_end
+                    ? ` | Next renewal on ${props.subscription.current_period_end}`
+                    : ""}
+                  {paymentMethodLabel ? ` | Default payment: ${paymentMethodLabel}` : ""}
+                </p>
+              )}
 
-              {props.billing_enabled && (stateKind === "active" || stateKind === "trialing") && (
+              {stateKind === "trialing" && (
+                <p className="cm-post-meta">
+                  $0.00 due today | First {props.subscription.price_formatted} charge on{" "}
+                  {props.subscription.trial_ends_at ?? "end of trial"}
+                  {paymentMethodLabel ? ` | Default payment: ${paymentMethodLabel}` : ""}
+                </p>
+              )}
+
+              {stateKind === "past_due" && (
+                <p className="cm-post-meta">
+                  {props.subscription.price_formatted} overdue | Automatic retry scheduled by Stripe
+                  {paymentMethodLabel ? ` | ${paymentMethodLabel}` : ""}
+                </p>
+              )}
+
+              {stateKind === "grace" && (
+                <p className="cm-post-meta">
+                  Access ends {props.subscription.ends_at ?? "period end"} | Resuming restores
+                  recurring renewal without a new checkout
+                  {paymentMethodLabel ? ` | ${paymentMethodLabel}` : ""}
+                </p>
+              )}
+
+              {props.billing_enabled &&
+            (stateKind === "active" || (stateKind === "trialing" && props.subscription)) && (
                 <div className="cm-actions">
                   <form
                     className="cm-actions"
@@ -313,7 +350,7 @@ export default function SettingsBilling(props: BillingSettingsProps) {
           </section>
         )}
 
-        {stateKind === "empty" && (
+        {(stateKind === "empty" || (stateKind === "trialing" && !props.subscription)) && (
           <section className="cm-card" data-testid="billing-empty-plans-card">
             <div className="cm-label-row">
               <strong>Choose a workspace plan</strong>

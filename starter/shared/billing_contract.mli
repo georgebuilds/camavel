@@ -73,6 +73,7 @@ type billing_settings_props = {
   flash_notice : string option;
   flash_error : string option;
   subscription : subscription_summary_dto option;
+  generic_trial_ends_at : string option;
   payment_method : payment_method_dto option;
   confirming : confirming_session_dto option;
   invoices : invoice_row_dto list;

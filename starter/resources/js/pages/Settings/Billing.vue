@@ -140,7 +140,10 @@ function refreshStatus(): void {
         <h1>Billing and Subscription</h1>
 
         <div
-          v-if="props.billing_enabled && (stateKind === 'active' || stateKind === 'trialing')"
+          v-if="
+            props.billing_enabled &&
+            (stateKind === 'active' || (stateKind === 'trialing' && props.subscription))
+          "
           class="cm-actions"
         >
           <button
@@ -221,8 +224,14 @@ function refreshStatus(): void {
         class="cm-flash cm-flash-success"
         data-testid="billing-banner-trialing"
       >
-        Free trial active through {{ props.subscription?.trial_ends_at ?? "end of trial" }}. You
-        can cancel in one click before renewal with zero charge.
+        <template v-if="props.subscription">
+          Free trial active through {{ props.subscription.trial_ends_at ?? "end of trial" }}. You
+          can cancel in one click before renewal with zero charge.
+        </template>
+        <template v-else>
+          Free workspace trial active through {{ props.generic_trial_ends_at ?? "end of trial" }}.
+          No card is on file yet; choose a plan below before your trial ends to keep full access.
+        </template>
       </div>
 
       <div
@@ -310,7 +319,10 @@ function refreshStatus(): void {
         </p>
 
         <div
-          v-if="props.billing_enabled && (stateKind === 'active' || stateKind === 'trialing')"
+          v-if="
+            props.billing_enabled &&
+            (stateKind === 'active' || (stateKind === 'trialing' && props.subscription))
+          "
           class="cm-actions"
         >
           <form class="cm-actions" data-testid="billing-quantity-form" @submit.prevent="submitQuantity">
@@ -386,7 +398,11 @@ function refreshStatus(): void {
         </div>
       </section>
 
-      <section v-if="stateKind === 'empty'" class="cm-card" data-testid="billing-empty-plans-card">
+      <section
+        v-if="stateKind === 'empty' || (stateKind === 'trialing' && !props.subscription)"
+        class="cm-card"
+        data-testid="billing-empty-plans-card"
+      >
         <div class="cm-label-row">
           <strong>Choose a workspace plan</strong>
           <span class="cm-badge" data-testid="billing-state-badge">Hosted Checkout</span>

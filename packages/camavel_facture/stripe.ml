@@ -1143,6 +1143,13 @@ module Reconcile = struct
                             | Error _ -> ())
                         | _ -> ())
                   | _ -> ());
+                  let prev_status =
+                    Option.map
+                      (fun (existing : Subscription.t) ->
+                        existing.stripe_status)
+                      (Store.find_subscription_by_stripe_id_tx tx
+                         stripe_subscription_id)
+                  in
                   let id =
                     Camavel.Uuid_v7.generate_string ~clock:service.clock ()
                   in
@@ -1162,11 +1169,15 @@ module Reconcile = struct
                   match sync_hook_res with
                   | Error msg -> Error msg
                   | Ok () -> (
+                      let transitioned_to_canceled =
+                        prev_status <> Some Subscription.Canceled
+                        && sub.stripe_status = Subscription.Canceled
+                      in
                       match
-                        ( sub.stripe_status,
+                        ( transitioned_to_canceled,
                           service.hooks.on_subscription_canceled )
                       with
-                      | Subscription.Canceled, Some fn -> (
+                      | true, Some fn -> (
                           match fn tx sub with
                           | Ok () -> Ok sub
                           | Error msg -> Error msg)
@@ -2315,24 +2326,53 @@ module Subscriptions = struct
         if not (Subscription.on_grace_period ~now sub) then
           Error Not_on_grace_period
         else
-          let idem =
-            match idempotency_key with
-            | Some k -> k
-            | None ->
-                derive_idempotency_key ~clock:service.clock ~scope:"sub_resume"
-                  ~parts:[ Ids.Subscription_id.to_string subscription_id ]
-          in
-          let fields =
-            ("cancel_at_period_end", "false")
-            :: ("cancel_at", "") :: expand_fields
-          in
           match
-            Client.post_form service.client ~idempotency_key:idem
-              (subscription_path subscription_id)
-              fields
+            Client.get service.client (subscription_path subscription_id)
           with
           | Error err -> Error (Stripe_api err)
-          | Ok json -> persist_subscription_response service ~cust json)
+          | Ok current_json -> (
+              let current_status =
+                Option.bind
+                  (json_string "status" current_json)
+                  Subscription.status_of_string
+              in
+              let has_cancel_at =
+                Option.is_some (json_ptime "cancel_at" current_json)
+              in
+              let has_cancel_at_period_end =
+                Option.value ~default:false
+                  (json_bool "cancel_at_period_end" current_json)
+              in
+              let is_terminal =
+                current_status = Some Subscription.Canceled
+                || current_status = Some Subscription.Incomplete_expired
+              in
+              if is_terminal || not (has_cancel_at || has_cancel_at_period_end)
+              then Error Not_on_grace_period
+              else
+                let idem =
+                  match idempotency_key with
+                  | Some k -> k
+                  | None ->
+                      derive_idempotency_key ~clock:service.clock
+                        ~scope:"sub_resume"
+                        ~parts:[ Ids.Subscription_id.to_string subscription_id ]
+                in
+                (* Stripe rejects cancel_at and cancel_at_period_end together
+                   with HTTP 400 invalid_request_error. Send only the flag
+                   currently set on the authoritative Stripe subscription. *)
+                let cancel_clear_field =
+                  if has_cancel_at then ("cancel_at", "")
+                  else ("cancel_at_period_end", "false")
+                in
+                let fields = cancel_clear_field :: expand_fields in
+                match
+                  Client.post_form service.client ~idempotency_key:idem
+                    (subscription_path subscription_id)
+                    fields
+                with
+                | Error err -> Error (Stripe_api err)
+                | Ok json -> persist_subscription_response service ~cust json))
 
   let end_trial_now service ~owner ~subscription_id
       ?(proration_behavior = Create_prorations)
@@ -2436,7 +2476,9 @@ module Portal = struct
 
   let check_allowed_return_origins ~allowed_return_origins return_url =
     match allowed_return_origins with
-    | None | Some [] -> Ok ()
+    | None -> Ok ()
+    | Some [] ->
+        Error (Invalid_input "allowed_return_origins must not be empty")
     | Some origins -> (
         match normalized_origin return_url with
         | None -> Error (Invalid_input "return_url has an invalid origin")

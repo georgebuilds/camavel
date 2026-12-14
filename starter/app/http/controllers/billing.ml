@@ -160,21 +160,21 @@ let pop_flashes session =
   (find "success", find "error")
 
 let pick_primary_subscription (subs : Facture.Subscription.t list) =
-  let default_subs =
-    List.filter
-      (fun (s : Facture.Subscription.t) ->
-        String.equal s.subscription_name Facture.Subscription.default_name)
-      subs
-  in
-  let candidates = if default_subs <> [] then default_subs else subs in
   let non_terminal =
-    List.find_opt
+    List.filter
       (fun (s : Facture.Subscription.t) ->
         s.stripe_status <> Facture.Subscription.Canceled
         && s.stripe_status <> Facture.Subscription.Incomplete_expired)
-      candidates
+      subs
   in
-  match non_terminal with Some s -> Some s | None -> None
+  match
+    List.find_opt
+      (fun (s : Facture.Subscription.t) ->
+        String.equal s.subscription_name Facture.Subscription.default_name)
+      non_terminal
+  with
+  | Some s -> Some s
+  | None -> List.nth_opt non_terminal 0
 
 let subscription_primary_price_string (sub : Facture.Subscription.t) =
   match sub.primary_price_id with
@@ -218,6 +218,7 @@ let build_props (ctx : Context.t) (principal : Http.Session.Principal.t) req =
         flash_notice;
         flash_error;
         subscription = None;
+        generic_trial_ends_at = None;
         payment_method = None;
         confirming = None;
         invoices = [];
@@ -373,28 +374,45 @@ let build_props (ctx : Context.t) (principal : Http.Session.Principal.t) req =
             })
           confirming_cs_opt
       in
-      let state =
+      let generic_trial_ends_at =
+        match customer_opt with
+        | Some cust
+          when Facture.Subscription.on_generic_trial ~now
+                 ~trial_ends_at:cust.trial_ends_at ->
+            Option.map format_ptime_utc cust.trial_ends_at
+        | _ -> None
+      in
+      let state, sub_summary_opt, swap_target_price, swap_target_label =
+        let fallback_no_sub () =
+          match generic_trial_ends_at with
+          | Some _ -> (C.Trialing, None, None, None)
+          | None -> (C.Empty, None, None, None)
+        in
         match (confirming_dto_opt, active_sub_opt) with
-        | Some _, _ -> C.Confirming
+        | Some _, _ ->
+            (C.Confirming, sub_summary_opt, swap_target_price, swap_target_label)
+        | None, Some sub when Facture.Subscription.has_ended ~now sub ->
+            fallback_no_sub ()
         | None, Some sub -> (
             match sub.stripe_status with
             | Facture.Subscription.Past_due | Facture.Subscription.Incomplete ->
-                C.Past_due
+                ( C.Past_due,
+                  sub_summary_opt,
+                  swap_target_price,
+                  swap_target_label )
             | (Facture.Subscription.Active | Facture.Subscription.Trialing)
               when Facture.Subscription.on_grace_period ~now sub ->
-                C.Grace
+                (C.Grace, sub_summary_opt, swap_target_price, swap_target_label)
             | Facture.Subscription.Trialing
               when Facture.Subscription.on_trial ~now sub ->
-                C.Trialing
-            | Facture.Subscription.Active -> C.Active
-            | _ -> C.Empty)
-        | None, None -> (
-            match customer_opt with
-            | Some cust
-              when Facture.Subscription.on_generic_trial ~now
-                     ~trial_ends_at:cust.trial_ends_at ->
-                C.Trialing
-            | _ -> C.Empty)
+                ( C.Trialing,
+                  sub_summary_opt,
+                  swap_target_price,
+                  swap_target_label )
+            | Facture.Subscription.Active when not sub.cancel_at_period_end ->
+                (C.Active, sub_summary_opt, swap_target_price, swap_target_label)
+            | _ -> fallback_no_sub ())
+        | None, None -> fallback_no_sub ()
       in
       let invoices =
         List.map
@@ -449,6 +467,7 @@ let build_props (ctx : Context.t) (principal : Http.Session.Principal.t) req =
         flash_notice;
         flash_error;
         subscription = sub_summary_opt;
+        generic_trial_ends_at;
         payment_method;
         confirming = confirming_dto_opt;
         invoices;
@@ -511,11 +530,28 @@ let start_checkout (ctx : Context.t) (principal : Http.Session.Principal.t) ()
               String.sub app_url 0 (String.length app_url - 1)
             else app_url
           in
-          let success_url =
-            trimmed ^ return_path
-            ^ "?checkout=success&session_id={CHECKOUT_SESSION_ID}"
+          let base_return_path =
+            match String.index_opt return_path '#' with
+            | Some idx -> String.sub return_path 0 idx
+            | None -> return_path
           in
-          let cancel_url = trimmed ^ return_path ^ "?checkout=cancelled" in
+          let query_sep =
+            match String.index_opt base_return_path '?' with
+            | None -> "?"
+            | Some _ ->
+                if
+                  String.ends_with ~suffix:"?" base_return_path
+                  || String.ends_with ~suffix:"&" base_return_path
+                then ""
+                else "&"
+          in
+          let success_url =
+            trimmed ^ base_return_path ^ query_sep
+            ^ "checkout=success&session_id={CHECKOUT_SESSION_ID}"
+          in
+          let cancel_url =
+            trimmed ^ base_return_path ^ query_sep ^ "checkout=cancelled"
+          in
           match
             Facture.Stripe.Checkout.start_subscription svc
               ~owner:(Facture.Billable.of_principal principal)

@@ -125,8 +125,12 @@ let can_resume ~now sub = on_grace_period ~now sub
 let has_ended ~now sub =
   match sub.stripe_status with
   | Canceled | Incomplete_expired -> true
-  | _ ->
-      if sub.cancel_at_period_end then not (on_grace_period ~now sub) else false
+  | _ -> (
+      if not sub.cancel_at_period_end then false
+      else
+        match effective_ends_at sub with
+        | Some ends_at -> Ptime.compare now ends_at >= 0
+        | None -> false)
 
 let is_multi_item sub = List.length sub.items > 1
 

@@ -205,6 +205,29 @@ let test_subscription_predicates () =
   Alcotest.(check bool)
     "past_due allowed when opted in" true
     (Subscription.valid ~allow_past_due:true ~now:t0 past_due);
+  let past_due_canceling =
+    { past_due with cancel_at_period_end = true; ends_at = Some t_future }
+  in
+  Alcotest.(check bool)
+    "past_due with future ends_at has_ended is false" false
+    (Subscription.has_ended ~now:t0 past_due_canceling);
+  Alcotest.(check bool)
+    "past_due at ends_at cutoff has_ended is true" true
+    (Subscription.has_ended ~now:t_future past_due_canceling);
+  let paused_canceling =
+    {
+      base_sub with
+      stripe_status = Subscription.Paused;
+      cancel_at_period_end = true;
+      ends_at = Some t_future;
+    }
+  in
+  Alcotest.(check bool)
+    "paused with future ends_at has_ended is false" false
+    (Subscription.has_ended ~now:t0 paused_canceling);
+  Alcotest.(check bool)
+    "paused at ends_at cutoff has_ended is true" true
+    (Subscription.has_ended ~now:t_future paused_canceling);
   let incomplete = { base_sub with stripe_status = Subscription.Incomplete } in
   Alcotest.(check bool)
     "incomplete denied" false

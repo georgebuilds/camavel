@@ -213,6 +213,19 @@ let test_all_six_billing_states_and_actions _dialect pool =
   Alcotest.(check bool)
     "html confirming renders session id" true
     (contains cs_id_s html_conf.body);
+  let expected_refresh_href =
+    "/html/settings/billing?checkout=success&amp;session_id=" ^ cs_id_s
+  in
+  Alcotest.(check bool)
+    "html confirming Refresh status preserves checkout query params" true
+    (contains expected_refresh_href html_conf.body);
+  let html_conf_refreshed =
+    Client.get client
+      ("/html/settings/billing?checkout=success&session_id=" ^ cs_id_s)
+  in
+  Alcotest.(check bool)
+    "following Refresh status stays in confirming" true
+    (contains "data-billing-state=\"confirming\"" html_conf_refreshed.body);
 
   (* Deliver signed webhook directly to starter POST /webhooks/stripe (CSRF exempt!) *)
   let cs_id = Facture.Ids.Checkout_session_id.of_string_exn cs_id_s in
@@ -346,7 +359,139 @@ let test_all_six_billing_states_and_actions _dialect pool =
   let html_past_due = Client.get client "/html/settings/billing" in
   Alcotest.(check bool)
     "past_due preserves secondary Cancel or manage portal exit" true
-    (contains "Cancel or manage" html_past_due.body)
+    (contains "Cancel or manage" html_past_due.body);
+
+  (* 7. Expired grace-period subscription must transition to Empty (not Active)
+     and clear subscription summary before deletion webhook arrives. *)
+  let expired_grace_end = 1_800_000_500L in
+  let expired_grace_json =
+    Fake_stripe.subscription_json ~id:sub_id
+      ~customer_id:cust.stripe_customer_id ~livemode:false ~status:"active"
+      ~price_id:(Facture.Ids.Price_id.of_string_exn "price_team_annual")
+      ~quantity:5 ~current_period_end_s:expired_grace_end
+      ~cancel_at_period_end:true ()
+  in
+  Fake_stripe.set_subscription_json fake ~id:sub_id expired_grace_json;
+  ignore
+    (Fake_stripe.deliver_event fake ~service:billing
+       ~event_type:"customer.subscription.updated" ~object_id:sub_id_s
+       ~customer_id:cust.stripe_customer_id ());
+  Eio_mock.Clock.set_time mock_clock 1_800_000_600.0;
+  let p_expired_grace = get_inertia_billing client () in
+  Alcotest.(check string)
+    "expired grace transitions to empty (not active)" "empty"
+    (state_kind p_expired_grace);
+  Alcotest.(check bool)
+    "expired grace clears subscription summary" true
+    (Yojson.Safe.Util.member "subscription" p_expired_grace = `Null);
+
+  (* 8. Cardless generic trial (state=trialing, subscription=null, generic_trial_ends_at set)
+     renders trialing banner + plan picker without misleading cancel copy or portal CTA. *)
+  let generic_cutoff = Option.get (Ptime.of_float_s 1_800_864_000.0) in
+  ignore
+    (Result.get_ok
+       (Facture.Stripe.Customers.set_generic_trial billing ~owner
+          ~trial_ends_at:(Some generic_cutoff)));
+  let p_generic = get_inertia_billing client () in
+  Alcotest.(check string)
+    "cardless generic trial renders trialing" "trialing" (state_kind p_generic);
+  Alcotest.(check bool)
+    "cardless generic trial keeps subscription null" true
+    (Yojson.Safe.Util.member "subscription" p_generic = `Null);
+  Alcotest.(check bool)
+    "cardless generic trial exposes generic_trial_ends_at" true
+    (match Yojson.Safe.Util.member "generic_trial_ends_at" p_generic with
+    | `String s when String.length s > 0 -> true
+    | _ -> false);
+  let html_generic = Client.get client "/html/settings/billing" in
+  Alcotest.(check bool)
+    "HTMX cardless generic trial shows plan picker" true
+    (contains "billing-empty-plans-card" html_generic.body);
+  Alcotest.(check bool)
+    "HTMX cardless generic trial shows workspace trial banner" true
+    (contains "No card is on file yet" html_generic.body);
+  Alcotest.(check bool)
+    "HTMX cardless generic trial omits misleading cancel-in-one-click copy"
+    false
+    (contains "cancel in one click" html_generic.body);
+  Alcotest.(check bool)
+    "HTMX cardless generic trial omits Billing Portal CTA" false
+    (contains "billing-portal-primary" html_generic.body);
+
+  (* 9. Checkout return_path with existing query string and #fragment produces
+     well-formed success_url and cancel_url with unencoded {CHECKOUT_SESSION_ID}. *)
+  Fake_stripe.clear_recorded fake;
+  let r_co_query =
+    Client.post_json client ~headers:inertia_headers
+      "/settings/billing/checkout"
+      (`Assoc
+         [
+           ("price_id", `String "price_team_monthly");
+           ("return_path", `String "/settings/billing?tab=plans#pricing");
+         ])
+  in
+  Alcotest.(check int)
+    "checkout with query+fragment redirects 409" 409 r_co_query.status;
+  let co_req =
+    List.find
+      (fun (r : Camavel_http.Client.recorded_request) ->
+        r.meth = Camavel_http.Method.POST
+        && contains "/v1/checkout/sessions" r.url)
+      (Fake_stripe.recorded_requests fake)
+  in
+  let co_params = Uri.query_of_encoded co_req.body in
+  let param_val k =
+    match List.assoc_opt k co_params with Some (v :: _) -> Some v | _ -> None
+  in
+  Alcotest.(check (option string))
+    "success_url strips fragment, uses &, preserves {CHECKOUT_SESSION_ID}"
+    (Some
+       "http://127.0.0.1:8000/settings/billing?tab=plans&checkout=success&session_id={CHECKOUT_SESSION_ID}")
+    (param_val "success_url");
+  Alcotest.(check (option string))
+    "cancel_url strips fragment and uses &"
+    (Some "http://127.0.0.1:8000/settings/billing?tab=plans&checkout=cancelled")
+    (param_val "cancel_url");
+
+  (* 10. Canceled "default" subscription must NOT mask an active non-default subscription. *)
+  let canceled_default_json =
+    Fake_stripe.subscription_json ~id:sub_id
+      ~customer_id:cust.stripe_customer_id ~livemode:false
+      ~subscription_name:"default" ~status:"canceled"
+      ~price_id:(Facture.Ids.Price_id.of_string_exn "price_team_annual")
+      ~quantity:5 ~canceled_at_s:1_800_000_550L ~ended_at_s:1_800_000_550L ()
+  in
+  Fake_stripe.set_subscription_json fake ~id:sub_id canceled_default_json;
+  ignore
+    (Fake_stripe.deliver_event fake ~service:billing
+       ~event_type:"customer.subscription.deleted" ~object_id:sub_id_s
+       ~customer_id:cust.stripe_customer_id ());
+  let addon_sub_id =
+    Facture.Ids.Subscription_id.of_string_exn "sub_addon_active_1"
+  in
+  let addon_json =
+    Fake_stripe.subscription_json ~id:addon_sub_id
+      ~customer_id:cust.stripe_customer_id ~livemode:false
+      ~subscription_name:"addon" ~status:"active"
+      ~price_id:(Facture.Ids.Price_id.of_string_exn "price_team_monthly")
+      ~item_id:
+        (Facture.Ids.Subscription_item_id.of_string_exn "si_addon_active_1")
+      ~quantity:2 ~current_period_end_s:1_802_592_000L ()
+  in
+  Fake_stripe.set_subscription_json fake ~id:addon_sub_id addon_json;
+  ignore
+    (Fake_stripe.deliver_event fake ~service:billing
+       ~event_type:"customer.subscription.updated"
+       ~object_id:(Facture.Ids.Subscription_id.to_string addon_sub_id)
+       ~customer_id:cust.stripe_customer_id ());
+  let p_addon = get_inertia_billing client () in
+  Alcotest.(check string)
+    "active non-default subscription not masked by canceled default" "active"
+    (state_kind p_addon);
+  Alcotest.(check string)
+    "selected subscription is addon" "addon"
+    Yojson.Safe.Util.(
+      member "subscription" p_addon |> member "subscription_name" |> to_string)
 
 let test_billing_disabled_graceful_fallback _dialect pool =
   Eio_main.run @@ fun stdenv ->

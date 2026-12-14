@@ -68,8 +68,8 @@ let post_button ~csrf ~route ~btn_class ~label ?(hidden_fields = []) ~testid ()
 let render_header_actions ~csrf (props : C.billing_settings_props) =
   if not props.billing_enabled then H.empty
   else
-    match props.state with
-    | C.Active | C.Trialing ->
+    match (props.state, props.subscription) with
+    | C.Active, _ | C.Trialing, Some _ ->
         H.div
           [ H.class_ "cm-actions" ]
           [
@@ -79,7 +79,7 @@ let render_header_actions ~csrf (props : C.billing_settings_props) =
               ~hidden_fields:[ ("return_path", "/html/settings/billing") ]
               ~testid:"billing-portal-primary" ();
           ]
-    | C.Grace ->
+    | C.Grace, _ ->
         H.div
           [ H.class_ "cm-actions" ]
           [
@@ -92,7 +92,7 @@ let render_header_actions ~csrf (props : C.billing_settings_props) =
               ~hidden_fields:[ ("return_path", "/html/settings/billing") ]
               ~testid:"billing-portal-secondary" ();
           ]
-    | C.Past_due ->
+    | C.Past_due, _ ->
         H.div
           [ H.class_ "cm-actions" ]
           [
@@ -110,7 +110,7 @@ let render_header_actions ~csrf (props : C.billing_settings_props) =
               ~hidden_fields:[ ("return_path", "/html/settings/billing") ]
               ~testid:"billing-portal-cancel-exit" ();
           ]
-    | C.Confirming | C.Empty -> H.empty
+    | C.Trialing, None | C.Confirming, _ | C.Empty, _ -> H.empty
 
 let render_state_banner (props : C.billing_settings_props) =
   match (props.state, props.subscription, props.confirming) with
@@ -127,6 +127,24 @@ let render_state_banner (props : C.billing_settings_props) =
             (Printf.sprintf
                "Free trial active through %s. You can cancel in one click \
                 before renewal with zero charge."
+               cutoff);
+        ]
+  | C.Trialing, None, _ ->
+      let cutoff =
+        Option.value ~default:"end of trial" props.generic_trial_ends_at
+      in
+      H.div
+        [
+          H.role "status";
+          H.class_ "cm-flash cm-flash-success";
+          H.data "testid" "billing-banner-trialing";
+        ]
+        [
+          H.txt
+            (Printf.sprintf
+               "Free workspace trial active through %s. No card is on file \
+                yet; choose a plan below before your trial ends to keep full \
+                access."
                cutoff);
         ]
   | C.Confirming, _, Some conf ->
@@ -335,13 +353,18 @@ let render_confirming_card (conf : C.confirming_session_dto) =
       H.div
         [ H.class_ "cm-actions" ]
         [
-          H.a
-            [
-              H.href_route Web_paths.html_billing_settings ();
-              H.class_ "cm-btn cm-btn-secondary";
-              H.data "testid" "billing-refresh-status";
-            ]
-            [ H.txt "Refresh status" ];
+          (let refresh_href =
+             Printf.sprintf "%s?checkout=success&session_id=%s"
+               (Camavel_shared.Route.url Web_paths.html_billing_settings ())
+               (Uri.pct_encode conf.stripe_session_id)
+           in
+           H.a
+             [
+               H.unsafe_external_href refresh_href;
+               H.class_ "cm-btn cm-btn-secondary";
+               H.data "testid" "billing-refresh-status";
+             ]
+             [ H.txt "Refresh status" ]);
         ];
     ]
 

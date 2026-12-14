@@ -187,6 +187,21 @@ let respond_not_found msg =
                 ] );
           ]))
 
+let respond_invalid_request msg =
+  Camavel_http.Client.Fake.Respond
+    (Camavel_http.Client.Fake.json_response
+       ~status:Camavel_http.Status.bad_request
+       (`Assoc
+          [
+            ( "error",
+              `Assoc
+                [
+                  ("type", `String "invalid_request_error");
+                  ("code", `String "parameter_invalid_empty");
+                  ("message", `String msg);
+                ] );
+          ]))
+
 let handle_request t (req : Camavel_http.Client.recorded_request) =
   let uri = Uri.of_string req.url in
   let path = Uri.path uri in
@@ -405,239 +420,267 @@ let handle_request t (req : Camavel_http.Client.recorded_request) =
               | None -> respond_not_found ("No such subscription: " ^ id)
               | Some existing ->
                   let fields = parse_form req.body in
-                  let now_s = now_unix_s t in
-                  let payment_behavior = form_opt "payment_behavior" fields in
-                  let updated =
-                    match (!(t.pending_update_next_swap), payment_behavior) with
-                    | Some inv_opt, Some "pending_if_incomplete" ->
-                        t.pending_update_next_swap := None;
-                        let j =
-                          json_assoc_replace "pending_update"
-                            (`Assoc
-                               [
-                                 ( "expires_at",
-                                   `Intlit
-                                     (Int64.to_string (Int64.add now_s 82_800L))
-                                 );
-                               ])
-                            existing
-                        in
-                        let j =
-                          match inv_opt with
-                          | Some inv_id ->
-                              json_assoc_replace "latest_invoice"
-                                (`String (Ids.Invoice_id.to_string inv_id))
-                                j
-                          | None -> j
-                        in
-                        j
-                    | _ ->
-                        let current_items =
-                          match json_member "items" existing with
-                          | Some items_obj -> json_list "data" items_obj
-                          | None -> []
-                        in
-                        let rec apply_indexed idx items =
-                          let k_id = Printf.sprintf "items[%d][id]" idx in
-                          let k_price = Printf.sprintf "items[%d][price]" idx in
-                          let k_qty =
-                            Printf.sprintf "items[%d][quantity]" idx
-                          in
-                          let k_del = Printf.sprintf "items[%d][deleted]" idx in
-                          match
-                            ( form_opt k_id fields,
-                              form_opt k_price fields,
-                              form_opt k_qty fields,
-                              form_opt k_del fields )
-                          with
-                          | None, None, None, None -> items
-                          | Some item_id, _, _, Some "true" ->
-                              let remaining =
-                                List.filter
-                                  (fun it ->
-                                    json_string "id" it <> Some item_id)
-                                  items
-                              in
-                              apply_indexed (idx + 1) remaining
-                          | Some item_id, price_opt, qty_opt, _ ->
-                              let updated_items =
-                                List.map
-                                  (fun it ->
-                                    if json_string "id" it <> Some item_id then
-                                      it
-                                    else
-                                      let it =
-                                        match price_opt with
-                                        | None -> it
-                                        | Some new_price ->
-                                            let price_obj =
-                                              match json_member "price" it with
-                                              | Some (`Assoc _ as po) ->
-                                                  json_assoc_replace "id"
-                                                    (`String new_price) po
-                                              | _ ->
-                                                  `Assoc
-                                                    [
-                                                      ("id", `String new_price);
-                                                      ( "product",
-                                                        `String "prod_default"
-                                                      );
-                                                      ( "recurring",
-                                                        `Assoc
-                                                          [
-                                                            ( "usage_type",
-                                                              `String "licensed"
-                                                            );
-                                                          ] );
-                                                    ]
-                                            in
-                                            json_assoc_replace "price" price_obj
-                                              it
-                                      in
-                                      match
-                                        Option.bind qty_opt int_of_string_opt
-                                      with
-                                      | Some q ->
-                                          json_assoc_replace "quantity" (`Int q)
-                                            it
-                                      | None -> it)
-                                  items
-                              in
-                              apply_indexed (idx + 1) updated_items
-                          | None, Some new_price, qty_opt, _ ->
-                              let new_item_id =
-                                Printf.sprintf "si_fake_%04d" (next_seq t)
-                              in
-                              let qty =
-                                Option.bind qty_opt int_of_string_opt
-                                |> Option.value ~default:1
-                              in
-                              let ps =
-                                json_int64 "current_period_start" existing
-                                |> Option.value ~default:now_s
-                              in
-                              let pe =
-                                json_int64 "current_period_end" existing
-                                |> Option.value
-                                     ~default:
-                                       (Int64.add now_s
-                                          (Int64.of_int (30 * 86_400)))
-                              in
-                              let new_item =
-                                `Assoc
-                                  [
-                                    ("id", `String new_item_id);
-                                    ("quantity", `Int qty);
-                                    ( "current_period_start",
-                                      `Intlit (Int64.to_string ps) );
-                                    ( "current_period_end",
-                                      `Intlit (Int64.to_string pe) );
-                                    ( "price",
-                                      `Assoc
-                                        [
-                                          ("id", `String new_price);
-                                          ("product", `String "prod_default");
-                                          ( "recurring",
-                                            `Assoc
-                                              [
-                                                ( "usage_type",
-                                                  `String "licensed" );
-                                              ] );
-                                        ] );
-                                  ]
-                              in
-                              apply_indexed (idx + 1) (items @ [ new_item ])
-                          | None, None, _, _ -> apply_indexed (idx + 1) items
-                        in
-                        let next_items = apply_indexed 0 current_items in
-                        let next_items, j =
-                          match
-                            form_opt "billing_cycle_anchor[type]" fields
-                          with
-                          | Some "now" ->
-                              let new_end =
-                                Int64.add now_s (Int64.of_int (30 * 86_400))
-                              in
-                              let stamped_items =
-                                List.map
-                                  (fun it ->
-                                    it
-                                    |> json_assoc_replace "current_period_start"
-                                         (`Intlit (Int64.to_string now_s))
-                                    |> json_assoc_replace "current_period_end"
-                                         (`Intlit (Int64.to_string new_end)))
-                                  next_items
-                              in
-                              let j =
-                                existing
-                                |> json_assoc_replace "current_period_start"
-                                     (`Intlit (Int64.to_string now_s))
-                                |> json_assoc_replace "current_period_end"
-                                     (`Intlit (Int64.to_string new_end))
-                              in
-                              (stamped_items, j)
-                          | _ -> (next_items, existing)
-                        in
-                        let j =
-                          json_assoc_replace "items"
-                            (`Assoc
-                               [
-                                 ("object", `String "list");
-                                 ("data", `List next_items);
-                               ])
-                            j
-                        in
-                        let j =
-                          match form_opt "cancel_at_period_end" fields with
-                          | Some "true" ->
-                              j
-                              |> json_assoc_replace "cancel_at_period_end"
-                                   (`Bool true)
-                              |> json_assoc_replace "canceled_at"
-                                   (`Intlit (Int64.to_string now_s))
-                          | Some "false" ->
-                              j
-                              |> json_assoc_replace "cancel_at_period_end"
-                                   (`Bool false)
-                              |> json_assoc_replace "cancel_at" `Null
-                              |> json_assoc_replace "canceled_at" `Null
-                          | _ -> j
-                        in
-                        let j =
-                          match form_opt "cancel_at" fields with
-                          | Some "" -> j |> json_assoc_replace "cancel_at" `Null
-                          | Some raw -> (
-                              match Int64.of_string_opt raw with
-                              | Some ts ->
-                                  j
-                                  |> json_assoc_replace "cancel_at"
-                                       (`Intlit (Int64.to_string ts))
-                                  |> json_assoc_replace "canceled_at"
-                                       (`Intlit (Int64.to_string now_s))
-                              | None -> j)
-                          | None -> j
-                        in
-                        let j =
-                          match form_opt "trial_end" fields with
-                          | Some "now" ->
-                              j
-                              |> json_assoc_replace "trial_end"
-                                   (`Intlit (Int64.to_string now_s))
-                              |> json_assoc_replace "status" (`String "active")
-                          | Some raw -> (
-                              match Int64.of_string_opt raw with
-                              | Some ts ->
-                                  j
-                                  |> json_assoc_replace "trial_end"
-                                       (`Intlit (Int64.to_string ts))
-                              | None -> j)
-                          | None -> j
-                        in
-                        j
+                  let has_cape =
+                    Option.is_some (form_opt "cancel_at_period_end" fields)
                   in
-                  Hashtbl.replace t.subscriptions id updated;
-                  cache_store (Camavel_http.Client.Fake.json_response updated)))
-      )
+                  let has_cancel_at =
+                    Option.is_some (form_opt "cancel_at" fields)
+                  in
+                  if has_cape && has_cancel_at then
+                    respond_invalid_request
+                      "You cannot specify both cancel_at and \
+                       cancel_at_period_end."
+                  else
+                    let now_s = now_unix_s t in
+                    let payment_behavior = form_opt "payment_behavior" fields in
+                    let updated =
+                      match
+                        (!(t.pending_update_next_swap), payment_behavior)
+                      with
+                      | Some inv_opt, Some "pending_if_incomplete" ->
+                          t.pending_update_next_swap := None;
+                          let j =
+                            json_assoc_replace "pending_update"
+                              (`Assoc
+                                 [
+                                   ( "expires_at",
+                                     `Intlit
+                                       (Int64.to_string
+                                          (Int64.add now_s 82_800L)) );
+                                 ])
+                              existing
+                          in
+                          let j =
+                            match inv_opt with
+                            | Some inv_id ->
+                                json_assoc_replace "latest_invoice"
+                                  (`String (Ids.Invoice_id.to_string inv_id))
+                                  j
+                            | None -> j
+                          in
+                          j
+                      | _ ->
+                          let current_items =
+                            match json_member "items" existing with
+                            | Some items_obj -> json_list "data" items_obj
+                            | None -> []
+                          in
+                          let rec apply_indexed idx items =
+                            let k_id = Printf.sprintf "items[%d][id]" idx in
+                            let k_price =
+                              Printf.sprintf "items[%d][price]" idx
+                            in
+                            let k_qty =
+                              Printf.sprintf "items[%d][quantity]" idx
+                            in
+                            let k_del =
+                              Printf.sprintf "items[%d][deleted]" idx
+                            in
+                            match
+                              ( form_opt k_id fields,
+                                form_opt k_price fields,
+                                form_opt k_qty fields,
+                                form_opt k_del fields )
+                            with
+                            | None, None, None, None -> items
+                            | Some item_id, _, _, Some "true" ->
+                                let remaining =
+                                  List.filter
+                                    (fun it ->
+                                      json_string "id" it <> Some item_id)
+                                    items
+                                in
+                                apply_indexed (idx + 1) remaining
+                            | Some item_id, price_opt, qty_opt, _ ->
+                                let updated_items =
+                                  List.map
+                                    (fun it ->
+                                      if json_string "id" it <> Some item_id
+                                      then it
+                                      else
+                                        let it =
+                                          match price_opt with
+                                          | None -> it
+                                          | Some new_price ->
+                                              let price_obj =
+                                                match
+                                                  json_member "price" it
+                                                with
+                                                | Some (`Assoc _ as po) ->
+                                                    json_assoc_replace "id"
+                                                      (`String new_price) po
+                                                | _ ->
+                                                    `Assoc
+                                                      [
+                                                        ("id", `String new_price);
+                                                        ( "product",
+                                                          `String "prod_default"
+                                                        );
+                                                        ( "recurring",
+                                                          `Assoc
+                                                            [
+                                                              ( "usage_type",
+                                                                `String
+                                                                  "licensed" );
+                                                            ] );
+                                                      ]
+                                              in
+                                              json_assoc_replace "price"
+                                                price_obj it
+                                        in
+                                        match
+                                          Option.bind qty_opt int_of_string_opt
+                                        with
+                                        | Some q ->
+                                            json_assoc_replace "quantity"
+                                              (`Int q) it
+                                        | None -> it)
+                                    items
+                                in
+                                apply_indexed (idx + 1) updated_items
+                            | None, Some new_price, qty_opt, _ ->
+                                let new_item_id =
+                                  Printf.sprintf "si_fake_%04d" (next_seq t)
+                                in
+                                let qty =
+                                  Option.bind qty_opt int_of_string_opt
+                                  |> Option.value ~default:1
+                                in
+                                let ps =
+                                  json_int64 "current_period_start" existing
+                                  |> Option.value ~default:now_s
+                                in
+                                let pe =
+                                  json_int64 "current_period_end" existing
+                                  |> Option.value
+                                       ~default:
+                                         (Int64.add now_s
+                                            (Int64.of_int (30 * 86_400)))
+                                in
+                                let new_item =
+                                  `Assoc
+                                    [
+                                      ("id", `String new_item_id);
+                                      ("quantity", `Int qty);
+                                      ( "current_period_start",
+                                        `Intlit (Int64.to_string ps) );
+                                      ( "current_period_end",
+                                        `Intlit (Int64.to_string pe) );
+                                      ( "price",
+                                        `Assoc
+                                          [
+                                            ("id", `String new_price);
+                                            ("product", `String "prod_default");
+                                            ( "recurring",
+                                              `Assoc
+                                                [
+                                                  ( "usage_type",
+                                                    `String "licensed" );
+                                                ] );
+                                          ] );
+                                    ]
+                                in
+                                apply_indexed (idx + 1) (items @ [ new_item ])
+                            | None, None, _, _ -> apply_indexed (idx + 1) items
+                          in
+                          let next_items = apply_indexed 0 current_items in
+                          let next_items, j =
+                            match
+                              form_opt "billing_cycle_anchor[type]" fields
+                            with
+                            | Some "now" ->
+                                let new_end =
+                                  Int64.add now_s (Int64.of_int (30 * 86_400))
+                                in
+                                let stamped_items =
+                                  List.map
+                                    (fun it ->
+                                      it
+                                      |> json_assoc_replace
+                                           "current_period_start"
+                                           (`Intlit (Int64.to_string now_s))
+                                      |> json_assoc_replace "current_period_end"
+                                           (`Intlit (Int64.to_string new_end)))
+                                    next_items
+                                in
+                                let j =
+                                  existing
+                                  |> json_assoc_replace "current_period_start"
+                                       (`Intlit (Int64.to_string now_s))
+                                  |> json_assoc_replace "current_period_end"
+                                       (`Intlit (Int64.to_string new_end))
+                                in
+                                (stamped_items, j)
+                            | _ -> (next_items, existing)
+                          in
+                          let j =
+                            json_assoc_replace "items"
+                              (`Assoc
+                                 [
+                                   ("object", `String "list");
+                                   ("data", `List next_items);
+                                 ])
+                              j
+                          in
+                          let j =
+                            match form_opt "cancel_at_period_end" fields with
+                            | Some "true" ->
+                                j
+                                |> json_assoc_replace "cancel_at_period_end"
+                                     (`Bool true)
+                                |> json_assoc_replace "canceled_at"
+                                     (`Intlit (Int64.to_string now_s))
+                            | Some "false" ->
+                                j
+                                |> json_assoc_replace "cancel_at_period_end"
+                                     (`Bool false)
+                                |> json_assoc_replace "cancel_at" `Null
+                                |> json_assoc_replace "canceled_at" `Null
+                            | _ -> j
+                          in
+                          let j =
+                            match form_opt "cancel_at" fields with
+                            | Some "" ->
+                                j
+                                |> json_assoc_replace "cancel_at" `Null
+                                |> json_assoc_replace "canceled_at" `Null
+                                |> json_assoc_replace "cancel_at_period_end"
+                                     (`Bool false)
+                            | Some raw -> (
+                                match Int64.of_string_opt raw with
+                                | Some ts ->
+                                    j
+                                    |> json_assoc_replace "cancel_at"
+                                         (`Intlit (Int64.to_string ts))
+                                    |> json_assoc_replace "cancel_at_period_end"
+                                         (`Bool false)
+                                    |> json_assoc_replace "canceled_at"
+                                         (`Intlit (Int64.to_string now_s))
+                                | None -> j)
+                            | None -> j
+                          in
+                          let j =
+                            match form_opt "trial_end" fields with
+                            | Some "now" ->
+                                j
+                                |> json_assoc_replace "trial_end"
+                                     (`Intlit (Int64.to_string now_s))
+                                |> json_assoc_replace "status"
+                                     (`String "active")
+                            | Some raw -> (
+                                match Int64.of_string_opt raw with
+                                | Some ts ->
+                                    j
+                                    |> json_assoc_replace "trial_end"
+                                         (`Intlit (Int64.to_string ts))
+                                | None -> j)
+                            | None -> j
+                          in
+                          j
+                    in
+                    Hashtbl.replace t.subscriptions id updated;
+                    cache_store (Camavel_http.Client.Fake.json_response updated)
+              )))
   | Camavel_http.Method.DELETE, p
     when String.starts_with ~prefix:"/v1/subscriptions/" p -> (
       match !(t.next_sub_delete_failure) with

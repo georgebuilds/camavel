@@ -27,6 +27,9 @@ type link_outcome =
   | Provisioned_new_user of Camavel_http.Session.Principal.t
 
 type link_error =
+  | Session_required
+      (** Returned when [mode = Oauth_client.Link_existing_account] is invoked
+          without an authenticated principal in [session]. *)
   | Unverified_email_link_blocked of { provider : string; email : string }
   | Account_exists_requires_login_to_link of { email : string }
   | Already_linked_to_another_user of { provider : string }

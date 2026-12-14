@@ -879,6 +879,49 @@ let test_outbound_client_tls () =
             ("Expected Transport_error for hostname mismatch, got: "
             ^ Http.Client.error_to_string other))
 
+let test_cert_reloader_cas_and_cancellation () =
+  let dir = mk_temp_dir "camavel_tls_cas" in
+  Fun.protect
+    ~finally:(fun () -> rm_rf dir)
+    (fun () ->
+      let ca = Ephemeral_pki.create_ca () in
+      let srv = Ephemeral_pki.issue_server_cert ~ca ~hosts:[ "srv.test" ] () in
+      let cert_path, key_path =
+        Ephemeral_pki.write_issued_atomic ~dir ~cert_name:"srv.crt"
+          ~key_name:"srv.key" srv
+      in
+      let cfg : Tls_cfg.config =
+        {
+          default_cert =
+            { cert_chain_path = cert_path; private_key_path = key_path };
+          sni_certs = [];
+          alpn_protocols = [ "http/1.1" ];
+          handshake_timeout_s = 5.0;
+          min_validity_days = 14;
+        }
+      in
+      let reloader = Result.get_ok (Reloader.create cfg) in
+      Eio_main.run @@ fun _env ->
+      Eio.Fiber.all
+        (List.init 4 (fun _ () -> ignore (Reloader.reload reloader)));
+      Alcotest.(check int)
+        "concurrent reloads increment generation atomically" 5
+        (Reloader.generation reloader);
+      let cancel_reloader =
+        Result.get_ok
+          (Reloader.create
+             ~on_reload:(fun _ -> raise (Eio.Cancel.Cancelled Exit))
+             cfg)
+      in
+      let propagated =
+        try
+          ignore (Reloader.reload cancel_reloader);
+          false
+        with Eio.Cancel.Cancelled Exit -> true
+      in
+      Alcotest.(check bool)
+        "on_reload preserves Eio.Cancel.Cancelled" true propagated)
+
 let () =
   Random.self_init ();
   Alcotest.run "camavel_driver_tls"
@@ -895,6 +938,9 @@ let () =
           Alcotest.test_case
             "atomic SIGHUP cert reload (0 dropped) and invalid-cert rollback"
             `Quick test_sighup_hot_reload_and_rollback;
+          Alcotest.test_case
+            "concurrent reload CAS generation and Cancelled propagation" `Quick
+            test_cert_reloader_cas_and_cancellation;
         ] );
       ( "redirect_hsts_preflight",
         [

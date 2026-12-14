@@ -182,6 +182,18 @@ FORBIDDEN_TLS_MINIMUM: Set[str] = {
 
 FORBIDDEN_TLS_LINKED_MINIMUM: Set[str] = FORBIDDEN_TLS_MINIMUM | {"x509"}
 
+# Optional pure-OCaml TLS depopts permitted strictly in the standalone
+# camavel-facture operator CLI executable (packages/camavel_facture/bin) via
+# Dune (select ...); forbidden everywhere else in minimum mode (including
+# camavel, camavel_cli, starter, and the camavel_facture server library).
+OPTIONAL_FACTURE_CLI_TLS_PACKAGES: Set[str] = {
+    "tls",
+    "tls-eio",
+    "ca-certs",
+    "domain-name",
+    "ipaddr",
+}
+
 # Build-watcher RPC libraries permitted strictly in camavel_cli (and CLI tests),
 # never in framework runtime libraries or production starter executables.
 DEV_RPC_PACKAGES: Set[str] = {
@@ -471,6 +483,11 @@ def _compute_stanza_transitive_external_libs(
     return resolved
 
 
+def _is_optional_facture_cli_stanza(stanza: DuneStanzaDeps) -> bool:
+    src = stanza.source_dir.replace("\\", "/").strip("/")
+    return stanza.package == "camavel_facture" and src == "packages/camavel_facture/bin"
+
+
 def audit_packages(
     all_packages: Dict[str, PackageRecord],
     runtime_closure: Set[str],
@@ -479,6 +496,7 @@ def audit_packages(
     stanzas: Optional[List[DuneStanzaDeps]] = None,
     forbid_dev_rpc_targets: Optional[List[str]] = None,
     melange_frontend_libs: Optional[Set[str]] = None,
+    optional_cli_libs: Optional[Set[str]] = None,
     dune_dir: Optional[Path] = None,
 ) -> List[AuditFinding]:
     findings: List[AuditFinding] = []
@@ -555,6 +573,50 @@ def audit_packages(
                         rec.version,
                         rec.license_raw,
                         f"Unapproved license in Melange frontend library '{lib}': {reason}",
+                    )
+                )
+
+    # 1c. Audit optional camavel_facture CLI depopts against forbidden runtime and SPDX allowlist.
+    for lib in sorted(optional_cli_libs or set()):
+        root_pkg = lib.split(".")[0]
+        if root_pkg in FORBIDDEN_RUNTIME_MINIMUM:
+            rec = all_packages.get(root_pkg, PackageRecord(root_pkg, "unknown", ""))
+            findings.append(
+                AuditFinding(
+                    "FAIL",
+                    "Optional-CLI-Depopt",
+                    root_pkg,
+                    rec.version,
+                    rec.license_raw,
+                    f"Forbidden package '{root_pkg}' (library '{lib}') referenced in optional CLI stanza.",
+                )
+            )
+            continue
+        if root_pkg in NON_LINKED_TOOL_ALLOWLIST or root_pkg in MELANGE_FRONTEND_ONLY_PACKAGES:
+            rec = all_packages.get(root_pkg, PackageRecord(root_pkg, "unknown", ""))
+            findings.append(
+                AuditFinding(
+                    "FAIL",
+                    "Tier-2-Leak",
+                    root_pkg,
+                    rec.version,
+                    rec.license_raw,
+                    f"Non-linked build/dev or Melange frontend tool '{root_pkg}' leaked into optional CLI library '{lib}'.",
+                )
+            )
+            continue
+        rec = all_packages.get(root_pkg)
+        if rec is not None:
+            ok, reason = is_spdx_allowed(rec.name, rec.version, rec.license_raw)
+            if not ok:
+                findings.append(
+                    AuditFinding(
+                        "FAIL",
+                        "Optional-CLI-Depopt",
+                        rec.name,
+                        rec.version,
+                        rec.license_raw,
+                        f"Unapproved license in optional CLI library '{lib}': {reason}",
                     )
                 )
 
@@ -986,6 +1048,16 @@ def parse_dune_external_lib_deps(raw: str) -> Tuple[Set[str], List[DuneStanzaDep
     return all_libs, stanzas
 
 
+def collect_optional_cli_libs(stanzas: List[DuneStanzaDeps]) -> Set[str]:
+    optional_libs: Set[str] = set()
+    for st in stanzas:
+        if _is_optional_facture_cli_stanza(st):
+            for dep in st.external_deps:
+                if dep.split(".")[0] in OPTIONAL_FACTURE_CLI_TLS_PACKAGES:
+                    optional_libs.add(dep)
+    return optional_libs
+
+
 def partition_stanza_libs(
     stanzas: List[DuneStanzaDeps], dune_dir: Optional[Path] = None
 ) -> Tuple[Set[str], Set[str]]:
@@ -994,6 +1066,10 @@ def partition_stanza_libs(
     for st in stanzas:
         if _is_melange_frontend_stanza(st, dune_dir):
             melange_libs.update(st.external_deps)
+        elif _is_optional_facture_cli_stanza(st):
+            for dep in st.external_deps:
+                if dep.split(".")[0] not in OPTIONAL_FACTURE_CLI_TLS_PACKAGES:
+                    native_libs.add(dep)
         else:
             native_libs.update(st.external_deps)
     return native_libs, melange_libs
@@ -1655,7 +1731,125 @@ def run_selftest() -> int:
                 f"F14 failed: expected OpenSSL package {openssl_pkg} rejection in {ov_mode}"
             )
 
-    print("audit-licenses.py selftest: PASS (all fixtures F1..F14 + Melange/PPX isolation verified)")
+    # F15 (Optional CLI depopts): Pure-OCaml TLS depopts in packages/camavel_facture/bin
+    # pass minimum-mode SPDX audit while TLS in packages/camavel_facture library or OpenSSL/GPL
+    # in packages/camavel_facture/bin fail.
+    f15_pkgs = dict(
+        f13_tls_pkgs,
+        **{"ipaddr": PackageRecord("ipaddr", "5.6.2", '"ISC"')},
+    )
+    f15_cli_stanzas = list(baseline_stanzas) + [
+        DuneStanzaDeps(
+            kind="library",
+            names=("camavel_facture",),
+            extensions=(),
+            package="camavel_facture",
+            source_dir="packages/camavel_facture",
+            external_deps=("eio", "uri"),
+            internal_deps=("camavel",),
+        ),
+        DuneStanzaDeps(
+            kind="executables",
+            names=("main",),
+            extensions=(".exe",),
+            package="camavel_facture",
+            source_dir="packages/camavel_facture/bin",
+            external_deps=("eio", "uri", "tls", "tls-eio", "ca-certs", "domain-name", "ipaddr"),
+            internal_deps=("camavel_facture",),
+        ),
+    ]
+    f15_native, f15_melange = partition_stanza_libs(f15_cli_stanzas)
+    f15_opt_cli = collect_optional_cli_libs(f15_cli_stanzas)
+    res_f15_clean = [
+        f
+        for f in audit_packages(
+            f15_pkgs,
+            baseline_runtime,
+            f15_native,
+            "minimum",
+            stanzas=f15_cli_stanzas,
+            melange_frontend_libs=f15_melange,
+            optional_cli_libs=f15_opt_cli,
+        )
+        if f.severity == "FAIL"
+    ]
+    assert not res_f15_clean, f"F15 failed: expected optional facture CLI TLS depopts pass, got: {res_f15_clean}"
+
+    f15_lib_leak = list(f15_cli_stanzas)
+    f15_lib_leak[-2] = DuneStanzaDeps(
+        kind="library",
+        names=("camavel_facture",),
+        extensions=(),
+        package="camavel_facture",
+        source_dir="packages/camavel_facture",
+        external_deps=("eio", "uri", "tls-eio"),
+        internal_deps=("camavel",),
+    )
+    f15_lib_native, f15_lib_melange = partition_stanza_libs(f15_lib_leak)
+    res_f15_lib_leak = [
+        f
+        for f in audit_packages(
+            f15_pkgs,
+            baseline_runtime,
+            f15_lib_native,
+            "minimum",
+            stanzas=f15_lib_leak,
+            melange_frontend_libs=f15_lib_melange,
+            optional_cli_libs=collect_optional_cli_libs(f15_lib_leak),
+        )
+        if f.severity == "FAIL"
+    ]
+    assert any(f.package == "tls-eio" and f.tier == "Tier-1-Dune" for f in res_f15_lib_leak), (
+        "F15 failed: expected tls-eio rejection in camavel_facture library"
+    )
+
+    f15_gpl_pkgs = dict(f15_pkgs, **{"tls": PackageRecord("tls", "2.1.5", '"GPL-3.0-only"')})
+    res_f15_gpl = [
+        f
+        for f in audit_packages(
+            f15_gpl_pkgs,
+            baseline_runtime,
+            f15_native,
+            "minimum",
+            stanzas=f15_cli_stanzas,
+            melange_frontend_libs=f15_melange,
+            optional_cli_libs=f15_opt_cli,
+        )
+        if f.severity == "FAIL"
+    ]
+    assert any(f.package == "tls" and f.tier == "Optional-CLI-Depopt" for f in res_f15_gpl), (
+        "F15 failed: expected GPL-3.0 rejection on optional facture CLI depopt"
+    )
+
+    f15_ssl_cli = list(f15_cli_stanzas)
+    f15_ssl_cli[-1] = DuneStanzaDeps(
+        kind="executables",
+        names=("main",),
+        extensions=(".exe",),
+        package="camavel_facture",
+        source_dir="packages/camavel_facture/bin",
+        external_deps=("eio", "uri", "ssl"),
+        internal_deps=("camavel_facture",),
+    )
+    f15_ssl_native, f15_ssl_melange = partition_stanza_libs(f15_ssl_cli)
+    res_f15_ssl = [
+        f
+        for f in audit_packages(
+            f14_ossl_pkgs,
+            baseline_runtime,
+            f15_ssl_native,
+            "minimum",
+            stanzas=f15_ssl_cli,
+            melange_frontend_libs=f15_ssl_melange,
+            optional_cli_libs=collect_optional_cli_libs(f15_ssl_cli),
+        )
+        if f.severity == "FAIL"
+    ]
+    assert any(f.package == "ssl" and f.tier == "Tier-1-Dune" for f in res_f15_ssl), (
+        "F15 failed: expected OpenSSL rejection in camavel_facture CLI"
+    )
+
+    print("audit-licenses.py selftest: PASS (all fixtures F1..F15 + Melange/PPX isolation verified)")
     return 0
 
 
@@ -1730,8 +1924,10 @@ def main() -> int:
         linked_libs, melange_frontend_libs, stanzas = query_dune_linked_libs(
             args.dune_dir, args.workspace, mode=args.mode
         )
+        optional_cli_libs = collect_optional_cli_libs(stanzas)
     else:
         linked_libs, melange_frontend_libs, stanzas = set(), set(), []
+        optional_cli_libs = set()
 
     findings = audit_packages(
         all_pkgs,
@@ -1741,6 +1937,7 @@ def main() -> int:
         stanzas=stanzas,
         forbid_dev_rpc_targets=forbid_targets,
         melange_frontend_libs=melange_frontend_libs,
+        optional_cli_libs=optional_cli_libs,
         dune_dir=args.dune_dir,
     )
     failures = [f for f in findings if f.severity == "FAIL"]
@@ -1758,6 +1955,8 @@ def main() -> int:
             "linkedLibs": sorted(linked_libs),
             "melangeFrontendLibCount": len(melange_frontend_libs),
             "melangeFrontendLibs": sorted(melange_frontend_libs),
+            "optionalCliLibCount": len(optional_cli_libs),
+            "optionalCliLibs": sorted(optional_cli_libs),
             "forbidDevRpcTargets": forbid_targets,
             "failures": [f.__dict__ for f in failures],
             "auditedDevTools": [f.__dict__ for f in infos],

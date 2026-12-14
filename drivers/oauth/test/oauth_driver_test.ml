@@ -572,6 +572,50 @@ let run_linking_suite ~clock pool =
       ()
   | _ -> Alcotest.fail "expected Already_linked_to_another_user");
 
+  (* 6b. Link_existing_account without an authenticated session fails closed
+     with Session_required for both existing and unseen OAuth identities. *)
+  let anon_sess =
+    Camavel_http.Session_store.Driver.fresh_at ~now_s:(Eio.Time.now clock)
+  in
+  let anon_id_before = Camavel_http.Session.id anon_sess in
+  (match
+     Oauth_identities.resolve_and_sign_in ~pool ~clock ~session:anon_sess
+       ~policy:Auto_link_verified_only ~new_user_id ~new_identity_id:next_uuid
+       ~mode:Oauth_client.Link_existing_account verified_prof
+   with
+  | Error Oauth_identities.Session_required ->
+      Alcotest.(check bool)
+        "unauthenticated session stays unauthenticated (existing identity)" true
+        (Option.is_none (Camavel_http.Session.principal anon_sess));
+      Alcotest.(check string)
+        "session id untouched on Session_required" anon_id_before
+        (Camavel_http.Session.id anon_sess)
+  | _ ->
+      Alcotest.fail
+        "expected Session_required for existing identity in \
+         Link_existing_account");
+  let unseen_prof =
+    make_profile ~provider:"github" ~sub:"gh-unseen-anon-link"
+      ~email:"unseen-anon@camavel.test" ~email_verified:true ()
+  in
+  (match
+     Oauth_identities.resolve_and_sign_in ~pool ~clock ~session:anon_sess
+       ~policy:Auto_link_verified_only ~new_user_id ~new_identity_id:next_uuid
+       ~mode:Oauth_client.Link_existing_account unseen_prof
+   with
+  | Error Oauth_identities.Session_required ->
+      Alcotest.(check bool)
+        "unauthenticated session stays unauthenticated (unseen identity)" true
+        (Option.is_none (Camavel_http.Session.principal anon_sess));
+      Alcotest.(check bool)
+        "no identity inserted when Link_existing_account lacks session" true
+        (Option.is_none
+           (Oauth_identities.find_by_provider_subject pool ~provider:"github"
+              ~provider_user_id:"gh-unseen-anon-link"))
+  | _ ->
+      Alcotest.fail
+        "expected Session_required for unseen identity in Link_existing_account");
+
   (* 7. Returning login finds existing identity and list_for_user + unlink work *)
   let list_before =
     Oauth_identities.list_for_user pool ~user_id:provisioned_uid

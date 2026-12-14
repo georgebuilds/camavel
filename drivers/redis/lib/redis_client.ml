@@ -59,6 +59,7 @@ let resolve_addr ~net ~host ~port =
         with
         | addr :: _ -> Ok addr
         | [] -> Error (Connect_failed ("Could not resolve host " ^ trimmed))
+        | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
         | exception exn ->
             Error
               (Connect_failed
@@ -243,7 +244,10 @@ let config t = t.config
 
 let acquire t =
   let slot =
-    Eio.Mutex.use_rw ~protect:false t.mu (fun () ->
+    Eio.Mutex.lock t.mu;
+    Fun.protect
+      ~finally:(fun () -> Eio.Mutex.unlock t.mu)
+      (fun () ->
         let rec loop () =
           if t.closed then `Closed
           else
@@ -404,7 +408,10 @@ module Subscriber = struct
   }
 
   let send_on_sub t args =
-    Eio.Mutex.use_rw ~protect:true t.write_mu (fun () ->
+    Eio.Mutex.lock t.write_mu;
+    Fun.protect
+      ~finally:(fun () -> Eio.Mutex.unlock t.write_mu)
+      (fun () ->
         if Atomic.get t.closed then Error Pool_closed
         else
           match !(t.conn_ref) with
@@ -547,6 +554,10 @@ module Subscriber = struct
                             active
                         in
                         if not resub_ok then (
+                          Eio.Mutex.use_rw ~protect:true t.write_mu (fun () ->
+                              match !(t.conn_ref) with
+                              | Some c when c == new_conn -> t.conn_ref := None
+                              | _ -> ());
                           close_conn new_conn;
                           reconnect_loop (attempt + 1))
                         else (

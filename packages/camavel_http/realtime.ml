@@ -72,7 +72,10 @@ module Bounded_queue = struct
         Eio.Condition.broadcast q.cond)
 
   let pop q =
-    Eio.Mutex.use_rw ~protect:false q.mu (fun () ->
+    Eio.Mutex.lock q.mu;
+    Fun.protect
+      ~finally:(fun () -> Eio.Mutex.unlock q.mu)
+      (fun () ->
         let rec loop () =
           match (q.state, Queue.take_opt q.items) with
           | Slow_consumer, _ -> `Slow_consumer
@@ -385,7 +388,10 @@ let websocket ~hub ?(initial_channels = []) ~principal req =
                     all
                 in
                 let send_raw raw =
-                  Eio.Mutex.use_rw ~protect:true write_mu (fun () ->
+                  Eio.Mutex.lock write_mu;
+                  Fun.protect
+                    ~finally:(fun () -> Eio.Mutex.unlock write_mu)
+                    (fun () ->
                       Eio.Buf_write.string output raw;
                       Eio.Buf_write.flush output)
                 in
@@ -536,8 +542,9 @@ let websocket ~hub ?(initial_channels = []) ~principal req =
                                 let rec hb_loop () =
                                   Eio.Time.sleep clock cfg.heartbeat_interval_s;
                                   let ping_sent = Eio.Time.now clock in
-                                  (try send_raw (ws_ping_frame "hb")
-                                   with _ -> fail_conn ());
+                                  (try send_raw (ws_ping_frame "hb") with
+                                  | Eio.Cancel.Cancelled _ as exn -> raise exn
+                                  | _ -> fail_conn ());
                                   Eio.Time.sleep clock cfg.pong_timeout_s;
                                   if Atomic.get last_pong_s < ping_sent then (
                                     send_close_once ~reason:"pong_timeout" 1001;
@@ -696,8 +703,12 @@ let websocket ~hub ?(initial_channels = []) ~principal req =
                                   else
                                     match f.opcode with
                                     | Ws.Ping ->
-                                        (try send_raw (ws_pong_frame f.payload)
-                                         with _ -> fail_conn ());
+                                        (try
+                                           send_raw (ws_pong_frame f.payload)
+                                         with
+                                        | Eio.Cancel.Cancelled _ as exn ->
+                                            raise exn
+                                        | _ -> fail_conn ());
                                         read_loop ()
                                     | Ws.Pong ->
                                         Atomic.set last_pong_s

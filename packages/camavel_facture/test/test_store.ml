@@ -257,7 +257,52 @@ let test_dual_owners_and_gdpr_unlink _dialect pool =
   in
   Alcotest.(check string)
     "new stripe_customer_id after re-register" "cus_user_2"
-    (Ids.Customer_id.to_string reregistered.stripe_customer_id)
+    (Ids.Customer_id.to_string reregistered.stripe_customer_id);
+
+  (* Payment method replacement: switching card -> non-card clears stale card
+     metadata while a pm_kind=None upsert preserves existing payment method. *)
+  let with_card =
+    tx pool (fun tx ->
+        Result.get_ok
+          (Store.upsert_customer tx ~id:"0194e7c2-5b1a-7c3e-9d40-000000000003"
+             ~owner:user_owner
+             ~stripe_customer_id:(Ids.Customer_id.of_string_exn "cus_user_2")
+             ~livemode:false ~pm_kind:"card" ~pm_brand:"visa" ~pm_last4:"4242"
+             ~pm_exp_month:12 ~pm_exp_year:2030 ~now:(add_seconds now 130) ()))
+  in
+  Alcotest.(check (option string))
+    "card brand set" (Some "visa") with_card.pm_brand;
+  let preserved =
+    tx pool (fun tx ->
+        Result.get_ok
+          (Store.upsert_customer tx ~id:"0194e7c2-5b1a-7c3e-9d40-000000000003"
+             ~owner:user_owner
+             ~stripe_customer_id:(Ids.Customer_id.of_string_exn "cus_user_2")
+             ~livemode:false ~now:(add_seconds now 140) ()))
+  in
+  Alcotest.(check (option string))
+    "pm_kind=None preserves card brand" (Some "visa") preserved.pm_brand;
+  Alcotest.(check (option string))
+    "pm_kind=None preserves card last4" (Some "4242") preserved.pm_last4;
+  let switched_sepa =
+    tx pool (fun tx ->
+        Result.get_ok
+          (Store.upsert_customer tx ~id:"0194e7c2-5b1a-7c3e-9d40-000000000003"
+             ~owner:user_owner
+             ~stripe_customer_id:(Ids.Customer_id.of_string_exn "cus_user_2")
+             ~livemode:false ~pm_kind:"sepa_debit" ~now:(add_seconds now 150) ()))
+  in
+  Alcotest.(check (option string))
+    "switched pm_kind to sepa_debit" (Some "sepa_debit") switched_sepa.pm_kind;
+  Alcotest.(check (option string))
+    "stale card brand cleared on non-card PM" None switched_sepa.pm_brand;
+  Alcotest.(check (option string))
+    "stale card last4 cleared on non-card PM" None switched_sepa.pm_last4;
+  Alcotest.(check (option int))
+    "stale card exp_month cleared on non-card PM" None
+    switched_sepa.pm_exp_month;
+  Alcotest.(check (option int))
+    "stale card exp_year cleared on non-card PM" None switched_sepa.pm_exp_year
 
 let test_subscriptions_checkouts_invoices_and_webhooks _dialect pool =
   insert_user pool;

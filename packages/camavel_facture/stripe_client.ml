@@ -46,6 +46,33 @@ type config_error =
   | Invalid_api_base of string
   | Invalid_queue_name of string
 
+let sanitize_api_base_for_error raw =
+  let cleaned =
+    String.map
+      (fun c ->
+        let code = Char.code c in
+        if code < 0x20 || code = 0x7f then '_' else c)
+      raw
+  in
+  let uri = Uri.of_string cleaned in
+  match (Uri.scheme uri, Uri.host uri, Uri.userinfo uri) with
+  | None, _, _ | _, None, _ -> "<redacted>"
+  | Some _, Some host, None
+    when String.length host = 0 || String.contains cleaned '@' ->
+      "<redacted>"
+  | Some scheme, Some host, userinfo_opt ->
+      if
+        String.length host = 0
+        || String.contains host ' ' || String.contains host '@'
+      then "<redacted>"
+      else
+        let base =
+          Uri.make ~scheme
+            ?userinfo:(Option.map (fun _ -> "REDACTED") userinfo_opt)
+            ~host ?port:(Uri.port uri) ()
+        in
+        Uri.to_string base
+
 let config_error_to_string = function
   | Invalid_secret_key_prefix ->
       "Invalid Stripe secret key prefix: expected sk_test_, rk_test_, \
@@ -65,7 +92,9 @@ let config_error_to_string = function
       Printf.sprintf
         "Invalid webhook max body bytes %d: expected between 1024 and 2097152" n
   | Invalid_api_version v -> Printf.sprintf "Invalid Stripe API version '%s'" v
-  | Invalid_api_base u -> Printf.sprintf "Invalid Stripe API base URL '%s'" u
+  | Invalid_api_base u ->
+      Printf.sprintf "Invalid Stripe API base URL '%s'"
+        (sanitize_api_base_for_error u)
   | Invalid_queue_name q -> Printf.sprintf "Invalid billing queue name '%s'" q
 
 let pp_config_error fmt err =
@@ -106,7 +135,7 @@ let has_control_char s =
 
 let validate_api_base ~environment raw =
   if String.length raw = 0 || has_control_char raw then
-    Error (Invalid_api_base raw)
+    Error (Invalid_api_base (sanitize_api_base_for_error raw))
   else
     let uri = Uri.of_string raw in
     match (Uri.scheme uri, Uri.host uri, Uri.userinfo uri) with
@@ -125,7 +154,7 @@ let validate_api_base ~environment raw =
           else raw
         in
         Ok trimmed
-    | _ -> Error (Invalid_api_base raw)
+    | _ -> Error (Invalid_api_base (sanitize_api_base_for_error raw))
 
 let make_config ~secret_key ~webhook_secret ?(api_version = default_api_version)
     ?(api_base = default_api_base) ?(environment = Development)

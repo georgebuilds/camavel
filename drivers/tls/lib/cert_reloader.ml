@@ -38,12 +38,21 @@ let reload t =
   let ts = t.now () in
   match Tls_config.load_bundle ~now:ts t.config with
   | Error err ->
-      Option.iter (fun cb -> try cb err with _ -> ()) t.on_reload_error;
+      Option.iter
+        (fun cb ->
+          try cb err with Eio.Cancel.Cancelled _ as exn -> raise exn | _ -> ())
+        t.on_reload_error;
       Error err
   | Ok bundle ->
-      let prev = Atomic.get t.active in
-      let next_gen = prev.generation + 1 in
-      Atomic.set t.active { generation = next_gen; bundle };
+      let rec swap_generation () =
+        let prev = Atomic.get t.active in
+        let next_gen = prev.generation + 1 in
+        if
+          Atomic.compare_and_set t.active prev { generation = next_gen; bundle }
+        then next_gen
+        else swap_generation ()
+      in
+      let next_gen = swap_generation () in
       let ev =
         {
           generation = next_gen;
@@ -52,7 +61,10 @@ let reload t =
           min_not_after = bundle.min_not_after;
         }
       in
-      Option.iter (fun cb -> try cb ev with _ -> ()) t.on_reload;
+      Option.iter
+        (fun cb ->
+          try cb ev with Eio.Cancel.Cancelled _ as exn -> raise exn | _ -> ())
+        t.on_reload;
       Ok ev
 
 let install_sighup ~sw ~clock t =

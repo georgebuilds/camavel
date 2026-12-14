@@ -535,7 +535,71 @@ let test_all_six_billing_states_and_actions _dialect pool =
     "cross-user hosted invoice redirect rejected (does not redirect to Stripe)"
     true
     (header_opt idor_resp.headers "location"
-    <> Some "https://invoice.stripe.com/i/s1")
+    <> Some "https://invoice.stripe.com/i/s1");
+
+  (* 8. Grace-ended default subscription yields to a live secondary subscription *)
+  let _ended_user, ended_client =
+    create_acting_client ~sw ~env ~pool ~clock ~handler
+      ~email:"ended-default@example.test"
+  in
+  let ended_owner = Facture.Billable.user _ended_user.id in
+  let ended_now = Option.get (Ptime.of_float_s (Eio.Time.now clock)) in
+  let past_end =
+    Option.get
+      (Ptime.sub_span ended_now (Option.get (Ptime.Span.of_float_s 3600.0)))
+  in
+  let future_end =
+    Option.get
+      (Ptime.add_span ended_now (Option.get (Ptime.Span.of_float_s 86400.0)))
+  in
+  ignore
+    (Result.get_ok
+       (Camavel_db.Tx.transaction pool (fun tx ->
+            let cust =
+              Result.get_ok
+                (Facture.Store.upsert_customer tx
+                   ~id:"0194e7c2-5b1a-7c3e-9d40-000000000777" ~owner:ended_owner
+                   ~stripe_customer_id:
+                     (Facture.Ids.Customer_id.of_string_exn "cus_ended_def_1")
+                   ~livemode:false ~now:ended_now ())
+            in
+            ignore
+              (Facture.Store.upsert_subscription tx
+                 ~id:"0194e7c2-5b1a-7c3e-9d40-000000000778" ~customer_id:cust.id
+                 ~subscription_name:Facture.Subscription.default_name
+                 ~stripe_subscription_id:
+                   (Facture.Ids.Subscription_id.of_string_exn "sub_ended_def_1")
+                 ~stripe_status:Facture.Subscription.Active
+                 ~primary_price_id:
+                   (Facture.Ids.Price_id.of_string_exn "price_starter_monthly")
+                 ~quantity:1 ~currency:Facture.Money.Currency.usd
+                 ~current_period_end:past_end ~cancel_at_period_end:true
+                 ~ends_at:past_end ~items:[] ~now:ended_now ());
+            ignore
+              (Facture.Store.upsert_subscription tx
+                 ~id:"0194e7c2-5b1a-7c3e-9d40-000000000779" ~customer_id:cust.id
+                 ~subscription_name:"secondary"
+                 ~stripe_subscription_id:
+                   (Facture.Ids.Subscription_id.of_string_exn "sub_live_sec_2")
+                 ~stripe_status:Facture.Subscription.Active
+                 ~primary_price_id:
+                   (Facture.Ids.Price_id.of_string_exn "price_pro_monthly")
+                 ~quantity:2 ~currency:Facture.Money.Currency.usd
+                 ~current_period_end:future_end ~cancel_at_period_end:false
+                 ~items:[] ~now:ended_now ());
+            Ok ())));
+  let ended_props = get_inertia_billing ended_client () in
+  Alcotest.(check string)
+    "grace-ended default yields to live secondary subscription" "active"
+    (state_kind ended_props);
+  let selected_sub_id =
+    Yojson.Safe.Util.(
+      member "subscription" ended_props
+      |> member "stripe_subscription_id"
+      |> to_string)
+  in
+  Alcotest.(check string)
+    "selected live secondary subscription ID" "sub_live_sec_2" selected_sub_id
 
 let test_billing_disabled_graceful_fallback _dialect pool =
   Eio_main.run @@ fun stdenv ->

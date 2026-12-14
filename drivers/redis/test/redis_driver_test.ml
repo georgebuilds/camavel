@@ -228,6 +228,37 @@ let test_cancelled_command_releases_pool () =
   | Error `Timeout ->
       Alcotest.fail "pool slot leaked after cancelling a Redis command"
 
+let test_cancelled_pool_waiter_does_not_poison_mutex () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net env in
+  let clock = Eio.Stdenv.clock env in
+  let mock = Resp3_mock_server.start ~sw ~net ~clock () in
+  let cfg =
+    Result.get_ok
+      (Redis_config.of_uri ~pool_size:1 (Resp3_mock_server.uri mock))
+  in
+  let client = Result.get_ok (Redis_client.create ~sw ~net ~clock cfg) in
+  let holder_done_p, holder_done_r = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () ->
+      ignore (Redis_client.command client [ "SLEEP"; "120" ]);
+      Eio.Promise.resolve holder_done_r ());
+  Eio.Time.sleep clock 0.02;
+  let waiter_cancelled =
+    match
+      Eio.Time.with_timeout clock 0.03 (fun () -> Ok (Redis_client.ping client))
+    with
+    | Error `Timeout -> true
+    | Ok _ -> false
+  in
+  Alcotest.(check bool)
+    "waiter cancelled while awaiting slot" true waiter_cancelled;
+  Eio.Promise.await holder_done_p;
+  match Redis_client.ping client with
+  | Ok "PONG" -> ()
+  | Ok other -> Alcotest.fail ("unexpected PING: " ^ other)
+  | Error err -> Alcotest.fail (Redis_client.error_to_string err)
+
 (* ------------------------------------------------------------------ *)
 (* Suite 2: Cache_and_sessions                                         *)
 (* ------------------------------------------------------------------ *)
@@ -663,6 +694,8 @@ let () =
             `Quick test_config_redaction_tls_and_pool;
           Alcotest.test_case "cancelled command releases the pool slot" `Quick
             test_cancelled_command_releases_pool;
+          Alcotest.test_case "cancelled pool waiter does not poison pool mutex"
+            `Quick test_cancelled_pool_waiter_does_not_poison_mutex;
         ] );
       ( "Cache_and_sessions",
         [

@@ -471,7 +471,60 @@ let run_e2e ~sw ~stdenv ~pool ~database_url =
       assert_no_secrets ~secrets:all_secrets prod_default_out prod_default_err;
       Alcotest.(check bool)
         "customer:reconcile defaults to production and rejects sk_test_" true
-        (prod_default_code <> 0));
+        (prod_default_code <> 0);
+
+      (* HTTPS api_base wires optional TLS transport when built with tls-eio/ca-certs
+         (attempting TLS instead of Https_not_configured), or returns a clear
+         actionable error in minimal switches without TLS depopts. *)
+      let https_api_base =
+        if String.starts_with ~prefix:"http://" api_base then
+          "https://" ^ String.sub api_base 7 (String.length api_base - 7)
+        else api_base
+      in
+      let https_code, https_out, https_err =
+        run_cli ~database_url
+          ~extra_env:
+            [ ("STRIPE_SECRET_KEY", live_sk); ("STRIPE_WEBHOOK_SECRET", whsec) ]
+          [
+            "customer:reconcile";
+            "--stripe-customer";
+            "cus_operator_e2e_1";
+            "--api-base";
+            https_api_base;
+            "--env";
+            "production";
+            "--json";
+          ]
+      in
+      assert_no_secrets ~secrets:all_secrets https_out https_err;
+      let https_json = parse_stdout https_out in
+      Alcotest.(check bool)
+        "https reconcile ok=false" false
+        (json_bool https_json "ok");
+      Alcotest.(check bool)
+        "https customer:reconcile must not fail with raw Https_not_configured"
+        false
+        (contains ~haystack:https_out ~needle:"Https_not_configured"
+        || contains ~haystack:https_out ~needle:"HTTPS is not configured");
+      let first_error_code =
+        match json_member https_json "errors" with
+        | `List ((`Assoc _ as first) :: _) -> json_string first "code"
+        | _ -> Alcotest.fail ("expected errors array in CLI JSON: " ^ https_out)
+      in
+      match first_error_code with
+      | "stripe_api_error" ->
+          Alcotest.(check int) "https TLS transport error exit 4" 4 https_code
+      | "https_tls_unavailable" ->
+          Alcotest.(check int)
+            "minimal switch actionable TLS error exit 3" 3 https_code;
+          Alcotest.(check bool)
+            "actionable error mentions tls-eio and ca-certs" true
+            (contains ~haystack:https_out ~needle:"tls-eio"
+            && contains ~haystack:https_out ~needle:"ca-certs")
+      | other ->
+          Alcotest.fail
+            ("unexpected https reconcile error code: " ^ other ^ " in "
+           ^ https_out));
 
   (* 3. webhook:status --queue billing --json *)
   let ws_code, ws_out, ws_err =
@@ -571,6 +624,14 @@ let run_e2e ~sw ~stdenv ~pool ~database_url =
       [ "privacy:unlink"; "--owner"; live_sk; "--json" ];
       [ "webhook:status"; "--database-url"; whsec; "--json" ];
       [ "customer:reconcile"; "--stripe-customer"; live_sk; "--json" ];
+      [
+        "config:check";
+        "--env";
+        "production";
+        "--api-base";
+        "https://" ^ live_sk ^ "@api.stripe.com?secret=" ^ whsec;
+        "--json";
+      ];
     ]
 
 let run_fixture pool uri =

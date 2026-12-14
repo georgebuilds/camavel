@@ -518,8 +518,10 @@ module Eio_chan = struct
       let buf = Buffer.create 256 in
       List.iter (Csexp.to_buffer buf) sexps;
       let payload = Buffer.contents buf in
-      Eio.Mutex.use_rw ~protect:true t.write_mutex (fun () ->
-          Eio.Flow.copy_string payload t.flow))
+      Eio.Mutex.lock t.write_mutex;
+      Fun.protect
+        ~finally:(fun () -> Eio.Mutex.unlock t.write_mutex)
+        (fun () -> Eio.Flow.copy_string payload t.flow))
 
   let close t () =
     if not t.closed then (

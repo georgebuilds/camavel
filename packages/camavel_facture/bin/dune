@@ -14,4 +14,10 @@
   mirage-crypto-rng.unix
   ptime
   unix
-  yojson))
+  uri
+  yojson
+  (select
+   cli_https.ml
+   from
+   (tls tls-eio ca-certs domain-name ipaddr -> cli_https.tls.ml)
+   (-> cli_https.stub.ml))))

@@ -1170,6 +1170,52 @@ let test_ws_frame_validation_errors () =
   Alcotest.(check bool) "valid utf8" true (Ws.is_valid_utf8 "hello");
   Alcotest.(check bool) "invalid utf8" false (Ws.is_valid_utf8 "\xff")
 
+let test_ws_abrupt_close_during_write_no_poison () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net env in
+  let clock = Eio.Stdenv.clock env in
+  let hub =
+    Realtime.Hub.create
+      ~config:
+        {
+          Realtime.Hub.default_config with
+          heartbeat_interval_s = 0.02;
+          pong_timeout_s = 0.05;
+        }
+      ~authorizer:(fun ~principal:_ ~channel:_ ~request:_ -> `Allow)
+      ()
+  in
+  let handler req =
+    Realtime.websocket ~hub ~initial_channels:[ "posts:abrupt" ]
+      ~principal:alice req
+  in
+  with_test_server ~sw ~net ~clock handler (fun ~port ~trigger_stop ->
+      Fun.protect ~finally:trigger_stop (fun () ->
+          Eio.Switch.run (fun c_sw ->
+              let sock, _reader, status_line, _ =
+                ws_connect_handshake ~sw:c_sw ~net ~port ()
+              in
+              Alcotest.(check bool)
+                "101 upgraded" true
+                (String.starts_with ~prefix:"HTTP/1.1 101" status_line);
+              Alcotest.(check bool)
+                "ws active" true
+                (wait_until ~clock ~timeout_s:1.0 (fun () ->
+                     (Realtime.Hub.stats hub).active_ws_connections = 1));
+              (* Abruptly close client socket while publishing and heartbeats run *)
+              Eio.Flow.close sock;
+              for i = 1 to 5 do
+                ignore
+                  (Realtime.Hub.publish_raw hub ~clock ~channel:"posts:abrupt"
+                     ~event_name:"ping"
+                     (`Assoc [ ("i", `Int i) ]))
+              done;
+              Alcotest.(check bool)
+                "abruptly closed ws cleans up cleanly" true
+                (wait_until ~clock ~timeout_s:1.5 (fun () ->
+                     (Realtime.Hub.stats hub).active_ws_connections = 0)))))
+
 let () =
   Alcotest.run "realtime"
     [
@@ -1187,6 +1233,9 @@ let () =
             test_ws_origin_cswsh_unit;
           Alcotest.test_case "ws live protocol framing backpressure and drain"
             `Quick test_ws_live_protocol_and_backpressure;
+          Alcotest.test_case
+            "ws abrupt close during write/heartbeat does not poison mutex"
+            `Quick test_ws_abrupt_close_during_write_no_poison;
         ] );
       ( "Hub_auth_and_contracts",
         [

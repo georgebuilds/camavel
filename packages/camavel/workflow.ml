@@ -268,7 +268,9 @@ let emit_event (ctx : Context.t) ~status ?step_key ?error () =
             correlation_id = ctx.correlation_id;
             error;
           }
-      with _ -> ())
+      with
+      | Eio.Cancel.Cancelled _ as exn -> raise exn
+      | _ -> ())
 
 let emit_event_direct ~on_event ~(run : Ws.run_record) ~status ?step_key ?error
     () =
@@ -286,7 +288,9 @@ let emit_event_direct ~on_event ~(run : Ws.run_record) ~status ?step_key ?error
             correlation_id = run.correlation_id;
             error;
           }
-      with _ -> ())
+      with
+      | Eio.Cancel.Cancelled _ as exn -> raise exn
+      | _ -> ())
 
 let register_step_seen (ctx : Context.t) ~name =
   validate_identifier ~kind:"step name" name;
@@ -996,11 +1000,93 @@ let execute_spec ~pool ~clock ~on_event (Packed spec) (run : Ws.run_record) =
         (try ignore (spec.run ctx input_val) with Compensation_ready -> ());
         run_compensators ~pool ~clock ~spec ~run ~on_event !(ctx.compensators)
       in
+      let run_forward () =
+        let ctx = make_ctx Forward in
+        try
+          let output = spec.run ctx input_val in
+          let output_json = Yojson.Safe.to_string (spec.output.encode output) in
+          let done_now = ptime_of_clock clock in
+          let finished_or_cancelled =
+            Result.get_ok
+              (Tx.transaction pool (fun tx ->
+                   match Ws.find_run_tx tx ~id:run.id with
+                   | Some r when Option.is_some r.cancel_requested_at ->
+                       Ok `Cancelled
+                   | _ ->
+                       Ws.mark_run_completed_tx tx ~run_id:run.id ~output_json
+                         ~now:done_now;
+                       Ok `Completed))
+          in
+          match finished_or_cancelled with
+          | `Completed ->
+              emit_event ctx ~status:Ws.Completed ();
+              Ok ()
+          | `Cancelled ->
+              if !(ctx.compensators) = [] then (
+                Result.get_ok
+                  (Tx.transaction pool (fun tx ->
+                       Ws.mark_run_terminal_tx tx ~run_id:run.id
+                         ~status:`Cancelled ~error:None ~now:done_now;
+                       Ok ()));
+                emit_event ctx ~status:Ws.Cancelled ();
+                Ok ())
+              else (
+                Result.get_ok
+                  (Tx.transaction pool (fun tx ->
+                       Ws.mark_run_compensating_tx tx ~run_id:run.id ~error:None
+                         ~now:done_now;
+                       Ok ()));
+                emit_event ctx ~status:Ws.Compensating ();
+                run_compensators ~pool ~clock ~spec ~run ~on_event
+                  !(ctx.compensators))
+        with
+        | Workflow_suspended -> Ok ()
+        | Workflow_cancelled_mid_run ->
+            if !(ctx.compensators) = [] then (
+              let t_now = ptime_of_clock clock in
+              Result.get_ok
+                (Tx.transaction pool (fun tx ->
+                     Ws.mark_run_terminal_tx tx ~run_id:run.id
+                       ~status:`Cancelled ~error:None ~now:t_now;
+                     Ok ()));
+              emit_event ctx ~status:Ws.Cancelled ();
+              Ok ())
+            else
+              let t_now = ptime_of_clock clock in
+              Result.get_ok
+                (Tx.transaction pool (fun tx ->
+                     Ws.mark_run_compensating_tx tx ~run_id:run.id ~error:None
+                       ~now:t_now;
+                     Ok ()));
+              emit_event ctx ~status:Ws.Compensating ();
+              run_compensators ~pool ~clock ~spec ~run ~on_event
+                !(ctx.compensators)
+        | Step_terminal_failure { step_key; error } ->
+            if !(ctx.compensators) = [] then (
+              let t_now = ptime_of_clock clock in
+              Result.get_ok
+                (Tx.transaction pool (fun tx ->
+                     Ws.mark_run_terminal_tx tx ~run_id:run.id ~status:`Failed
+                       ~error:(Some error) ~now:t_now;
+                     Ok ()));
+              emit_event ctx ~status:Ws.Failed ~step_key ~error ();
+              Ok ())
+            else
+              let t_now = ptime_of_clock clock in
+              Result.get_ok
+                (Tx.transaction pool (fun tx ->
+                     Ws.mark_run_compensating_tx tx ~run_id:run.id
+                       ~error:(Some error) ~now:t_now;
+                     Ok ()));
+              emit_event ctx ~status:Ws.Compensating ~step_key ~error ();
+              run_compensators ~pool ~clock ~spec ~run ~on_event
+                !(ctx.compensators)
+      in
       let now = ptime_of_clock clock in
       match run.status with
       | Ws.Completed | Ws.Compensated | Ws.Failed | Ws.Cancelled -> Ok ()
       | Ws.Compensating -> run_discovery_and_compensate ()
-      | Ws.Sleeping -> (
+      | Ws.Sleeping ->
           let ready =
             match run.wake_at with
             | None -> true
@@ -1020,65 +1106,8 @@ let execute_spec ~pool ~clock ~on_event (Packed spec) (run : Ws.run_record) =
                      | None -> ());
                      Ok (Ws.mark_run_running_tx tx ~run_id:run.id ~now:done_now)))
             in
-            if not transitioned then Ok ()
-            else
-              let ctx = make_ctx Forward in
-              try
-                let output = spec.run ctx input_val in
-                let output_json =
-                  Yojson.Safe.to_string (spec.output.encode output)
-                in
-                let done_now = ptime_of_clock clock in
-                Result.get_ok
-                  (Tx.transaction pool (fun tx ->
-                       Ws.mark_run_completed_tx tx ~run_id:run.id ~output_json
-                         ~now:done_now;
-                       Ok ()));
-                emit_event ctx ~status:Ws.Completed ();
-                Ok ()
-              with
-              | Workflow_suspended -> Ok ()
-              | Workflow_cancelled_mid_run ->
-                  if !(ctx.compensators) = [] then (
-                    let t_now = ptime_of_clock clock in
-                    Result.get_ok
-                      (Tx.transaction pool (fun tx ->
-                           Ws.mark_run_terminal_tx tx ~run_id:run.id
-                             ~status:`Cancelled ~error:None ~now:t_now;
-                           Ok ()));
-                    emit_event ctx ~status:Ws.Cancelled ();
-                    Ok ())
-                  else
-                    let t_now = ptime_of_clock clock in
-                    Result.get_ok
-                      (Tx.transaction pool (fun tx ->
-                           Ws.mark_run_compensating_tx tx ~run_id:run.id
-                             ~error:None ~now:t_now;
-                           Ok ()));
-                    emit_event ctx ~status:Ws.Compensating ();
-                    run_compensators ~pool ~clock ~spec ~run ~on_event
-                      !(ctx.compensators)
-              | Step_terminal_failure { step_key; error } ->
-                  if !(ctx.compensators) = [] then (
-                    let t_now = ptime_of_clock clock in
-                    Result.get_ok
-                      (Tx.transaction pool (fun tx ->
-                           Ws.mark_run_terminal_tx tx ~run_id:run.id
-                             ~status:`Failed ~error:(Some error) ~now:t_now;
-                           Ok ()));
-                    emit_event ctx ~status:Ws.Failed ~step_key ~error ();
-                    Ok ())
-                  else
-                    let t_now = ptime_of_clock clock in
-                    Result.get_ok
-                      (Tx.transaction pool (fun tx ->
-                           Ws.mark_run_compensating_tx tx ~run_id:run.id
-                             ~error:(Some error) ~now:t_now;
-                           Ok ()));
-                    emit_event ctx ~status:Ws.Compensating ~step_key ~error ();
-                    run_compensators ~pool ~clock ~spec ~run ~on_event
-                      !(ctx.compensators))
-      | Ws.Waiting_event -> (
+            if not transitioned then Ok () else run_forward ()
+      | Ws.Waiting_event ->
           let has_buffered_event =
             match run.waiting_event_name with
             | None -> false
@@ -1104,65 +1133,8 @@ let execute_spec ~pool ~clock ~on_event (Packed spec) (run : Ws.run_record) =
                        (Ws.mark_run_running_tx tx ~run_id:run.id
                           ~now:(ptime_of_clock clock))))
             in
-            if not transitioned then Ok ()
-            else
-              let ctx = make_ctx Forward in
-              try
-                let output = spec.run ctx input_val in
-                let output_json =
-                  Yojson.Safe.to_string (spec.output.encode output)
-                in
-                let done_now = ptime_of_clock clock in
-                Result.get_ok
-                  (Tx.transaction pool (fun tx ->
-                       Ws.mark_run_completed_tx tx ~run_id:run.id ~output_json
-                         ~now:done_now;
-                       Ok ()));
-                emit_event ctx ~status:Ws.Completed ();
-                Ok ()
-              with
-              | Workflow_suspended -> Ok ()
-              | Workflow_cancelled_mid_run ->
-                  if !(ctx.compensators) = [] then (
-                    let t_now = ptime_of_clock clock in
-                    Result.get_ok
-                      (Tx.transaction pool (fun tx ->
-                           Ws.mark_run_terminal_tx tx ~run_id:run.id
-                             ~status:`Cancelled ~error:None ~now:t_now;
-                           Ok ()));
-                    emit_event ctx ~status:Ws.Cancelled ();
-                    Ok ())
-                  else
-                    let t_now = ptime_of_clock clock in
-                    Result.get_ok
-                      (Tx.transaction pool (fun tx ->
-                           Ws.mark_run_compensating_tx tx ~run_id:run.id
-                             ~error:None ~now:t_now;
-                           Ok ()));
-                    emit_event ctx ~status:Ws.Compensating ();
-                    run_compensators ~pool ~clock ~spec ~run ~on_event
-                      !(ctx.compensators)
-              | Step_terminal_failure { step_key; error } ->
-                  if !(ctx.compensators) = [] then (
-                    let t_now = ptime_of_clock clock in
-                    Result.get_ok
-                      (Tx.transaction pool (fun tx ->
-                           Ws.mark_run_terminal_tx tx ~run_id:run.id
-                             ~status:`Failed ~error:(Some error) ~now:t_now;
-                           Ok ()));
-                    emit_event ctx ~status:Ws.Failed ~step_key ~error ();
-                    Ok ())
-                  else
-                    let t_now = ptime_of_clock clock in
-                    Result.get_ok
-                      (Tx.transaction pool (fun tx ->
-                           Ws.mark_run_compensating_tx tx ~run_id:run.id
-                             ~error:(Some error) ~now:t_now;
-                           Ok ()));
-                    emit_event ctx ~status:Ws.Compensating ~step_key ~error ();
-                    run_compensators ~pool ~clock ~spec ~run ~on_event
-                      !(ctx.compensators))
-      | Ws.Pending | Ws.Running -> (
+            if not transitioned then Ok () else run_forward ()
+      | Ws.Pending | Ws.Running ->
           if Option.is_some run.cancel_requested_at then
             run_discovery_and_compensate ()
           else
@@ -1171,90 +1143,7 @@ let execute_spec ~pool ~clock ~on_event (Packed spec) (run : Ws.run_record) =
                 (Tx.transaction pool (fun tx ->
                      Ok (Ws.mark_run_running_tx tx ~run_id:run.id ~now)))
             in
-            if not transitioned then Ok ()
-            else
-              let ctx = make_ctx Forward in
-              try
-                let output = spec.run ctx input_val in
-                let output_json =
-                  Yojson.Safe.to_string (spec.output.encode output)
-                in
-                let done_now = ptime_of_clock clock in
-                let finished_or_cancelled =
-                  Result.get_ok
-                    (Tx.transaction pool (fun tx ->
-                         match Ws.find_run_tx tx ~id:run.id with
-                         | Some r when Option.is_some r.cancel_requested_at ->
-                             Ok `Cancelled
-                         | _ ->
-                             Ws.mark_run_completed_tx tx ~run_id:run.id
-                               ~output_json ~now:done_now;
-                             Ok `Completed))
-                in
-                match finished_or_cancelled with
-                | `Completed ->
-                    emit_event ctx ~status:Ws.Completed ();
-                    Ok ()
-                | `Cancelled ->
-                    if !(ctx.compensators) = [] then (
-                      Result.get_ok
-                        (Tx.transaction pool (fun tx ->
-                             Ws.mark_run_terminal_tx tx ~run_id:run.id
-                               ~status:`Cancelled ~error:None ~now:done_now;
-                             Ok ()));
-                      emit_event ctx ~status:Ws.Cancelled ();
-                      Ok ())
-                    else (
-                      Result.get_ok
-                        (Tx.transaction pool (fun tx ->
-                             Ws.mark_run_compensating_tx tx ~run_id:run.id
-                               ~error:None ~now:done_now;
-                             Ok ()));
-                      emit_event ctx ~status:Ws.Compensating ();
-                      run_compensators ~pool ~clock ~spec ~run ~on_event
-                        !(ctx.compensators))
-              with
-              | Workflow_suspended -> Ok ()
-              | Workflow_cancelled_mid_run ->
-                  if !(ctx.compensators) = [] then (
-                    let t_now = ptime_of_clock clock in
-                    Result.get_ok
-                      (Tx.transaction pool (fun tx ->
-                           Ws.mark_run_terminal_tx tx ~run_id:run.id
-                             ~status:`Cancelled ~error:None ~now:t_now;
-                           Ok ()));
-                    emit_event ctx ~status:Ws.Cancelled ();
-                    Ok ())
-                  else
-                    let t_now = ptime_of_clock clock in
-                    Result.get_ok
-                      (Tx.transaction pool (fun tx ->
-                           Ws.mark_run_compensating_tx tx ~run_id:run.id
-                             ~error:None ~now:t_now;
-                           Ok ()));
-                    emit_event ctx ~status:Ws.Compensating ();
-                    run_compensators ~pool ~clock ~spec ~run ~on_event
-                      !(ctx.compensators)
-              | Step_terminal_failure { step_key; error } ->
-                  if !(ctx.compensators) = [] then (
-                    let t_now = ptime_of_clock clock in
-                    Result.get_ok
-                      (Tx.transaction pool (fun tx ->
-                           Ws.mark_run_terminal_tx tx ~run_id:run.id
-                             ~status:`Failed ~error:(Some error) ~now:t_now;
-                           Ok ()));
-                    emit_event ctx ~status:Ws.Failed ~step_key ~error ();
-                    Ok ())
-                  else
-                    let t_now = ptime_of_clock clock in
-                    Result.get_ok
-                      (Tx.transaction pool (fun tx ->
-                           Ws.mark_run_compensating_tx tx ~run_id:run.id
-                             ~error:(Some error) ~now:t_now;
-                           Ok ()));
-                    emit_event ctx ~status:Ws.Compensating ~step_key ~error ();
-                    run_compensators ~pool ~clock ~spec ~run ~on_event
-                      !(ctx.compensators)))
+            if not transitioned then Ok () else run_forward ())
 
 module Registry = struct
   type t = (string * int, packed_spec) Hashtbl.t

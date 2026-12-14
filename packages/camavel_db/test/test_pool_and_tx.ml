@@ -312,10 +312,40 @@ let test_pool_admin_paths_and_mock_state () =
   | Error "pool_draining" -> ()
   | _ -> Alcotest.fail "closed pool ping should fail"
 
+let test_drain_timeout_no_mutex_poison () =
+  let mdir = migrations_dir () in
+  Camavel_test.Db_harness.with_sqlite_pool ~max_size:2 ~migrations_dir:mdir
+    (fun pool _uri ->
+      let clock = Camavel_db.Pool.Internal.clock pool in
+      let leased_p, leased_r = Eio.Promise.create () in
+      let release_p, release_r = Eio.Promise.create () in
+      Eio.Switch.run (fun sw ->
+          Eio.Fiber.fork ~sw (fun () ->
+              ignore
+                (Camavel_db.Tx.transaction pool (fun _tx ->
+                     Eio.Promise.resolve leased_r ();
+                     Eio.Promise.await release_p;
+                     Ok ())));
+          Eio.Promise.await leased_p;
+          (* Drain times out while a lease is still held; st.mu must not be
+             poisoned by the timeout cancellation. *)
+          Camavel_db.Pool.drain pool ~timeout_s:0.02;
+          Eio.Promise.resolve release_r ();
+          Eio.Time.sleep clock 0.02);
+      Alcotest.(check int)
+        "in_use returns to 0 after drain timeout" 0
+        (Camavel_db.Pool.stats pool).in_use)
+
 let () =
   let mdir = migrations_dir () in
   Alcotest.run "pool_and_tx"
     [
+      ( "pool_lifecycle",
+        [
+          Alcotest.test_case
+            "drain timeout with active lease does not poison pool mutex" `Quick
+            test_drain_timeout_no_mutex_poison;
+        ] );
       ( "pool_init_and_drain",
         [
           Alcotest.test_case "SQLite 3 WAL pragmas" `Quick test_sqlite_pragmas;

@@ -4331,12 +4331,12 @@
         {
           "module": "Camavel_driver_oauth.Oauth_identities",
           "mliPath": "drivers/oauth/lib/oauth_identities.mli",
-          "normalizedSha256": "68c2de3f3bc632d151a15c89aa31ae503d5223024721e99b7ad703db1207c4bd",
+          "normalizedSha256": "dd76fd026af20d828e0418370a67ca9d1b2de98fcf443f47ff39a5597cef8924",
           "declarations": [
             "type record = { id : string; user_id : Camavel_shared.Ids.User_id.t; provider : string; provider_user_id : string; email : string option; linked_at : string; }",
             "type linking_policy = | Require_explicit_link | Auto_link_verified_only",
             "type link_outcome = | Logged_in_existing_identity of Camavel_http.Session.Principal.t | Linked_to_current_user of Camavel_http.Session.Principal.t | Auto_linked_verified_user of Camavel_http.Session.Principal.t | Provisioned_new_user of Camavel_http.Session.Principal.t",
-            "type link_error = | Unverified_email_link_blocked of { provider : string; email : string } | Account_exists_requires_login_to_link of { email : string } | Already_linked_to_another_user of { provider : string } | Missing_verified_email_for_registration of { provider : string } | Invalid_email of string",
+            "type link_error = | Session_required | Unverified_email_link_blocked of { provider : string; email : string } | Account_exists_requires_login_to_link of { email : string } | Already_linked_to_another_user of { provider : string } | Missing_verified_email_for_registration of { provider : string } | Invalid_email of string",
             "val pp_link_error : Format.formatter -> link_error -> unit",
             "val locked_oauth_password_sentinel : string",
             "module Migration : sig ... end",

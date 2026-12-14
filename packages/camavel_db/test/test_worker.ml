@@ -791,6 +791,77 @@ let run_poison_archival dialect pool uri =
     (Yojson.Safe.to_string (`Assoc [ ("wrong_field", `Int 42) ]))
     (Yojson.Safe.to_string (Yojson.Safe.from_string r_decode.payload_json))
 
+let test_worker_cancel_no_mutex_poison () =
+  let mdir = migrations_dir () in
+  Camavel_test.Db_harness.with_sqlite_pool ~max_size:4 ~migrations_dir:mdir
+    (fun pool uri ->
+      let clock = Camavel_db.Pool.Internal.clock pool in
+      let reg = Camavel_db.Jobs.Registry.create () in
+      let ready_p, ready_r = Eio.Promise.create () in
+      let saw_poisoned = ref false in
+      let wakeup_hook ~sw:_ ~queues:_ ~stop ~on_wakeup ~on_ready =
+        on_ready ();
+        let rec loop () =
+          if Eio.Promise.is_resolved stop then ()
+          else (
+            Eio.Time.sleep clock 0.005;
+            (try on_wakeup ()
+             with Eio.Mutex.Poisoned _ -> saw_poisoned := true);
+            loop ())
+        in
+        loop ()
+      in
+      let cfg =
+        {
+          (Camavel_db.Worker.default_config ~worker_id:"cancel-poison-w"
+             ~queues:[ "default" ] ~concurrency:2 ~poll_interval_s:0.01
+             ~enable_pg_listen:false ~listen_uri:uri Camavel_db.Dialect.Sqlite)
+          with
+          on_ready = Some (fun () -> Eio.Promise.resolve ready_r ());
+        }
+      in
+      let res =
+        try
+          Eio.Switch.run (fun sw ->
+              Eio.Fiber.fork ~sw (fun () ->
+                  Eio.Promise.await ready_p;
+                  Eio.Time.sleep clock 0.03;
+                  Eio.Switch.fail sw Exit);
+              ignore
+                (Camavel_db.Worker.run ~sw ~clock ~pool ~registry:reg
+                   ~wakeup_hook ~config:cfg ()));
+          Ok ()
+        with
+        | Exit -> Error `Cancelled
+        | Eio.Mutex.Poisoned _ ->
+            saw_poisoned := true;
+            Error `Poisoned
+        | exn ->
+            let s = Printexc.to_string exn in
+            let has_poisoned =
+              let needle = "Poisoned" in
+              let nlen = String.length needle in
+              let slen = String.length s in
+              let rec has i =
+                if i + nlen > slen then false
+                else if String.sub s i nlen = needle then true
+                else has (i + 1)
+              in
+              has 0
+            in
+            if has_poisoned then (
+              saw_poisoned := true;
+              Error `Poisoned)
+            else raise exn
+      in
+      Alcotest.(check bool)
+        "Eio.Mutex not poisoned on cancel" false !saw_poisoned;
+      match res with
+      | Error `Cancelled -> ()
+      | Error `Poisoned ->
+          Alcotest.fail "Worker cancellation poisoned Eio.Mutex"
+      | Ok () -> Alcotest.fail "Expected worker switch cancellation")
+
 let dual_with_uri ?(sqlite_max = 4) ?(pg_max = 6) name fn =
   let mdir = migrations_dir () in
   [
@@ -846,4 +917,10 @@ let () =
         :: dual_with_uri
              "poison payloads archive on attempt 1 preserving version and JSON"
              run_poison_archival );
+      ( "Worker_cancellation_no_poison",
+        [
+          Alcotest.test_case
+            "cancelling idle worker slots does not poison wakeup mutex" `Quick
+            test_worker_cancel_no_mutex_poison;
+        ] );
     ]

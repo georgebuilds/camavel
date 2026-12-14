@@ -249,8 +249,8 @@
   domain-name
   ipaddr)
  (conflicts
-  (tls (< 2.0.0))
-  (tls-eio (< 2.0.0))
+  (tls (< 2.1.1))
+  (tls-eio (< 2.1.1))
   (ca-certs (< 1.0.0))
   (domain-name (< 0.4.0))
   (ipaddr (< 5.6.0))))

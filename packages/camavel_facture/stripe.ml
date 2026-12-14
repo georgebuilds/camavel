@@ -63,9 +63,26 @@ module Hooks = struct
     client_reference_id : string option;
   }
 
+  type unreserved_checkout_completed = {
+    stripe_session_id : Ids.Checkout_session_id.t;
+    stripe_customer_id : Ids.Customer_id.t option;
+    stripe_payment_intent_id : Ids.Payment_intent_id.t option;
+    mode : Store.checkout_mode;
+    amount_total_minor : int64 option;
+    currency : Money.Currency.t option;
+    payment_status : Store.payment_status;
+    client_reference_id : string option;
+    metadata : (string * string) list;
+  }
+
   type t = {
     on_checkout_payment_succeeded :
       (Camavel_db.Tx.t -> checkout_completed -> (unit, string) result) option;
+    on_unreserved_checkout_completed :
+      (Camavel_db.Tx.t ->
+      unreserved_checkout_completed ->
+      (unit, string) result)
+      option;
     on_subscription_synced :
       (Camavel_db.Tx.t -> Subscription.t -> (unit, string) result) option;
     on_invoice_paid :
@@ -78,17 +95,24 @@ module Hooks = struct
       (Camavel_db.Tx.t -> Store.invoice -> (unit, string) result) option;
     on_subscription_canceled :
       (Camavel_db.Tx.t -> Subscription.t -> (unit, string) result) option;
+    on_unhandled_webhook_event :
+      (Camavel_db.Tx.t ->
+      Store.webhook_event ->
+      ([ `Handled | `Ignored ], string) result)
+      option;
   }
 
   let empty =
     {
       on_checkout_payment_succeeded = None;
+      on_unreserved_checkout_completed = None;
       on_subscription_synced = None;
       on_invoice_paid = None;
       on_payment_recovered = None;
       on_payment_failed = None;
       on_payment_action_required = None;
       on_subscription_canceled = None;
+      on_unhandled_webhook_event = None;
     }
 end
 
@@ -1358,6 +1382,14 @@ module Reconcile = struct
                   let client_reference_id =
                     json_string "client_reference_id" json
                   in
+                  let checkout_metadata =
+                    match json_member "metadata" json with
+                    | Some (`Assoc pairs) ->
+                        List.filter_map
+                          (function k, `String v -> Some (k, v) | _ -> None)
+                          pairs
+                    | _ -> []
+                  in
                   (* Fetch subscription snapshot BEFORE opening DB tx when mode=subscription *)
                   let fetched_sub_res =
                     match stripe_sub_id with
@@ -1515,10 +1547,12 @@ module Reconcile = struct
                                             ( should_fire_payment_hook,
                                               updated_cs,
                                               service.hooks
-                                                .on_checkout_payment_succeeded
+                                                .on_checkout_payment_succeeded,
+                                              service.hooks
+                                                .on_unreserved_checkout_completed
                                             )
                                           with
-                                          | true, Some checkout, Some fn ->
+                                          | true, Some checkout, Some fn, _ ->
                                               fn tx
                                                 {
                                                   Hooks.checkout;
@@ -1529,6 +1563,27 @@ module Reconcile = struct
                                                   currency;
                                                   payment_status;
                                                   client_reference_id;
+                                                }
+                                          | true, None, _, Some fn ->
+                                              let mode =
+                                                Store.checkout_mode_of_string
+                                                  mode_str
+                                                |> Option.value
+                                                     ~default:Store.Payment
+                                              in
+                                              fn tx
+                                                {
+                                                  Hooks.stripe_session_id;
+                                                  stripe_customer_id;
+                                                  stripe_payment_intent_id =
+                                                    stripe_pi;
+                                                  mode;
+                                                  amount_total_minor =
+                                                    amount_total;
+                                                  currency;
+                                                  payment_status;
+                                                  client_reference_id;
+                                                  metadata = checkout_metadata;
                                                 }
                                           | _ -> Ok ()
                                         in
@@ -2027,13 +2082,27 @@ module Reconcile = struct
         | "invoice.payment_action_required" | "invoice.voided"
         | "invoice.marked_uncollectible" ->
             reconcile_invoice_event service evt
-        | _ ->
-            ignore
-              (with_locked_webhook_tx service.pool ~event_id:evt.id (fun tx ->
-                   Store.mark_webhook_ignored tx ~id:evt.id
-                     ~now:(now_ptime service.clock);
-                   Ok Ignored));
-            Ok Ignored
+        | _ -> (
+            match service.hooks.on_unhandled_webhook_event with
+            | None ->
+                ignore
+                  (with_locked_webhook_tx service.pool ~event_id:evt.id
+                     (fun tx ->
+                       Store.mark_webhook_ignored tx ~id:evt.id
+                         ~now:(now_ptime service.clock);
+                       Ok Ignored));
+                Ok Ignored
+            | Some fn ->
+                let now = now_ptime service.clock in
+                with_locked_webhook_tx service.pool ~event_id:evt.id (fun tx ->
+                    match fn tx evt with
+                    | Ok `Handled ->
+                        Store.mark_webhook_processed tx ~id:evt.id ~now;
+                        Ok Processed
+                    | Ok `Ignored ->
+                        Store.mark_webhook_ignored tx ~id:evt.id ~now;
+                        Ok Ignored
+                    | Error msg -> Error ("hook_failed", msg)))
       in
       match result with
       | Ok (Failed code) ->
@@ -4250,4 +4319,389 @@ end
 module Privacy = struct
   let unlink_billable service ~owner =
     Privacy.unlink_billable ~pool:service.pool ~clock:service.clock ~owner
+end
+
+(* === Incremental Adoption Helpers === *)
+
+module Adopt = struct
+  type customer_adoption =
+    | Adopted of Store.customer
+    | Already_linked of Store.customer
+
+  type adopt_customer_error =
+    | Owner_already_linked of Ids.Customer_id.t
+    | Stripe_customer_already_linked
+    | Customer_anonymized
+    | Livemode_mismatch
+    | Customer_deleted_in_stripe
+    | Stripe_api of Client.api_error
+    | Decode_failed of string
+
+  let adopt_customer_error_to_string = function
+    | Owner_already_linked existing_id ->
+        "Billable owner is already linked to a different Stripe customer ("
+        ^ Ids.Customer_id.to_string existing_id
+        ^ ")"
+    | Stripe_customer_already_linked ->
+        "Stripe customer ID is already linked to a different billable owner"
+    | Customer_anonymized ->
+        "Stripe customer ID belongs to an anonymized billing record"
+    | Livemode_mismatch ->
+        "Stripe customer livemode does not match configured key mode"
+    | Customer_deleted_in_stripe -> "Stripe customer is marked deleted"
+    | Stripe_api err -> Client.api_error_to_string err
+    | Decode_failed msg -> "Failed to decode Stripe customer payload: " ^ msg
+
+  let pp_adopt_customer_error fmt err =
+    Format.pp_print_string fmt (adopt_customer_error_to_string err)
+
+  let owner_matches_customer (owner : Billable.owner) (cust : Store.customer) =
+    String.equal cust.owner_kind (Billable.owner_kind owner)
+    && String.equal cust.owner_id (Billable.owner_id owner)
+
+  let adopt_customer service ~owner ~stripe_customer_id
+      ?(verify_with_stripe = true) () =
+    let expected_livemode = Config.livemode (config service) in
+    let verified_fields_res =
+      if not verify_with_stripe then
+        Ok (expected_livemode, None, None, None, None, None, Store.None_exempt)
+      else
+        let scid_s = Ids.Customer_id.to_string stripe_customer_id in
+        match
+          Client.get service.client
+            ~query:[ ("expand[]", "invoice_settings.default_payment_method") ]
+            ("/v1/customers/" ^ Uri.pct_encode scid_s)
+        with
+        | Error err -> Error (Stripe_api err)
+        | Ok json ->
+            if Option.value ~default:false (json_bool "deleted" json) then
+              Error Customer_deleted_in_stripe
+            else
+              let returned_id_ok =
+                match json_string "id" json with
+                | Some s -> (
+                    match Ids.Customer_id.of_string s with
+                    | Ok cid -> Ids.Customer_id.equal cid stripe_customer_id
+                    | Error _ -> false)
+                | None -> false
+              in
+              if not returned_id_ok then
+                Error
+                  (Decode_failed
+                     "Stripe customer response id did not match requested \
+                      customer")
+              else
+                let obj_livemode =
+                  Option.value ~default:expected_livemode
+                    (json_bool "livemode" json)
+                in
+                if obj_livemode <> expected_livemode then
+                  Error Livemode_mismatch
+                else
+                  let tax_exempt =
+                    Option.bind
+                      (json_string "tax_exempt" json)
+                      Store.tax_exempt_of_string
+                    |> Option.value ~default:Store.None_exempt
+                  in
+                  let pm_obj =
+                    Option.bind (json_member "invoice_settings" json) (fun is ->
+                        match json_member "default_payment_method" is with
+                        | Some (`Assoc _ as pm) -> Some pm
+                        | _ -> None)
+                  in
+                  let pm_kind, pm_brand, pm_last4, pm_exp_month, pm_exp_year =
+                    match pm_obj with
+                    | Some pm -> extract_pm_summary_from_pm_obj pm
+                    | None -> (None, None, None, None, None)
+                  in
+                  Ok
+                    ( obj_livemode,
+                      pm_kind,
+                      pm_brand,
+                      pm_last4,
+                      pm_exp_month,
+                      pm_exp_year,
+                      tax_exempt )
+    in
+    match verified_fields_res with
+    | Error _ as err -> err
+    | Ok
+        ( livemode,
+          pm_kind,
+          pm_brand,
+          pm_last4,
+          pm_exp_month,
+          pm_exp_year,
+          tax_exempt ) ->
+        let now = now_ptime service.clock in
+        let id = Camavel.Uuid_v7.generate_string ~clock:service.clock () in
+        Camavel_db.Tx.transaction service.pool (fun tx ->
+            let resolve_existing () =
+              match
+                Store.lock_customer_by_stripe_id_tx tx stripe_customer_id
+              with
+              | Some existing when Option.is_some existing.anonymized_at ->
+                  Error Customer_anonymized
+              | Some existing when owner_matches_customer owner existing -> (
+                  if not verify_with_stripe then Ok (Already_linked existing)
+                  else
+                    let pm_kind =
+                      match pm_kind with
+                      | Some _ -> pm_kind
+                      | None -> existing.pm_kind
+                    in
+                    let pm_brand =
+                      match pm_brand with
+                      | Some _ -> pm_brand
+                      | None -> existing.pm_brand
+                    in
+                    let pm_last4 =
+                      match pm_last4 with
+                      | Some _ -> pm_last4
+                      | None -> existing.pm_last4
+                    in
+                    let pm_exp_month =
+                      match pm_exp_month with
+                      | Some _ -> pm_exp_month
+                      | None -> existing.pm_exp_month
+                    in
+                    let pm_exp_year =
+                      match pm_exp_year with
+                      | Some _ -> pm_exp_year
+                      | None -> existing.pm_exp_year
+                    in
+                    match
+                      Store.upsert_customer tx ~id:existing.id ~owner
+                        ~stripe_customer_id ~livemode ?pm_kind ?pm_brand
+                        ?pm_last4 ?pm_exp_month ?pm_exp_year ~tax_exempt
+                        ?trial_ends_at:existing.trial_ends_at ~now ()
+                    with
+                    | Ok updated -> Ok (Already_linked updated)
+                    | Error `Customer_anonymized -> Error Customer_anonymized)
+              | Some _ -> Error Stripe_customer_already_linked
+              | None -> (
+                  match Store.lock_customer_by_owner_tx tx owner with
+                  | Some existing ->
+                      Error (Owner_already_linked existing.stripe_customer_id)
+                  | None -> Error (Decode_failed "Concurrent adoption conflict")
+                  )
+            in
+            match Store.lock_customer_by_stripe_id_tx tx stripe_customer_id with
+            | Some _ -> resolve_existing ()
+            | None -> (
+                match Store.lock_customer_by_owner_tx tx owner with
+                | Some existing ->
+                    Error (Owner_already_linked existing.stripe_customer_id)
+                | None -> (
+                    match
+                      Camavel_db.Tx.savepoint_on_unique tx
+                        ~sqlite_columns:
+                          [
+                            "billing_customers.owner_kind";
+                            "billing_customers.owner_id";
+                          ]
+                        ~constraint_:"uq_billing_customers_active_owner"
+                        (fun () -> `Owner_conflict)
+                        (fun tx ->
+                          match
+                            Camavel_db.Tx.savepoint_on_unique tx
+                              ~sqlite_columns:
+                                [ "billing_customers.stripe_customer_id" ]
+                              ~constraint_:
+                                "billing_customers_stripe_customer_id_key"
+                              (fun () -> `Stripe_conflict)
+                              (fun tx ->
+                                match
+                                  Store.upsert_customer tx ~id ~owner
+                                    ~stripe_customer_id ~livemode ?pm_kind
+                                    ?pm_brand ?pm_last4 ?pm_exp_month
+                                    ?pm_exp_year ~tax_exempt ~now ()
+                                with
+                                | Ok cust ->
+                                    (* Store.upsert_customer uses ON CONFLICT
+                                       (stripe_customer_id) DO UPDATE; if a
+                                       concurrent transaction inserted the same
+                                       stripe_customer_id first, cust.id will
+                                       differ from our freshly generated id.
+                                       Returning Error `Race rolls back the
+                                       savepoint so the first owner's row is
+                                       never mutated, then delegates to
+                                       resolve_existing (). *)
+                                    if String.equal cust.id id then
+                                      Ok (Adopted cust)
+                                    else Error `Race
+                                | Error `Customer_anonymized ->
+                                    Error `Customer_anonymized)
+                          with
+                          | Ok adopted -> Ok adopted
+                          | Error (`Stripe_conflict | `Race) -> Error `Race
+                          | Error `Customer_anonymized ->
+                              Error `Customer_anonymized)
+                    with
+                    | Ok adopted -> Ok adopted
+                    | Error `Customer_anonymized -> Error Customer_anonymized
+                    | Error (`Owner_conflict | `Race) -> resolve_existing ())))
+
+  let adopt_customer_and_reconcile service ~owner ~stripe_customer_id
+      ?invoice_limit () =
+    match
+      adopt_customer service ~owner ~stripe_customer_id ~verify_with_stripe:true
+        ()
+    with
+    | Error _ as err -> err
+    | Ok adoption -> (
+        match Reconcile.reconcile_customer service ~owner ?invoice_limit () with
+        | Ok report -> Ok (adoption, report)
+        | Error Reconcile.Customer_not_found ->
+            Error
+              (Decode_failed
+                 "Adopted customer disappeared before reconciliation")
+        | Error Reconcile.Customer_anonymized -> Error Customer_anonymized
+        | Error (Reconcile.Stripe_api err) -> Error (Stripe_api err)
+        | Error (Reconcile.Decode_failed msg) -> Error (Decode_failed msg))
+
+  type checkout_adoption =
+    | Adopted_checkout of Store.checkout_session
+    | Already_tracked of Store.checkout_session
+
+  type adopt_checkout_error =
+    | Invalid_input of string
+    | Customer_not_found
+    | Customer_anonymized
+    | Checkout_already_linked_to_different_owner
+
+  let adopt_checkout_error_to_string = function
+    | Invalid_input msg -> "Invalid checkout adoption input: " ^ msg
+    | Customer_not_found -> "No active billing customer found for owner"
+    | Customer_anonymized ->
+        "Cannot adopt checkout session for an anonymized billing customer"
+    | Checkout_already_linked_to_different_owner ->
+        "Checkout session is already tracked under a different billing owner"
+
+  let pp_adopt_checkout_error fmt err =
+    Format.pp_print_string fmt (adopt_checkout_error_to_string err)
+
+  let adopt_checkout_session service ~stripe_session_id ~mode ?owner
+      ?subscription_name ?client_reference_id ?expected_amount ?expires_at () =
+    let sub_name_res =
+      match subscription_name with
+      | None -> Ok None
+      | Some name -> (
+          match validate_subscription_name name with
+          | Ok valid -> Ok (Some valid)
+          | Error msg -> Error (Invalid_input msg))
+    in
+    let amount_res =
+      match expected_amount with
+      | Some m when Money.is_negative m ->
+          Error (Invalid_input "expected_amount must not be negative")
+      | _ -> Ok ()
+    in
+    match (sub_name_res, amount_res) with
+    | Error e, _ | _, Error e -> Error e
+    | Ok subscription_name, Ok () ->
+        let now = now_ptime service.clock in
+        let expires_at =
+          match expires_at with
+          | Some ts -> ts
+          | None -> add_seconds now Checkout.default_session_ttl_s
+        in
+        let expected_amount_minor =
+          Option.map Money.amount_minor expected_amount
+        in
+        let currency = Option.map Money.currency expected_amount in
+        let digest =
+          Camavel_http.Session.sha256_token
+            ("adopt_cs:" ^ Ids.Checkout_session_id.to_string stripe_session_id)
+        in
+        let idempotency_key =
+          Ids.Idempotency_key.of_string_exn ("adopt:cs:" ^ digest)
+        in
+        Camavel_db.Tx.transaction service.pool (fun tx ->
+            let cust_res =
+              match owner with
+              | None -> Ok (None, None)
+              | Some o -> (
+                  match Store.lock_customer_by_owner_tx tx o with
+                  | None -> Error Customer_not_found
+                  | Some cust when Option.is_some cust.anonymized_at ->
+                      Error Customer_anonymized
+                  | Some cust -> Ok (Some cust.id, Billable.user_id_opt o))
+            in
+            match cust_res with
+            | Error _ as err -> err
+            | Ok (customer_id, user_id) -> (
+                let check_existing (existing : Store.checkout_session) =
+                  let customer_conflict =
+                    match (customer_id, existing.customer_id) with
+                    | Some cid, Some existing_cid ->
+                        not (String.equal cid existing_cid)
+                    | Some _, None | None, Some _ -> true
+                    | None, None -> false
+                  in
+                  let user_conflict =
+                    match (user_id, existing.user_id) with
+                    | Some uid, Some existing_uid ->
+                        not (Camavel_shared.Ids.User_id.equal uid existing_uid)
+                    | Some _, None | None, Some _ -> true
+                    | None, None -> false
+                  in
+                  if customer_conflict || user_conflict then
+                    Error Checkout_already_linked_to_different_owner
+                  else Ok (Already_tracked existing)
+                in
+                match
+                  Store.find_checkout_by_stripe_id_tx tx stripe_session_id
+                with
+                | Some existing -> check_existing existing
+                | None -> (
+                    let id =
+                      Camavel.Uuid_v7.generate_string ~clock:service.clock ()
+                    in
+                    match
+                      Camavel_db.Tx.savepoint_on_unique tx
+                        ~sqlite_columns:
+                          [ "billing_checkout_sessions.idempotency_key" ]
+                        ~constraint_:
+                          "billing_checkout_sessions_idempotency_key_key"
+                        (fun () -> `Conflict)
+                        (fun tx ->
+                          let reserved =
+                            Store.reserve_checkout tx ~id ?customer_id ?user_id
+                              ~mode ?subscription_name ?client_reference_id
+                              ~idempotency_key ?expected_amount_minor ?currency
+                              ~expires_at ~now ()
+                          in
+                          Camavel_db.Tx.savepoint_on_unique tx
+                            ~sqlite_columns:
+                              [ "billing_checkout_sessions.stripe_session_id" ]
+                            ~constraint_:
+                              "billing_checkout_sessions_stripe_id_key"
+                            (fun () -> `Conflict)
+                            (fun tx ->
+                              let opened =
+                                Store.mark_checkout_open tx ~id:reserved.id
+                                  ~stripe_session_id ~now
+                              in
+                              Ok (Adopted_checkout opened)))
+                    with
+                    | Ok adopted -> Ok adopted
+                    | Error `Conflict -> (
+                        match
+                          Store.find_checkout_by_stripe_id_tx tx
+                            stripe_session_id
+                        with
+                        | Some existing -> check_existing existing
+                        | None -> (
+                            match
+                              Store.find_checkout_by_idempotency_key_tx tx
+                                idempotency_key
+                            with
+                            | Some existing -> check_existing existing
+                            | None ->
+                                Error
+                                  (Invalid_input
+                                     "Concurrent checkout adoption conflict"))))
+                ))
 end

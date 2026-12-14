@@ -11,6 +11,7 @@ module Privacy = Privacy
 module Prune = Prune
 module Mailables = Mailables
 module Stripe_client = Stripe_client
+module Config_check = Config_check
 module Stripe = Stripe
 module Middleware = Middleware
 

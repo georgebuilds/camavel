@@ -128,3 +128,22 @@ These variables are decoded only when an application explicitly opts into the is
 | `TLS_KEY_PATH` | Paired with `TLS_CERT_PATH` | Unset | PEM private key path (RSA, ECDSA, or Ed25519). Checked for public-key parity with the leaf certificate by both `Tls_config.load_bundle` and `camavel config:check`. |
 | `TLS_SNI_MAP` | No | Unset | Optional comma-separated `host=cert_path:key_path` overrides for SNI multi-certificate routing. |
 | `TLS_HANDSHAKE_TIMEOUT_SECONDS` | No | `10.0` | Positive finite per-connection TLS handshake timeout in seconds to prevent slowloris exhaustion. |
+
+## Optional Camavel Facture billing variables (`camavel_facture`)
+
+These variables are read only by applications that opt into `camavel_facture` (`Camavel_facture.Config_check`) or run the standalone `camavel-facture` operator CLI.
+
+| Variable | Required | Default | Notes |
+| --- | --- | --- | --- |
+| `STRIPE_SECRET_KEY` | When billing enabled | None | Stripe secret or restricted key (`sk_live_*` / `rk_live_*` in production; `sk_test_*` / `rk_test_*` in non-production). Wrapped in `Camavel.Secret.t` (`<REDACTED>`). |
+| `STRIPE_WEBHOOK_SECRET` | When billing enabled | None | Stripe webhook endpoint signing secret (`whsec_*`). Wrapped in `Camavel.Secret.t` (`<REDACTED>`). |
+| `STRIPE_API_VERSION` | No | `2026-09-30.endive` | Pinned Stripe API version sent via `Stripe-Version`. Overriding emits a preflight warning. |
+| `STRIPE_API_BASE` | No | `https://api.stripe.com` | Stripe API origin (`https://` required in `Production`, no userinfo or control characters). |
+| `STRIPE_WEBHOOK_TOLERANCE_S` | No | `300` | Allowed `Stripe-Signature` timestamp skew in seconds (`1..3600`). |
+| `STRIPE_WEBHOOK_MAX_BODY_BYTES` | No | `262144` | Maximum raw webhook payload size in bytes (`1024..1048576`). |
+| `STRIPE_DISABLE_WEBHOOK_SIGNATURE_VERIFICATION` | No | `false` | Strictly forbidden in `Production`; emits a warning in non-production. |
+| `FACTURE_EXECUTION_MODE` | No | `jobs` | `jobs` (durable `Camavel_db.Jobs` queue, required in `Production`) or `inline` (non-production only). |
+| `FACTURE_WEBHOOK_QUEUE` | No | `billing` | `Camavel_db.Jobs` queue name used for webhook reconciliation. |
+| `FACTURE_WEBHOOK_RETENTION_DAYS` | No | `90` | Retention window in days for terminal (`processed` / `ignored`) `billing_webhook_events` rows pruned by `Camavel_facture.Prune`. |
+| `FACTURE_CHECKOUT_RETENTION_DAYS` | No | `30` | Retention window in days for unpaid expired `billing_checkout_sessions` reservations pruned by `Camavel_facture.Prune`. |
+| `CAMAVEL_ALLOW_STRIPE_TEST_KEYS_IN_PRODUCTION` | No | `false` | Set to `true` strictly in staging environments running `APP_ENV=production` with Stripe test keys (emits a preflight warning). |

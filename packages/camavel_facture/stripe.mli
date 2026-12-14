@@ -86,9 +86,31 @@ module Hooks : sig
     client_reference_id : string option;
   }
 
+  type unreserved_checkout_completed = {
+    stripe_session_id : Ids.Checkout_session_id.t;
+    stripe_customer_id : Ids.Customer_id.t option;
+    stripe_payment_intent_id : Ids.Payment_intent_id.t option;
+    mode : Store.checkout_mode;
+    amount_total_minor : int64 option;
+    currency : Money.Currency.t option;
+    payment_status : Store.payment_status;
+    client_reference_id : string option;
+    metadata : (string * string) list;
+  }
+  (** Payload delivered to [on_unreserved_checkout_completed] when a valid,
+      livemode-matched, paid Checkout Session webhook arrives for a session not
+      pre-reserved in [billing_checkout_sessions] (for example, an in-flight
+      session created by legacy app code before cutover or a Stripe Payment
+      Link). *)
+
   type t = {
     on_checkout_payment_succeeded :
       (Camavel_db.Tx.t -> checkout_completed -> (unit, string) result) option;
+    on_unreserved_checkout_completed :
+      (Camavel_db.Tx.t ->
+      unreserved_checkout_completed ->
+      (unit, string) result)
+      option;
     on_subscription_synced :
       (Camavel_db.Tx.t -> Subscription.t -> (unit, string) result) option;
     on_invoice_paid :
@@ -101,6 +123,19 @@ module Hooks : sig
       (Camavel_db.Tx.t -> Store.invoice -> (unit, string) result) option;
     on_subscription_canceled :
       (Camavel_db.Tx.t -> Subscription.t -> (unit, string) result) option;
+    on_unhandled_webhook_event :
+      (Camavel_db.Tx.t ->
+      Store.webhook_event ->
+      ([ `Handled | `Ignored ], string) result)
+      option;
+        (** Optional transactional fallback for verified, livemode-matched,
+            deduplicated Stripe webhook event types not reconciled natively by
+            [Camavel_facture] (such as [charge.refunded] or
+            [payment_intent.succeeded] from existing app code). Runs inside the
+            locked webhook transaction with {!Reconcile.current_event_id} bound;
+            prefer updating local state or enqueueing an application
+            [Camavel_db.Jobs] job inside [tx] rather than performing network I/O
+            while holding the database transaction open. *)
   }
 
   val empty : t
@@ -887,4 +922,91 @@ module Privacy : sig
   (** Anonymizes the active local customer row for [owner], clearing [user_id]
       and cached payment-method display fields while preserving non-PII
       financial records. *)
+end
+
+(** {1 Incremental adoption helpers for existing Stripe apps} *)
+
+module Adopt : sig
+  (** Helpers for existing Camavel applications migrating incrementally from
+      custom app-level Stripe code into [Camavel_facture] without duplicating
+      Stripe customers or losing in-flight Checkout Sessions. *)
+
+  type customer_adoption =
+    | Adopted of Store.customer
+    | Already_linked of Store.customer
+
+  type adopt_customer_error =
+    | Owner_already_linked of Ids.Customer_id.t
+    | Stripe_customer_already_linked
+    | Customer_anonymized
+    | Livemode_mismatch
+    | Customer_deleted_in_stripe
+    | Stripe_api of Client.api_error
+    | Decode_failed of string
+
+  val pp_adopt_customer_error : Format.formatter -> adopt_customer_error -> unit
+  val adopt_customer_error_to_string : adopt_customer_error -> string
+
+  val adopt_customer :
+    service ->
+    owner:Billable.owner ->
+    stripe_customer_id:Ids.Customer_id.t ->
+    ?verify_with_stripe:bool ->
+    unit ->
+    (customer_adoption, adopt_customer_error) result
+  (** Links an existing Stripe [cus_*] identifier to [owner] in
+      [billing_customers] without creating a duplicate customer in Stripe.
+
+      When [verify_with_stripe = true] (default), fetches the canonical customer
+      snapshot from Stripe before opening the database transaction, rejects
+      deleted or livemode-mismatched customers, and caches non-PII payment
+      method summary and [tax_exempt] fields. Pass [~verify_with_stripe:false]
+      for fast offline batch backfills. Idempotent when
+      [(owner, stripe_customer_id)] is already linked. *)
+
+  val adopt_customer_and_reconcile :
+    service ->
+    owner:Billable.owner ->
+    stripe_customer_id:Ids.Customer_id.t ->
+    ?invoice_limit:int ->
+    unit ->
+    ( customer_adoption * Reconcile.customer_reconcile_report,
+      adopt_customer_error )
+    result
+  (** Adopts an existing Stripe [cus_*] customer via {!adopt_customer} with
+      Stripe verification enabled and immediately pulls its subscriptions,
+      subscription items, and recent invoices via
+      {!Reconcile.reconcile_customer}. *)
+
+  type checkout_adoption =
+    | Adopted_checkout of Store.checkout_session
+    | Already_tracked of Store.checkout_session
+
+  type adopt_checkout_error =
+    | Invalid_input of string
+    | Customer_not_found
+    | Customer_anonymized
+    | Checkout_already_linked_to_different_owner
+
+  val pp_adopt_checkout_error : Format.formatter -> adopt_checkout_error -> unit
+  val adopt_checkout_error_to_string : adopt_checkout_error -> string
+
+  val adopt_checkout_session :
+    service ->
+    stripe_session_id:Ids.Checkout_session_id.t ->
+    mode:Store.checkout_mode ->
+    ?owner:Billable.owner ->
+    ?subscription_name:string ->
+    ?client_reference_id:string ->
+    ?expected_amount:Money.t ->
+    ?expires_at:Ptime.t ->
+    unit ->
+    (checkout_adoption, adopt_checkout_error) result
+  (** Registers an already-created in-flight Stripe Checkout Session ([cs_*]) in
+      [billing_checkout_sessions] as [Open] so webhook reconciliation verifies
+      [expected_amount] and currency and invokes
+      [Hooks.on_checkout_payment_succeeded] cleanly. Passing [?owner] links the
+      adopted session to the owner's active [billing_customers] row; omitting
+      [owner] supports guest one-time orders. Idempotent on repeated calls for
+      the same [stripe_session_id]. *)
 end

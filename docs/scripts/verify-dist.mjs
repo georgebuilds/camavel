@@ -74,6 +74,8 @@ const REQUIRED_FILES = [
   'guide/mail-and-capture.html',
   'guide/redis-and-valkey.html',
   'guide/oauth-social-login.html',
+  'guide/sanctum-tokens.html',
+  'guide/facture.html',
   'guide/realtime-channels.html',
   'guide/workflows.html',
   'guide/deployment-and-operations.html',
@@ -157,6 +159,7 @@ const REQUIRED_SEARCH_TERMS = [
   'camavel_driver_oauth',
   'camavel_socialite',
   'camavel_sanctum',
+  'camavel_facture',
   'camavel_driver_tls',
   'Realtime',
   'Workflow',
@@ -650,7 +653,12 @@ if (existsSync(VERSIONS_PATH)) {
   for (const snap of versionsCfg.snapshots ?? []) {
     const ver = snap.version
     verifiedSnapshotCount += 1
+    const isCurrentSnapshot = ver === versionsCfg.current
     for (const rel of proseRequiredHtml) {
+      const srcMd = join(DOCS_DIR, ver, rel.replace(/\.html$/, '.md'))
+      if (!isCurrentSnapshot && !existsSync(srcMd)) {
+        continue
+      }
       const snapRel = `${ver}/${rel}`
       const full = join(DIST, snapRel)
       if (!existsSync(full) || statSync(full).size === 0) {

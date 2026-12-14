@@ -2248,7 +2248,7 @@
         {
           "module": "Camavel_facture",
           "mliPath": "packages/camavel_facture/camavel_facture.mli",
-          "normalizedSha256": "0adcf0775c93c62e08b2b08e19529725618ae055f94d2e127b88b9ec72d92ebc",
+          "normalizedSha256": "4cdcaca937828d2d575d661c1512440ad57880bb4d16c233ebc8c6a0e3f2f8b8",
           "declarations": [
             "module Ids = Ids",
             "module Money = Money",
@@ -2260,11 +2260,29 @@
             "module Prune = Prune",
             "module Mailables = Mailables",
             "module Stripe_client = Stripe_client",
+            "module Config_check = Config_check",
             "module Stripe = Stripe",
             "module Middleware = Middleware",
             "type 'env entitled = 'env Middleware.entitled",
             "val requires : Entitlement.requirement -> 'env Camavel_http.Router.entry -> 'env entitled",
             "val billing_scope : ?prefix:string -> ?middleware:Camavel_http.Middleware.t list -> service:Stripe.service -> ?load_principal: (Camavel_http.Request.t -> Camavel_http.Session.Principal.t option) -> owner_of_principal:(Camavel_http.Session.Principal.t -> Billable.owner) -> ?on_unauthenticated:(Camavel_http.Request.t -> Camavel_http.Response.t) -> ?on_unentitled: (Entitlement.requirement -> Camavel_http.Request.t -> Camavel_http.Response.t) -> 'env entitled list -> 'env Camavel_http.Router.entry"
+          ]
+        },
+        {
+          "module": "Camavel_facture.Config_check",
+          "mliPath": "packages/camavel_facture/config_check.mli",
+          "normalizedSha256": "d29d721386ee6e4ceaee0edd69fac3c1b23dd24dc73a523cde80e1a019869166",
+          "declarations": [
+            "type severity = Camavel.Config_check.severity = Pass | Warn | Fail",
+            "type check_item = Camavel.Config_check.check_item",
+            "type report = { target_env : Stripe_client.environment; ok : bool; configured : bool; livemode : bool option; api_version : string; checks : check_item list; }",
+            "val environment_of_app_env : Camavel.Config.App_env.t -> Stripe_client.environment",
+            "val parse_environment : string -> (Stripe_client.environment, string) result",
+            "val evaluate : ?target_env:Stripe_client.environment -> ?api_base_override:string -> ?require_configured:bool -> source:Camavel.Config.Source.t -> unit -> report",
+            "val config_of_source : ?target_env:Stripe_client.environment -> ?api_base_override:string -> source:Camavel.Config.Source.t -> unit -> (Stripe_client.config, string) result",
+            "val append_to_report : Camavel.Config_check.report -> report -> Camavel.Config_check.report",
+            "val report_to_yojson : report -> Yojson.Safe.t",
+            "val pp_report : Format.formatter -> report -> unit"
           ]
         },
         {
@@ -2487,7 +2505,7 @@
         {
           "module": "Camavel_facture.Stripe",
           "mliPath": "packages/camavel_facture/stripe.mli",
-          "normalizedSha256": "3f7704b987163384e38c7c0dcad6100bf52f1aeecd2f49b36dd9cfcf4f62a138",
+          "normalizedSha256": "c149b53138f9951704008822e0c0b7093fdc85b1620269d14222dd39de71fa17",
           "declarations": [
             "module Config : sig ... end",
             "module Client = Stripe_client",
@@ -2508,7 +2526,8 @@
             "module Meters : sig ... end",
             "module Reconcile : sig ... end",
             "module Webhook : sig ... end",
-            "module Privacy : sig ... end"
+            "module Privacy : sig ... end",
+            "module Adopt : sig ... end"
           ]
         },
         {

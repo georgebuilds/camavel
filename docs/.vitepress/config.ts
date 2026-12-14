@@ -109,6 +109,7 @@ const guides: DefaultTheme.SidebarItem = {
     { text: 'Redis and Valkey driver', link: '/guide/redis-and-valkey' },
     { text: 'OAuth 2.0 and OIDC social login', link: '/guide/oauth-social-login' },
     { text: 'Personal access tokens', link: '/guide/sanctum-tokens' },
+    { text: 'Stripe billing (Facture)', link: '/guide/facture' },
     { text: 'Realtime channels (SSE and WebSockets)', link: '/guide/realtime-channels' },
     { text: 'Durable step workflows', link: '/guide/workflows' },
     { text: 'Deployment and operations', link: '/guide/deployment-and-operations' },
@@ -156,11 +157,31 @@ const mainSidebar: DefaultTheme.SidebarItem[] = [
   reference,
 ]
 
+function snapshotHasLink(versionPrefix: string, link: string): boolean {
+  if (!link.startsWith('/') || link.startsWith('/api/')) return true
+  const rel = link.replace(/^\/+/, '')
+  const snapDir = versionPrefix.replace(/^\/+/, '')
+  if (rel === '' || rel.endsWith('/')) {
+    return existsSync(join(docsRoot, snapDir, rel, 'index.md'))
+  }
+  return (
+    existsSync(join(docsRoot, snapDir, `${rel}.md`)) ||
+    existsSync(join(docsRoot, snapDir, rel, 'index.md'))
+  )
+}
+
 function prefixSidebarItems(
   items: DefaultTheme.SidebarItem[],
   versionPrefix: string,
 ): DefaultTheme.SidebarItem[] {
-  return items.map((item) => {
+  const out: DefaultTheme.SidebarItem[] = []
+  for (const item of items) {
+    if (
+      typeof item.link === 'string' &&
+      !snapshotHasLink(versionPrefix, item.link)
+    ) {
+      continue
+    }
     const next: DefaultTheme.SidebarItem = { ...item }
     if (
       typeof next.link === 'string' &&
@@ -172,8 +193,9 @@ function prefixSidebarItems(
     if (Array.isArray(next.items)) {
       next.items = prefixSidebarItems(next.items, versionPrefix)
     }
-    return next
-  })
+    out.push(next)
+  }
+  return out
 }
 
 const sidebarConfig: DefaultTheme.SidebarMulti = {

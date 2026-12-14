@@ -55,6 +55,9 @@ and does not archive raw webhook JSON payloads by default.
   ([FOR UPDATE]), terminal-state monotonic SQL guards for subscriptions and
   invoices, GDPR [anonymized_at IS NULL] filters, retention pruning queries,
   opt-in [Store.ensure_registered ()], and embedded migrations.
+- {!Camavel_facture.Config_check}: production Stripe billing preflight
+  verification ([evaluate], [config_of_source], and [append_to_report] for
+  composing with [Camavel.Config_check.report]) without echoing secrets.
 - {!Camavel_facture.Stripe}: Stripe HTTP transport pinned to
   [2026-09-30.endive], persisted Checkout reservations with optional Stripe Tax
   policy ([Checkout.tax_policy]), multi-item subscription lifecycle mutations
@@ -63,8 +66,9 @@ and does not archive raw webhook JSON payloads by default.
   ([Invoices]), customer tax-exempt updates and Tax ID management ([Tax]),
   usage-based Billing Meters event reporting ([Meters]), signed webhooks via
   [Camavel_http.Webhook_sig], durable [Camavel_db.Jobs] reconciliation with
-  transition-guarded dunning hooks ([Reconcile]), and full customer
-  reconciliation pulls.
+  transition-guarded dunning hooks and incremental adoption hooks ([Reconcile]),
+  existing-customer and in-flight Checkout adoption helpers ([Adopt]), and full
+  customer reconciliation pulls.
 - {!Camavel_facture.Mailables}: zero-PPX [Camavel.Mail.Mailable.t] definitions
   ([payment_receipt], [payment_failed], [payment_action_required]) marked
   [sensitive = true] with Stripe [event_id]-keyed idempotency and HTML bodies

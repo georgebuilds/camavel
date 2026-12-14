@@ -205,188 +205,43 @@ let with_eio_pool database_url f =
 
 let config_check_action env_opt api_base_opt =
   let command = "config:check" in
+  let secrets = env_secrets () in
   let env_raw =
     match env_opt with
     | Some s -> s
     | None -> Option.value ~default:"production" (env_or_dotenv "APP_ENV")
   in
-  match parse_environment env_raw with
-  | Error msg -> invalid_usage ~command msg
+  match Camavel_facture.Config_check.parse_environment env_raw with
+  | Error msg -> invalid_usage ~secrets ~command msg
   | Ok environment ->
-      let env_name = Stripe.Client.environment_to_string environment in
-      let sk_raw = env_or_dotenv "STRIPE_SECRET_KEY" in
-      let wh_raw = env_or_dotenv "STRIPE_WEBHOOK_SECRET" in
-      let api_version =
-        Option.value ~default:Stripe.Config.default_api_version
-          (env_or_dotenv "STRIPE_API_VERSION")
+      let source = Camavel.Config.Source.make ~env:env_or_dotenv () in
+      let report =
+        Camavel_facture.Config_check.evaluate ~target_env:environment
+          ?api_base_override:api_base_opt ~require_configured:true ~source ()
       in
-      let api_base =
-        match api_base_opt with
-        | Some s when String.length (String.trim s) > 0 -> String.trim s
-        | _ ->
-            Option.value ~default:Stripe.Config.default_api_base
-              (env_or_dotenv "STRIPE_API_BASE")
+      let data = Camavel_facture.Config_check.report_to_yojson report in
+      let output =
+        scrub_secrets ~secrets
+          (Format.asprintf "%a" Camavel_facture.Config_check.pp_report report)
       in
-      let allow_test_in_prod =
-        match env_or_dotenv "CAMAVEL_ALLOW_STRIPE_TEST_KEYS_IN_PRODUCTION" with
-        | Some ("true" | "1" | "yes") -> true
-        | _ -> false
-      in
-      let checks = ref [] in
-      let errors = ref [] in
-      let add_check c = checks := c :: !checks in
-      let add_error code message =
-        errors :=
-          `Assoc
-            [
-              ("code", `String code);
-              ("message", `String message);
-              ("details", `Null);
-            ]
-          :: !errors
-      in
-      let secret_key_opt =
-        match sk_raw with
-        | None ->
-            add_check
-              (`Assoc
-                 [
-                   ("id", `String "stripe_secret_key_mode");
-                   ("status", `String "fail");
-                   ("code", `String "missing_stripe_secret_key");
-                   ("secret", `String Camavel.Secret.redacted);
-                 ]);
-            add_error "missing_stripe_secret_key"
-              "STRIPE_SECRET_KEY is not configured.";
-            None
-        | Some raw -> (
-            match Camavel.Secret.of_nonempty_token raw with
-            | Error _ ->
-                add_check
-                  (`Assoc
-                     [
-                       ("id", `String "stripe_secret_key_mode");
-                       ("status", `String "fail");
-                       ("code", `String "invalid_stripe_secret_key");
-                       ("secret", `String Camavel.Secret.redacted);
-                     ]);
-                add_error "invalid_stripe_secret_key"
-                  "STRIPE_SECRET_KEY is invalid.";
-                None
-            | Ok s -> Some s)
-      in
-      let webhook_secret_opt =
-        match wh_raw with
-        | None ->
-            add_check
-              (`Assoc
-                 [
-                   ("id", `String "stripe_webhook_sig_guard");
-                   ("status", `String "fail");
-                   ("code", `String "missing_stripe_webhook_secret");
-                   ("secret", `String Camavel.Secret.redacted);
-                 ]);
-            add_error "missing_stripe_webhook_secret"
-              "STRIPE_WEBHOOK_SECRET is not configured.";
-            None
-        | Some raw -> (
-            match Camavel.Secret.of_nonempty_token raw with
-            | Error _ ->
-                add_check
-                  (`Assoc
-                     [
-                       ("id", `String "stripe_webhook_sig_guard");
-                       ("status", `String "fail");
-                       ("code", `String "invalid_stripe_webhook_secret");
-                       ("secret", `String Camavel.Secret.redacted);
-                     ]);
-                add_error "invalid_stripe_webhook_secret"
-                  "STRIPE_WEBHOOK_SECRET is invalid.";
-                None
-            | Ok s -> Some s)
-      in
-      (match (secret_key_opt, webhook_secret_opt) with
-      | Some secret_key, Some webhook_secret -> (
-          match
-            Stripe.Config.make ~secret_key ~webhook_secret ~api_version
-              ~api_base ~environment
-              ~allow_test_keys_in_production:allow_test_in_prod ()
-          with
-          | Ok cfg ->
-              let mode_code =
-                if Stripe.Config.livemode cfg then "live_key_verified"
-                else "test_key_verified"
-              in
-              add_check
-                (`Assoc
-                   [
-                     ("id", `String "stripe_secret_key_mode");
-                     ("status", `String "pass");
-                     ("code", `String mode_code);
-                     ("secret", `String Camavel.Secret.redacted);
-                   ]);
-              add_check
-                (`Assoc
-                   [
-                     ("id", `String "stripe_webhook_sig_guard");
-                     ("status", `String "pass");
-                     ( "toleranceSeconds",
-                       `Int (Stripe.Config.webhook_tolerance_s cfg) );
-                   ]);
-              add_check
-                (`Assoc
-                   [
-                     ("id", `String "stripe_api_version_pin");
-                     ("status", `String "pass");
-                     ("version", `String (Stripe.Config.api_version cfg));
-                   ])
-          | Error err ->
-              let msg =
-                scrub_secrets
-                  ~secrets:[ secret_key; webhook_secret ]
-                  (Stripe.Config.error_to_string err)
-              in
-              add_check
-                (`Assoc
-                   [
-                     ("id", `String "stripe_config_guard");
-                     ("status", `String "fail");
-                     ("code", `String "invalid_stripe_config");
-                     ("secret", `String Camavel.Secret.redacted);
-                   ]);
-              add_error "invalid_stripe_config" msg)
-      | _ ->
-          add_check
-            (`Assoc
-               [
-                 ("id", `String "stripe_api_version_pin");
-                 ("status", `String "pass");
-                 ("version", `String api_version);
-               ]));
-      let checks_list = List.rev !checks in
-      let errors_list = List.rev !errors in
-      let data =
-        `Assoc
-          [ ("targetEnv", `String env_name); ("checks", `List checks_list) ]
-      in
-      if errors_list = [] then
-        success ~command ~data
-          ~output:
-            (Printf.sprintf
-               "Stripe billing config check passed for %s (api_version=%s, \
-                secrets=%s)."
-               env_name api_version Camavel.Secret.redacted)
+      if report.ok then success ~command ~data ~output
       else
-        {
-          status = 1;
-          command;
-          data;
-          errors = errors_list;
-          output =
-            Printf.sprintf
-              "Stripe billing config check failed for %s (%d issue(s))."
-              env_name (List.length errors_list);
-        }
+        let errors =
+          List.filter_map
+            (fun (c : Camavel.Config_check.check_item) ->
+              match c.status with
+              | Camavel.Config_check.Fail ->
+                  Some
+                    (`Assoc
+                       [
+                         ("code", `String c.code);
+                         ("message", `String (scrub_secrets ~secrets c.message));
+                         ("details", `Null);
+                       ])
+              | Camavel.Config_check.Pass | Camavel.Config_check.Warn -> None)
+            report.checks
+        in
+        { status = 1; command; data; errors; output }
 
 (* === customer:reconcile === *)
 

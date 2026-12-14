@@ -241,7 +241,19 @@
   (alcotest (and :with-test (>= 1.8.0)))
   (qcheck-core (and :with-test (>= 0.27)))
   (camavel_test (and :with-test (= :version)))
-  (odoc (and :with-doc (>= 3.0.0)))))
+  (odoc (and :with-doc (>= 3.0.0))))
+ (depopts
+  tls
+  tls-eio
+  ca-certs
+  domain-name
+  ipaddr)
+ (conflicts
+  (tls (< 2.0.0))
+  (tls-eio (< 2.0.0))
+  (ca-certs (< 1.0.0))
+  (domain-name (< 0.4.0))
+  (ipaddr (< 5.6.0))))
 
 (package
  (name camavel)

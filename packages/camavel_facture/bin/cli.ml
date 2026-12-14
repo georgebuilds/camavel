@@ -501,91 +501,122 @@ let reconcile_action db_url_opt owner_opt stripe_customer_opt invoice_limit
                           ~code:"invalid_stripe_config"
                           (Stripe.Config.error_to_string err)
                     | Ok config -> (
-                        let run ~pool ~now:_ ~clock ~net =
-                          Mirage_crypto_rng_unix.use_default ();
-                          let http_client =
-                            Camavel_http.Client.make ~net ~clock
-                              ~redact_secrets:[ secret_key; webhook_secret ]
-                              ()
-                          in
-                          let service =
-                            Stripe.create ~pool ~clock ~client:http_client
-                              ~config ()
-                          in
-                          let res =
-                            match target with
-                            | `Owner owner ->
-                                Stripe.Reconcile.reconcile_customer service
-                                  ~owner ~invoice_limit ()
-                            | `Stripe_customer stripe_customer_id ->
-                                Stripe.Reconcile.reconcile_customer_by_stripe_id
-                                  service ~stripe_customer_id ~invoice_limit ()
-                          in
-                          match res with
-                          | Error Stripe.Reconcile.Customer_not_found ->
-                              command_error ~secrets ~command ~status:1
-                                ~code:"customer_not_found"
-                                "No active billing customer found."
-                          | Error Stripe.Reconcile.Customer_anonymized ->
-                              command_error ~secrets ~command ~status:1
-                                ~code:"customer_anonymized"
-                                "Cannot reconcile an anonymized billing \
-                                 customer."
-                          | Error (Stripe.Reconcile.Stripe_api api_err) ->
-                              command_error ~secrets ~command ~status:4
-                                ~code:"stripe_api_error"
-                                (Stripe.Client.api_error_to_string api_err)
-                          | Error (Stripe.Reconcile.Decode_failed msg) ->
-                              command_error ~secrets ~command ~status:4
-                                ~code:"stripe_decode_error" msg
-                          | Ok report ->
-                              let scid_s =
-                                Ids.Customer_id.to_string
-                                  report.stripe_customer_id
-                              in
-                              let active_status_json =
-                                match report.active_status with
-                                | Some st ->
-                                    `String (Subscription.status_to_string st)
-                                | None -> `Null
-                              in
-                              let period_end_json =
-                                match report.current_period_end with
-                                | Some ts -> `String (rfc3339 ts)
-                                | None -> `Null
-                              in
-                              let data =
-                                `Assoc
-                                  [
-                                    ("stripeCustomerId", `String scid_s);
-                                    ("livemode", `Bool report.livemode);
-                                    ( "subscriptionsUpdated",
-                                      `Int report.subscriptions_updated );
-                                    ("itemsSynced", `Int report.items_synced);
-                                    ( "invoicesSynced",
-                                      `Int report.invoices_synced );
-                                    ("activeStatus", active_status_json);
-                                    ("currentPeriodEnd", period_end_json);
-                                  ]
-                              in
-                              let output =
-                                Printf.sprintf
-                                  "Reconciled %s (livemode=%b, \
-                                   subscriptions=%d, items=%d, invoices=%d, \
-                                   status=%s)."
-                                  scid_s report.livemode
-                                  report.subscriptions_updated
-                                  report.items_synced report.invoices_synced
-                                  (match report.active_status with
-                                  | Some st -> Subscription.status_to_string st
-                                  | None -> "none")
-                              in
-                              success ~command ~data ~output
+                        let needs_https =
+                          String.starts_with ~prefix:"https://"
+                            (String.lowercase_ascii
+                               (Stripe.Config.api_base config))
                         in
-                        try with_eio_pool database_url run
-                        with _ ->
-                          runtime_error ~secrets ~command
-                            "Customer reconciliation failed.")))))
+                        let https_res =
+                          if not needs_https then Ok None
+                          else
+                            match Cli_https.build_https_wrapper () with
+                            | Ok (Cli_https.Configured wrapper) ->
+                                Ok (Some wrapper)
+                            | Ok Cli_https.Unavailable ->
+                                Error
+                                  (command_error ~secrets ~command ~status:3
+                                     ~code:"https_tls_unavailable"
+                                     "HTTPS transport is not enabled in this \
+                                      camavel-facture build. Install optional \
+                                      dependencies tls-eio and ca-certs and \
+                                      rebuild camavel_facture to reconcile \
+                                      against https:// Stripe endpoints.")
+                            | Error reason ->
+                                Error
+                                  (command_error ~secrets ~command ~status:4
+                                     ~code:"tls_config_error" reason)
+                        in
+                        match https_res with
+                        | Error res -> res
+                        | Ok https -> (
+                            let run ~pool ~now:_ ~clock ~net =
+                              Mirage_crypto_rng_unix.use_default ();
+                              let http_client =
+                                Camavel_http.Client.make ?https ~net ~clock
+                                  ~redact_secrets:[ secret_key; webhook_secret ]
+                                  ()
+                              in
+                              let service =
+                                Stripe.create ~pool ~clock ~client:http_client
+                                  ~config ()
+                              in
+                              let res =
+                                match target with
+                                | `Owner owner ->
+                                    Stripe.Reconcile.reconcile_customer service
+                                      ~owner ~invoice_limit ()
+                                | `Stripe_customer stripe_customer_id ->
+                                    Stripe.Reconcile
+                                    .reconcile_customer_by_stripe_id service
+                                      ~stripe_customer_id ~invoice_limit ()
+                              in
+                              match res with
+                              | Error Stripe.Reconcile.Customer_not_found ->
+                                  command_error ~secrets ~command ~status:1
+                                    ~code:"customer_not_found"
+                                    "No active billing customer found."
+                              | Error Stripe.Reconcile.Customer_anonymized ->
+                                  command_error ~secrets ~command ~status:1
+                                    ~code:"customer_anonymized"
+                                    "Cannot reconcile an anonymized billing \
+                                     customer."
+                              | Error (Stripe.Reconcile.Stripe_api api_err) ->
+                                  command_error ~secrets ~command ~status:4
+                                    ~code:"stripe_api_error"
+                                    (Stripe.Client.api_error_to_string api_err)
+                              | Error (Stripe.Reconcile.Decode_failed msg) ->
+                                  command_error ~secrets ~command ~status:4
+                                    ~code:"stripe_decode_error" msg
+                              | Ok report ->
+                                  let scid_s =
+                                    Ids.Customer_id.to_string
+                                      report.stripe_customer_id
+                                  in
+                                  let active_status_json =
+                                    match report.active_status with
+                                    | Some st ->
+                                        `String
+                                          (Subscription.status_to_string st)
+                                    | None -> `Null
+                                  in
+                                  let period_end_json =
+                                    match report.current_period_end with
+                                    | Some ts -> `String (rfc3339 ts)
+                                    | None -> `Null
+                                  in
+                                  let data =
+                                    `Assoc
+                                      [
+                                        ("stripeCustomerId", `String scid_s);
+                                        ("livemode", `Bool report.livemode);
+                                        ( "subscriptionsUpdated",
+                                          `Int report.subscriptions_updated );
+                                        ("itemsSynced", `Int report.items_synced);
+                                        ( "invoicesSynced",
+                                          `Int report.invoices_synced );
+                                        ("activeStatus", active_status_json);
+                                        ("currentPeriodEnd", period_end_json);
+                                      ]
+                                  in
+                                  let output =
+                                    Printf.sprintf
+                                      "Reconciled %s (livemode=%b, \
+                                       subscriptions=%d, items=%d, \
+                                       invoices=%d, status=%s)."
+                                      scid_s report.livemode
+                                      report.subscriptions_updated
+                                      report.items_synced report.invoices_synced
+                                      (match report.active_status with
+                                      | Some st ->
+                                          Subscription.status_to_string st
+                                      | None -> "none")
+                                  in
+                                  success ~command ~data ~output
+                            in
+                            try with_eio_pool database_url run
+                            with _ ->
+                              runtime_error ~secrets ~command
+                                "Customer reconciliation failed."))))))
 
 (* === webhook:status === *)
 

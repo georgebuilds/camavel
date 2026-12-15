@@ -412,11 +412,14 @@ module Model = struct
             else if ck.t_tamper then (s, "failed", [])
             else
               let was_complete = ck.ck_status = "complete" in
+              (* Paid history is recorded even for anonymized customers, but
+                 fulfillment hooks stay suppressed after GDPR unlinking. *)
+              let anonymized = (List.nth s.customers ck.ck_cust).anon in
               ( set (fun ck ->
                     { ck with ck_status = "complete"; ck_pay = "paid" }),
                 "processed",
-                if was_complete then [] else [ ("checkout_paid", ck_label k) ]
-              )
+                if was_complete || anonymized then []
+                else [ ("checkout_paid", ck_label k) ] )
         | "checkout.session.expired" ->
             if ck.ck_pruned || ck.ck_status = "complete" then
               (s, "processed", [])
@@ -810,22 +813,35 @@ let base_migrations_sqlite =
   \  subject TEXT NOT NULL\n\
    );\n"
 
+let migration_files =
+  [
+    ("0000_create_base.sql", base_migrations_sql);
+    ("0000_create_base.sqlite.sql", base_migrations_sqlite);
+    ("0001_create_billing_tables.sql", Store.Migration.postgres_sql);
+    ("0001_create_billing_tables.sqlite.sql", Store.Migration.sqlite_sql);
+  ]
+
+(* Per-process directory so concurrent runs from other worktrees never share
+   or overwrite migration files; removed at exit. *)
 let migrations_dir =
   let dir =
     Filename.concat
       (Filename.get_temp_dir_name ())
-      "camavel-facture-stm-migrations"
+      (Printf.sprintf "camavel-facture-stm-migrations-%d" (Unix.getpid ()))
   in
   if not (Sys.file_exists dir) then Unix.mkdir dir 0o700;
-  let write name contents =
-    let oc = open_out_bin (Filename.concat dir name) in
-    output_string oc contents;
-    close_out oc
-  in
-  write "0000_create_base.sql" base_migrations_sql;
-  write "0000_create_base.sqlite.sql" base_migrations_sqlite;
-  write "0001_create_billing_tables.sql" Store.Migration.postgres_sql;
-  write "0001_create_billing_tables.sqlite.sql" Store.Migration.sqlite_sql;
+  List.iter
+    (fun (name, contents) ->
+      let oc = open_out_bin (Filename.concat dir name) in
+      output_string oc contents;
+      close_out oc)
+    migration_files;
+  at_exit (fun () ->
+      List.iter
+        (fun (name, _) ->
+          try Sys.remove (Filename.concat dir name) with Sys_error _ -> ())
+        migration_files;
+      try Unix.rmdir dir with Unix.Unix_error _ -> ());
   dir
 
 let unit_req sql =
@@ -929,6 +945,26 @@ let sub_stripe_id ci k = Printf.sprintf "sub_stm_%d_%d" ci k
 let inv_stripe_id ci j = Printf.sprintf "in_stm_%d_%d" ci j
 let event_id_string i = Printf.sprintf "evt_stm_%06d" i
 
+(* A minimal settable clock. Unlike [Eio_mock.Clock] it does not trace every
+   update, which keeps soak logs readable without private Eio APIs. *)
+module Silent_clock = struct
+  type t = float ref
+  type time = float
+
+  let now t = !t
+
+  (* Time only moves through [Advance], so timeouts never fire on their own
+     (matching [Eio_mock.Clock], which also blocks sleepers until set). *)
+  let sleep_until _ _ = Eio.Fiber.await_cancel ()
+end
+
+let make_silent_clock start =
+  let state = ref start in
+  let clock : float Eio.Time.clock_ty Eio.Resource.t =
+    Eio.Resource.T (state, Eio.Time.Pi.clock (module Silent_clock))
+  in
+  (state, clock)
+
 type sut_checkout = {
   res_id : string;
   cs_id : string;
@@ -947,7 +983,7 @@ type sut_event = {
 
 type sut = {
   pool : Camavel_db.Pool.t;
-  mock_clock : Eio_mock.Clock.t;
+  clock_state : float ref;
   fake : Fake_stripe.t;
   service : Stripe.service;
   mutable now : int;
@@ -973,9 +1009,7 @@ let cust_index sut cus =
 let make_sut pool =
   fail_next_hook := false;
   reset_tables pool;
-  let mock_clock = Eio_mock.Clock.make () in
-  Eio_mock.Clock.set_time mock_clock (float_of_int base_time);
-  let clock = (mock_clock :> float Eio.Time.clock_ty Eio.Resource.t) in
+  let clock_state, clock = make_silent_clock (float_of_int base_time) in
   let fake = Fake_stripe.create ~clock ~livemode:false () in
   let service =
     Stripe.create_for_test ~pool ~clock ~client:(Fake_stripe.client fake)
@@ -985,7 +1019,7 @@ let make_sut pool =
   in
   {
     pool;
-    mock_clock;
+    clock_state;
     fake;
     service;
     now = 0;
@@ -1143,8 +1177,7 @@ let exec_cmd sut cmd =
   match cmd with
   | Advance d ->
       sut.now <- sut.now + d;
-      Eio_mock.Clock.set_time sut.mock_clock
-        (float_of_int (base_time + sut.now));
+      sut.clock_state := float_of_int (base_time + sut.now);
       "ok"
   | Ensure o -> (
       match Stripe.Customers.ensure sut.service ~owner:owners.(o) () with
@@ -1562,7 +1595,9 @@ let regressions : (string * cmd list) list =
        delivery then sees [prev_status = paid] and the receipt hook is lost. *)
     ( "late invoice.finalized observing paid fires on_invoice_paid",
       [
-        Ck_start (1, 0); Inv_evt (0, 1, "invoice.finalized", "paid", true, None);
+        Ck_start (1, 0);
+        Inv_evt (0, 1, "invoice.finalized", "paid", true, None);
+        Inv_evt (0, 1, "invoice.paid", "paid", false, None);
       ] );
     (* Bug 1, dunning variant: a delayed [invoice.payment_failed] processed after
        a past_due subscription recovered must fire [on_invoice_paid] and
@@ -1576,6 +1611,11 @@ let regressions : (string * cmd list) list =
         Inv_evt (0, 0, "invoice.paid", "paid", false, Some 0);
         Replay 2;
       ] );
+    (* Bug 2: a checkout completed after the customer was GDPR-unlinked still
+       fired [on_checkout_payment_succeeded]. Paid history must be recorded
+       while user-facing fulfillment hooks stay suppressed. *)
+    ( "checkout completed after GDPR unlink records history without hooks",
+      [ Ck_start (0, 0); Unlink 0; Ck_completed (0, true, false); Replay 0 ] );
   ]
 
 (* ------------------------------------------------------------------ *)
@@ -1587,22 +1627,13 @@ module type AGREE = sig
   val agree_test : count:int -> name:string -> QCheck.Test.t
 end
 
-(* Eio_mock traces every clock change; keep soak logs readable. *)
-let quiet_traceln f =
-  Eio.Fiber.with_binding Eio.Private.Debug.v#traceln
-    {
-      Eio.Private.Debug.traceln =
-        (fun ?__POS__:_ fmt -> Format.ifprintf Format.err_formatter fmt);
-    }
-    f
-
 let with_spec pool f =
   seed_users pool;
   let module Spec = Make_spec (struct
     let pool = pool
   end) in
   let module Seq = STM_sequential.Make (Spec) in
-  quiet_traceln (fun () -> f (module Seq : AGREE))
+  f (module Seq : AGREE)
 
 let report_mismatch () =
   match !last_mismatch with

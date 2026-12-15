@@ -1538,9 +1538,36 @@ module Reconcile = struct
                                     | Error code ->
                                         Error ("sync_sub_failed", code)
                                     | Ok () -> (
+                                        (* GDPR: paid checkout history is still
+                                           recorded above for accounting, but
+                                           user-facing fulfillment hooks stay
+                                           suppressed once the billing customer
+                                           has been anonymized. Guest checkouts
+                                           without a customer are unaffected. *)
+                                        let is_anonymized =
+                                          let cust =
+                                            match cust_opt with
+                                            | Some _ -> cust_opt
+                                            | None ->
+                                                Option.bind
+                                                  (Option.bind existing_cs
+                                                     (fun
+                                                       (cs :
+                                                         Store.checkout_session)
+                                                     -> cs.customer_id))
+                                                  (Store.find_customer_by_id_tx
+                                                     tx)
+                                          in
+                                          match cust with
+                                          | Some (c : Store.customer) ->
+                                              Option.is_some c.anonymized_at
+                                          | None -> false
+                                        in
                                         let should_fire_payment_hook =
                                           (not was_complete)
-                                          && not (String.equal mode_str "setup")
+                                          && (not
+                                                (String.equal mode_str "setup"))
+                                          && not is_anonymized
                                         in
                                         let hook_res =
                                           match

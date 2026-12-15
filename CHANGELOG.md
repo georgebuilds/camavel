@@ -6,6 +6,14 @@ Camavel follows pre-1.0 Semantic Versioning across all seventeen opam packages, 
 
 ## [Unreleased]
 
+### Fixed
+
+- `Camavel_facture.Stripe.Reconcile` now fires `on_invoice_paid` (and `on_payment_recovered` when applicable) on whichever invoice webhook first observes the transition into `paid`. Previously a delayed `invoice.finalized`, `invoice.payment_failed`, or similar event reconciled after the payment settled stored the authoritative `paid` status silently, so the later `invoice.paid` delivery saw no transition and the receipt hook never fired.
+
+### Changed
+
+- `camavel_facture` adds a model-based `qcheck-stm` state-machine suite (`with-test` only) covering customers and GDPR unlinking, checkout reservations, subscription monotonic guards, dunning hooks, webhook idempotency, and retention pruning on SQLite and PostgreSQL 16. Set `FACTURE_STM_SEED` and `FACTURE_STM_COUNT` to reproduce or extend a run.
+
 ## [0.2.0] - 2026-12-11
 
 ### Upgrade

@@ -1950,100 +1950,97 @@ module Reconcile = struct
                                     | None -> Ok ()
                                     | Some fn -> fn tx inv
                                   in
+                                  (* Every invoice event reconciles against the
+                                     authoritative Stripe object, so whichever event
+                                     first observes the transition into [paid] (for
+                                     example a delayed [invoice.finalized] or
+                                     [invoice.payment_failed] processed after the
+                                     payment settled) must fire [on_invoice_paid];
+                                     otherwise the later [invoice.paid] delivery sees
+                                     [prev_status = paid] and the hook is lost. *)
+                                  let paid_hooks () =
+                                    if
+                                      inv.status = Store.Invoice_paid
+                                      && prev_status <> Some Store.Invoice_paid
+                                    then
+                                      match
+                                        run_opt service.hooks.on_invoice_paid
+                                      with
+                                      | Error _ as err -> err
+                                      | Ok () ->
+                                          let was_recovery =
+                                            prev_status
+                                            = Some Store.Uncollectible
+                                            || (match sub_opt with
+                                              | Some (s : Subscription.t) ->
+                                                  s.stripe_status
+                                                  = Subscription.Past_due
+                                                  || s.stripe_status
+                                                     = Subscription.Incomplete
+                                                  || s.stripe_status
+                                                     = Subscription.Unpaid
+                                              | None -> false)
+                                            || Store
+                                               .has_prior_dunning_webhook_for_invoice_tx
+                                                 tx inv.stripe_invoice_id
+                                          in
+                                          if was_recovery then
+                                            run_opt
+                                              service.hooks.on_payment_recovered
+                                          else Ok ()
+                                    else Ok ()
+                                  in
+                                  let sub_is_terminal =
+                                    match sub_opt with
+                                    | Some (s : Subscription.t) ->
+                                        s.stripe_status = Subscription.Canceled
+                                        || s.stripe_status
+                                           = Subscription.Incomplete_expired
+                                    | None -> false
+                                  in
+                                  let unsettled =
+                                    prev_status <> Some Store.Invoice_paid
+                                    && prev_status <> Some Store.Void
+                                  in
+                                  let dunning_hooks () =
+                                    match evt.event_type with
+                                    | "invoice.payment_failed" ->
+                                        let valid_dunning =
+                                          (not sub_is_terminal)
+                                          && (inv.status = Store.Invoice_open
+                                             || inv.status = Store.Uncollectible
+                                             )
+                                          && Int64.compare inv.amount_due_minor
+                                               0L
+                                             > 0
+                                          && unsettled
+                                        in
+                                        if valid_dunning then
+                                          run_opt
+                                            service.hooks.on_payment_failed
+                                        else Ok ()
+                                    | "invoice.payment_action_required" ->
+                                        let valid_sca =
+                                          (not sub_is_terminal)
+                                          && inv.status = Store.Invoice_open
+                                          && Int64.compare inv.amount_due_minor
+                                               0L
+                                             > 0
+                                          && unsettled
+                                        in
+                                        if valid_sca then
+                                          run_opt
+                                            service.hooks
+                                              .on_payment_action_required
+                                        else Ok ()
+                                    | _ -> Ok ()
+                                  in
                                   let hook_res =
                                     if is_anonymized then Ok ()
                                     else
-                                      match evt.event_type with
-                                      | "invoice.paid" ->
-                                          if
-                                            inv.status = Store.Invoice_paid
-                                            && prev_status
-                                               <> Some Store.Invoice_paid
-                                          then
-                                            match
-                                              run_opt
-                                                service.hooks.on_invoice_paid
-                                            with
-                                            | Error _ as err -> err
-                                            | Ok () ->
-                                                let was_recovery =
-                                                  prev_status
-                                                  = Some Store.Uncollectible
-                                                  || (match sub_opt with
-                                                    | Some (s : Subscription.t)
-                                                      ->
-                                                        s.stripe_status
-                                                        = Subscription.Past_due
-                                                        || s.stripe_status
-                                                           = Subscription
-                                                             .Incomplete
-                                                        || s.stripe_status
-                                                           = Subscription.Unpaid
-                                                    | None -> false)
-                                                  || Store
-                                                     .has_prior_dunning_webhook_for_invoice_tx
-                                                       tx inv.stripe_invoice_id
-                                                in
-                                                if was_recovery then
-                                                  run_opt
-                                                    service.hooks
-                                                      .on_payment_recovered
-                                                else Ok ()
-                                          else Ok ()
-                                      | "invoice.payment_failed" ->
-                                          let sub_is_terminal =
-                                            match sub_opt with
-                                            | Some (s : Subscription.t) ->
-                                                s.stripe_status
-                                                = Subscription.Canceled
-                                                || s.stripe_status
-                                                   = Subscription
-                                                     .Incomplete_expired
-                                            | None -> false
-                                          in
-                                          let valid_dunning =
-                                            (not sub_is_terminal)
-                                            && (inv.status = Store.Invoice_open
-                                               || inv.status
-                                                  = Store.Uncollectible)
-                                            && Int64.compare
-                                                 inv.amount_due_minor 0L
-                                               > 0
-                                            && prev_status
-                                               <> Some Store.Invoice_paid
-                                            && prev_status <> Some Store.Void
-                                          in
-                                          if valid_dunning then
-                                            run_opt
-                                              service.hooks.on_payment_failed
-                                          else Ok ()
-                                      | "invoice.payment_action_required" ->
-                                          let sub_is_terminal =
-                                            match sub_opt with
-                                            | Some (s : Subscription.t) ->
-                                                s.stripe_status
-                                                = Subscription.Canceled
-                                                || s.stripe_status
-                                                   = Subscription
-                                                     .Incomplete_expired
-                                            | None -> false
-                                          in
-                                          let valid_sca =
-                                            (not sub_is_terminal)
-                                            && inv.status = Store.Invoice_open
-                                            && Int64.compare
-                                                 inv.amount_due_minor 0L
-                                               > 0
-                                            && prev_status
-                                               <> Some Store.Invoice_paid
-                                            && prev_status <> Some Store.Void
-                                          in
-                                          if valid_sca then
-                                            run_opt
-                                              service.hooks
-                                                .on_payment_action_required
-                                          else Ok ()
-                                      | _ -> Ok ()
+                                      match paid_hooks () with
+                                      | Error _ as err -> err
+                                      | Ok () -> dunning_hooks ()
                                   in
                                   match hook_res with
                                   | Error msg -> Error ("hook_failed", msg)

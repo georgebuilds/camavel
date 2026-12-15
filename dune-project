@@ -240,6 +240,7 @@
   (caqti-eio (and :with-test (>= 3.1.0)))
   (alcotest (and :with-test (>= 1.8.0)))
   (qcheck-core (and :with-test (>= 0.27)))
+  (qcheck-stm (and :with-test (>= 0.10)))
   (camavel_test (and :with-test (= :version)))
   (odoc (and :with-doc (>= 3.0.0))))
  (depopts

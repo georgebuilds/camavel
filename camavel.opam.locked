@@ -148,6 +148,8 @@ depends: [
   "psq" {= "0.2.1"}
   "ptime" {= "1.2.0"}
   "qcheck-core" {= "0.91" & with-test}
+  "qcheck-multicoretests-util" {= "0.10" & with-test}
+  "qcheck-stm" {= "0.10" & with-test}
   "re" {= "1.14.0"}
   "react" {= "1.2.2" & with-dev-setup}
   "reason" {= "3.18.0" & with-dev-setup}

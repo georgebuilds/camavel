@@ -21,7 +21,7 @@
     "reasonReact": "0.17.0",
     "ocamlLsp": "1.28.1",
     "utop": "2.18.0",
-    "defaultLockedCount": 170,
+    "defaultLockedCount": 172,
     "s3LockedCount": 66,
     "smtpLockedCount": 67,
     "redisLockedCount": 54,
@@ -32,7 +32,7 @@
     "version": "0.2.0",
     "license": "MIT",
     "duneLang": "3.25",
-    "lockedPackageCount": 170,
+    "lockedPackageCount": 172,
     "packages": [
       {
         "name": "camavel_shared",

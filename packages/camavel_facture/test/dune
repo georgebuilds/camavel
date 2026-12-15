@@ -6,7 +6,8 @@
   test_subscriptions_and_portal
   test_phase3_features
   test_phase4_features
-  test_middleware)
+  test_middleware
+  test_stm)
  (package camavel_facture)
  (deps
   (source_tree ../migrations))
@@ -29,7 +30,10 @@
   ptime
   yojson
   alcotest
-  qcheck-core))
+  qcheck-core
+  qcheck-core.runner
+  qcheck-stm.stm
+  qcheck-stm.sequential))
 
 (cram
  (package camavel_facture)

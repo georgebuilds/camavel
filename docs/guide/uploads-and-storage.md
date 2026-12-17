@@ -9,7 +9,7 @@ Camavel handles file uploads with bounded memory, content-verified MIME detectio
 
 ## Streaming `Multipart` and early `413` caps
 
-`Camavel_http.Multipart.parse_request` parses `multipart/form-data` requests directly from `Request.body_stream` using `multipart_form-eio` on a child `Eio.Switch.t`:
+`camavel_http` declares `multipart_form >= 0.8.0` and `multipart_form-eio >= 0.8.0`. `Camavel_http.Multipart.parse_request` parses `multipart/form-data` requests directly from `Request.body_stream` using `multipart_form-eio` on a child `Eio.Switch.t`:
 
 1. Normalizes the `Content-Type` header by appending `"\r\n"` before parsing via `Multipart_form.Content_type.of_string` and verifying `multipart/form-data` with a boundary parameter.
 2. Runs `Multipart_form_eio.stream ~sw:parse_sw ~bounds:16 ~buffer_size:16_384` paired inside `Eio.Fiber.both` with a promise-abort watcher so stream parse errors or byte-limit cutoffs cancel waiting `Eio.Stream.take` operations immediately without hanging fibers.

@@ -1,5 +1,9 @@
 # Activity Log
 
+## 2026-12-17
+
+- The Camavel 0.3 release line adds `camavel_facture`, uses application dependency bounds `>= 0.3.0` and `< 0.4.0`, and publishes all eighteen MIT packages with `available: os != "win32"`.
+
 ## 2026-12-14
 
 - Updated [Camavel Facture billing add-on](camavel-facture.md) with Phase 4 `Camavel_facture.Config_check` production preflight, `Stripe.Adopt` and incremental webhook adoption hooks, and the compiled-snippet VitePress billing guide (`docs/guide/facture.md`).

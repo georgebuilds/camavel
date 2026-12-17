@@ -25,4 +25,4 @@ Camavel has completed its **Pre-1.0 Alpha** feature set under the MIT License. T
 
 - Native `ocamlopt` container deployment guides with Caddy and production chaos release drills.
 - First-class Melange + `reason-react` (`--melange`) and TypeScript React (`--react`) starter workspaces sharing `camavel_shared` routes and contracts with 3-way headless browser conformance.
-- Versioned documentation snapshots (`/v0.1/`), unified `odoc` API reference (`/api/`), fixture-backed [Inertia v3 compatibility](/reference/inertia-compatibility), and multi-platform `opam-repository` release verification.
+- Versioned documentation snapshots (`/v0.1/`, `/v0.2/`, and `/v0.3/`), unified `odoc` API reference (`/api/`), fixture-backed [Inertia v3 compatibility](/reference/inertia-compatibility), and multi-platform `opam-repository` release verification.

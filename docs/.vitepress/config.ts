@@ -34,8 +34,8 @@ const versionsConfig: VersionsRegistry = existsSync(versionsPath)
   ? (JSON.parse(readFileSync(versionsPath, 'utf8')) as VersionsRegistry)
   : {
       schemaVersion: 1,
-      current: 'v0.1',
-      latestLabel: 'v0.1 (latest)',
+      current: 'v0.3',
+      latestLabel: 'v0.3 (latest)',
       snapshots: [],
     }
 const passerbyBeaconUrl = passerbyConfig.beaconUrl.trim()

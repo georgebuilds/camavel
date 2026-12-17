@@ -16,15 +16,15 @@ val apply_migrations_dir :
 
 val sqlite_version : unit -> string
 (** Human-readable version of the linked SQLite library, matching
-    {!Camavel_db.Pool.sqlite_version}. *)
+    [Camavel_db.Pool.sqlite_version]. *)
 
 val sqlite_supports_returning : unit -> bool
 (** [true] when the linked SQLite library is at least
-    {!Camavel_db.Pool.sqlite_minimum_version}. *)
+    [Camavel_db.Pool.sqlite_minimum_version]. *)
 
 val skip_unless_sqlite_returning : unit -> unit
 (** Calls [Alcotest.skip ()] with a clear diagnostic when the linked SQLite
-    library is older than {!Camavel_db.Pool.sqlite_minimum_version} and lacks
+    library is older than [Camavel_db.Pool.sqlite_minimum_version] and lacks
     [RETURNING]. *)
 
 val with_sqlite_pool :

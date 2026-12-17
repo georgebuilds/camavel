@@ -1,0 +1,303 @@
+<!--
+  GUI samples for the API tokens plan. Class strings are copied from the starter's real Vue pages
+  (starter/resources/js/pages/Posts/Index.vue, Auth/Login.vue) and its stylesheet
+  (starter/resources/css/app.css). The stylesheet is light only, so every stage is pinned light.
+  Three pieces are NOT in app.css yet and are drawn with inline style, then listed in the plan's
+  cost section as new primitives: .cm-btn-danger, .cm-token-reveal, .cm-chip-muted.
+-->
+
+<!-- Settings page: Posts/Index.vue chrome, cm-post-list rows, cm-badge ability chips -->
+<template id="s-tokens">
+<style>[data-variant][hidden]{display:none !important}</style>
+<div class="cm-body" style="min-height:0;color-scheme:light">
+  <header class="cm-topbar">
+    <div class="cm-topbar-inner">
+      <div class="cm-brand-group">
+        <a class="cm-brand">Camavel Publishing</a>
+        <span class="cm-badge">Inertia v3 + Vue 3</span>
+      </div>
+      <nav class="cm-nav" aria-label="Primary">
+        <a class="cm-nav-link">Posts</a>
+        <a class="cm-nav-link is-active">API tokens</a>
+      </nav>
+      <span class="cm-principal">ada@example.com</span>
+    </div>
+  </header>
+
+  <main class="cm-shell">
+    <div class="cm-header-row" data-variant="list created limit">
+      <h1 data-variant="list">API tokens (3)</h1>
+      <h1 data-variant="created">API tokens (4)</h1>
+      <h1 data-variant="limit">API tokens (50)</h1>
+      <div class="cm-actions">
+        <a class="cm-btn cm-btn-primary" data-variant="list created">New token</a>
+        <button type="button" class="cm-btn cm-btn-secondary" disabled data-variant="limit" style="opacity:.6;cursor:not-allowed">New token</button>
+      </div>
+    </div>
+    <div class="cm-header-row" data-variant="empty">
+      <h1>API tokens</h1>
+    </div>
+    <div class="cm-header-row" data-variant="unverified">
+      <h1>API tokens</h1>
+    </div>
+
+    <div role="status" class="cm-flash cm-flash-success" data-variant="created">
+      Token created. Copy it now: it is shown once and cannot be retrieved later.
+    </div>
+
+    <section class="cm-card" data-variant="created" aria-label="New token"
+      style="border-color:#fde68a;background:#fffbeb">
+      <p class="cm-label" style="margin:0 0 6px">Your new token: CI deploy</p>
+      <div style="display:flex;gap:10px;align-items:stretch;flex-wrap:wrap">
+        <code style="flex:1 1 280px;min-width:0;overflow-wrap:anywhere;font-family:var(--cm-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);font-size:13px;background:var(--cm-sheet, #ffffff);border:1px solid var(--cm-rule-strong, #d6d3d1);border-radius:6px;padding:8px 12px">cmv_pat_k3Fq9ZxT0aLm&lt;43 secret characters&gt;&lt;6 check characters&gt;</code>
+        <button type="button" class="cm-btn cm-btn-secondary">Copy</button>
+      </div>
+      <p class="cm-post-meta" style="margin:10px 0 0;font-family:var(--cm-font, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif)">Abilities: posts:read, posts:write. Expires 2027-03-09. Store it in a secret manager. We keep only a hash of it.</p>
+    </section>
+
+    <div role="alert" class="cm-alert-warn" data-variant="limit">
+      You have 50 active tokens, the maximum. Revoke one you no longer use before creating another.
+    </div>
+
+    <div role="alert" class="cm-alert-warn" data-variant="unverified">
+      Verify your email address before creating API tokens. Tokens act as you, so Camavel requires a verified address first.
+      <div class="cm-actions" style="margin-top:10px"><a class="cm-btn cm-btn-secondary">Send a verification email</a></div>
+    </div>
+
+    <div class="cm-card" data-variant="empty">
+      <p><strong>No API tokens yet.</strong></p>
+      <p>A token lets a script, a mobile app, or an agent call this app's API as you, with only the abilities you choose. You can revoke it at any time.</p>
+      <div class="cm-actions"><a class="cm-btn cm-btn-primary">Create your first token</a></div>
+    </div>
+
+    <ul class="cm-post-list" data-variant="list created limit">
+      <li class="cm-post-item" data-variant="created">
+        <div>
+          <div>
+            <strong>CI deploy</strong>
+            <span class="cm-badge">posts:read</span>
+            <span class="cm-badge">posts:write</span>
+          </div>
+          <div class="cm-post-meta">cmv_pat_k3Fq9ZxT0aLm | never used | expires 2027-03-09</div>
+        </div>
+        <button type="button" class="cm-btn cm-btn-secondary">Revoke</button>
+      </li>
+      <li class="cm-post-item">
+        <div>
+          <div>
+            <strong>Laptop CLI</strong>
+            <span class="cm-badge">posts:read</span>
+            <span class="cm-badge">posts:write</span>
+          </div>
+          <div class="cm-post-meta">cmv_pat_3f9A1c7E2b40 | last used 2 minutes ago from 203.0.113.24 | expires 2027-03-09</div>
+        </div>
+        <button type="button" class="cm-btn cm-btn-secondary">Revoke</button>
+      </li>
+      <li class="cm-post-item">
+        <div>
+          <div>
+            <strong>Release bot (agent)</strong>
+            <span class="cm-badge">posts:read</span>
+            <span class="cm-badge">posts:publish</span>
+          </div>
+          <div class="cm-post-meta">cmv_pat_a07D55c19e82 | last used 3 days ago | <strong style="color:#92400e">expires in 6 days</strong></div>
+        </div>
+        <button type="button" class="cm-btn cm-btn-secondary">Revoke</button>
+      </li>
+      <li class="cm-post-item" style="background:var(--cm-paper, #faf9f7)">
+        <div>
+          <div>
+            <strong style="color:var(--cm-soft, #57534e)">Old phone</strong>
+            <span class="cm-badge" style="background:var(--cm-paper, #faf9f7);color:var(--cm-soft, #57534e);border-color:var(--cm-rule-strong, #d6d3d1)">posts:read</span>
+          </div>
+          <div class="cm-post-meta">cmv_pat_91Be04d3F6a7 | never used | <strong>expired 2026-11-30</strong></div>
+        </div>
+        <span class="cm-post-meta">Inactive</span>
+      </li>
+    </ul>
+    <p class="cm-post-meta" data-variant="limit" style="margin:10px 0 0;font-family:var(--cm-font, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif)">Elided: 47 more tokens, same row layout.</p>
+  </main>
+</div>
+</template>
+
+<!-- Narrow settings page: same chrome at 390px, two rows -->
+<template id="s-tokens-narrow">
+<style>[data-variant][hidden]{display:none !important}</style>
+<div class="cm-body" style="min-height:0;color-scheme:light">
+  <header class="cm-topbar">
+    <div class="cm-topbar-inner">
+      <div class="cm-brand-group"><a class="cm-brand">Camavel Publishing</a></div>
+      <nav class="cm-nav" aria-label="Primary">
+        <a class="cm-nav-link">Posts</a>
+        <a class="cm-nav-link is-active">API tokens</a>
+      </nav>
+    </div>
+  </header>
+  <main class="cm-shell" style="padding:20px 16px 32px">
+    <div class="cm-header-row">
+      <h1>API tokens (3)</h1>
+      <div class="cm-actions"><a class="cm-btn cm-btn-primary">New token</a></div>
+    </div>
+    <ul class="cm-post-list">
+      <li class="cm-post-item" style="flex-wrap:wrap">
+        <div>
+          <div>
+            <strong>Laptop CLI</strong>
+            <span class="cm-badge">posts:read</span>
+            <span class="cm-badge">posts:write</span>
+          </div>
+          <div class="cm-post-meta">cmv_pat_3f9A1c7E2b40 | last used 2 minutes ago | expires 2027-03-09</div>
+        </div>
+        <button type="button" class="cm-btn cm-btn-secondary">Revoke</button>
+      </li>
+      <li class="cm-post-item" style="flex-wrap:wrap">
+        <div>
+          <div>
+            <strong>Release bot (agent)</strong>
+            <span class="cm-badge">posts:publish</span>
+          </div>
+          <div class="cm-post-meta">cmv_pat_a07D55c19e82 | last used 3 days ago | <strong style="color:#92400e">expires in 6 days</strong></div>
+        </div>
+        <button type="button" class="cm-btn cm-btn-secondary">Revoke</button>
+      </li>
+    </ul>
+  </main>
+</div>
+</template>
+
+<!-- Create form: Auth/Login.vue field, label, input, error, check-row and button classes;
+     Posts/Create.vue fieldset and radio-row classes -->
+<template id="s-token-create">
+<style>[data-variant][hidden]{display:none !important}</style>
+<div class="cm-body" style="min-height:0;color-scheme:light">
+  <header class="cm-topbar">
+    <div class="cm-topbar-inner">
+      <div class="cm-brand-group">
+        <a class="cm-brand">Camavel Publishing</a>
+        <span class="cm-badge">Inertia v3 + Vue 3</span>
+      </div>
+      <nav class="cm-nav" aria-label="Primary">
+        <a class="cm-nav-link">Posts</a>
+        <a class="cm-nav-link is-active">API tokens</a>
+      </nav>
+      <span class="cm-principal">ada@example.com</span>
+    </div>
+  </header>
+
+  <main class="cm-shell">
+    <div class="cm-header-row"><h1>New API token</h1></div>
+
+    <div role="alert" class="cm-error-summary" data-variant="errors">
+      <p class="cm-error-heading">The token was not created.</p>
+      <ul class="cm-error-list">
+        <li>Enter a name so you can recognise this token later.</li>
+        <li>Choose at least one ability.</li>
+      </ul>
+    </div>
+
+    <section class="cm-card">
+      <form novalidate>
+        <div class="cm-field">
+          <label for="tok-name" class="cm-label">Name</label>
+          <input id="tok-name" type="text" class="cm-input" placeholder="Laptop CLI" value="" data-variant="form full" />
+          <input id="tok-name-bad" type="text" class="cm-input is-invalid" placeholder="Laptop CLI" value="" data-variant="errors" />
+          <p role="alert" class="cm-field-errors" data-variant="errors">Enter a name.</p>
+        </div>
+
+        <fieldset class="cm-patch-fieldset">
+          <legend class="cm-legend">Abilities</legend>
+          <p class="cm-post-meta" style="margin:0 0 10px;font-family:var(--cm-font, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif)">A token can only do what you can do, and only what is ticked here. Start with the least that works.</p>
+          <label class="cm-check-row" style="margin-bottom:8px"><input type="checkbox" data-variant="form errors" /><input type="checkbox" data-variant="full" checked /><span><strong>posts:read</strong> List and read posts</span></label>
+          <label class="cm-check-row" style="margin-bottom:8px"><input type="checkbox" data-variant="form errors" /><input type="checkbox" data-variant="full" checked /><span><strong>posts:write</strong> Create and edit posts</span></label>
+          <label class="cm-check-row" style="margin-bottom:8px"><input type="checkbox" data-variant="form errors" /><input type="checkbox" data-variant="full" checked /><span><strong>posts:publish</strong> Publish posts (requires a verified email)</span></label>
+          <label class="cm-check-row" style="margin-bottom:8px"><input type="checkbox" data-variant="form errors" /><input type="checkbox" data-variant="full" checked /><span><strong>attachments:read</strong> Read and download attachments</span></label>
+          <label class="cm-check-row" style="margin-bottom:0"><input type="checkbox" data-variant="form errors" /><input type="checkbox" data-variant="full" checked /><span><strong>attachments:write</strong> Upload and delete attachments</span></label>
+        </fieldset>
+
+        <div class="cm-alert-warn" role="alert" data-variant="full">
+          This token can do everything you can do in the API. Choose this only for trusted tools you control, and give it a short expiry.
+        </div>
+
+        <fieldset class="cm-patch-fieldset">
+          <legend class="cm-legend">Expires</legend>
+          <div class="cm-radio-row">
+            <label class="cm-radio-label"><input type="radio" name="exp" /> 7 days</label>
+            <label class="cm-radio-label"><input type="radio" name="exp" /> 30 days</label>
+            <label class="cm-radio-label"><input type="radio" name="exp" checked /> 90 days</label>
+            <label class="cm-radio-label"><input type="radio" name="exp" /> 1 year</label>
+          </div>
+        </fieldset>
+
+        <div class="cm-actions">
+          <button type="submit" class="cm-btn cm-btn-primary">Create token</button>
+          <a class="cm-btn cm-btn-secondary">Cancel</a>
+        </div>
+      </form>
+    </section>
+  </main>
+</div>
+</template>
+
+<!-- Device approval (pull request 13): Login.vue auth card, alert, field and button classes -->
+<template id="s-device">
+<style>[data-variant][hidden]{display:none !important}</style>
+<div class="cm-body" style="min-height:0;color-scheme:light">
+  <header class="cm-topbar">
+    <div class="cm-topbar-inner">
+      <div class="cm-brand-group"><a class="cm-brand">Camavel Publishing</a></div>
+      <span class="cm-principal">ada@example.com</span>
+    </div>
+  </header>
+
+  <main class="cm-shell">
+    <section class="cm-card cm-auth-card" data-variant="enter">
+      <h1>Connect a device</h1>
+      <p>Enter the code shown by the tool you are connecting.</p>
+      <form novalidate>
+        <div class="cm-field">
+          <label for="dev-code" class="cm-label">Device code</label>
+          <input id="dev-code" type="text" class="cm-input" placeholder="ABCD-EFGH" autocomplete="off" style="font-family:var(--cm-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);letter-spacing:.08em" />
+        </div>
+        <div class="cm-actions">
+          <button type="submit" class="cm-btn cm-btn-primary" data-pick="approve">Continue</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="cm-card cm-auth-card" data-variant="approve">
+      <h1>Approve access</h1>
+      <p><strong>release-cli</strong> on host <code style="font-family:var(--cm-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace)">runner-12</code> is asking to act as <strong>ada@example.com</strong>.</p>
+      <p class="cm-post-meta" style="font-family:var(--cm-font, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif)">The tool chose these names and Camavel has not verified them. Code <span style="font-family:var(--cm-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace)">ABCD-EFGH</span>, requested 40 seconds ago from 203.0.113.24. Approve only if you started this request.</p>
+      <fieldset class="cm-patch-fieldset">
+        <legend class="cm-legend">It asks for</legend>
+        <label class="cm-check-row" style="margin-bottom:8px"><input type="checkbox" checked /><span><strong>posts:read</strong> List and read posts</span></label>
+        <label class="cm-check-row" style="margin-bottom:0"><input type="checkbox" checked /><span><strong>posts:publish</strong> Publish posts</span></label>
+      </fieldset>
+      <fieldset class="cm-patch-fieldset">
+        <legend class="cm-legend">Expires</legend>
+        <div class="cm-radio-row">
+          <label class="cm-radio-label"><input type="radio" name="dexp" checked /> 24 hours</label>
+          <label class="cm-radio-label"><input type="radio" name="dexp" /> 7 days</label>
+          <label class="cm-radio-label"><input type="radio" name="dexp" /> 30 days</label>
+        </div>
+      </fieldset>
+      <div class="cm-actions">
+        <button type="button" class="cm-btn cm-btn-primary" data-pick="done">Approve</button>
+        <button type="button" class="cm-btn cm-btn-secondary" data-pick="enter">Deny</button>
+      </div>
+    </section>
+
+    <section class="cm-card cm-auth-card" data-variant="done">
+      <div role="status" class="cm-flash cm-flash-success">Approved. release-cli can now sign in. You can close this window.</div>
+      <p class="cm-post-meta" style="font-family:var(--cm-font, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif)">Once it finishes, the token appears in your list as <strong>release-cli (device)</strong>. Revoke it there at any time.</p>
+      <div class="cm-actions"><a class="cm-btn cm-btn-secondary" data-pick="enter">Connect another device</a></div>
+    </section>
+
+    <section class="cm-card cm-auth-card" data-variant="expired">
+      <h1>Connect a device</h1>
+      <div role="alert" class="cm-flash cm-flash-error">That code has expired or was already used. Start again from the tool you are connecting.</div>
+      <div class="cm-actions"><a class="cm-btn cm-btn-secondary" data-pick="enter">Enter a different code</a></div>
+    </section>
+  </main>
+</div>
+</template>

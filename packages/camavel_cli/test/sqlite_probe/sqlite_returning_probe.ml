@@ -1,3 +1,3 @@
 let () =
-  print_string
-    (if Camavel_db.Pool.sqlite_version_supported () then "true" else "false")
+  if Sqlite3.sqlite_version () >= 3_035_000 then print_string "true"
+  else print_string "false"

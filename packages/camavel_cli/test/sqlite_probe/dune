@@ -4,7 +4,7 @@
  (enabled_if
   (<> %{profile} release))
  (modes exe)
- (libraries camavel_db))
+ (libraries sqlite3))
 
 (rule
  (targets sqlite_returning_supported)

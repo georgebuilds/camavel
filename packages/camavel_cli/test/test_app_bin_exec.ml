@@ -2,6 +2,14 @@
    resolution plus Unix.execve process-image replacement outside Dune/Git
    checkouts with minimal PATH=/usr/bin:/bin. *)
 
+let skip_unless_sqlite_returning () =
+  if not (Camavel_db.Pool.sqlite_version_supported ()) then (
+    Printf.eprintf
+      "SKIP: SQLite %s is older than %s (RETURNING is required)\n%!"
+      (Camavel_db.Pool.sqlite_version ())
+      Camavel_db.Pool.sqlite_minimum_version;
+    Alcotest.skip ())
+
 let find_existing candidates label =
   match List.find_opt Sys.file_exists candidates with
   | Some p -> Unix.realpath p
@@ -89,6 +97,7 @@ let run_in_dir ~cwd ~env bin args =
       (code, String.trim out_s, String.trim err_s))
 
 let test_container_exec_without_dune_or_git () =
+  skip_unless_sqlite_returning ();
   let camavel_src = find_camavel_bin () in
   let app_src = find_app_bin () in
   let mdir = find_migrations_dir () in

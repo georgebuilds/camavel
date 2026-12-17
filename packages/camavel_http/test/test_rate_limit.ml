@@ -246,7 +246,14 @@ let test_distributed_sql_and_memory_parity () =
       (dialect_name ^ " pruned >= 2 windows")
       true (pruned >= 2)
   in
-  with_sqlite_0008 run_sql_case;
+  if Db.Pool.sqlite_version_supported () then with_sqlite_0008 run_sql_case
+  else
+    Printf.eprintf
+      "SKIP: rate-limit SQLite coverage requires SQLite %s (RETURNING); linked \
+       SQLite is %s\n\
+       %!"
+      Db.Pool.sqlite_minimum_version
+      (Db.Pool.sqlite_version ());
   with_pg_0008_opt run_sql_case;
 
   (* Memory store parity with Eio_mock.Clock and overflow clamping *)

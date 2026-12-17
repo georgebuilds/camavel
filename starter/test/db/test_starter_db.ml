@@ -200,22 +200,32 @@ let test_models_seeder_and_factories dialect pool =
 let test_harness_cleanup () =
   let mdir = migrations_dir () in
   (* 1. SQLite temporary file + -wal + -shm unlinked after with_sqlite_pool *)
-  let captured_sqlite_path = ref "" in
-  Camavel_test.Db_harness.with_sqlite_pool ~migrations_dir:mdir (fun pool uri ->
-      captured_sqlite_path := Camavel_db.Pool.Admin.sqlite_file_path_of_uri uri;
-      ignore (Starter_test_support.Factories.User_factory.create pool);
-      Alcotest.(check bool)
-        "sqlite file exists during test" true
-        (Sys.file_exists !captured_sqlite_path));
-  Alcotest.(check bool)
-    "sqlite file removed on teardown" false
-    (Sys.file_exists !captured_sqlite_path);
-  Alcotest.(check bool)
-    "sqlite -wal removed on teardown" false
-    (Sys.file_exists (!captured_sqlite_path ^ "-wal"));
-  Alcotest.(check bool)
-    "sqlite -shm removed on teardown" false
-    (Sys.file_exists (!captured_sqlite_path ^ "-shm"));
+  if Camavel_test.Db_harness.sqlite_supports_returning () then (
+    let captured_sqlite_path = ref "" in
+    Camavel_test.Db_harness.with_sqlite_pool ~migrations_dir:mdir
+      (fun pool uri ->
+        captured_sqlite_path :=
+          Camavel_db.Pool.Admin.sqlite_file_path_of_uri uri;
+        ignore (Starter_test_support.Factories.User_factory.create pool);
+        Alcotest.(check bool)
+          "sqlite file exists during test" true
+          (Sys.file_exists !captured_sqlite_path));
+    Alcotest.(check bool)
+      "sqlite file removed on teardown" false
+      (Sys.file_exists !captured_sqlite_path);
+    Alcotest.(check bool)
+      "sqlite -wal removed on teardown" false
+      (Sys.file_exists (!captured_sqlite_path ^ "-wal"));
+    Alcotest.(check bool)
+      "sqlite -shm removed on teardown" false
+      (Sys.file_exists (!captured_sqlite_path ^ "-shm")))
+  else
+    Printf.eprintf
+      "SKIP: harness SQLite cleanup requires SQLite %s (RETURNING); linked \
+       SQLite is %s\n\
+       %!"
+      Camavel_db.Pool.sqlite_minimum_version
+      (Camavel_test.Db_harness.sqlite_version ());
 
   (* 2. Disposable PostgreSQL schema dropped cleanly on teardown *)
   let captured_schema = ref "" in

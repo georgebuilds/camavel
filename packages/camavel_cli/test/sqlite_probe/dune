@@ -1,0 +1,17 @@
+(executable
+ (name sqlite_returning_probe)
+ (modules sqlite_returning_probe)
+ (enabled_if
+  (<> %{profile} release))
+ (modes exe)
+ (libraries camavel_db))
+
+(rule
+ (targets sqlite_returning_supported)
+ (deps (universe))
+ (enabled_if
+  (<> %{profile} release))
+ (action
+  (with-stdout-to
+   sqlite_returning_supported
+   (run %{exe:sqlite_returning_probe.exe}))))

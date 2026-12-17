@@ -67,7 +67,7 @@
   %{bin:camavel}
   ../../../starter/bin/main.exe
   (source_tree ../../../starter/database/migrations))
- (libraries base64 unix yojson alcotest))
+ (libraries base64 camavel_db unix yojson alcotest))
 
 (executable
  (name dev_reload_stress_test)
@@ -148,6 +148,31 @@
   %{bin:camavel}
   starter_migrations
   workflow_migrations))
+
+(cram
+ (applies_to
+  queue_cli.t
+  workflow_cli.t
+  cli_doctor_and_make.t
+  cli_new_minimal.t
+  cli_new_react.t
+  cli_new_melange.t)
+ (enabled_if
+  (and
+   (<> %{profile} release)
+   (= %{read:sqlite_probe/sqlite_returning_supported} "true"))))
+
+(rule
+ (alias runtest)
+ (enabled_if
+  (and
+   (<> %{profile} release)
+   (= %{read:sqlite_probe/sqlite_returning_supported} "false")))
+ (action
+  (run
+   sh
+   -c
+   "echo 'SKIP: CLI SQLite cram tests require SQLite >= 3.35.0 (RETURNING); skipping queue_cli.t, workflow_cli.t, cli_doctor_and_make.t, cli_new_minimal.t, cli_new_react.t, and cli_new_melange.t'")))
 
 (test
  (name test_dev_supervisor_seams)

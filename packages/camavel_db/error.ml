@@ -19,6 +19,7 @@ exception
 exception Pool_acquire_timeout of { max_size : int; timeout_s : float }
 exception Pool_draining
 exception Uncertain_commit of { tx_id : int64; cause : exn }
+exception Sqlite_version_too_old of { current : string; minimum : string }
 
 let pp_not_found fmt nf =
   Format.fprintf fmt "%s(%s) not found" nf.resource nf.id
@@ -58,6 +59,13 @@ let () =
         Some
           (Printf.sprintf "Camavel_db.Error.Uncertain_commit(tx=%Ld, cause=%s)"
              tx_id (Printexc.to_string cause))
+    | Sqlite_version_too_old { current; minimum } ->
+        Some
+          (Printf.sprintf
+             "Camavel_db.Error.Sqlite_version_too_old(linked SQLite %s is too \
+              old; Camavel requires SQLite >= %s because queries use \
+              RETURNING; upgrade libsqlite3)"
+             current minimum)
     | _ -> None)
 
 let extract_cause (err : [< Caqti_error.t ]) : Caqti_error.cause option =

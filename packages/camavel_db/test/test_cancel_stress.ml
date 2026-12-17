@@ -212,6 +212,7 @@ let test_500_cancellation_stress () =
       Alcotest.(check int) "leakedBackends = 0" 0 leaked)
 
 let test_pool_drain_wakeup_and_with_connection_poison () =
+  Camavel_test.Db_harness.skip_unless_sqlite_returning ();
   let uri = Uri.of_string "sqlite3::memory:" in
   (* 1. 50 iterations racing Pool.drain ~timeout_s:2.0 against active checkout *)
   Eio_main.run @@ fun stdenv ->

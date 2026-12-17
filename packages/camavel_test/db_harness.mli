@@ -14,12 +14,26 @@ val apply_migrations_dir :
 (** Deterministic SQL migration loader applying ordered [NNNN_*.sql] files (and
     matching [.sqlite.sql] / [.postgres.sql] dialect overrides). *)
 
+val sqlite_version : unit -> string
+(** Human-readable version of the linked SQLite library, matching
+    {!Camavel_db.Pool.sqlite_version}. *)
+
+val sqlite_supports_returning : unit -> bool
+(** [true] when the linked SQLite library is at least
+    {!Camavel_db.Pool.sqlite_minimum_version}. *)
+
+val skip_unless_sqlite_returning : unit -> unit
+(** Calls [Alcotest.skip ()] with a clear diagnostic when the linked SQLite
+    library is older than {!Camavel_db.Pool.sqlite_minimum_version} and lacks
+    [RETURNING]. *)
+
 val with_sqlite_pool :
   ?max_size:int ->
   ?migrations_dir:string ->
   (Camavel_db.Pool.t -> Uri.t -> 'a) ->
   'a
-(** Creates a fresh temporary [.sqlite3] file in
+(** Skips via {!skip_unless_sqlite_returning} on unsupported SQLite, then
+    creates a fresh temporary [.sqlite3] file in
     [Filename.get_temp_dir_name ()], applies [migrations_dir] when provided,
     yields the pool and URI, drains on exit, and removes [.sqlite3], [-wal], and
     [-shm] files inside [Fun.protect]. *)

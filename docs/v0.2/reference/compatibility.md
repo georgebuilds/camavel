@@ -49,7 +49,7 @@ Every pull request and `main` build executes the full OCaml, Melange, contract, 
 - **OCaml `< 5.5.0` or unverified `>= 5.6.0`** before the lockstep Melange, `ppxlib`, `ocaml-lsp-server`, `ocamlformat`, `eio`, and `caqti-eio` alignment completes.
 - **Floating unlocked switches** without a checked-in `.opam.locked` file for reproducible builds.
 - **Native Windows outside WSL2** (use WSL2 with Ubuntu `24.04` for Tier 1 parity).
-- **SQLite `< 3.35.0`**: atomic job claims and outbox updates depend on `UPDATE ... RETURNING`, introduced in SQLite `3.35.0`.
+- **SQLite `< 3.35.0`**: atomic job claims, outbox updates, and other queries depend on `RETURNING`, introduced in SQLite `3.35.0`. Opening a SQLite pool on an older linked `libsqlite3` fails immediately with `Camavel_db.Error.Sqlite_version_too_old`.
 - **SQLite in production without explicit opt-in**: `APP_ENV=production` fails closed on SQLite unless `ALLOW_SQLITE_IN_PRODUCTION=true` is set intentionally.
 
 ## Native C library and linker requirements

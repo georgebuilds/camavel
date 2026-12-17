@@ -22,7 +22,18 @@ let split_simple_sql sql =
   |> List.map String.trim
   |> List.filter (fun s -> s <> "")
 
+let skip_unless_sqlite_returning () =
+  if not (Db.Pool.sqlite_version_supported ()) then (
+    Printf.eprintf
+      "SKIP: Session store SQLite test requires SQLite %s (RETURNING); linked \
+       SQLite is %s\n\
+       %!"
+      Db.Pool.sqlite_minimum_version
+      (Db.Pool.sqlite_version ());
+    Alcotest.skip ())
+
 let with_sqlite_0001 f =
+  skip_unless_sqlite_returning ();
   Eio_main.run @@ fun stdenv ->
   Eio.Switch.run @@ fun sw ->
   let path =

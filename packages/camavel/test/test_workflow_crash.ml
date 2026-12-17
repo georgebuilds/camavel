@@ -9,6 +9,14 @@ module Jobs = Camavel_db.Jobs
 module Worker = Camavel_db.Worker
 module Tx = Camavel_db.Tx
 
+let skip_unless_sqlite_returning () =
+  if not (Camavel_db.Pool.sqlite_version_supported ()) then (
+    Printf.eprintf
+      "SKIP: SQLite %s is older than %s (RETURNING is required)\n%!"
+      (Camavel_db.Pool.sqlite_version ())
+      Camavel_db.Pool.sqlite_minimum_version;
+    Alcotest.skip ())
+
 let starter_migrations_dir () =
   let candidates =
     [
@@ -225,6 +233,7 @@ let run_crash_scenario ~db_url =
             "final output" (Some {|"s1:order42+s2+s3"|}) run.output_json))
 
 let test_sqlite_crash () =
+  skip_unless_sqlite_returning ();
   let combined = build_combined_migrations_dir () in
   let db_dir = mk_temp_dir "camavel_wfc_sq" in
   let db_url = "sqlite3://" ^ Filename.concat db_dir "crash.sqlite3" in

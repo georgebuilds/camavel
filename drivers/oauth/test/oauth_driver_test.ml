@@ -739,28 +739,36 @@ let test_account_linking_and_migrations () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let clock = Eio.Stdenv.clock env in
-  let tmp_db =
-    Filename.concat
-      (Filename.get_temp_dir_name ())
-      (Printf.sprintf "camavel_oauth_test_%d.sqlite3" (Unix.getpid ()))
-  in
-  (try Unix.unlink tmp_db with Unix.Unix_error _ -> ());
-  Fun.protect
-    ~finally:(fun () -> try Unix.unlink tmp_db with Unix.Unix_error _ -> ())
-    (fun () ->
-      Camavel_db.Pool.with_pool ~sw ~clock
-        ~stdenv:(env :> Eio_unix.Stdenv.base)
-        ~config:
-          (Camavel_db.Pool.default_config
-             (Uri.of_string ("sqlite3://" ^ tmp_db)))
-        (fun pool ->
-          exec_ddl_statements pool
-            "CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT NOT NULL \
-             UNIQUE, password_hash TEXT NOT NULL, email_verified_at TEXT, \
-             created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', \
-             'now')));";
-          exec_ddl_statements pool Oauth_identities.Migration.sqlite_sql;
-          run_linking_suite ~clock pool));
+  if Camavel_db.Pool.sqlite_version_supported () then (
+    let tmp_db =
+      Filename.concat
+        (Filename.get_temp_dir_name ())
+        (Printf.sprintf "camavel_oauth_test_%d.sqlite3" (Unix.getpid ()))
+    in
+    (try Unix.unlink tmp_db with Unix.Unix_error _ -> ());
+    Fun.protect
+      ~finally:(fun () -> try Unix.unlink tmp_db with Unix.Unix_error _ -> ())
+      (fun () ->
+        Camavel_db.Pool.with_pool ~sw ~clock
+          ~stdenv:(env :> Eio_unix.Stdenv.base)
+          ~config:
+            (Camavel_db.Pool.default_config
+               (Uri.of_string ("sqlite3://" ^ tmp_db)))
+          (fun pool ->
+            exec_ddl_statements pool
+              "CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT NOT NULL \
+               UNIQUE, password_hash TEXT NOT NULL, email_verified_at TEXT, \
+               created_at TEXT NOT NULL DEFAULT \
+               (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')));";
+            exec_ddl_statements pool Oauth_identities.Migration.sqlite_sql;
+            run_linking_suite ~clock pool)))
+  else
+    Printf.eprintf
+      "SKIP: OAuth SQLite account-linking coverage requires SQLite %s \
+       (RETURNING); linked SQLite is %s\n\
+       %!"
+      Camavel_db.Pool.sqlite_minimum_version
+      (Camavel_db.Pool.sqlite_version ());
 
   (* Optional PostgreSQL 16 verification when DATABASE_URL is configured *)
   match Sys.getenv_opt "DATABASE_URL" with

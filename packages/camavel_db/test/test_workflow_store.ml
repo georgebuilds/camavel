@@ -3,6 +3,14 @@
 
 module Ws = Camavel_db.Workflow_store
 
+let skip_unless_sqlite_returning () =
+  if not (Camavel_db.Pool.sqlite_version_supported ()) then (
+    Printf.eprintf
+      "SKIP: SQLite %s is older than %s (RETURNING is required)\n%!"
+      (Camavel_db.Pool.sqlite_version ())
+      Camavel_db.Pool.sqlite_minimum_version;
+    Alcotest.skip ())
+
 let starter_migrations_dir () =
   let candidates =
     [
@@ -285,6 +293,7 @@ let run_crud_suite ~label pool =
   Alcotest.(check int) "1 event listed" 1 (List.length evs)
 
 let test_sqlite_migrations_drift_db_check_and_crud () =
+  skip_unless_sqlite_returning ();
   let combined_dir = build_combined_migrations_dir () in
   let db_dir = mk_temp_dir "camavel_wf_sq" in
   let db_path = Filename.concat db_dir "workflow.sqlite3" in
@@ -391,15 +400,29 @@ let test_postgres_migrations_drift_db_check_and_crud () =
               Alcotest.fail
                 ("PG migrate failed: "
                 ^ Camavel_migrations.Runner.error_to_string err));
-          (match
-             Camavel_migrations.Runner.up ~sw ~env:stdenv ~database_url:sq_uri
-               ~config:mig_cfg
-           with
-          | Ok _ -> ()
-          | Error err ->
-              Alcotest.fail
-                ("Parity SQLite migrate failed: "
-                ^ Camavel_migrations.Runner.error_to_string err));
+          let sqlite_supported = Camavel_db.Pool.sqlite_version_supported () in
+          let sqlite_url_opt =
+            if sqlite_supported then (
+              (match
+                 Camavel_migrations.Runner.up ~sw ~env:stdenv
+                   ~database_url:sq_uri ~config:mig_cfg
+               with
+              | Ok _ -> ()
+              | Error err ->
+                  Alcotest.fail
+                    ("Parity SQLite migrate failed: "
+                    ^ Camavel_migrations.Runner.error_to_string err));
+              Some sq_uri)
+            else (
+              Printf.eprintf
+                "SKIP: PostgreSQL workflow db:check omits SQLite coverage \
+                 because linked SQLite %s is older than %s (RETURNING is \
+                 required)\n\
+                 %!"
+                (Camavel_db.Pool.sqlite_version ())
+                Camavel_db.Pool.sqlite_minimum_version;
+              None)
+          in
           (match
              Camavel_migrations.Drift.check ~sw ~env:stdenv ~database_url:uri
                ~config:mig_cfg ()
@@ -424,8 +447,8 @@ let test_postgres_migrations_drift_db_check_and_crud () =
               Ws.ensure_registered ();
               let entries = Camavel_db.Query_registry.all () in
               match
-                Camavel_db.Db_check.run ~database_url:uri ~sqlite_url:sq_uri
-                  ~entries ()
+                Camavel_db.Db_check.run ~database_url:uri
+                  ?sqlite_url:sqlite_url_opt ~entries ()
               with
               | Ok rep ->
                   if not rep.passed then

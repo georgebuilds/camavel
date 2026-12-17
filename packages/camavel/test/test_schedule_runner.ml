@@ -36,6 +36,15 @@ let next_uid () =
     (int_of_float (Unix.gettimeofday () *. 1000.0) mod 1_000_000)
     n
 
+let skip_sqlite_returning label =
+  Printf.eprintf
+    "SKIP: %s omits SQLite coverage because linked SQLite %s is older than %s \
+     (RETURNING is required)\n\
+     %!"
+    label
+    (Camavel_db.Pool.sqlite_version ())
+    Camavel_db.Pool.sqlite_minimum_version
+
 let with_migrated_sqlite f =
   let path =
     Filename.concat
@@ -113,7 +122,8 @@ let with_migrated_pg_opt f =
                 (fun () -> f ~dialect_name:"postgres" ~db_url env)))
 
 let run_both_dialects f =
-  with_migrated_sqlite f;
+  if Camavel_db.Pool.sqlite_version_supported () then with_migrated_sqlite f
+  else skip_sqlite_returning "Schedule runner SQLite coverage";
   with_migrated_pg_opt f
 
 let ptime_of s =

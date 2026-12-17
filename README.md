@@ -13,7 +13,7 @@
 
 An MIT-licensed, Laravel-inspired full-stack web framework for OCaml.
 
-Camavel pairs familiar full-stack web ergonomics with OCaml 5.5 and direct-style Eio concurrency: access-indexed GADT routes, dual-mode `camavel_shared` contracts driving Yojson codecs, deterministic TypeScript declarations, and Melange React builds, cancellation-safe single-connection `Camavel_db.Tx.t` transactions over Caqti 3.1, dual SQLite 3 and PostgreSQL 16 support with live `db:check` and `migrate:check-drift`, Inertia v3 + Vue 3 and Melange + React alongside zero-PPX `Camavel_html` + HTMX, and a port-holding `camavel dev` hot-reload supervisor.
+Camavel pairs familiar full-stack web ergonomics with OCaml 5.5 and direct-style Eio concurrency: access-indexed GADT routes, dual-mode `camavel_shared` contracts driving Yojson codecs, deterministic TypeScript declarations, and Melange React builds, cancellation-safe single-connection `Camavel_db.Tx.t` transactions over Caqti 3.1, dual SQLite 3.35+ and PostgreSQL 16 support with live `db:check` and `migrate:check-drift`, Inertia v3 + Vue 3 and Melange + React alongside zero-PPX `Camavel_html` + HTMX, and a port-holding `camavel dev` hot-reload supervisor.
 
 > **Release line `v0.2.0`:** Camavel targets OCaml `5.5` and Dune `3.25`. See the [package reference](docs/reference/packages.md) for the seventeen-package inventory and packaging checks, and the [upgrade guide](docs/guide/upgrading.md) for application dependency bounds.
 >
@@ -21,7 +21,7 @@ Camavel pairs familiar full-stack web ergonomics with OCaml 5.5 and direct-style
 
 ## Quick start (zero Docker)
 
-Install the pinned toolchain (OCaml `5.5.2`, Dune `3.25`, `ocamlformat 0.30.0`, Node 22+, SQLite 3, and native `libffi` / `sqlite` / `libpq` / `argon2` headers), verify your local environment, and scaffold a SQLite-backed application:
+Install the pinned toolchain (OCaml `5.5.2`, Dune `3.25`, `ocamlformat 0.30.0`, Node 22+, SQLite 3.35+, and native `libffi` / `sqlite` / `libpq` / `argon2` headers), verify your local environment, and scaffold a SQLite-backed application:
 
 ```bash
 dune exec camavel -- doctor
@@ -31,6 +31,8 @@ cd my-app
 camavel migrate
 camavel dev
 ```
+
+SQLite `3.35.0` or newer is required because Camavel queries rely on `RETURNING`; opening a SQLite pool on an older linked `libsqlite3` fails immediately with `Camavel_db.Error.Sqlite_version_too_old`, and `camavel doctor` checks the same floor.
 
 Pass `--db postgres` to `camavel new` when you want a PostgreSQL 16 scaffold from the start, or `--melange` to scaffold an Inertia v3 + Melange React frontend alongside shared OCaml contracts. Switching an existing SQLite application to PostgreSQL 16 only requires setting `DB_CONNECTION=postgres` and `DATABASE_URL` in `.env` and running `camavel migrate`.
 

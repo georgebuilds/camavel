@@ -629,70 +629,79 @@ let test_rate_limit_broker_and_wakeup () =
   Alcotest.(check string) "replayed id" "r_evt_2" (List.hd replayed).id;
 
   (* 3. Redis_wakeup wakes an idle Camavel_db.Worker *)
-  let tmp_db =
-    Filename.concat
-      (Filename.get_temp_dir_name ())
-      (Printf.sprintf "camavel_redis_wakeup_%d.sqlite3" (Unix.getpid ()))
-  in
-  (try Unix.unlink tmp_db with Unix.Unix_error _ -> ());
-  Fun.protect
-    ~finally:(fun () -> try Unix.unlink tmp_db with Unix.Unix_error _ -> ())
-    (fun () ->
-      Camavel_db.Pool.with_pool ~sw ~clock
-        ~stdenv:(env :> Eio_unix.Stdenv.base)
-        ~config:
-          (Camavel_db.Pool.default_config
-             (Uri.of_string ("sqlite3://" ^ tmp_db)))
-        (fun pool ->
-          create_sqlite_jobs_schema pool;
-          let ran = Atomic.make false in
-          let job_spec =
-            Camavel_db.Jobs.make_spec ~name:"redis.wakeup.test" ~queue:"default"
-              ~payload_version:1 ~contract:Camavel_shared.Contract.string
-              ~encode_json:(fun s -> `String s)
-              ~decode_json:(function
-                | `String s -> Ok s | _ -> Error "expected string")
-              ~handler:(fun _pool _msg ->
-                Atomic.set ran true;
-                Ok ())
-              ()
-          in
-          let registry = Camavel_db.Jobs.Registry.create () in
-          Camavel_db.Jobs.Registry.register registry job_spec;
-          let ready_p, ready_u = Eio.Promise.create () in
-          let worker_stop_p, worker_stop_u = Eio.Promise.create () in
-          let wcfg =
-            Camavel_db.Worker.default_config ~queues:[ "default" ]
-              ~concurrency:1 ~poll_interval_s:30.0 ~enable_pg_listen:false
-              ~on_ready:(fun () ->
-                if not (Eio.Promise.is_resolved ready_p) then
-                  Eio.Promise.resolve ready_u ())
-              Camavel_db.Dialect.Sqlite
-          in
-          let hook = Redis_wakeup.worker_hook ~net ~clock ~config:cfg () in
-          let summary_ref = ref None in
-          Eio.Switch.run (fun w_sw ->
-              Eio.Fiber.fork ~sw:w_sw (fun () ->
-                  let s =
-                    Camavel_db.Worker.run ~sw:w_sw ~clock ~stop:worker_stop_p
-                      ~wakeup_hook:hook ~pool ~registry ~config:wcfg ()
-                  in
-                  summary_ref := Some s);
-              Eio.Promise.await ready_p;
-              ignore
-                (Camavel_db.Tx.transaction pool (fun tx ->
-                     Ok (Camavel_db.Jobs.enqueue tx job_spec "ping")));
-              ignore (Redis_wakeup.notify_queue client ~queue:"default");
-              Alcotest.(check bool)
-                "job executed via redis wakeup well before 30s poll" true
-                (wait_until ~clock ~timeout_s:2.0 (fun () -> Atomic.get ran));
-              Eio.Promise.resolve worker_stop_u ());
-          match !summary_ref with
-          | None -> Alcotest.fail "missing worker summary"
-          | Some s ->
-              Alcotest.(check bool)
-                "listen_wakeups >= 1" true (s.listen_wakeups >= 1);
-              Alcotest.(check int) "succeeded 1 job" 1 s.succeeded))
+  if Camavel_db.Pool.sqlite_version_supported () then (
+    let tmp_db =
+      Filename.concat
+        (Filename.get_temp_dir_name ())
+        (Printf.sprintf "camavel_redis_wakeup_%d.sqlite3" (Unix.getpid ()))
+    in
+    (try Unix.unlink tmp_db with Unix.Unix_error _ -> ());
+    Fun.protect
+      ~finally:(fun () -> try Unix.unlink tmp_db with Unix.Unix_error _ -> ())
+      (fun () ->
+        Camavel_db.Pool.with_pool ~sw ~clock
+          ~stdenv:(env :> Eio_unix.Stdenv.base)
+          ~config:
+            (Camavel_db.Pool.default_config
+               (Uri.of_string ("sqlite3://" ^ tmp_db)))
+          (fun pool ->
+            create_sqlite_jobs_schema pool;
+            let ran = Atomic.make false in
+            let job_spec =
+              Camavel_db.Jobs.make_spec ~name:"redis.wakeup.test"
+                ~queue:"default" ~payload_version:1
+                ~contract:Camavel_shared.Contract.string
+                ~encode_json:(fun s -> `String s)
+                ~decode_json:(function
+                  | `String s -> Ok s | _ -> Error "expected string")
+                ~handler:(fun _pool _msg ->
+                  Atomic.set ran true;
+                  Ok ())
+                ()
+            in
+            let registry = Camavel_db.Jobs.Registry.create () in
+            Camavel_db.Jobs.Registry.register registry job_spec;
+            let ready_p, ready_u = Eio.Promise.create () in
+            let worker_stop_p, worker_stop_u = Eio.Promise.create () in
+            let wcfg =
+              Camavel_db.Worker.default_config ~queues:[ "default" ]
+                ~concurrency:1 ~poll_interval_s:30.0 ~enable_pg_listen:false
+                ~on_ready:(fun () ->
+                  if not (Eio.Promise.is_resolved ready_p) then
+                    Eio.Promise.resolve ready_u ())
+                Camavel_db.Dialect.Sqlite
+            in
+            let hook = Redis_wakeup.worker_hook ~net ~clock ~config:cfg () in
+            let summary_ref = ref None in
+            Eio.Switch.run (fun w_sw ->
+                Eio.Fiber.fork ~sw:w_sw (fun () ->
+                    let s =
+                      Camavel_db.Worker.run ~sw:w_sw ~clock ~stop:worker_stop_p
+                        ~wakeup_hook:hook ~pool ~registry ~config:wcfg ()
+                    in
+                    summary_ref := Some s);
+                Eio.Promise.await ready_p;
+                ignore
+                  (Camavel_db.Tx.transaction pool (fun tx ->
+                       Ok (Camavel_db.Jobs.enqueue tx job_spec "ping")));
+                ignore (Redis_wakeup.notify_queue client ~queue:"default");
+                Alcotest.(check bool)
+                  "job executed via redis wakeup well before 30s poll" true
+                  (wait_until ~clock ~timeout_s:2.0 (fun () -> Atomic.get ran));
+                Eio.Promise.resolve worker_stop_u ());
+            match !summary_ref with
+            | None -> Alcotest.fail "missing worker summary"
+            | Some s ->
+                Alcotest.(check bool)
+                  "listen_wakeups >= 1" true (s.listen_wakeups >= 1);
+                Alcotest.(check int) "succeeded 1 job" 1 s.succeeded)))
+  else
+    Printf.eprintf
+      "SKIP: Redis wakeup SQLite worker coverage requires SQLite %s \
+       (RETURNING); linked SQLite is %s\n\
+       %!"
+      Camavel_db.Pool.sqlite_minimum_version
+      (Camavel_db.Pool.sqlite_version ())
 
 let test_subscriber_close_during_reconnect () =
   Eio_main.run @@ fun env ->

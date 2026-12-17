@@ -24,6 +24,7 @@ exception
 exception Pool_acquire_timeout of { max_size : int; timeout_s : float }
 exception Pool_draining
 exception Uncertain_commit of { tx_id : int64; cause : exn }
+exception Sqlite_version_too_old of { current : string; minimum : string }
 
 val pp_not_found : Format.formatter -> not_found -> unit
 val extract_cause : [< Caqti_error.t ] -> Caqti_error.cause option

@@ -879,6 +879,7 @@ let http_get_raw ~net ~port ~target =
           (status_code, headers, body))
 
 let test_readyz_sigterm_draining_transition () =
+  Camavel_test.Db_harness.skip_unless_sqlite_returning ();
   (* Part A: in-process Shutdown.trigger *)
   Eio_main.run @@ fun stdenv ->
   Eio.Switch.run @@ fun sw ->

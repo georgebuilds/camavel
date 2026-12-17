@@ -1973,6 +1973,7 @@ let test_migration_cli_error_paths () =
         (run [ "make:migration"; "../bad"; "--migrations-dir"; tmp; "--json" ]))
 
 let test_workflow_cli_list_inspect_retry_cancel () =
+  Camavel_test.Db_harness.skip_unless_sqlite_returning ();
   with_cli_temp_dir "camavel_workflow_cli" (fun tmp ->
       let starter =
         match
@@ -2503,6 +2504,7 @@ let test_queue_retry_flag_validation () =
     ]
 
 let test_queue_failed_sqlite_inspection () =
+  Camavel_test.Db_harness.skip_unless_sqlite_returning ();
   with_cli_temp_dir "camavel_queue_failed" (fun dir ->
       let path = Filename.concat dir "queue.sqlite3" in
       let stmts =
@@ -2869,17 +2871,25 @@ let test_dev_with_tx_sqlite_and_postgres () =
   Unix.putenv "DB_APPLICATION_NAME" "camavel_tinker_unit_test";
 
   (* 1. SQLite live Starter_app.Dev.with_tx *)
-  Camavel_test.Db_harness.with_sqlite_pool ~migrations_dir (fun _pool uri ->
-      let db_url = Uri.to_string uri in
-      let one =
-        Starter_app.Dev.with_tx ~database_url:db_url (fun tx ->
-            let req =
-              Caqti_request.Infix.(
-                (Caqti_type.unit ->! Caqti_type.int) @@ "SELECT 1")
-            in
-            Camavel_db.Query.find ~name:"tinker.sqlite_ping" tx req ())
-      in
-      Alcotest.(check int) "sqlite with_tx SELECT 1" 1 one);
+  if Camavel_test.Db_harness.sqlite_supports_returning () then
+    Camavel_test.Db_harness.with_sqlite_pool ~migrations_dir (fun _pool uri ->
+        let db_url = Uri.to_string uri in
+        let one =
+          Starter_app.Dev.with_tx ~database_url:db_url (fun tx ->
+              let req =
+                Caqti_request.Infix.(
+                  (Caqti_type.unit ->! Caqti_type.int) @@ "SELECT 1")
+              in
+              Camavel_db.Query.find ~name:"tinker.sqlite_ping" tx req ())
+        in
+        Alcotest.(check int) "sqlite with_tx SELECT 1" 1 one)
+  else
+    Printf.eprintf
+      "SKIP: Dev.with_tx SQLite coverage requires SQLite %s (RETURNING); \
+       linked SQLite is %s\n\
+       %!"
+      Camavel_db.Pool.sqlite_minimum_version
+      (Camavel_test.Db_harness.sqlite_version ());
 
   (* 2. PostgreSQL 16 live Starter_app.Dev.with_tx + zero leaked pg_stat_activity sessions *)
   let captured_admin_url = ref "" in

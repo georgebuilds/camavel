@@ -208,7 +208,7 @@
         {
           "module": "Camavel_db.Error",
           "mliPath": "packages/camavel_db/error.mli",
-          "normalizedSha256": "4ce425b7004e3e7adfe79f2c9848ab4b4cd200c8d84fe19703e2add156140c10",
+          "normalizedSha256": "b1c67d3e437ed8e96b9bc43cb84229b013c50bbfbf83c4a3ead7eef5d79f30c4",
           "declarations": [
             "type not_found = { resource : string; id : string }",
             "exception Db_error of { caqti_error : Caqti_error.t; cause : Caqti_error.cause option; query_name : string option; }",
@@ -219,6 +219,7 @@
             "exception Pool_acquire_timeout of { max_size : int; timeout_s : float }",
             "exception Pool_draining",
             "exception Uncertain_commit of { tx_id : int64; cause : exn }",
+            "exception Sqlite_version_too_old of { current : string; minimum : string }",
             "val pp_not_found : Format.formatter -> not_found -> unit",
             "val extract_cause : [< Caqti_error.t ] -> Caqti_error.cause option",
             "val raise_caqti : ?query_name:string -> [< Caqti_error.t ] -> 'a"
@@ -320,13 +321,16 @@
         {
           "module": "Camavel_db.Pool",
           "mliPath": "packages/camavel_db/pool.mli",
-          "normalizedSha256": "1b0ff0b6c1e0c0111a873a269c00876fac0f7236f88b4fb908ff3814c945dc43",
+          "normalizedSha256": "5726850cae7a89fa3df7e9a33ab9a585545aa5528099687eff2bae3853b2b20d",
           "declarations": [
             "type config = { uri : Uri.t; max_size : int; acquire_timeout_s : float; rollback_timeout_s : float; disconnect_timeout_s : float; statement_timeout_ms : int option; sqlite_busy_timeout_ms : int; application_name : string; dev_nested_check : bool; }",
             "val default_config : ?max_size:int -> ?acquire_timeout_s:float -> ?rollback_timeout_s:float -> ?disconnect_timeout_s:float -> ?statement_timeout_ms:int -> ?sqlite_busy_timeout_ms:int -> ?dev_nested_check:bool -> ?application_name:string -> Uri.t -> config",
             "type stats = { dialect : Dialect.t; max_size : int; in_use : int; idle : int; poisoned_total : int; active_txs : int; }",
             "type t",
             "val with_pool : sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> stdenv:Eio_unix.Stdenv.base -> config:config -> (t -> 'a) -> 'a",
+            "val sqlite_minimum_version : string",
+            "val sqlite_version : unit -> string",
+            "val sqlite_version_supported : unit -> bool",
             "val make_mock : dialect:Dialect.t -> ?max_size:int -> unit -> t",
             "val dialect : t -> Dialect.t",
             "val max_size : t -> int",
@@ -3518,10 +3522,13 @@
         {
           "module": "Camavel_test.Db_harness",
           "mliPath": "packages/camavel_test/db_harness.mli",
-          "normalizedSha256": "ef89ed93ae6535a3749d3b436ccf11c7c482c1ea6eb0b0c7a2e294b47a48c940",
+          "normalizedSha256": "3a073d3253e042975e2bba2247f093107eb25194c718a010d499ff2d319d02df",
           "declarations": [
             "type pg_isolation = Disposable_schema | Disposable_database",
             "val apply_migrations_dir : sw:Eio.Switch.t -> stdenv:Eio_unix.Stdenv.base -> migrations_dir:string -> uri:Uri.t -> unit",
+            "val sqlite_version : unit -> string",
+            "val sqlite_supports_returning : unit -> bool",
+            "val skip_unless_sqlite_returning : unit -> unit",
             "val with_sqlite_pool : ?max_size:int -> ?migrations_dir:string -> (Camavel_db.Pool.t -> Uri.t -> 'a) -> 'a",
             "val postgres_available : ?admin_url:string -> unit -> bool",
             "val skip_unless_postgres : ?admin_url:string -> unit -> unit",

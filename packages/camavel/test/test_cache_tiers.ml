@@ -39,6 +39,15 @@ let next_uid () =
     (int_of_float (Unix.gettimeofday () *. 1000.0) mod 1_000_000)
     n
 
+let skip_sqlite_returning label =
+  Printf.eprintf
+    "SKIP: %s omits SQLite coverage because linked SQLite %s is older than %s \
+     (RETURNING is required)\n\
+     %!"
+    label
+    (Camavel_db.Pool.sqlite_version ())
+    Camavel_db.Pool.sqlite_minimum_version
+
 let with_migrated_sqlite f =
   let path =
     Filename.concat
@@ -273,7 +282,9 @@ let test_memory_lru_and_sql_shared () =
       Alcotest.fail (dialect_name ^ " empty sql key accepted")
     with Invalid_argument _ -> ()
   in
-  with_migrated_sqlite check_shared;
+  if Camavel_db.Pool.sqlite_version_supported () then
+    with_migrated_sqlite check_shared
+  else skip_sqlite_returning "Cache.Sql SQLite parity";
   with_migrated_pg_opt check_shared;
 
   (* 3. Config.decode production rate-limit honesty & SCHEDULE_TIMEZONE validation *)

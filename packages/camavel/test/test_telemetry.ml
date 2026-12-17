@@ -42,7 +42,18 @@ let hex_of_string s =
   done;
   Bytes.to_string buf
 
+let skip_unless_sqlite_returning () =
+  if not (Camavel_db.Pool.sqlite_version_supported ()) then (
+    Printf.eprintf
+      "SKIP: Telemetry SQLite test requires SQLite %s (RETURNING); linked \
+       SQLite is %s\n\
+       %!"
+      Camavel_db.Pool.sqlite_minimum_version
+      (Camavel_db.Pool.sqlite_version ());
+    Alcotest.skip ())
+
 let with_temp_sqlite_pool ~sw ~stdenv fn =
+  skip_unless_sqlite_returning ();
   let path =
     Filename.temp_file
       (Printf.sprintf "camavel_telemetry_%d_" (Unix.getpid ()))

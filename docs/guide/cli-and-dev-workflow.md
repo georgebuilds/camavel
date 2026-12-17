@@ -126,14 +126,14 @@ camavel skills:check --json
 
 ## Documentation builds, `odoc` sync, version snapshots, and multi-surface snippet CI
 
-Camavel publishes both prose manuals (VitePress) and unified `odoc` HTML API documentation under `/api/`, alongside frozen minor-version snapshots under `docs/v0.1/`:
+Camavel publishes both prose manuals (VitePress) and unified `odoc` HTML API documentation under `/api/`, alongside frozen minor-version snapshots under `docs/v0.3/`:
 
 ```bash
 ODOC_WARN_ERROR=true dune build @install @doc
 OCAMLPATH="$PWD/_build/install/default/lib" ODOC_WARN_ERROR=true \
   dune build --workspace "$PWD/dune-workspace.drivers" --root drivers @doc
 npm --prefix docs run sync:odoc -- --json
-npm --prefix docs run snapshot -- --version v0.1 --check --json
+npm --prefix docs run snapshot -- --version v0.3 --check --json
 DOCS_ORIGIN=https://georgebuilds.github.io npm --prefix docs run build
 npm --prefix docs run verify:dist
 npm --prefix docs run verify:snippets -- --json
@@ -146,4 +146,4 @@ Supported compiler-checked Markdown fence annotations in `docs/`:
 - `ts check` (or `typescript check`) and `vue check`: typechecked in one isolated `$TMPDIR` batch via `starter/node_modules/.bin/vue-tsc --noEmit` against generated `starter/resources/js/generated/` contracts and `@inertiajs/vue3`.
 - `ocaml melange-check` and `mlx check`: typechecked via `melc --mel-stop-after-cmj` (with `mlx-pp`, `melange.ppx`, and `reason-react-ppx` for `.mlx` JSX) against `_build/default/**/.objs/melange`.
 
-When cutting or refreshing a minor-version manual snapshot, run `npm --prefix docs run snapshot -- --version v0.1` to freeze prose pages, `docs/v0.1/snapshot-data.json`, and `docs/.vitepress/versions.json` deterministically.
+When cutting or refreshing a minor-version manual snapshot, run `npm --prefix docs run snapshot -- --version v0.3` to freeze prose pages, `docs/v0.3/snapshot-data.json`, and `docs/.vitepress/versions.json` deterministically.

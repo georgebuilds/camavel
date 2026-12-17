@@ -2,9 +2,30 @@
 
 All notable changes to Camavel are documented in this file.
 
-Camavel follows pre-1.0 Semantic Versioning across all seventeen opam packages, with public `.mli` interfaces tracked in `docs/reference/opam-manifest.json`.
+Camavel follows pre-1.0 Semantic Versioning across all eighteen opam packages, with public `.mli` interfaces tracked in `docs/reference/opam-manifest.json`.
 
 ## [Unreleased]
+
+## [0.3.0] - 2026-12-17
+
+### Upgrade
+
+- Update application dependency bounds to `>= 0.3.0` and `< 0.4.0`. This minor release adds the `camavel_facture` add-on and new public interfaces across Facture, core packages, and drivers. Recompile code that names `Camavel.Cache.Single_flight.group` for the new parameterized `'a group` type, handle `Oauth_identities.link_error.Session_required` when `Link_existing_account` callbacks run without an authenticated session, and ensure `multipart_form` and `multipart_form-eio` resolve to `>= 0.8.0` and SQLite is `>= 3.35.0`.
+
+### Added
+
+- Optional `camavel_facture` add-on package for Stripe billing: dual-owner (`User` and `Organization`) schema on PostgreSQL 16 and SQLite 3 WAL, hosted Checkout reservations, multi-item subscriptions, hosted Billing Portal sessions, invoices, Stripe Tax and Tax IDs, Billing Meters, PII-minimized signed webhook reconciliation with transactional Jobs queueing, dunning hooks and zero-PPX `Mailables`, GDPR `Privacy.unlink_billable`, retention `Prune`, `Config_check` production preflight, `Stripe.Adopt` incremental adoption hooks, compile-time `Middleware.billing_scope` entitlement gating, offline `camavel_facture.testing` fakes, and the standalone `camavel-facture` operator CLI with optional pure-OCaml TLS transport.
+- Optional 6-state `/settings/billing` starter surface (`active`, `trialing`, `confirming`, `past_due`, `grace`, `empty`) and Stripe webhook endpoint across the Vue 3, React 19, Melange, and HTMX starters. `camavel new --minimal` strips the billing surface.
+- VitePress billing guide (`docs/guide/facture.md`) with compiler-checked OCaml, TypeScript, and Vue snippets, and refreshed package, roadmap, and knowledge-bundle documentation.
+- `Camavel_db.Pool.sqlite_minimum_version`, `Camavel_db.Pool.sqlite_version`, `Camavel_db.Pool.sqlite_version_supported`, `Camavel_db.Error.Sqlite_version_too_old`, and `Camavel_test.Db_harness.{sqlite_version,sqlite_supports_returning,skip_unless_sqlite_returning}` expose and test the SQLite `3.35.0` `RETURNING` floor.
+- `Camavel_facture.Stripe.Reconcile.current_event_id ()` exposes the locked webhook event id to transactional hooks.
+
+### Changed
+
+- `camavel_facture` adds a model-based `qcheck-stm` state-machine suite (`with-test` only) covering customers and GDPR unlinking, checkout reservations, subscription monotonic guards, dunning hooks, webhook idempotency, and retention pruning on SQLite and PostgreSQL 16. Set `FACTURE_STM_SEED` and `FACTURE_STM_COUNT` to reproduce or extend a run.
+- `Camavel.Cache.Single_flight.group` is parameterized as `type 'a group`, and `Cache.Tiered.make` inherits `l2` locality.
+- `Camavel_http.Realtime` buffers and bounds live WebSocket events during subscribe acknowledgement and `replay_since`, adding `Drop_oldest` and `Disconnect_slow_consumer` backpressure.
+- All eighteen published opam manifests, including `camavel_inertia_melange.opam`, now declare `available: os != "win32"`.
 
 ### Fixed
 
@@ -12,14 +33,14 @@ Camavel follows pre-1.0 Semantic Versioning across all seventeen opam packages, 
 - `Camavel_db.Pool.with_pool` now rejects SQLite pools when the linked SQLite library is older than `3.35.0` with `Camavel_db.Error.Sqlite_version_too_old` instead of failing later at runtime with a `RETURNING` syntax error. SQLite integration tests skip cleanly with a clear diagnostic on older libraries while PostgreSQL tests continue to run.
 - `Camavel_facture.Stripe.Reconcile` now fires `on_invoice_paid` (and `on_payment_recovered` when applicable) on whichever invoice webhook first observes the transition into `paid`. Previously a delayed `invoice.finalized`, `invoice.payment_failed`, or similar event reconciled after the payment settled stored the authoritative `paid` status silently, so the later `invoice.paid` delivery saw no transition and the receipt hook never fired.
 - `Camavel_facture.Stripe.Reconcile` no longer fires `on_checkout_payment_succeeded` or `on_unreserved_checkout_completed` for a Checkout Session whose billing customer was anonymized by `Privacy.unlink_billable`. The paid checkout row is still marked complete so non-PII payment history is preserved for accounting; guest checkouts without a customer are unaffected.
+- `Camavel.Mail.Outbox` no longer overwrites a message already marked sent when a failed delivery is recorded.
+- `Camavel_facture` persists `Ignored` status for webhooks missing `stripe_object_id` and skips subscription sync and lifecycle hooks for anonymized customers; API base errors redact credentials fail-closed, and payment method upsert and subscription selection are hardened.
+- Cancellation propagation and mutex safety fixes preserve `Eio.Cancel.Cancelled` across the pool, worker, realtime, server, dev supervisor, workflows, and Redis, SMTP, and TLS drivers; SQLite dead-letter conflict handling is narrowed.
+- OAuth, Redis, S3, and TLS drivers skip unsupported JWK metadata, close sockets under `Eio.Cancel.protect`, harden reconnect and rate-limit nonces, handle empty and final S3 chunks, and validate IPv6 binds and redirects.
 
-### Changed
+### Packages
 
-- `camavel_facture` adds a model-based `qcheck-stm` state-machine suite (`with-test` only) covering customers and GDPR unlinking, checkout reservations, subscription monotonic guards, dunning hooks, webhook idempotency, and retention pruning on SQLite and PostgreSQL 16. Set `FACTURE_STM_SEED` and `FACTURE_STM_COUNT` to reproduce or extend a run.
-
-### Added
-
-- `Camavel_db.Pool.sqlite_minimum_version`, `Camavel_db.Pool.sqlite_version`, `Camavel_db.Pool.sqlite_version_supported`, `Camavel_db.Error.Sqlite_version_too_old`, and `Camavel_test.Db_harness.{sqlite_version,sqlite_supports_returning,skip_unless_sqlite_returning}` expose and test the SQLite `3.35.0` `RETURNING` floor.
+This release ships eighteen MIT-licensed opam packages in six archives. The core archive includes Camavel, its shared contract, database, migration, HTTP, HTML, Inertia and testing libraries, the CLI, and the optional Socialite, Sanctum, Facture, and Inertia Melange packages. The S3, SMTP, Redis, OAuth, and TLS drivers have independent archives.
 
 ## [0.2.0] - 2026-12-11
 

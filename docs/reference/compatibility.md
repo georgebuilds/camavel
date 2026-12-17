@@ -16,13 +16,13 @@ Camavel pins and tests a single co-installable OCaml 5, Dune, Melange, database,
 
 | Component | Pinned CI / lock version | Declared opam / CLI bound | Support tier and authoritative source |
 | --- | --- | --- | --- |
-| Framework release | `{{ pins.releaseVersion }}` (tag `{{ pins.releaseTag }}`) | `= version` (internal) / `>= 0.2.0 & < 0.3.0` (apps) | Tier 1 (CI) · `dune-project`, `drivers/*/dune-project`, `CHANGELOG.md` |
+| Framework release | `{{ pins.releaseVersion }}` (tag `{{ pins.releaseTag }}`) | `= version` (internal) / `>= 0.3.0 & < 0.4.0` (apps) | Tier 1 (CI) · `dune-project`, `drivers/*/dune-project`, `CHANGELOG.md` |
 | OCaml compiler | `{{ pins.ocaml }}` (`ocaml-base-compiler`) | `>= 5.5.0` (`>= 5.5.0 & < 5.6.0` on `camavel_inertia_melange`) | Tier 1 (CI) · `camavel.opam.locked`, `.github/workflows/ci.yml`, `Dockerfile` |
 | Dune & `dune-rpc` | `{{ pins.dune }}` (`(lang dune {{ pins.duneLang }})`) | `>= 3.25` (`camavel doctor`: `3.25.x`) | Tier 1 (CI) · `dune-project`, `camavel.opam.locked` |
 | Melange & React | `melange {{ pins.melange }}`, `reason-react {{ pins.reasonReact }}` | `>= 7.0.1-55`, `>= 0.17.0` (`depopts: ["melange"]` on `camavel_shared` and `camavel`) | Tier 1 (CI) · `camavel_inertia_melange.opam`, `camavel.opam.locked` |
 | Eio runtime | `eio {{ pins.eio }}`, `eio_main {{ pins.eio }}` | `>= 1.6` | Tier 1 (CI) · Governance Policy 5 lower-bound constraint (co-installable with `eio 1.6` and `1.7+`) |
 | Caqti & DB C bindings | `caqti {{ pins.caqti }}`, `sqlite3 {{ pins.sqliteLocked }}` | `caqti >= 3.1.0`, `postgresql >= 5.4.0`, `sqlite3 >= 5.2.0` | Tier 1 (CI) · Paired with `camavel_db.pg_bytecode_shim` |
-| HTTP & crypto | `cohttp-eio {{ pins.cohttpEio }}`, `argon2 1.0.2`, `mirage-crypto 2.4.1`, `eqaf 0.10` | `cohttp-eio >= 6.3.0`, `argon2 >= 1.0.2`, `mirage-crypto >= 2.0.0`, `mirage-crypto-rng >= 2.0.0`, `ctypes >= 0.24.0` | Tier 1 (CI) · Paired with `camavel.argon2_preload` on Linux and BSD |
+| HTTP & crypto | `cohttp-eio {{ pins.cohttpEio }}`, `multipart_form 0.8.0`, `multipart_form-eio 0.8.0`, `argon2 1.0.2`, `mirage-crypto 2.4.1`, `eqaf 0.10` | `cohttp-eio >= 6.3.0`, `multipart_form >= 0.8.0`, `multipart_form-eio >= 0.8.0`, `argon2 >= 1.0.2`, `mirage-crypto >= 2.0.0`, `mirage-crypto-rng >= 2.0.0`, `ctypes >= 0.24.0` | Tier 1 (CI) · Paired with `camavel.argon2_preload` on Linux and BSD |
 | Editor, formatter & docs | `ocaml-lsp-server {{ pins.ocamlLsp }}`, `ocamlformat {{ pins.ocamlformat }}`, `utop {{ pins.utop }}`, `odoc` | `odoc >= 3.0.0` (editor tools pinned in `camavel.opam.locked`, omitted from published `.opam` files) | Tier 1 (Dev / Docs) · `.ocamlformat`, `camavel.opam.locked` |
 | Database engines | PostgreSQL `{{ pins.postgres }}`, SQLite `{{ pins.sqliteEngineMin }}+` | PostgreSQL `>= 16.0`, SQLite `>= 3.35.0` | Tier 1 (CI) · PostgreSQL `{{ pins.postgres }}` canonical; SQLite `{{ pins.sqliteEngineMin }}+` required for `UPDATE ... RETURNING` |
 | Node.js & frontends | Node `{{ pins.node }}` LTS, `@inertiajs/vue3 {{ pins.inertiaVue }}` (`{{ pins.inertia }}`), `@inertiajs/react 3.x` | Node `>= 22.0.0` | Tier 1 (CI) · `starter/package-lock.json`, `starter-melange/package-lock.json` |
@@ -47,7 +47,7 @@ Every pull request and `main` build executes the full OCaml, Melange, contract, 
 
 - **OCaml `< 5.5.0` or unverified `>= 5.6.0`** before the lockstep Melange, `ppxlib`, `ocaml-lsp-server`, `ocamlformat`, `eio`, and `caqti-eio` alignment completes.
 - **Floating unlocked switches** without a checked-in `.opam.locked` file for reproducible builds.
-- **Native Windows outside WSL2** (use WSL2 with Ubuntu `24.04` for Tier 1 parity).
+- **Native Windows outside WSL2** (use WSL2 with Ubuntu `24.04` for Tier 1 parity). All eighteen published `.opam` manifests declare `available: os != "win32"`.
 - **SQLite `< 3.35.0`**: atomic job claims, outbox updates, and other queries depend on `RETURNING`, introduced in SQLite `3.35.0`. Opening a SQLite pool on an older linked `libsqlite3` fails immediately with `Camavel_db.Error.Sqlite_version_too_old`.
 - **SQLite in production without explicit opt-in**: `APP_ENV=production` fails closed on SQLite unless `ALLOW_SQLITE_IN_PRODUCTION=true` is set intentionally.
 
@@ -101,7 +101,7 @@ Published server packages declare `"ocaml" {>= "5.5.0"}` without speculative upp
 
 ### Why `.opam.locked` is primary over `dune pkg lock`
 
-Camavel uses opam lockfiles (`camavel.opam.locked`, `drivers/s3/camavel_driver_s3.opam.locked`, and `drivers/smtp/camavel_driver_smtp.opam.locked`) as the authoritative switch lock mechanism because `dune pkg lock` omits `:with-dev-setup` packages including `melange`, `utop`, and `ocaml-lsp-server`. `dune pkg lock` remains experimental until it handles dual-mode Melange and dev-setup toolchains cleanly.
+Camavel uses opam lockfiles (`camavel.opam.locked`, `drivers/s3/camavel_driver_s3.opam.locked`, `drivers/smtp/camavel_driver_smtp.opam.locked`, `drivers/redis/camavel_driver_redis.opam.locked`, `drivers/oauth/camavel_driver_oauth.opam.locked`, and `drivers/tls/camavel_driver_tls.opam.locked`) as the authoritative switch lock mechanism because `dune pkg lock` omits `:with-dev-setup` packages including `melange`, `utop`, and `ocaml-lsp-server`. `dune pkg lock` remains experimental until it handles dual-mode Melange and dev-setup toolchains cleanly.
 
 ## Pre-1.0 SemVer and `.mli` stability guarantees
 
@@ -110,13 +110,13 @@ Every library compilation unit across all {{ workspace.packages.length }} packag
 | Change category | Pre-1.0 SemVer bump | Policy |
 | --- | --- | --- |
 | Bug fixes, security patches, internal refactors that do not change public `.mli` signatures | Patch (`0.1.0` to `0.1.1`) | Safe drop-in upgrade inside `>= 0.1.0 & < 0.2.0`; `opam-manifest.json` does not lose declarations. |
-| Additive `.mli` functions, optional parameters, or new modules | Patch or minor (`0.1.x` / `0.2.0`) | Recorded in `CHANGELOG.md` and refreshed via `python3 scripts/check-opam-matrix.py --write-baseline`. |
-| Breaking `.mli` signature changes, removed functions, or OCaml/Eio/Caqti minor bumps | Minor (`0.1.x` to `0.2.0`) | Documented with migration steps in `CHANGELOG.md` and [Upgrading and dependency pins](/guide/upgrading). |
+| Additive `.mli` functions, optional parameters, or new modules | Patch or minor (`0.1.x` / `0.2.0` / `0.3.0`) | Recorded in `CHANGELOG.md` and refreshed via `python3 scripts/check-opam-matrix.py --write-baseline`. |
+| Breaking `.mli` signature changes, removed functions, or OCaml/Eio/Caqti minor bumps | Minor (`0.1.x` to `0.2.0`, `0.2.x` to `0.3.0`) | Documented with migration steps in `CHANGELOG.md` and [Upgrading and dependency pins](/guide/upgrading). |
 | Internal linker shims (`Camavel_db.Pg_bytecode_shim`, `Camavel.Argon2_preload`) | Internal implementation detail | Linked automatically by `camavel_db` and `camavel`; application code should not call shim internals directly. |
 
 ### Optional driver workspace isolation
 
-The twelve official packages live in root `dune-project` and do not link cloud SDKs, SMTP clients, OpenSSL, Dream, or Lwt. Five production drivers live behind isolated Dune workspaces:
+The thirteen official packages live in root `dune-project` and do not link cloud SDKs, SMTP clients, OpenSSL, Dream, or Lwt. Five production drivers live behind isolated Dune workspaces:
 
 - `drivers/s3/camavel_driver_s3.opam` (`dune-workspace.s3` and `dune-workspace.drivers`): pure-OCaml AWS SigV4 S3, Cloudflare R2, and MinIO storage driver.
 - `drivers/smtp/camavel_driver_smtp.opam` (`dune-workspace.drivers`): isolated RFC 5321/5322 SMTP and Postmark/Resend HTTPS mail driver.
@@ -133,11 +133,11 @@ python3 scripts/check-opam-matrix.py --selftest
 python3 scripts/check-opam-matrix.py --json
 ```
 
-`scripts/check-opam-matrix.py` enforces eight checks: deterministic `dune-project` to `.opam` sync, `opam lint --strict --warnings=@1..99` with unified metadata, Governance Policy 5 lower bounds with `{= version}` sibling lockstep constraints and Dune library completeness, six-way `.opam.locked` interval satisfaction and zero shared-package skew, acyclic 16-package DAG with Melange isolation and zero server PPX, `.mli` API surface parity against `docs/reference/opam-manifest.json`, ephemeral annotated-tag `dune subst` watermark substitution, and read-only `OPAMREADONLY=1 opam install --deps-only --dry-run` solver verification across core and all five driver overlays.
+`scripts/check-opam-matrix.py` enforces eight checks: deterministic `dune-project` to `.opam` sync, `opam lint --strict --warnings=@1..99` with unified metadata, Governance Policy 5 lower bounds with `{= version}` sibling lockstep constraints and Dune library completeness, six-way `.opam.locked` interval satisfaction and zero shared-package skew, acyclic 18-package DAG with Melange isolation and zero server PPX, `.mli` API surface parity against `docs/reference/opam-manifest.json`, ephemeral annotated-tag `dune subst` watermark substitution, and read-only `OPAMREADONLY=1 opam install --deps-only --dry-run` solver verification across core and all five driver overlays.
 
 ### Pre-tag versus post-tag `camavel new` workflows
 
-`camavel new` scaffolds `(generate_opam_files true)`, bounded `>= 0.2.0 & < 0.3.0` framework dependencies, and an `opam lint`-clean `<app>.opam` manifest in both default Vue 3 and `--melange` modes:
+`camavel new` scaffolds `(generate_opam_files true)`, bounded `>= 0.3.0 & < 0.4.0` framework dependencies, and an `opam lint`-clean `<app>.opam` manifest in both default Vue 3 and `--melange` modes:
 
 - **Before opam-repository publication (local monorepo development):** Pass `--framework-path /path/to/camavel` so `camavel new` symlinks `vendor/camavel` and builds directly against the local checkout.
 - **After cutting an annotated Git release tag (`{{ pins.releaseTag }}`) or opam-repository release:** Omit `--framework-path` and install the framework packages from opam or a Git tag pin:

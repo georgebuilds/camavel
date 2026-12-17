@@ -1,6 +1,6 @@
 ---
 title: Upgrading and dependency pins
-description: "Step-by-step checklists for upgrading Camavel apps across 0.1.x and 0.2.0 releases, maintaining six-way .opam.locked parity, executing lockstep OCaml + Melange compiler upgrades, and cutting annotated release tags."
+description: "Step-by-step checklists for upgrading Camavel apps across 0.1.x, 0.2.0, and 0.3.0 releases, maintaining six-way .opam.locked parity, executing lockstep OCaml + Melange compiler upgrades, and cutting annotated release tags."
 ---
 
 <script setup lang="ts">
@@ -13,7 +13,7 @@ This guide covers routine application upgrades, six-way opam lockfile parity mai
 
 For the exact tested version matrix and support tiers, see [Compatibility and upgrade policy](/reference/compatibility).
 
-## 1. Upgrading a Camavel application across `0.1.x` and `0.2.0` releases
+## 1. Upgrading a Camavel application across `0.1.x`, `0.2.0`, and `0.3.0` releases
 
 1. **Read `CHANGELOG.md` first:** Check the target release section for any breaking `.mli` changes, new environment variables, or companion SQL migration notes.
 2. **Inspect `Camavel.Version` at runtime:** Applications can inspect the compiled framework version, `release_tag`, `vcs_commit_id`, and `resolve_watermark` directly from `Camavel.Version`:
@@ -34,8 +34,8 @@ let verify_release_metadata () =
 ```
 
 3. **Update `dune-project` bounds and regenerate `<app>.opam`:**
-   - For patch upgrades (`0.1.0` to `0.1.1`), existing `(and (>= 0.1.0) (< 0.2.0))` bounds remain valid.
-   - For minor upgrades (`0.1.x` to `0.2.0`), update each `camavel*` dependency in `dune-project` to `(and (>= 0.2.0) (< 0.3.0))` and promote the generated `<app>.opam`:
+   - For patch upgrades inside a minor line (for example `0.1.0` to `0.1.1`), existing bounds remain valid.
+   - For minor upgrades (`0.1.x` to `0.2.0`), update each `camavel*` dependency in `dune-project` to `(and (>= 0.2.0) (< 0.3.0))`; for `0.2.x` to `0.3.0`, use `(and (>= 0.3.0) (< 0.4.0))`. Promote the generated `<app>.opam`:
 
 ```bash
 opam exec -- dune build @install --auto-promote
@@ -73,7 +73,7 @@ Every shared transitive package across all six lockfiles must resolve to the exa
 
 ### Refresh workflow
 
-1. Update bounds in root `dune-project` and all five `drivers/*/dune-project` files, then promote all seventeen `.opam` files:
+1. Update bounds in root `dune-project` and all five `drivers/*/dune-project` files, then promote all eighteen `.opam` files:
 
 ```bash
 opam exec -- dune build --profile=ci @install --auto-promote
@@ -117,7 +117,7 @@ eval "$(opam env --root="$PROBE_OPAMROOT" --switch=camavel-probe --set-switch)"
 3. **Update repository pins atomically** once all six solve cleanly on both macOS `arm64` and Linux `x86_64`:
    - Update `ocaml` and tool bounds in root `dune-project`, all five `drivers/*/dune-project` files, and `packages/camavel_cli/cmd_new.ml`.
    - Update `packages/camavel/version.ml` (`ocaml_target`), `packages/camavel_cli/cmd_doctor.ml`, `.ocamlformat`, `Dockerfile`, and `.github/workflows/ci.yml`.
-   - Regenerate all seventeen `.opam` files and refresh all six `.opam.locked` files.
+   - Regenerate all eighteen `.opam` files and refresh all six `.opam.locked` files.
    - Run the complete verification suite (`dune build --profile=ci @all @melange @check @fmt`, `dune runtest`, driver overlays, `scripts/check-opam-matrix.py --json`, `scripts/audit-licenses.py`, and VitePress docs build + `verify:dist` + `verify:snippets`).
 
 ## 4. Verifying SQL migrations, `db:check`, TypeScript contracts, and Melange bundles
@@ -150,7 +150,7 @@ If `camavel contract:generate --check --json` exits `4`, regenerate the TypeScri
 `dune subst` invokes `git describe --always --dirty --abbrev=7`, which substitutes `%%VERSION_NUM%%` cleanly **only** on annotated Git tags. Lightweight tags (`git tag v0.1.0`) produce a 7-character commit hash instead of a SemVer string.
 
 1. Align `(version X.Y.Z)` across root `dune-project`, all five `drivers/*/dune-project` files, and `fallback_version` in `packages/camavel/version.ml`.
-2. Regenerate all seventeen `.opam` files (`dune build @install --auto-promote` across the default workspace and `dune-workspace.drivers`).
+2. Regenerate all eighteen `.opam` files (`dune build @install --auto-promote` across the default workspace and `dune-workspace.drivers`).
 3. Update `CHANGELOG.md` with the release date and user-facing changes.
 4. Refresh the public `.mli` baseline when public interfaces intentionally expand or change across a minor release:
 
@@ -167,4 +167,4 @@ git tag -a vX.Y.Z -m "Release vX.Y.Z"
 
 7. Verify `git describe --exact-match --tags` prints `vX.Y.Z` before pushing the tag or opening an opam-repository pull request.
 
-8. Generate the six release archives and seventeen opam entries from the verified annotated tag with `python3 scripts/verify-opam-release.py --from-tag --out-dir /tmp/camavel-opam-release --json`. This embeds the tagged commit in the core archive and validates the generated package entries against their archive checksums.
+8. Generate the six release archives and eighteen opam entries from the verified annotated tag with `python3 scripts/verify-opam-release.py --from-tag --out-dir /tmp/camavel-opam-release --json`. This embeds the tagged commit in the core archive and validates the generated package entries against their archive checksums.

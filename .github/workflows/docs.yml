@@ -111,17 +111,17 @@ jobs:
         if: steps.select.outputs.suite != 'guide'
         run: npm --prefix docs ci
 
-      - name: Sync odoc into docs/public/api, verify v0.1 snapshot, and build VitePress site
+      - name: Sync odoc into docs/public/api, verify v0.3 snapshot, and build VitePress site
         if: steps.select.outputs.suite != 'guide'
         env:
           DOCS_ORIGIN: https://georgebuilds.github.io
         run: |
           set -euo pipefail
           node docs/scripts/sync-odoc.mjs --json > /dev/null
-          node docs/scripts/snapshot-version.mjs --version v0.2 --check --json
+          node docs/scripts/snapshot-version.mjs --version v0.3 --check --json
           npm --prefix docs run build
 
-      - name: Verify base-path links, /camavel/api/ odoc graph, /camavel/v0.1/ canonicals, llms.txt, and search index
+      - name: Verify base-path links, /camavel/api/ odoc graph, versioned canonicals, llms.txt, and search index
         if: steps.select.outputs.suite != 'guide'
         run: npm --prefix docs run verify:dist
 

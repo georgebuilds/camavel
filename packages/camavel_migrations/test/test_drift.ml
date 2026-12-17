@@ -1154,7 +1154,11 @@ let test_inspect_custom_sqlite_catalog () =
      a INTEGER NOT NULL,\n\
      b TEXT NOT NULL,\n\
      PRIMARY KEY (a, b)\n\
-     );\n"
+     );\n\
+     CREATE VIRTUAL TABLE docs_fts USING fts5(title, body);\n\
+     CREATE TABLE docs_fts_node (id INTEGER PRIMARY KEY);\n\
+     CREATE VIRTUAL TABLE boxes_rtree USING rtree(id, minx, maxx, miny, maxy);\n\
+     CREATE TABLE boxes_rtree_config (id INTEGER PRIMARY KEY);\n"
   in
   let oc = open_out_bin (Filename.concat migrations "0001_custom.sql") in
   output_string oc sql;
@@ -1190,6 +1194,18 @@ let test_inspect_custom_sqlite_catalog () =
       Alcotest.(check string)
         "inspect dialect" "sqlite"
         (Camavel_db.Dialect.to_string snap.Drift.dialect);
+      Alcotest.(check (list string))
+        "virtual and shadow tables excluded"
+        [
+          "boxes_rtree_config";
+          "children";
+          "composite";
+          "docs_fts_node";
+          "parents";
+        ]
+        (List.map
+           (fun (t : Camavel_migrations.Drift.table_snapshot) -> t.name)
+           snap.tables);
       let table name =
         match
           List.find_opt

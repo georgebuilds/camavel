@@ -32,7 +32,7 @@ camavel migrate
 camavel dev
 ```
 
-SQLite `3.35.0` or newer is required because Camavel queries rely on `RETURNING`; opening a SQLite pool on an older linked `libsqlite3` fails immediately with `Camavel_db.Error.Sqlite_version_too_old`, and `camavel doctor` checks the same floor.
+SQLite `3.35.0` or newer is required because Camavel queries rely on `RETURNING`; opening a SQLite pool on an older linked `libsqlite3` fails immediately with `Camavel_db.Error.Sqlite_version_too_old`, and `camavel doctor` checks the `sqlite3` CLI version against the same floor.
 
 Pass `--db postgres` to `camavel new` when you want a PostgreSQL 16 scaffold from the start, or `--melange` to scaffold an Inertia v3 + Melange React frontend alongside shared OCaml contracts. Switching an existing SQLite application to PostgreSQL 16 only requires setting `DB_CONNECTION=postgres` and `DATABASE_URL` in `.env` and running `camavel migrate`.
 

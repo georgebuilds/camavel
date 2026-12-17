@@ -592,6 +592,139 @@ let extract_sqlite_checks create_sql =
   |> List.mapi (fun idx expression ->
       { name = Printf.sprintf "check_%d" (idx + 1); expression })
 
+let sqlite_skip_ws_and_comments s i =
+  let len = String.length s in
+  let rec loop i =
+    if i >= len then i
+    else if is_whitespace s.[i] then loop (i + 1)
+    else if i + 1 < len && s.[i] = '-' && s.[i + 1] = '-' then (
+      let j = ref (i + 2) in
+      while !j < len && s.[!j] <> '\n' do
+        incr j
+      done;
+      loop !j)
+    else if i + 1 < len && s.[i] = '/' && s.[i + 1] = '*' then (
+      let j = ref (i + 2) in
+      while !j + 1 < len && not (s.[!j] = '*' && s.[!j + 1] = '/') do
+        incr j
+      done;
+      loop (if !j + 1 < len then !j + 2 else len))
+    else i
+  in
+  loop i
+
+let sqlite_read_ident s i =
+  let len = String.length s in
+  if i >= len then (None, i)
+  else
+    let quoted close_char =
+      let buf = Buffer.create 16 in
+      let j = ref (i + 1) in
+      let closed = ref false in
+      while !j < len && not !closed do
+        let c = s.[!j] in
+        if c = close_char then
+          if !j + 1 < len && s.[!j + 1] = close_char then (
+            Buffer.add_char buf close_char;
+            j := !j + 2)
+          else (
+            closed := true;
+            incr j)
+        else (
+          Buffer.add_char buf c;
+          incr j)
+      done;
+      ((if !closed then Some (Buffer.contents buf) else None), !j)
+    in
+    match s.[i] with
+    | '"' -> quoted '"'
+    | '\'' -> quoted '\''
+    | '`' -> quoted '`'
+    | '[' ->
+        let j = ref (i + 1) in
+        while !j < len && s.[!j] <> ']' do
+          incr j
+        done;
+        if !j < len then (Some (String.sub s (i + 1) (!j - i - 1)), !j + 1)
+        else (None, !j)
+    | _ ->
+        let j = ref i in
+        let stop = ref false in
+        while
+          !j < len && (not !stop)
+          && (not (is_whitespace s.[!j]))
+          && s.[!j] <> '('
+          && s.[!j] <> ')'
+        do
+          if
+            !j + 1 < len
+            && ((s.[!j] = '-' && s.[!j + 1] = '-')
+               || (s.[!j] = '/' && s.[!j + 1] = '*'))
+          then stop := true
+          else incr j
+        done;
+        if !j = i then (None, i) else (Some (String.sub s i (!j - i)), !j)
+
+let sqlite_is_virtual_table_sql sql =
+  let prefix = "CREATE VIRTUAL TABLE" in
+  let plen = String.length prefix in
+  let len = String.length sql in
+  len >= plen
+  && String.equal (String.uppercase_ascii (String.sub sql 0 plen)) prefix
+  && (len = plen
+     || is_whitespace sql.[plen]
+     || plen + 1 < len
+        && ((sql.[plen] = '-' && sql.[plen + 1] = '-')
+           || (sql.[plen] = '/' && sql.[plen + 1] = '*')))
+
+let sqlite_virtual_table_module sql =
+  if not (sqlite_is_virtual_table_sql sql) then None
+  else
+    let prefix = "CREATE VIRTUAL TABLE" in
+    let len = String.length sql in
+    let i = sqlite_skip_ws_and_comments sql (String.length prefix) in
+    match sqlite_read_ident sql i with
+    | None, _ -> None
+    | Some _, i -> (
+        let i = sqlite_skip_ws_and_comments sql i in
+        let using = "USING" in
+        let ulen = String.length using in
+        if
+          i + ulen > len
+          || (not
+                (String.equal
+                   (String.uppercase_ascii (String.sub sql i ulen))
+                   using))
+          || (i + ulen < len && is_ident_char sql.[i + ulen])
+        then None
+        else
+          let i = sqlite_skip_ws_and_comments sql (i + ulen) in
+          match sqlite_read_ident sql i with
+          | Some module_name, _ -> Some (String.lowercase_ascii module_name)
+          | None, _ -> None)
+
+(* SQLite 3.37 added [PRAGMA table_list], which reports virtual tables and
+   their module shadow tables separately. Reconstruct that view from
+   [sqlite_schema] so SQLite 3.35+ remains supported. *)
+let sqlite_shadow_suffixes module_name =
+  match module_name with
+  | "fts5" -> [ "config"; "content"; "data"; "docsize"; "idx" ]
+  | "fts3" | "fts4" -> [ "content"; "segments"; "segdir"; "docsize"; "stat" ]
+  | "rtree" | "rtree_i32" -> [ "node"; "parent"; "rowid" ]
+  | _ -> []
+
+let sqlite_is_shadow_table ~virtual_tables name =
+  List.exists
+    (fun (vtab_name, module_name) ->
+      let prefix = vtab_name ^ "_" in
+      String.length name > String.length prefix
+      && String.starts_with ~prefix name
+      && List.mem
+           (String.sub name (String.length prefix)
+              (String.length name - String.length prefix))
+           (sqlite_shadow_suffixes module_name))
+    virtual_tables
+
 let inspect_sqlite ~database_url conn =
   let fail_err err =
     Error
@@ -599,15 +732,32 @@ let inspect_sqlite ~database_url conn =
          (scrub_secrets ~database_url (Caqti_error.show err)))
   in
   let tables_res =
-    collect_oneshot conn Caqti_type.unit Caqti_type.string
-      "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = \
-       'table' AND name NOT LIKE 'sqlite_%' AND name <> 'schema_migrations' \
-       ORDER BY name ASC"
+    collect_oneshot conn Caqti_type.unit
+      Caqti_type.(t2 string (option string))
+      "SELECT name, sql FROM sqlite_schema WHERE type = 'table' AND name NOT \
+       LIKE 'sqlite_%' AND name <> 'schema_migrations' ORDER BY name ASC"
       ()
   in
   match tables_res with
   | Error err -> fail_err err
-  | Ok table_names ->
+  | Ok table_rows ->
+      let virtual_tables, candidate_tables =
+        List.fold_left
+          (fun (virtuals, tables) (name, sql_opt) ->
+            match sql_opt with
+            | Some sql when sqlite_is_virtual_table_sql sql ->
+                let module_name =
+                  Option.value (sqlite_virtual_table_module sql) ~default:""
+                in
+                ((name, module_name) :: virtuals, tables)
+            | _ -> (virtuals, name :: tables))
+          ([], []) table_rows
+      in
+      let table_names =
+        List.rev candidate_tables
+        |> List.filter (fun name ->
+            not (sqlite_is_shadow_table ~virtual_tables name))
+      in
       let rec build_tables acc = function
         | [] ->
             Ok { dialect = Camavel_db.Dialect.Sqlite; tables = List.rev acc }

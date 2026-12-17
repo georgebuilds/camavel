@@ -94,6 +94,16 @@ let skip_unless_pg () =
     | Ok () -> ()
     | Error _ -> Alcotest.skip ()
 
+let sqlite_db_check_supported () = Camavel_db.Pool.sqlite_version_supported ()
+
+let log_sqlite_db_check_skip () =
+  Printf.eprintf
+    "SKIP: db:check SQLite coverage requires SQLite %s (RETURNING); linked \
+     SQLite is %s\n\
+     %!"
+    Camavel_db.Pool.sqlite_minimum_version
+    (Camavel_db.Pool.sqlite_version ())
+
 let test_migration_0008_drift_and_db_check () =
   let mdir = find_migrations_dir () in
   let camavel_bin = find_camavel_bin () in
@@ -236,16 +246,13 @@ let test_migration_0008_drift_and_db_check () =
 
           let rc_dbc, out_dbc, err_dbc =
             run_cmd camavel_bin
-              [
-                "db:check";
-                "--app-bin";
-                app_bin;
-                "--database-url";
-                pg_db_url;
-                "--sqlite-url";
-                sqlite_url;
-                "--json";
-              ]
+              ([ "db:check"; "--app-bin"; app_bin; "--database-url"; pg_db_url ]
+              @ (if sqlite_db_check_supported () then
+                   [ "--sqlite-url"; sqlite_url ]
+                 else (
+                   log_sqlite_db_check_skip ();
+                   []))
+              @ [ "--json" ])
           in
           Alcotest.(check int)
             ("camavel db:check exit 0 (out=" ^ out_dbc ^ " err=" ^ err_dbc ^ ")")

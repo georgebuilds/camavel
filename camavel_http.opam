@@ -29,8 +29,8 @@ depends: [
   "uri" {>= "4.4.0"}
   "yojson" {>= "2.2.0"}
   "ptime" {>= "1.2.0"}
-  "multipart_form" {>= "0.7.0"}
-  "multipart_form-eio" {>= "0.7.0"}
+  "multipart_form" {>= "0.8.0"}
+  "multipart_form-eio" {>= "0.8.0"}
   "mirage-crypto" {>= "2.0.0"}
   "mirage-crypto-rng" {>= "2.0.0"}
   "kdf" {>= "1.1.0"}

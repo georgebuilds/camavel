@@ -192,6 +192,7 @@ let assert_0006_backfill_on_uri ~sw ~stdenv ~mig_0005_dir ~mig_0006_dir db_uri =
 
 (* 1. Pre-0006 incremental row backfill verification on SQLite 3 and PostgreSQL 16 *)
 let test_migration_0006_backfill_sqlite () =
+  Camavel_test.Db_harness.skip_unless_sqlite_returning ();
   Eio_main.run @@ fun stdenv ->
   with_temp_dir stdenv "camavel_m0006_bf_sq" @@ fun ~path_str ~dir:_ ->
   let mig_0005_dir, mig_0006_dir = prepare_0005_0006_dirs path_str in

@@ -61,6 +61,7 @@ let count_table pool table =
   Camavel_db.Query.On_pool.find pool req ()
 
 let with_sqlite_in_eio ~stdenv ~sw f =
+  Db_harness.skip_unless_sqlite_returning ();
   let db_path =
     Filename.concat
       (Filename.get_temp_dir_name ())

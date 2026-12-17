@@ -45,6 +45,20 @@ val with_pool :
   config:config ->
   (t -> 'a) ->
   'a
+(** Opens a pool and runs [f] with it. For SQLite pools, raises
+    [Camavel_db.Error.Sqlite_version_too_old] before connecting when the linked
+    SQLite library is older than {!sqlite_minimum_version}. *)
+
+val sqlite_minimum_version : string
+(** Minimum supported linked SQLite library version, ["3.35.0"]. *)
+
+val sqlite_version : unit -> string
+(** Human-readable version of the linked SQLite library (for example
+    ["3.45.1"]). *)
+
+val sqlite_version_supported : unit -> bool
+(** [true] when the linked SQLite library is at least {!sqlite_minimum_version}.
+    Camavel queries require SQLite [RETURNING], introduced in SQLite 3.35.0. *)
 
 val make_mock : dialect:Dialect.t -> ?max_size:int -> unit -> t
 val dialect : t -> Dialect.t
@@ -96,6 +110,8 @@ module Internal : sig
     Caqti_eio.connection ->
     string ->
     (unit, Caqti_error.call_or_retrieve) result
+
+  val check_sqlite_version : int -> unit
 end
 
 module Admin : sig

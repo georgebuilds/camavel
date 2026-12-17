@@ -9,6 +9,14 @@ module Jobs = Camavel_db.Jobs
 module Worker = Camavel_db.Worker
 module Tx = Camavel_db.Tx
 
+let skip_unless_sqlite_returning () =
+  if not (Camavel_db.Pool.sqlite_version_supported ()) then (
+    Printf.eprintf
+      "SKIP: SQLite %s is older than %s (RETURNING is required)\n%!"
+      (Camavel_db.Pool.sqlite_version ())
+      Camavel_db.Pool.sqlite_minimum_version;
+    Alcotest.skip ())
+
 let starter_migrations_dir () =
   let candidates =
     [
@@ -867,6 +875,7 @@ let run_suite ~label ~sw ~clock pool =
     "guard workflow output" (Some {|"guards"|}) r_guard.output_json
 
 let test_sqlite () =
+  skip_unless_sqlite_returning ();
   let combined = build_combined_migrations_dir () in
   let db_dir = mk_temp_dir "camavel_wf_sq" in
   let uri =

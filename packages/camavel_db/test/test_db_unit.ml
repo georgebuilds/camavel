@@ -1,3 +1,68 @@
+let contains_sub haystack needle =
+  let hlen = String.length haystack in
+  let nlen = String.length needle in
+  if nlen = 0 then true
+  else
+    let rec loop i =
+      if i + nlen > hlen then false
+      else if String.sub haystack i nlen = needle then true
+      else loop (i + 1)
+    in
+    loop 0
+
+let skip_unless_sqlite_version_supported () =
+  if not (Camavel_db.Pool.sqlite_version_supported ()) then (
+    Printf.eprintf
+      "SKIP: linked SQLite %s is older than %s (RETURNING is required)\n%!"
+      (Camavel_db.Pool.sqlite_version ())
+      Camavel_db.Pool.sqlite_minimum_version;
+    Alcotest.skip ())
+
+let test_sqlite_version_floor () =
+  Alcotest.(check string)
+    "minimum supported SQLite version" "3.35.0"
+    Camavel_db.Pool.sqlite_minimum_version;
+  Alcotest.(check bool)
+    "linked SQLite version is human readable" true
+    (let version = Camavel_db.Pool.sqlite_version () in
+     String.length version >= 5 && String.contains version '.');
+  (match Camavel_db.Pool.Internal.check_sqlite_version 3_034_001 with
+  | () -> Alcotest.fail "SQLite 3.34.1 unexpectedly passed the version check"
+  | exception Camavel_db.Error.Sqlite_version_too_old { current; minimum } ->
+      Alcotest.(check string) "reported current version" "3.34.1" current;
+      Alcotest.(check string) "reported minimum version" "3.35.0" minimum;
+      let rendered =
+        Printexc.to_string
+          (Camavel_db.Error.Sqlite_version_too_old { current; minimum })
+      in
+      Alcotest.(check bool)
+        "error names linked version" true
+        (contains_sub rendered "3.34.1");
+      Alcotest.(check bool)
+        "error names required version" true
+        (contains_sub rendered "3.35.0"));
+  Camavel_db.Pool.Internal.check_sqlite_version 3_035_000;
+  Camavel_db.Pool.Internal.check_sqlite_version 3_045_001;
+  if not (Camavel_db.Pool.sqlite_version_supported ()) then
+    Eio_main.run @@ fun stdenv ->
+    Eio.Switch.run @@ fun sw ->
+    let config =
+      Camavel_db.Pool.default_config (Uri.of_string "sqlite3::memory:")
+    in
+    match
+      Camavel_db.Pool.with_pool ~sw ~clock:stdenv#clock
+        ~stdenv:(stdenv :> Eio_unix.Stdenv.base)
+        ~config
+        (fun _ -> ())
+    with
+    | () -> Alcotest.fail "unsupported SQLite pool unexpectedly opened"
+    | exception Camavel_db.Error.Sqlite_version_too_old { current; minimum } ->
+        Alcotest.(check string)
+          "pool reports linked SQLite version"
+          (Camavel_db.Pool.sqlite_version ())
+          current;
+        Alcotest.(check string) "pool reports minimum version" "3.35.0" minimum
+
 let test_database_url_redaction () =
   match
     Camavel_db.Database_url.parse
@@ -127,6 +192,7 @@ let test_database_url_parse_and_redact_matrix () =
      has "sslmode=require" redacted 0)
 
 let test_sqlite_pool_ping_and_tx () =
+  skip_unless_sqlite_version_supported ();
   Eio_main.run @@ fun stdenv ->
   Eio.Switch.run @@ fun sw ->
   let cfg =
@@ -283,6 +349,8 @@ let () =
             test_database_url_redaction;
           Alcotest.test_case "database_url parse and redact matrix" `Quick
             test_database_url_parse_and_redact_matrix;
+          Alcotest.test_case "sqlite version floor enforcement" `Quick
+            test_sqlite_version_floor;
           Alcotest.test_case "sqlite pool ping and tx" `Quick
             test_sqlite_pool_ping_and_tx;
           Alcotest.test_case "job spec validation and backoff" `Quick

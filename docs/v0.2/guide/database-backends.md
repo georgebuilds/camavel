@@ -7,7 +7,7 @@ description: "Zero-Docker SQLite 3 WAL starter profile, canonical PostgreSQL 16 
 
 Camavel supports two SQL engines behind the same `Camavel_db` and `Camavel_migrations` APIs:
 
-1. **SQLite 3 (zero-Docker default for local development and tests):** Starts immediately with zero containers or external services.
+1. **SQLite 3.35+ (zero-Docker default for local development and tests):** Starts immediately with zero containers or external services. Camavel queries use `RETURNING`, introduced in SQLite 3.35.0; opening a SQLite pool against an older linked `libsqlite3` fails immediately with `Camavel_db.Error.Sqlite_version_too_old`.
 2. **PostgreSQL 16 (canonical production database):** Supports full advisory locking, `FOR UPDATE SKIP LOCKED`, `LISTEN`/`NOTIFY`, concurrent indexes, and `camavel db:check` catalog verification.
 
 ## Mandatory SQLite 3 starter pragmas

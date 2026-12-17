@@ -83,6 +83,28 @@ type t = {
 
 let active_tx_key : int64 Eio.Fiber.key = Eio.Fiber.create_key ()
 let escape_sql_literal s = String.split_on_char '\'' s |> String.concat "''"
+let sqlite_minimum_version = "3.35.0"
+let sqlite_minimum_version_number = 3_035_000
+
+let format_sqlite_version version_number =
+  Printf.sprintf "%d.%d.%d"
+    (version_number / 1_000_000)
+    (version_number / 1_000 mod 1_000)
+    (version_number mod 1_000)
+
+let sqlite_version () = format_sqlite_version (Sqlite3.sqlite_version ())
+
+let sqlite_version_supported () =
+  Sqlite3.sqlite_version () >= sqlite_minimum_version_number
+
+let check_sqlite_version version_number =
+  if version_number < sqlite_minimum_version_number then
+    raise
+      (Error.Sqlite_version_too_old
+         {
+           current = format_sqlite_version version_number;
+           minimum = sqlite_minimum_version;
+         })
 
 let exec_oneshot_conn (conn : Caqti_eio.connection) sql =
   let (module C : Caqti_eio.CONNECTION) = conn in
@@ -471,6 +493,9 @@ let with_pool ~sw ~clock ~stdenv ~(config : config) f =
     | Ok d -> d
     | Error msg -> invalid_arg ("Camavel_db.Pool.with_pool: " ^ msg)
   in
+  (match dialect with
+  | Dialect.Sqlite -> check_sqlite_version (Sqlite3.sqlite_version ())
+  | Dialect.Postgres -> ());
   let clock_res = (clock :> float Eio.Time.clock_ty Eio.Resource.t) in
   let caqti_env = (stdenv :> Caqti_eio.stdenv) in
   let st =
@@ -524,6 +549,7 @@ module Internal = struct
   let incr_active_txs pool = Atomic.incr pool.active_txs
   let decr_active_txs pool = Atomic.decr pool.active_txs
   let exec_oneshot = exec_oneshot_conn
+  let check_sqlite_version version_number = check_sqlite_version version_number
 end
 
 module Admin = struct

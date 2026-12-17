@@ -10,7 +10,7 @@ const pins = snapshotData.pins
 
 # Getting started
 
-Camavel is an MIT-licensed, Laravel-inspired full-stack web framework for OCaml. You can scaffold a new application, apply SQL migrations, run the live-reloading dev supervisor, and execute the test suite locally using SQLite 3 without Docker, then switch to PostgreSQL 16 through `.env` whenever you are ready.
+Camavel is an MIT-licensed, Laravel-inspired full-stack web framework for OCaml. You can scaffold a new application, apply SQL migrations, run the live-reloading dev supervisor, and execute the test suite locally using SQLite 3.35+ without Docker, then switch to PostgreSQL 16 through `.env` whenever you are ready.
 
 ## Pinned toolchain
 
@@ -27,6 +27,7 @@ The workspace locks exact compiler, build, and runtime versions in `camavel.opam
 | Melange | `{{ pins.melange }}` | Dual-mode JS emission for `camavel_shared` and `--melange` frontends |
 | Node.js | `{{ pins.node }}+` | Vite 6, Vue 3 / React 19, `vue-tsc`, and `tsc` toolchain |
 | `@inertiajs/vue3` / `@inertiajs/react` | `{{ pins.inertiaVue }}` (`{{ pins.inertia }}`) | Inertia v3 Vue 3, TypeScript React, and Melange + `reason-react` client adapters |
+| SQLite | `{{ pins.sqliteEngineMin }}+` | Zero-Docker default database (`RETURNING` requires 3.35.0+) |
 | PostgreSQL | `{{ pins.postgres }}` | Canonical production and `db:check` database |
 
 ## Install system libraries

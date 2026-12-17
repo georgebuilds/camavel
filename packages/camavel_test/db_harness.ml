@@ -32,7 +32,20 @@ let apply_migrations_dir ~sw ~(stdenv : Eio_unix.Stdenv.base) ~migrations_dir
 let remove_if_exists path =
   if Sys.file_exists path then try Sys.remove path with _ -> ()
 
+let sqlite_version () = Camavel_db.Pool.sqlite_version ()
+let sqlite_supports_returning () = Camavel_db.Pool.sqlite_version_supported ()
+
+let skip_unless_sqlite_returning () =
+  if not (sqlite_supports_returning ()) then (
+    Printf.eprintf
+      "Camavel_test.Db_harness: skipping SQLite test because linked SQLite %s \
+       is older than %s (RETURNING is required)\n\
+       %!"
+      (sqlite_version ()) Camavel_db.Pool.sqlite_minimum_version;
+    Alcotest.skip ())
+
 let with_sqlite_pool ?(max_size = 4) ?migrations_dir fn =
+  skip_unless_sqlite_returning ();
   Harness.run_eio (fun stdenv ->
       let suffix = next_unique_suffix () in
       let db_path =

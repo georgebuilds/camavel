@@ -1,3 +1,11 @@
+let skip_unless_sqlite_returning () =
+  if not (Camavel_db.Pool.sqlite_version_supported ()) then (
+    Printf.eprintf
+      "SKIP: SQLite %s is older than %s (RETURNING is required)\n%!"
+      (Camavel_db.Pool.sqlite_version ())
+      Camavel_db.Pool.sqlite_minimum_version;
+    Alcotest.skip ())
+
 let find_camavel_bin () =
   let candidates =
     [
@@ -71,6 +79,7 @@ let read_fd_all fd =
   s
 
 let test_schedule_list_and_run_cli_json () =
+  skip_unless_sqlite_returning ();
   let camavel_bin = find_camavel_bin () in
   let app_bin = find_app_bin () in
   let mdir = find_migrations_dir () in
@@ -208,6 +217,7 @@ let test_schedule_list_and_run_cli_json () =
         (member "data" j_r2 |> member "skippedOverlappingCount" |> to_int))
 
 let test_schedule_work_sigterm_wakeup_and_drain () =
+  skip_unless_sqlite_returning ();
   (* 1. In-process Schedule.work graceful SIGTERM wakeup < 100ms + active task drain *)
   Eio_main.run (fun stdenv ->
       Eio.Switch.run (fun sw ->

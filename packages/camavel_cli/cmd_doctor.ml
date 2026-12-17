@@ -359,7 +359,7 @@ let check_sqlite3 (r : probe_runner) : check_result =
   | None ->
       {
         id = "sqlite3";
-        label = "SQLite 3 CLI and C library";
+        label = "SQLite 3 CLI";
         required = true;
         status = Fail;
         detected = None;
@@ -375,7 +375,7 @@ let check_sqlite3 (r : probe_runner) : check_result =
         when compare_ver (maj, min, patch) (3, 35, 0) >= 0 ->
           {
             id = "sqlite3";
-            label = "SQLite 3 CLI and C library";
+            label = "SQLite 3 CLI";
             required = true;
             status = Pass;
             detected = Some tok;
@@ -385,7 +385,7 @@ let check_sqlite3 (r : probe_runner) : check_result =
       | _ ->
           {
             id = "sqlite3";
-            label = "SQLite 3 CLI and C library";
+            label = "SQLite 3 CLI";
             required = true;
             status = Fail;
             detected = Some raw;

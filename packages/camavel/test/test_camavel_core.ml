@@ -493,6 +493,7 @@ let test_validation_qcheck_500 () =
 (* ---- Services_and_env suite ---- *)
 
 let test_services_and_live_env () =
+  Camavel_test.Db_harness.skip_unless_sqlite_returning ();
   Eio_main.run @@ fun stdenv ->
   Eio.Switch.run @@ fun sw ->
   let root_fs = Eio.Stdenv.fs stdenv in

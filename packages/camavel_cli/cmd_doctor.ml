@@ -349,8 +349,7 @@ let check_node_and_npm (r : probe_runner) : check_result =
         status = Fail;
         detected = None;
         expected;
-        remediation =
-          Some "Install Node.js >= 22.12.0 and npm for Vite builds.";
+        remediation = Some "Install Node.js >= 22.12.0 and npm for Vite builds.";
       }
 
 let check_sqlite3 (r : probe_runner) : check_result =

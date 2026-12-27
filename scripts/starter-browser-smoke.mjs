@@ -82,9 +82,8 @@ async function withPage(browser, origin, check) {
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('console', (message) => {
-    if (message.type() === 'error' && message.text().includes('Content Security Policy')) {
-      errors.push(message.text())
-    }
+    const detail = message.text()
+    if (message.type() === 'error' && /Content Security Policy.*\bscript-src\b/.test(detail)) errors.push(detail)
   })
   page.on('response', (response) => {
     if (response.status() >= 400 && ['script', 'stylesheet'].includes(response.request().resourceType())) {

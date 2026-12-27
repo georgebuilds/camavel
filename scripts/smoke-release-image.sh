@@ -41,11 +41,24 @@ docker run --rm --network none --read-only --entrypoint /bin/sh "$image" -ec '
     done
     camavel --version
 '
-"${compose[@]}" up --detach --no-build --wait --wait-timeout 120
+# Compose startup waits for the database, migrations, and the web readiness
+# gate declared by Caddy. Check the non-HTTP processes separately.
+timeout 120 "${compose[@]}" up --detach --no-build
 for service in migrate worker scheduler; do
     container=$("${compose[@]}" ps --all --quiet "$service")
-    test "$(docker inspect -f '{{json .Config.Healthcheck.Test}}' "$container")" = '["NONE"]'
+    expected=running
+    if [[ "$service" == migrate ]]; then expected=exited; fi
+    docker inspect -f '{{json .State}}' "$container" | python3 -c '
+import json
+import sys
+
+state = json.load(sys.stdin)
+assert state.get("Health") is None, state
+assert state["Status"] == sys.argv[1] and state["ExitCode"] == 0, state
+' "$expected"
 done
 "${compose[@]}" exec -T web /usr/local/bin/camavel healthcheck --probe readiness
 "${compose[@]}" exec -T web /usr/local/bin/camavel db:check
+curl --insecure --fail --silent --show-error --retry 15 --retry-delay 1 \
+    --retry-all-errors --max-time 3 "https://localhost:$port/readyz" > /dev/null
 node scripts/starter-browser-smoke.mjs --url "https://localhost:$port"

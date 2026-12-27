@@ -2,7 +2,7 @@
 (using melange 1.0)
 
 (name camavel)
-(version 0.3.0)
+(version 0.3.1)
 (generate_opam_files true)
 (license MIT)
 (authors "George Fernandez and contributors")

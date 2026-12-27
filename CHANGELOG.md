@@ -6,6 +6,27 @@ Camavel follows pre-1.0 Semantic Versioning across all eighteen opam packages, w
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-27
+
+### Upgrade
+
+- Use Node.js 22.12.0 or later for the Vite 8 starters. The existing Camavel application dependency range `>= 0.3.0` and `< 0.4.0` covers this release.
+
+### Changed
+
+- Build the release image and standalone Dockerfiles on Debian 13 with opam 2.6.1 and verify the stripped native executables in the runtime image.
+- Upgrade the Vue, TypeScript React, and Melange starters to Vite 8. Vue uses TypeScript 6 with `vue-tsc`. The React starter loads pages on demand and both React starters load Fast Refresh from their entry modules under the default development Content Security Policy.
+- Test PostgreSQL 19 alongside 16 and rehearse a transactional restore and rollback with disposable volumes. The production Compose database uses PostgreSQL 16.
+
+### Fixed
+
+- Wait for PostgreSQL TCP readiness before migrations and check the worker and scheduler process state without an HTTP probe.
+- Keep the email address and clear the password after a rejected sign-in in the Melange starter. Chromium exercises authentication, Vite manifests, and live updates on all three generated starters.
+
+### Packages
+
+This release provides the eighteen MIT-licensed opam packages in six GitHub release archives. The five production drivers have independent archives.
+
 ## [0.3.0] - 2026-12-17
 
 ### Upgrade

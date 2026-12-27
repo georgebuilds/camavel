@@ -58,7 +58,7 @@ dune runtest packages/camavel_inertia packages/camavel_inertia_melange
 node scripts/verify-inertia-fixtures.mjs --selftest --json
 node scripts/verify-inertia-fixtures.mjs --json
 python3 scripts/verify-opam-release.py --selftest --json
-python3 scripts/verify-opam-release.py --version 0.3.0 --out-dir /tmp/camavel-opam-dryrun --lint-warnings=+all --json
+python3 scripts/verify-opam-release.py --out-dir /tmp/camavel-opam-dryrun --lint-warnings=+all --json
 python3 scripts/audit-licenses.py --mode minimum --package camavel_cli --dune-dir . --json
 OCAMLPATH="$PWD/_build/install/default/lib" dune build --profile ci --workspace "$PWD/dune-workspace.s3" --root drivers/s3 @all @install @runtest @check @fmt
 OCAMLPATH="$PWD/_build/install/default/lib" dune build --profile ci --workspace "$PWD/dune-workspace.drivers" --root drivers @all @install @runtest @check @fmt

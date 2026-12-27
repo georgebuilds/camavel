@@ -81,6 +81,11 @@ async function withPage(browser, origin, check) {
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
+  page.on('console', (message) => {
+    if (message.type() === 'error' && message.text().includes('Content Security Policy')) {
+      errors.push(message.text())
+    }
+  })
   page.on('response', (response) => {
     if (response.status() >= 400 && ['script', 'stylesheet'].includes(response.request().resourceType())) {
       errors.push(`${response.status()} ${response.url()}`)
@@ -169,6 +174,8 @@ async function checkStarter(browser, name) {
           page.waitForResponse((response) =>
             new URL(response.url()).pathname.endsWith('/@vite/client') && response.ok()),
           page.waitForEvent('console', (message) => message.text() === '[vite] connected.'),
+          ...(name === 'vue' ? [] : [page.waitForResponse((response) =>
+            new URL(response.url()).pathname === '/@react-refresh' && response.ok())]),
           page.goto('/login'),
         ])
         await page.getByRole('heading', { name: 'Sign in', exact: true }).waitFor()

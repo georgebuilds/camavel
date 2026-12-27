@@ -57,7 +57,7 @@ let make_handler ?inertia_assets env =
           ~asset_version:"melange-v1" ()
   in
   Starter_app.Application.make_handler ~inertia_assets:assets
-    ~entry_key:"resources/js/app.js" ~react_refresh:true
+    ~entry_key:"resources/js/app.js"
     ~password_cost:Auth_harness.fast_password_cost env
 
 let build_multipart ~boundary ~filename ~content_type ~bytes ~visibility =
@@ -261,7 +261,7 @@ let test_auth_posts_patch_locking_and_attachments _dialect pool =
     Yojson.Safe.Util.(
       member "attachments" after_del_page.props |> to_list |> List.length);
 
-  (* 6. React Refresh preamble emitted in dev mode with react_refresh = true *)
+  (* 6. The Vite entry imports Fast Refresh under the dev CSP. *)
   let dev_origin = "http://127.0.0.1:18351" in
   let dev_env = make_env ~sw ~stdenv ~pool ~dev_vite_origin:dev_origin () in
   let dev_assets =
@@ -289,9 +289,8 @@ let test_auth_posts_patch_locking_and_attachments _dialect pool =
   let r_dev_idx = Client.get_route dev_client Web_paths.posts_index () in
   Client.assert_status 200 r_dev_idx;
   Alcotest.(check bool)
-    "dev HTML includes /@react-refresh preamble" true
-    (contains_sub ~haystack:r_dev_idx.body
-       ~needle:"http://127.0.0.1:18351/@react-refresh"
+    "dev HTML loads the Vite entry without an inline preamble" true
+    ((not (contains_sub ~haystack:r_dev_idx.body ~needle:"/@react-refresh"))
     && contains_sub ~haystack:r_dev_idx.body
          ~needle:"http://127.0.0.1:18351/resources/js/app.js")
 
@@ -302,6 +301,6 @@ let () =
       ( "starter_melange",
         Camavel_test.Db_harness.dual_dialect_cases ~migrations_dir:mdir
           "Auth, Posts CRUD, 3-state Patch.t, optimistic locking, attachments, \
-           and React Refresh HTML"
+           and Vite HTML"
           test_auth_posts_patch_locking_and_attachments );
     ]

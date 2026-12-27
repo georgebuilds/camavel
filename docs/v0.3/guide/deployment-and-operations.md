@@ -13,7 +13,7 @@ The production `Dockerfile` separates build-time toolchains from the runtime con
 
 1. **OCaml native builder (`ocaml/opam:debian-13-ocaml-5.5`).** Selects bundled opam `2.6.1` explicitly, updates the container's opam root, and installs the repository dependencies with `--locked`. OCaml remains at `5.5.2`. Generated standalone applications resolve published dependencies from their generated `.opam` manifests. The build strips both ELF binaries and retains the Argon2 dependency required by password authentication.
 2. **Vite asset builder (`node:22-trixie-slim`).** Installs the npm lockfile and builds content-hashed bundles and `public/build/.vite/manifest.json`. Vue and TypeScript React also run `npm run typecheck`.
-3. **Minimal non-root runtime (`debian:trixie-slim`, UID `10001:10001`).** Installs `ca-certificates`, `libargon2-1`, `libffi8`, `libgmp10`, `libpq5`, and `libsqlite3-0` plus their package dependencies. The final image checks both binaries for unresolved shared libraries and checks that the web binary loads `libargon2.so.1`.
+3. **Minimal non-root runtime (`debian:trixie-slim`, UID `10001:10001`).** Installs `ca-certificates`, `libargon2-1`, `libffi8`, `libpq5`, and `libsqlite3-0` plus their package dependencies. The final image checks both binaries for unresolved shared libraries and checks that the web binary loads `libargon2.so.1`.
 
 Build the release image from the repository root. The generated standalone Dockerfiles require the application's Camavel package versions to be available in the builder's opam repository.
 
@@ -23,7 +23,7 @@ docker build -t camavel-app:release .
 
 Optional S3, SMTP, Redis, OAuth, and TLS driver overlays remain excluded by default via the root `dune-workspace` (`(dirs :standard \ drivers)`). Pass `--build-arg DUNE_WORKSPACE=dune-workspace.drivers` (or `dune-workspace.tls` for TLS alone) only when your application opts into those packages.
 
-CI exercises the release image under the production Compose stack with fresh volumes. Chromium registers an account, rejects an incorrect password, and signs in over HTTPS with persistent database sessions.
+CI exercises the release image under the production Compose stack with fresh volumes. The database health check waits for TCP connections before migrations start. Chromium registers an account, rejects an incorrect password, and signs in over HTTPS with persistent database sessions.
 
 ## PostgreSQL 16 to 19 backup and restore rehearsal
 
@@ -36,7 +36,7 @@ opam exec -- dune build packages/camavel_cli/bin/main.exe starter/bin/main.exe
 opam exec -- bash scripts/rehearse-postgres-upgrade.sh
 ```
 
-The script migrates an isolated 16 cluster, seeds account and session rows, dumps the database, and restores it in a single transaction on a newly initialized 19 volume. It checks that the 19 image rejects the old cluster, a truncated archive fails without leaving the application schema, the valid restore passes `migrate:check-drift` and `db:check`, and the restored rows persist after a container replacement. It also restarts the original 16 cluster and confirms its data is intact.
+The script migrates an isolated 16 cluster, seeds account and session rows, dumps the database, and restores it in a single transaction on a newly initialized 19 volume. It checks that the 19 image rejects the old cluster and that a truncated archive and a schema conflict both fail without leaving a partial restore. The valid restore passes `migrate:check-drift` and `db:check`, and the restored rows persist after a container replacement. The script also restarts the original 16 cluster and confirms its data is intact.
 
 For your own migration rehearsal, provision a fresh 19 volume with the parent mount, restore the required roles and database settings, and validate extensions and representative application data. Pause writers before taking the final backup. Preserve the stopped 16 cluster for rollback and keep its volume attached only to PostgreSQL 16. If 19 has accepted writes, plan reconciliation before restarting 16. [PostgreSQL major-version upgrade policy](https://www.postgresql.org/support/versioning/)
 
@@ -65,7 +65,7 @@ let verify_key_quality (raw_key : string) =
 
 Slim runtime images do not install `curl` or `wget`, and they do not carry `dune` or `_build/`:
 
-- **Built-in HTTP probes (`camavel healthcheck`):** Container `HEALTHCHECK` definitions call `/usr/local/bin/camavel healthcheck --probe liveness` (`/healthz`) or `--probe readiness` (`/readyz`). Exit codes are `0` on HTTP `200`, `1` on non-`200` (such as `503` while draining), `2` on malformed flags or URLs, and `4` on connection refusal or timeout.
+- **Built-in HTTP probes (`camavel healthcheck`):** The image probes `/healthz` and Compose uses `/readyz` for the web service. Compose tracks process status for migrations, queue workers, and the scheduler, which do not listen for HTTP probes. Exit codes are `0` on HTTP `200`, `1` on non-`200` (such as `503` while draining), `2` on malformed flags or URLs, and `4` on connection refusal or timeout.
 - **Direct PID 1 signal delivery (`CAMAVEL_APP_BIN`):** When `camavel queue:work` or `camavel schedule:work` runs inside a container, `Camavel_cli.App_introspect` resolves `CAMAVEL_APP_BIN` (falling back to `./bin/main.exe` and `/usr/local/bin/camavel-web`) and replaces the CLI process image via `Unix.execve`. Container `SIGTERM` and `SIGKILL` signals therefore reach the Eio runtime directly without an intermediate wrapper process.
 
 ## Optional in-app pure-OCaml TLS (`camavel_driver_tls`)

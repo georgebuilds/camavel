@@ -95,7 +95,7 @@ Scaffold an OCaml frontend with `camavel new ./my-app --melange`. `Camavel_inert
 - **Direct `Contract.t` decoding (`Contract_melange`):** Interprets `Camavel_shared.Contract.t` directly against browser `Js.Json.t` values, accepting native JS `BigInt`, `{"$bigint": "..."}`, and canonical base-10 strings while rejecting bare IEEE-754 numbers for `int64_bigint` and preserving 3-state `Patch.t` (`Keep` omits the key, `Clear` sends `null`, `Set v` sends encoded `v`).
 - **Typed `Int64` IDs (`Camavel_shared.Ids.Make_int64_id`):** Represents 64-bit integer identifiers losslessly as branded base-10 strings on the wire with signed 64-bit overflow rejection on both native OCaml and Melange.
 - **Typed components and forms:** Mount pages with `Camavel_inertia_melange.App.mount`, render navigation links using `Camavel_shared.Route.url` directly in OCaml, attach `data-*` attributes via `Dom_attrs`, and drive validated `PATCH` and `POST` forms with `use_form`.
-- **Vite React Fast Refresh:** Set `~react_refresh:true` in `Camavel_inertia.Config.make` (enabled automatically in `starter-melange` and `camavel new --melange`). The server emits the `/@react-refresh` preamble only in development when `dev_vite_origin = Some _`, leaving production HTML and Vue 3 output untouched.
+- **Vite React Fast Refresh:** The React and Melange starters import `@vitejs/plugin-react/preamble` from their Vite entry modules. The Vite dev server supplies the preamble and the default Camavel Content Security Policy permits it as an external module.
 - **Unified dev watch:** `camavel dev` watches both `bin/main.bc` and `@melange` inside a single Dune RPC daemon so frontend `.mlx` edits emit JS into `_build/default/.../frontend/output/` for Vite HMR without restarting the backend worker. `vite.config.js` includes `melangeNpmResolver` so Rollup and Vite resolve Melange runtime modules cleanly in both dev and production builds.
 
 ### Direct `Contract.t` decoding with `Contract_melange`
@@ -297,12 +297,12 @@ Use Node.js 22.12.0 or later for the Vite 8 starters. Vue uses `@vitejs/plugin-v
 
 `Camavel_inertia.Vite` resolves assets automatically:
 
-- When `CAMAVEL_VITE_ORIGIN` is set (automatically injected by `camavel dev`, defaulting to port `18350` on Vue 3, `18351` on Melange, and `18352` on TypeScript React), root shells load `@vite/client` (preceded by `/@react-refresh` when `react_refresh:true`) and the configured entry (`resources/js/app.ts` on Vue 3, `resources/js/app.tsx` on TypeScript React, or `resources/js/app.js` on Melange) directly from Vite HMR.
+- When `CAMAVEL_VITE_ORIGIN` is set (automatically injected by `camavel dev`, defaulting to port `18350` on Vue 3, `18351` on Melange, and `18352` on TypeScript React), root shells load `@vite/client` and the configured entry (`resources/js/app.ts` on Vue 3, `resources/js/app.tsx` on TypeScript React, or `resources/js/app.js` on Melange) directly from Vite HMR.
 - In production, `Camavel_inertia.Vite` reads `public/build/.vite/manifest.json`, emits hashed CSS `<link>` and deferred `<script type="module">` tags, and hashes the manifest into `asset_version`.
 
 Set `base: command === "build" ? "/build/" : "/"` when updating an older app's Vite config. Vite 8 serves the development client and entry under its configured base. The root development base keeps Camavel's script URLs valid, while the production base serves bundles under `/build/`.
 
-Camavel's React Refresh preamble handles the named runtime exports in `@vitejs/plugin-react` 6 and the default runtime export in older plugin releases.
+Custom React applications can opt into the inline preamble with `~react_refresh:true` if their development CSP already permits it. This preamble supports both the named runtime exports in `@vitejs/plugin-react` 6 and the default runtime export in older releases.
 
 ### Confined static file streaming and byte ranges (`Camavel_http.Static`)
 

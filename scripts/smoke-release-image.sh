@@ -41,7 +41,11 @@ docker run --rm --network none --read-only --entrypoint /bin/sh "$image" -ec '
     done
     camavel --version
 '
-"${compose[@]}" up --no-build --wait --wait-timeout 120
+"${compose[@]}" up --detach --no-build --wait --wait-timeout 120
+for service in migrate worker scheduler; do
+    container=$("${compose[@]}" ps --all --quiet "$service")
+    test "$(docker inspect -f '{{json .Config.Healthcheck.Test}}' "$container")" = '["NONE"]'
+done
 "${compose[@]}" exec -T web /usr/local/bin/camavel healthcheck --probe readiness
 "${compose[@]}" exec -T web /usr/local/bin/camavel db:check
 node scripts/starter-browser-smoke.mjs --url "https://localhost:$port"

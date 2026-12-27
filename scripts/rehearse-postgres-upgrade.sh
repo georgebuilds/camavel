@@ -112,6 +112,17 @@ if docker exec -i "$target_db" pg_restore -U postgres -d camavel \
 fi
 test "$(sql "$target_db" -Atc "SELECT to_regclass('public.users') IS NULL;")" = t
 
+# A schema conflict after earlier DDL must roll back the entire restore.
+sql "$target_db" -qc 'CREATE TABLE users (sentinel text);'
+if docker exec -i "$target_db" pg_restore -U postgres -d camavel \
+    --single-transaction --exit-on-error < "$work/camavel.dump" > "$work/conflict.log" 2>&1; then
+    echo 'pg_restore accepted a target with a conflicting users table' >&2
+    exit 1
+fi
+grep -F 'relation "users" already exists' "$work/conflict.log"
+test "$(sql "$target_db" -Atc "SELECT to_regclass('public.sessions') IS NULL;")" = t
+sql "$target_db" -qc 'DROP TABLE users;'
+
 docker exec -i "$target_db" pg_restore -U postgres -d camavel \
     --single-transaction --exit-on-error < "$work/camavel.dump"
 camavel_db "$target_db" migrate:check-drift --migrations-dir starter/database/migrations

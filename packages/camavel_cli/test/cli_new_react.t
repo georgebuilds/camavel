@@ -38,7 +38,8 @@ Tests for camavel new --react scaffolding, conflict rejection, doctor probes, mi
   > assert pkg["devDependencies"]["vite"] == "8.4.6"
   > assert pkg["devDependencies"]["@vitejs/plugin-react"] == "6.4.0"
   > assert pkg["engines"]["node"] == ">=22.12.0"
-  > assert (root / "resources/js/app.tsx").exists()
+  > entry = (root / "resources/js/app.tsx").read_text(encoding="utf-8")
+  > assert 'import "@vitejs/plugin-react/preamble";' in entry
   > assert (root / "resources/js/lib/usePatchForm.ts").exists()
   > assert (root / "resources/js/pages/Posts/Edit.tsx").exists()
   > assert (root / "resources/js/generated/patch.ts").exists()
@@ -50,7 +51,7 @@ Tests for camavel new --react scaffolding, conflict rejection, doctor probes, mi
   > assert "Acme_react_shared" in bin_main and "Acme_react_app" in bin_main
   > assert "Starter_shared" not in bin_main and "Starter_app" not in bin_main
   > app_ml = (root / "app/application.ml").read_text(encoding="utf-8")
-  > assert "?(react_refresh = true)" in app_ml
+  > assert "?(react_refresh = false)" in app_ml
   > assert "resources/js/app.tsx" in app_ml
   > dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
   > assert "npm run typecheck" in dockerfile and "npm run build" in dockerfile

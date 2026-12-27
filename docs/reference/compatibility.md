@@ -78,7 +78,7 @@ Production runtime images install only the shared runtime libraries (zero compil
 
 ```bash
 apt-get install -y --no-install-recommends \
-  ca-certificates libpq5 libargon2-1 libsqlite3-0 libffi8 libgmp10
+  ca-certificates libpq5 libargon2-1 libsqlite3-0 libffi8
 ```
 
 ### Why `camavel_db.pg_bytecode_shim` and `camavel.argon2_preload` exist

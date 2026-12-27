@@ -1,6 +1,6 @@
 (* MIT License. Live integration test proving camavel dev in a React_ts project
    defaults Vite to port 18352, emits frontend="react-ts" in supervisor_started,
-   propagates CAMAVEL_VITE_ORIGIN to the OCaml worker, serves /@react-refresh
+   propagates CAMAVEL_VITE_ORIGIN to the OCaml worker, serves the Vite entry
    before /@vite/client in dev HTML, and performs zero-drop backend swaps. *)
 
 let find_repo_root () =
@@ -285,7 +285,7 @@ let () =
           if extract_header r1 "X-Camavel-Gen" <> Some "1" then
             failwith "Expected X-Camavel-Gen: 1 on initial worker";
 
-          (* 4. Verify CAMAVEL_VITE_ORIGIN propagation and /@react-refresh before /@vite/client *)
+          (* 4. Verify the Vite client and entry in the backend-rendered HTML. *)
           let login_html = http_get ~port ~path:"/login" in
           if not (String.starts_with ~prefix:"HTTP/1.1 200" login_html) then
             failwith ("Expected 200 on GET /login, got: " ^ login_html);
@@ -295,28 +295,15 @@ let () =
           let refresh_needle = expected_origin ^ "/@react-refresh" in
           let client_needle = expected_origin ^ "/@vite/client" in
           let entry_needle = expected_origin ^ "/resources/js/app.tsx" in
-          let idx_refresh =
-            match
-              find_substring_index ~haystack:login_html ~needle:refresh_needle
-            with
-            | Some i -> i
-            | None ->
-                failwith
-                  ("Dev HTML missing " ^ refresh_needle ^ ":\n" ^ login_html)
-          in
-          let idx_client =
-            match
-              find_substring_index ~haystack:login_html ~needle:client_needle
-            with
-            | Some i -> i
-            | None ->
-                failwith
-                  ("Dev HTML missing " ^ client_needle ^ ":\n" ^ login_html)
-          in
-          if idx_refresh >= idx_client then
-            failwith
-              "Expected /@react-refresh preamble before /@vite/client in dev \
-               HTML";
+          if
+            Option.is_some
+              (find_substring_index ~haystack:login_html ~needle:refresh_needle)
+          then
+            failwith "The React entry should load its own Fast Refresh preamble";
+          if
+            Option.is_none
+              (find_substring_index ~haystack:login_html ~needle:client_needle)
+          then failwith ("Dev HTML missing " ^ client_needle);
           if
             Option.is_none
               (find_substring_index ~haystack:login_html ~needle:entry_needle)
@@ -342,8 +329,7 @@ let () =
           if extract_header r2 "X-Camavel-Gen" <> Some "2" then
             failwith "Expected X-Camavel-Gen: 2 after backend controller edit";
           Printf.printf
-            "test_react_dev_hmr: PASS (frontend=react-ts, vitePort=%d, \
-             /@react-refresh preamble before /@vite/client, zero-drop swap to \
-             gen 2)\n\
+            "test_react_dev_hmr: PASS (frontend=react-ts, vitePort=%d, Vite \
+             client and entry, zero-drop swap to gen 2)\n\
              %!"
             expected_vite_port))

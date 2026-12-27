@@ -98,7 +98,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates \
       libargon2-1 \
       libffi8 \
-      libgmp10 \
       libpq5 \
       libsqlite3-0 \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* \

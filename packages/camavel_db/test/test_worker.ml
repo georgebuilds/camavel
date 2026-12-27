@@ -232,12 +232,13 @@ let test_pg_listener_auto_reconnect () =
                     Ok (Camavel_db.Jobs.enqueue tx spec "warmup-before-drop"))));
           Eio.Promise.await warmup_done_p;
           Eio.Time.sleep clock 0.05;
-          (* Terminate the dedicated listener backend via pg_terminate_backend *)
+          (* Wait for the old listener to exit before committing the next job.
+             A termination signal alone can race with the job's NOTIFY. *)
           let term_sql =
             Printf.sprintf
-              "SELECT count(*)::int FROM (SELECT pg_terminate_backend(pid) \
-               FROM pg_stat_activity WHERE application_name = '%s' AND pid <> \
-               pg_backend_pid()) AS t"
+              "SELECT count(*) FILTER (WHERE pg_terminate_backend(pid, \
+               2000))::int FROM pg_stat_activity WHERE application_name = '%s' \
+               AND pid <> pg_backend_pid()"
               listener_app_name
           in
           let killed =

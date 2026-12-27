@@ -145,9 +145,9 @@ async function checkStarter(browser, name) {
   const app = join(temporary, 'browser-starter')
   try {
     run(cli, ['new', app, ...flag, '--db', 'sqlite', '--framework-path', repo], repo)
-    run('npm', ['ci', '--strict-peer-deps', '--no-audit', '--no-fund'], app)
+    run('npm', ['ci', '--prefer-offline', '--strict-peer-deps', '--no-audit', '--no-fund'], app)
     run(cli, ['migrate'], app)
-    run('dune', ['build', '-j', '4', 'bin/main.exe', ...(name === 'melange' ? ['@melange'] : [])], app)
+    run('dune', ['build', '-j', '4', 'bin/main.exe', 'bin/main.bc', ...(name === 'melange' ? ['@melange'] : [])], app)
     run('npm', ['run', 'build'], app)
 
     const manifest = JSON.parse(readFileSync(join(app, 'public/build/.vite/manifest.json'), 'utf8'))

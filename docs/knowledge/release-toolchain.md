@@ -1,5 +1,7 @@
 ---
+type: "architecture"
 title: "Production image and starter toolchain"
+description: "Debian 13 release images, PostgreSQL major upgrades, and the Vite starter toolchain."
 tags: [deployment, docker, postgres, frontend]
 ---
 

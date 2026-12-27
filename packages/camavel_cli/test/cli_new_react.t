@@ -35,7 +35,9 @@ Tests for camavel new --react scaffolding, conflict rejection, doctor probes, mi
   > assert pkg["dependencies"]["@inertiajs/react"] == "3.11.0"
   > assert pkg["dependencies"]["react"] == "19.1.10"
   > assert pkg["devDependencies"]["typescript"] == "5.9.3"
-  > assert pkg["devDependencies"]["vite"] == "6.4.6"
+  > assert pkg["devDependencies"]["vite"] == "8.4.6"
+  > assert pkg["devDependencies"]["@vitejs/plugin-react"] == "6.4.0"
+  > assert pkg["engines"]["node"] == ">=22.12.0"
   > assert (root / "resources/js/app.tsx").exists()
   > assert (root / "resources/js/lib/usePatchForm.ts").exists()
   > assert (root / "resources/js/pages/Posts/Edit.tsx").exists()
@@ -52,6 +54,8 @@ Tests for camavel new --react scaffolding, conflict rejection, doctor probes, mi
   > assert "resources/js/app.tsx" in app_ml
   > dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
   > assert "npm run typecheck" in dockerfile and "npm run build" in dockerfile
+  > assert "debian-13-ocaml-5.5" in dockerfile and "debian:trixie-slim" in dockerfile
+  > assert "/usr/bin/opam-2.6 --version" in dockerfile and "2.6.1" in dockerfile
   > pg_env = (Path("acme-react-pg") / ".env").read_text(encoding="utf-8")
   > assert "DB_CONNECTION=postgres" in pg_env and "postgresql://" in pg_env
   > print("react_scaffold_invariants_ok")

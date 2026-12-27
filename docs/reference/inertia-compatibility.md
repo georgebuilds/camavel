@@ -17,7 +17,7 @@ description: "Audited Inertia v3 protocol compatibility matrix across Camavel_in
 
 ## Capability tiers
 
-- **`Supported`:** Implemented, documented, and backed by one or more deterministic `PV3-*` golden wire fixtures verified on the OCaml server (`test_protocol_v3_fixtures.ml`), in Node 22 against `@inertiajs/core@3.11.0` (`scripts/verify-inertia-fixtures.mjs`), and in Melange (`test_protocol_v3_melange.ml`).
+- **`Supported`:** Implemented, documented, and backed by one or more deterministic `PV3-*` golden wire fixtures verified on the OCaml server (`test_protocol_v3_fixtures.ml`), in Node 22 against `@inertiajs/core@3.12.0` (`scripts/verify-inertia-fixtures.mjs`), and in Melange (`test_protocol_v3_melange.ml`).
 - **`Experimental`:** Available in `0.1.x` for early adopters and covered by unit tests, with client ergonomic details still settling before `1.0`.
 - **`Planned`:** Explicitly scheduled for a dedicated upcoming release, with the supported pattern to use today listed in the table.
 

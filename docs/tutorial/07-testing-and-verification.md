@@ -98,7 +98,7 @@ dune exec camavel -- skills:check --include-docs --json
 # 8. Vue 3 + TypeScript strict typecheck (vue-tsc)
 npm --prefix starter run typecheck
 
-# 9. Production Vite 6 frontend bundle
+# 9. Production Vite 8 frontend bundle
 npm --prefix starter run build
 
 # 10. VitePress documentation site + /llms.txt + /llms-full.txt build

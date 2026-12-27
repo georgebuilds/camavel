@@ -9,7 +9,7 @@ This repository pins:
 - OCaml `5.5.2` and Dune `3.25.0` (locked in `camavel.opam.locked`, `drivers/s3/camavel_driver_s3.opam.locked`, and `drivers/smtp/camavel_driver_smtp.opam.locked`)
 - `ocamlformat` `0.30.0` (configured via `.ocamlformat`) and `odoc` `3.2.2` (scoped to `:with-doc`)
 - Melange `7.0.1-55`, `mlx` `0.12`, `reason-react` `0.17.0`, and `reason-react-ppx` `0.17.0`
-- Node `22+` and npm
+- Node `22.12.0+` and npm
 - Native `libpq`, `sqlite3` (`>= 3.35.0`), `libargon2`, and `libffi` headers and shared libraries
 - SQLite `3.35+` (zero-Docker default) and PostgreSQL `16+` (optional for local SQLite tests; required for the full PostgreSQL integration suite and `camavel db:check`)
 
@@ -34,7 +34,7 @@ Run the zero-Docker test suite (unit, property, cram CLI, and SQLite 3 WAL parit
 dune runtest
 ```
 
-Run live PostgreSQL 16 integration, migration drift, and `db:check` verification (with PostgreSQL 16 running on `DATABASE_URL`):
+Run live integration tests, migration drift checks, and `db:check` with PostgreSQL 16 or 19 running on `DATABASE_URL`:
 
 ```bash
 DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/camavel_test \

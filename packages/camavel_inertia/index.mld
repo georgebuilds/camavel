@@ -4,7 +4,7 @@
 reloads, deferred/merged/scroll props, Precognition live validation, history
 encryption and clearing, opt-in Node.js SSR sidecar integration, version
 mismatch 409 conflicts, 303 redirects, shared props, and error bags) together
-with Vite 6 development server and production manifest resolution.
+with Vite 8 development server and production manifest resolution.
 
 {1 Core entry points}
 
@@ -18,7 +18,7 @@ with Vite 6 development server and production manifest resolution.
   ([Precognition: true], [Precognition-Validate-Only], [204] / [422] responses).
 - {!Camavel_inertia.Ssr}: Opt-in Node.js SSR sidecar client over loopback HTTP
   or Unix sockets with bounded timeout, circuit breaker, and graceful fallback.
-- {!Camavel_inertia.Vite}: Vite 6 dev server and hashed production manifest
+- {!Camavel_inertia.Vite}: Vite 8 dev server and hashed production manifest
   resolver.
 - {!Camavel_inertia.Root_view}: Escaped root HTML shell powered by
   [Camavel_html] with server-rendered [<head>] nodes, dynamic [lang], and

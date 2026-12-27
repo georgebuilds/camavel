@@ -1,15 +1,15 @@
 ---
 title: Frontend, Inertia, and views
-description: "Inertia v3 wire protocol with Vue 3, TypeScript React (.tsx), or Melange + reason-react (.mlx) and Vite 6 alongside zero-PPX Camavel_html and Hx.* HTMX server-rendered views."
+description: "Inertia v3 wire protocol with Vue 3, TypeScript React (.tsx), or Melange + reason-react (.mlx) and Vite 8 alongside zero-PPX Camavel_html and Hx.* HTMX server-rendered views."
 ---
 
 # Frontend, Inertia, and views
 
 Camavel supports four first-class frontend paths that share the exact same domain layer, GADT routes, CSRF guards, and validation error bags:
 
-1. **Inertia v3 + Vue 3 + Vite 6 (`Camavel_inertia` + `Contract_ts`):** SPA navigation with typed TypeScript contracts generated from OCaml (`starter/`, default).
-2. **Inertia v3 + TypeScript React + Vite 6 (`Camavel_inertia` + `Contract_ts --target react`):** React 19 `.tsx` components using framework-agnostic generated `Patch<T>`, `types.ts`, and `routes.ts` paired with a typed `usePatchForm` hook over `@inertiajs/react` (`starter-react/`, `camavel new --react`).
-3. **Inertia v3 + Melange + `reason-react` + Vite 6 (`Camavel_inertia` + `Camavel_inertia_melange`):** End-to-end OCaml `.mlx` components that decode `Camavel_shared.Contract.t` directly in the browser without TypeScript code generation (`starter-melange/`, `camavel new --melange`).
+1. **Inertia v3 + Vue 3 + Vite 8 (`Camavel_inertia` + `Contract_ts`):** SPA navigation with typed TypeScript contracts generated from OCaml (`starter/`, default).
+2. **Inertia v3 + TypeScript React + Vite 8 (`Camavel_inertia` + `Contract_ts --target react`):** React 19 `.tsx` components using framework-agnostic generated `Patch<T>`, `types.ts`, and `routes.ts` paired with a typed `usePatchForm` hook over `@inertiajs/react` (`starter-react/`, `camavel new --react`).
+3. **Inertia v3 + Melange + `reason-react` + Vite 8 (`Camavel_inertia` + `Camavel_inertia_melange`):** End-to-end OCaml `.mlx` components that decode `Camavel_shared.Contract.t` directly in the browser without TypeScript code generation (`starter-melange/`, `camavel new --melange`).
 4. **Zero-PPX server HTML + HTMX 2 (`Camavel_html`):** Pure OCaml HTML5 combinators with automatic escaping and typed route and form helpers.
 
 ## Inertia v3 wire protocol (`Camavel_inertia`)
@@ -291,12 +291,16 @@ export function BrokenPostLink() {
 }
 ```
 
-## Vite 6 dev and production assets
+## Vite 8 dev and production assets
+
+Use Node.js 22.12.0 or later for the Vite 8 starters. Vue uses `@vitejs/plugin-vue` 6 and TypeScript 6 with `vue-tsc`. TypeScript 7 is pending support from Vue's typechecker. The React and Melange starters use `@vitejs/plugin-react` 6. Vite's default production browser targets include Chrome and Edge 111, Firefox 114, and Safari 16.4. [Vite migration guide](https://vite.dev/guide/migration)
 
 `Camavel_inertia.Vite` resolves assets automatically:
 
 - When `CAMAVEL_VITE_ORIGIN` is set (automatically injected by `camavel dev`, defaulting to port `18350` on Vue 3, `18351` on Melange, and `18352` on TypeScript React), root shells load `@vite/client` (preceded by `/@react-refresh` when `react_refresh:true`) and the configured entry (`resources/js/app.ts` on Vue 3, `resources/js/app.tsx` on TypeScript React, or `resources/js/app.js` on Melange) directly from Vite HMR.
 - In production, `Camavel_inertia.Vite` reads `public/build/.vite/manifest.json`, emits hashed CSS `<link>` and deferred `<script type="module">` tags, and hashes the manifest into `asset_version`.
+
+Set `base: command === "build" ? "/build/" : "/"` when updating an older app's Vite config. Vite 8 serves the development client and entry under its configured base. The root development base keeps Camavel's script URLs valid, while the production base serves bundles under `/build/`.
 
 ### Confined static file streaming and byte ranges (`Camavel_http.Static`)
 

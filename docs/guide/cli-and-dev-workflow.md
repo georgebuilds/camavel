@@ -32,7 +32,7 @@ The minimal profile emits auth pages, a localized home page, and only framework 
 
 ## Port-holding live reload (`camavel dev` and `Dev_supervisor`)
 
-Start your backend and Vite 6 frontend together:
+Start your backend and Vite 8 frontend together:
 
 ```bash
 camavel dev

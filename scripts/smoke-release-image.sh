@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+image=${1:-camavel-app:release}
+docker image inspect "$image" > /dev/null
+work=$(mktemp -d)
+project=camavel-smoke-${work##*.}
+project=${project,,}
+
+compose=(docker compose --project-name "$project" --env-file "$work/env"
+    -f compose.prod.yaml -f "$work/compose.yaml")
+cleanup() {
+    local result=$?
+    trap - EXIT
+    if (( result != 0 )); then "${compose[@]}" logs --no-color >&2 || true; fi
+    "${compose[@]}" down --volumes --remove-orphans >/dev/null || result=1
+    rm -rf "$work"
+    exit "$result"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+umask 077
+subnet="172.30.$((RANDOM % 254 + 1)).0/24"
+port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+printf '%s\n' "CAMAVEL_IMAGE=$image" "APP_KEY=base64:$(openssl rand -base64 32)" \
+    "POSTGRES_PASSWORD=$(openssl rand -hex 24)" 'APP_URL=https://localhost' \
+    'CAMAVEL_ALLOW_LOCAL_HTTPS=true' 'MAIL_DRIVER=capture' \
+    'CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION=true' \
+    "CAMAVEL_EDGE_SUBNET=$subnet" "TRUSTED_PROXIES=$subnet" > "$work/env"
+printf '%s\n' 'services:' '  caddy:' '    ports: !override' \
+    "      - \"127.0.0.1:$port:443\"" > "$work/compose.yaml"
+
+docker run --rm --network none --read-only --entrypoint /bin/sh "$image" -ec '
+    test "$(id -u):$(id -g)" = 10001:10001
+    test "$(. /etc/os-release; printf %s "$VERSION_CODENAME")" = trixie
+    for tool in opam ocamlc dune node npm gcc; do
+        if command -v "$tool"; then exit 1; fi
+    done
+    camavel --version
+'
+"${compose[@]}" up --no-build --wait --wait-timeout 120
+"${compose[@]}" exec -T web /usr/local/bin/camavel healthcheck --probe readiness
+"${compose[@]}" exec -T web /usr/local/bin/camavel db:check
+node scripts/starter-browser-smoke.mjs --url "https://localhost:$port"

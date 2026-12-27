@@ -7,9 +7,9 @@ description: "How Vue 3 + Inertia v3, TypeScript React + Inertia v3, Melange + r
 
 Teams choosing between a TypeScript SPA, an OCaml/Melange SPA, and server-rendered hypermedia often end up maintaining incompatible web stacks. Camavel ships four first-class frontend paths over the exact same backend architecture:
 
-1. **Inertia v3 + Vue 3 + Vite 6 (`Camavel_inertia` + `Contract_ts`):** Standard Vue 3 TypeScript SFCs consuming generated contracts and route helpers (`starter/`, default).
-2. **Inertia v3 + TypeScript React + Vite 6 (`Camavel_inertia` + `Contract_ts --target react`):** React 19 `.tsx` components consuming framework-agnostic generated `Patch<T>`, `types.ts`, and `routes.ts` paired with the typed `usePatchForm` hook (`starter-react/`, `camavel new --react`).
-3. **Inertia v3 + Melange + `reason-react` + Vite 6 (`Camavel_inertia` + `Camavel_inertia_melange`):** End-to-end OCaml `.mlx` components that interpret `Camavel_shared.Contract.t` directly via `Contract_melange` without TypeScript code generation (`starter-melange/`, `camavel new --melange`).
+1. **Inertia v3 + Vue 3 + Vite 8 (`Camavel_inertia` + `Contract_ts`):** Standard Vue 3 TypeScript SFCs consuming generated contracts and route helpers (`starter/`, default).
+2. **Inertia v3 + TypeScript React + Vite 8 (`Camavel_inertia` + `Contract_ts --target react`):** React 19 `.tsx` components consuming framework-agnostic generated `Patch<T>`, `types.ts`, and `routes.ts` paired with the typed `usePatchForm` hook (`starter-react/`, `camavel new --react`).
+3. **Inertia v3 + Melange + `reason-react` + Vite 8 (`Camavel_inertia` + `Camavel_inertia_melange`):** End-to-end OCaml `.mlx` components that interpret `Camavel_shared.Contract.t` directly via `Contract_melange` without TypeScript code generation (`starter-melange/`, `camavel new --melange`).
 4. **Zero-PPX server HTML + HTMX 2 (`Camavel_html`):** Pure OCaml HTML5 combinators with automatic escaping and typed route and form helpers.
 
 ## Shared server invariants

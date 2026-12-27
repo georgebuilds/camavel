@@ -1,4 +1,4 @@
-(** Vite 6 development server hot-reload and hashed production manifest asset
+(** Vite 8 development server hot-reload and hashed production manifest asset
     resolver. *)
 
 (** {1 Types and operations} *)

@@ -16,7 +16,7 @@ Camavel splits its framework into nine core MIT packages, four official add-ons,
 3. `camavel_migrations`: Reviewed SQL runner, SHA-256 ledger, advisory locking, non-transactional DDL recovery, and `migrate:check-drift`.
 4. `camavel_http`: `cohttp-eio` HTTP/1.1 server, confined streaming `Static` file server (`ETag`/`304`, RFC 9110 `206` byte ranges), outbound `Client` (with deadlines, body caps, `Secret.t` redaction, and `Client.Fake`), FD inheritance, GADT router, sessions, CSRF protection, Stripe-style timestamped webhook signature verification, Yojson codecs, and `Contract_ts` codegen.
 5. `camavel_html`: Zero-PPX escaped HTML5 combinators, typed route/form helpers, layout shells, and `Hx.*` HTMX helpers.
-6. `camavel_inertia`: Inertia v3 server adapter and Vite 6 manifest/dev resolver.
+6. `camavel_inertia`: Inertia v3 server adapter and Vite 8 manifest/dev resolver.
 7. `camavel`: Umbrella runtime (`Config`, `Secret`, `Crypto`, `Auth`, `Validation`, `Env`, `Mail`, `Storage`, `Cache`, `Application`, `Shutdown`, `Dev`, and `argon2_preload`).
 8. `camavel_test`: In-process `Test_client`, `Http_client_assertions`, `Env_mock`, SQLite 3 and PostgreSQL 16 `Db_harness`, and `Query_counter`.
 9. `camavel_cli`: Unified `camavel` executable (`new`, `doctor`, `dev`, `tinker`, `migrate*`, `db:check`, `route:list`, `contract:generate`, `skills:check`, `make:*`).

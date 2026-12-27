@@ -40,10 +40,10 @@ function melangeNpmResolver(appRoot, outDir) {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   plugins: [melangeNpmResolver(__dirname, melangeOutDir), react()],
   publicDir: false,
-  base: "/build/",
+  base: command === "build" ? "/build/" : "/",
   resolve: {
     dedupe: ["react", "react-dom", "@inertiajs/react"],
   },
@@ -61,7 +61,7 @@ export default defineConfig({
     manifest: true,
     outDir: "public/build",
     emptyOutDir: true,
-    rollupOptions: {
+    rolldownOptions: {
       input: "resources/js/app.js",
     },
   },
@@ -73,4 +73,4 @@ export default defineConfig({
       allow: [__dirname, melangeOutDir],
     },
   },
-});
+}));

@@ -1,5 +1,9 @@
 # Activity Log
 
+## 2026-12-27
+
+- Recorded the [production image and starter toolchain](release-toolchain.md), including the Debian 13 and PostgreSQL upgrade rehearsals.
+
 ## 2026-12-17
 
 - The Camavel 0.3 release line adds `camavel_facture`, uses application dependency bounds `>= 0.3.0` and `< 0.4.0`, and publishes all eighteen MIT packages with `available: os != "win32"`.

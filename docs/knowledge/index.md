@@ -17,4 +17,5 @@ x-knopher:
 - [Camavel Facture billing add-on](camavel-facture.md)
 - [Task scheduling](task-scheduling.md)
 - [Inertia SSR recovery](inertia-ssr-recovery.md)
+- [Production image and starter toolchain](release-toolchain.md)
 - [Activity log](log.md)

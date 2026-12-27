@@ -53,7 +53,7 @@ opam exec -- dune build --profile=ci @all @melange @check @fmt
 opam exec -- dune runtest
 ```
 
-5. **Run `camavel doctor`:** Verify that local OCaml (`5.5.x`), Dune (`3.25.x`), `ocamlformat` (`{{ pins.ocamlformat }}`), SQLite (`>= {{ pins.sqliteEngineMin }}`), PostgreSQL (`>= {{ pins.postgres }}.0`), and Node (`>= {{ pins.node }}.0.0`) meet the release floors:
+5. **Run `camavel doctor`:** Verify that local OCaml (`5.5.x`), Dune (`3.25.x`), `ocamlformat` (`{{ pins.ocamlformat }}`), SQLite (`>= {{ pins.sqliteEngineMin }}`), PostgreSQL (`>= {{ pins.postgres }}.0`), and Node (`>= 22.12.0`) meet the release floors:
 
 ```bash
 camavel doctor --json

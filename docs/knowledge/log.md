@@ -3,6 +3,7 @@
 ## 2026-12-27
 
 - Recorded the [production image and starter toolchain](release-toolchain.md), including the Debian 13 and PostgreSQL upgrade rehearsals.
+- Prepared v0.3.1 with the Debian 13 image, PostgreSQL 19 CI, and Vite 8 starters. Applications can retain the 0.3 dependency range.
 
 ## 2026-12-17
 

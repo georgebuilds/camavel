@@ -11,11 +11,11 @@ Local development with `camavel new` and `camavel dev` runs natively without Doc
 
 The production `Dockerfile` separates build-time toolchains from the runtime container across three isolated build phases:
 
-1. **OCaml native builder (`ocaml/opam:debian-13-ocaml-5.5`).** Selects bundled opam `2.6.1` explicitly, updates the container's opam root, and installs the repository dependencies with `--locked`. OCaml remains at `5.5.2`. Generated standalone applications resolve published dependencies from the generated `dune-project`. The build strips both ELF binaries and retains the Argon2 dependency required by password authentication.
+1. **OCaml native builder (`ocaml/opam:debian-13-ocaml-5.5`).** Selects bundled opam `2.6.1` explicitly, updates the container's opam root, and installs the repository dependencies with `--locked`. OCaml remains at `5.5.2`. Generated standalone applications resolve published dependencies from their generated `.opam` manifests. The build strips both ELF binaries and retains the Argon2 dependency required by password authentication.
 2. **Vite asset builder (`node:22-trixie-slim`).** Installs the npm lockfile and builds content-hashed bundles and `public/build/.vite/manifest.json`. Vue and TypeScript React also run `npm run typecheck`.
 3. **Minimal non-root runtime (`debian:trixie-slim`, UID `10001:10001`).** Installs `ca-certificates`, `libargon2-1`, `libffi8`, `libgmp10`, `libpq5`, and `libsqlite3-0` plus their package dependencies. The final image checks both binaries for unresolved shared libraries and checks that the web binary loads `libargon2.so.1`.
 
-Build the release image from the repository root (or from a scaffolded standalone app root):
+Build the release image from the repository root. The generated standalone Dockerfiles require the application's Camavel package versions to be available in the builder's opam repository.
 
 ```bash
 docker build -t camavel-app:release .

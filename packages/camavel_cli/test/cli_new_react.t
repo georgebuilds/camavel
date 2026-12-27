@@ -56,6 +56,7 @@ Tests for camavel new --react scaffolding, conflict rejection, doctor probes, mi
   > assert "npm run typecheck" in dockerfile and "npm run build" in dockerfile
   > assert "debian-13-ocaml-5.5" in dockerfile and "debian:trixie-slim" in dockerfile
   > assert "/usr/bin/opam-2.6 --version" in dockerfile and "2.6.1" in dockerfile
+  > assert "COPY --chown=opam:opam dune-project dune *.opam ./" in dockerfile
   > pg_env = (Path("acme-react-pg") / ".env").read_text(encoding="utf-8")
   > assert "DB_CONNECTION=postgres" in pg_env and "postgresql://" in pg_env
   > print("react_scaffold_invariants_ok")

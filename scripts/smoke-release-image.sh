@@ -26,7 +26,7 @@ umask 077
 subnet="172.30.$((RANDOM % 254 + 1)).0/24"
 port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 printf '%s\n' "CAMAVEL_IMAGE=$image" "APP_KEY=base64:$(openssl rand -base64 32)" \
-    "POSTGRES_PASSWORD=$(openssl rand -hex 24)" 'APP_URL=https://localhost' \
+    "POSTGRES_PASSWORD=$(openssl rand -hex 24)" "APP_URL=https://localhost:$port" \
     'CAMAVEL_ALLOW_LOCAL_HTTPS=true' 'MAIL_DRIVER=capture' \
     'CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION=true' \
     "CAMAVEL_EDGE_SUBNET=$subnet" "TRUSTED_PROXIES=$subnet" > "$work/env"

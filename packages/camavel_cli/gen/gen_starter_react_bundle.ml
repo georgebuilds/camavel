@@ -53,7 +53,7 @@ WORKDIR /home/opam/src
 # Migrate the image's opam 2.1 root inside the isolated build container.
 RUN opam init --reinit --disable-sandboxing --no-setup -y
 
-COPY --chown=opam:opam dune-project dune ./
+COPY --chown=opam:opam dune-project dune *.opam ./
 RUN opam update && opam install . camavel_cli --deps-only -y \
     && opam install camavel_cli -y
 

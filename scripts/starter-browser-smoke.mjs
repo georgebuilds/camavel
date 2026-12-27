@@ -22,6 +22,9 @@ const { values: { target, url } } = parseArgs({
 })
 assert(!target || Object.hasOwn(targets, target), 'Unknown starter target')
 assert(!target || !url, 'Choose a starter target or an existing URL')
+if (url) {
+  assert(['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname), 'Image smoke requires a loopback URL')
+}
 const { chromium } = createRequire(import.meta.url)('playwright')
 
 async function freePort() {
@@ -111,10 +114,12 @@ async function checkAuth(browser, origin, entry) {
       }
     }
     await page.getByRole('link', { name: 'Create account' }).first().click()
-    await page.getByTestId('input-email').fill(email)
-    await page.getByTestId('input-password').fill(password)
-    await page.getByTestId('input-password-confirmation').fill(password)
-    await page.getByTestId('submit-register').click()
+    const register = page.locator('[data-page-component="Auth/Register"]')
+    await register.waitFor()
+    await register.getByTestId('input-email').fill(email)
+    await register.getByTestId('input-password').fill(password)
+    await register.getByTestId('input-password-confirmation').fill(password)
+    await register.getByTestId('submit-register').click()
     await page.locator(posts).waitFor()
   })
 

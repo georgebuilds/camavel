@@ -136,6 +136,8 @@ async function checkAuth(browser, origin, entry) {
     const error = page.getByTestId('error-email')
     await error.waitFor()
     assert.match(await error.textContent(), /credentials are incorrect/)
+    assert.equal(await page.getByTestId('input-email').inputValue(), email)
+    await page.waitForFunction(() => document.querySelector('[data-testid="input-password"]')?.value === '')
     await page.getByTestId('input-password').fill(password)
     await page.getByTestId('submit-login').click()
     await page.locator(posts).waitFor()

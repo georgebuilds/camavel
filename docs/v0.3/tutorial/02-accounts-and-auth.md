@@ -62,6 +62,8 @@ Set `SESSION_DRIVER=database` in `.env` (the default). `Camavel_http.Session_sto
 
 On registration, login, and password reset, `Camavel.Auth` invokes `Session.regenerate ~rotate_csrf:true session` (and `Session.invalidate session` on logout). `Session_store.Middleware.wrap` drains `Session.drain_retired_token_hashes` and deletes every retired digest in the same transaction that persists the rotated session.
 
+The Vue, React, and Melange sign-in forms retain the email address and clear the password after a rejected sign-in so the user can retry.
+
 ### 4. Issue and redeem SHA-256 `Reset_token` links with global revocation
 
 When a user submits `/forgot-password`, `Camavel.Auth.request_password_reset` hashes the raw 256-bit token with `Reset_token.token_hash_sha256`, stores it in `password_reset_tokens`, and returns `Ok None` for unknown emails after a constant-shape dummy step so responses never leak account existence.

@@ -13,6 +13,8 @@ x-app-common: &app-common
     - ALL
   security_opt:
     - no-new-privileges:true
+  healthcheck:
+    disable: true
   environment: &app-env
     APP_ENV: production
     APP_NAME: ${APP_NAME:-Camavel}
@@ -54,7 +56,7 @@ services:
     networks:
       - camavel_db_net
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER:-camavel}\" -d \"$${POSTGRES_DB:-camavel}\""]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER:-camavel}\" -d \"$${POSTGRES_DB:-camavel}\""]
       interval: 2s
       timeout: 2s
       retries: 15

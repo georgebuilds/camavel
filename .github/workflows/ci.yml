@@ -269,12 +269,16 @@ jobs:
   postgres-integration:
     needs: select-suite
     if: ${{ !cancelled() }}
-    name: PostgreSQL 16 integration, drift, and db:check (ubuntu-24.04)
+    name: PostgreSQL ${{ matrix.postgres }} integration, drift, and db:check (ubuntu-24.04)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['16', '19']
     services:
       postgres:
-        image: postgres:16
+        image: postgres:${{ matrix.postgres }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -358,7 +362,7 @@ jobs:
         if: needs.select-suite.outputs.suite == 'full'
         run: opam exec -- opam install bisect_ppx_ng.3.0.0 --yes
 
-      - name: Build and run full PostgreSQL 16 integration and cancellation test suites with coverage
+      - name: Build and run full PostgreSQL integration and cancellation test suites with coverage
         if: needs.select-suite.outputs.suite == 'full'
         run: |
           rm -rf _coverage_postgres coverage-postgres.xml
@@ -386,6 +390,10 @@ jobs:
           test "$RC" -eq 5
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "DROP TABLE ci_drift_canary"
 
+      - name: Rehearse PostgreSQL 16 to 19 with disposable Docker volumes
+        if: needs.select-suite.outputs.suite == 'full' && matrix.postgres == '19'
+        run: opam exec -- bash scripts/rehearse-postgres-upgrade.sh
+
       - name: Generate PostgreSQL coverage report
         if: needs.select-suite.outputs.suite == 'full'
         run: opam exec -- bisect-ppx-report cobertura coverage-postgres.xml --coverage-path _coverage_postgres
@@ -403,7 +411,7 @@ jobs:
     if: ${{ !cancelled() }}
     name: Contracts, Vue typecheck, Vite, CLI scaffold, skills, and docs (ubuntu-24.04)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Require successful suite selection and pilot guide validation
         env:
@@ -476,6 +484,7 @@ jobs:
           cache-dependency-path: |
             starter/package-lock.json
             starter-react/package-lock.json
+            starter-melange/package-lock.json
             docs/package-lock.json
 
       - name: Install bisect_ppx_ng for OCaml coverage
@@ -492,7 +501,7 @@ jobs:
           set -euo pipefail
           rm -rf _coverage_frontend coverage-frontend.xml
           mkdir -p _coverage_frontend
-          npm --prefix starter ci &
+          npm --prefix starter ci --strict-peer-deps &
           PID_NPM=$!
           npm --prefix starter-react ci &
           PID_REACT_NPM=$!
@@ -524,6 +533,7 @@ jobs:
             npm --prefix starter run typecheck
             npm --prefix starter run build
             test -f starter/public/build/.vite/manifest.json
+            npm --prefix starter run build:ssr
             npm --prefix starter-melange ci
             npm --prefix starter-melange run build
             test -f starter-melange/public/build/.vite/manifest.json
@@ -572,6 +582,13 @@ jobs:
 
           opam exec -- bisect-ppx-report cobertura coverage-frontend.xml --coverage-path _coverage_frontend
 
+      - name: Exercise generated starters in Chromium
+        if: needs.select-suite.outputs.suite == 'full'
+        run: |
+          npm install --global playwright@1.66.1
+          playwright install --with-deps --no-shell chromium
+          NODE_PATH="$(npm root -g)" DUNE_CONFIG__LANDLOCK=disabled opam exec -- node scripts/starter-browser-smoke.mjs
+
       - name: Upload frontend and CLI coverage to Codecov
         if: needs.select-suite.outputs.suite == 'full'
         uses: codecov/codecov-action@v6
@@ -579,3 +596,25 @@ jobs:
           files: coverage-frontend.xml
           flags: frontend
           token: ${{ secrets.CODECOV_TOKEN }}
+
+  release-image:
+    needs: select-suite
+    if: needs.select-suite.outputs.suite == 'full'
+    name: Debian 13 release image and browser authentication (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Install Chromium and Playwright
+        run: |
+          npm install --global playwright@1.66.1
+          playwright install --with-deps --no-shell chromium
+      - name: Build and verify the release image
+        run: |
+          docker build -t camavel-app:release .
+          NODE_PATH="$(npm root -g)" bash scripts/smoke-release-image.sh

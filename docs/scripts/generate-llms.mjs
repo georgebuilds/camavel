@@ -185,7 +185,7 @@ const SECTIONS = [
         rel: 'guide/frontend-and-views.md',
         title: 'Frontend, Inertia, and views',
         description:
-          'Camavel_inertia v3 wire protocol, Vite 6 manifest/dev resolver, Vue 3 SFCs, and zero-PPX Camavel_html + Hx.* HTMX companion views.',
+          'Camavel_inertia v3 wire protocol, Vite 8 manifest/dev resolver, Vue 3 SFCs, and zero-PPX Camavel_html + Hx.* HTMX companion views.',
       },
       {
         rel: 'guide/cli-and-dev-workflow.md',
@@ -270,7 +270,7 @@ const SECTIONS = [
         rel: 'guide/deployment-and-operations.md',
         title: 'Deployment and operations',
         description:
-          'Three-phase native ocamlopt 5.5.2 Dockerfile on non-root debian:bookworm-slim (UID 10001), camavel config:check and healthcheck, two-phase SIGTERM drain behind Caddy, and scripts/chaos-drill.py.',
+          'Three-phase OCaml release image on Debian 13, camavel config:check and healthcheck, graceful draining behind Caddy, and a PostgreSQL 16 to 19 rehearsal.',
       },
       {
         rel: 'guide/upgrading.md',
@@ -507,6 +507,7 @@ function readRepoContext() {
   const fmtText = readFileSync(join(REPO_ROOT, '.ocamlformat'), 'utf8').replace(/\r\n/g, '\n')
   const starterPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'starter/package.json'), 'utf8'))
   const ciText = readFileSync(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8').replace(/\r\n/g, '\n')
+  const composeText = readFileSync(join(REPO_ROOT, 'compose.prod.yaml'), 'utf8')
 
   const ocaml = extractOpamPin(lockedText, 'ocaml-base-compiler')
   const dune = extractOpamPin(lockedText, 'dune')
@@ -522,7 +523,7 @@ function readRepoContext() {
   const ocamlLsp = extractOpamPin(lockedText, 'ocaml-lsp-server')
   const utop = extractOpamPin(lockedText, 'utop')
   const ocamlformat = extractOrThrow(fmtText, /^version\s*=\s*([^\s]+)/m, 'ocamlformat version')
-  const postgres = extractOrThrow(ciText, /image:[ \t]*postgres:([^\s]+)/m, 'postgres image')
+  const postgres = extractOrThrow(composeText, /image:[ \t]*postgres:(\d+)(?=[-\s])/m, 'production postgres image major')
   const node = extractOrThrow(ciText, /node-version:[ \t]*["']?([^"'\s]+)["']?/m, 'node-version')
   const inertiaVue = String(starterPkg?.dependencies?.['@inertiajs/vue3'] ?? '').replace(/^[\^~]/, '')
   const inertia = `v${inertiaVue.split('.')[0]}`

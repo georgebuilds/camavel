@@ -10,7 +10,7 @@ import { data as workspace } from '../.vitepress/workspace.data'
 
 # Compatibility and upgrade policy
 
-Camavel pins and tests a single co-installable OCaml 5, Dune, Melange, database, and Node.js toolchain across macOS and Linux. Every version in the table below is read at build time from `dune-project`, `camavel.opam.locked`, `drivers/s3/camavel_driver_s3.opam.locked`, `drivers/smtp/camavel_driver_smtp.opam.locked`, `.ocamlformat`, `starter/package.json`, and `.github/workflows/ci.yml`.
+Camavel pins and tests an OCaml 5, Dune, Melange, database, and Node.js toolchain across macOS and Linux. The table uses the workspace and driver opam locks, `.ocamlformat`, `starter/package.json`, `compose.prod.yaml`, and the CI workflow.
 
 ## Tested toolchain support matrix
 
@@ -24,8 +24,8 @@ Camavel pins and tests a single co-installable OCaml 5, Dune, Melange, database,
 | Caqti & DB C bindings | `caqti {{ pins.caqti }}`, `sqlite3 {{ pins.sqliteLocked }}` | `caqti >= 3.1.0`, `postgresql >= 5.4.0`, `sqlite3 >= 5.2.0` | Tier 1 (CI) · Paired with `camavel_db.pg_bytecode_shim` |
 | HTTP & crypto | `cohttp-eio {{ pins.cohttpEio }}`, `multipart_form 0.8.0`, `multipart_form-eio 0.8.0`, `argon2 1.0.2`, `mirage-crypto 2.4.1`, `eqaf 0.10` | `cohttp-eio >= 6.3.0`, `multipart_form >= 0.8.0`, `multipart_form-eio >= 0.8.0`, `argon2 >= 1.0.2`, `mirage-crypto >= 2.0.0`, `mirage-crypto-rng >= 2.0.0`, `ctypes >= 0.24.0` | Tier 1 (CI) · Paired with `camavel.argon2_preload` on Linux and BSD |
 | Editor, formatter & docs | `ocaml-lsp-server {{ pins.ocamlLsp }}`, `ocamlformat {{ pins.ocamlformat }}`, `utop {{ pins.utop }}`, `odoc` | `odoc >= 3.0.0` (editor tools pinned in `camavel.opam.locked`, omitted from published `.opam` files) | Tier 1 (Dev / Docs) · `.ocamlformat`, `camavel.opam.locked` |
-| Database engines | PostgreSQL `{{ pins.postgres }}`, SQLite `{{ pins.sqliteEngineMin }}+` | PostgreSQL `>= 16.0`, SQLite `>= 3.35.0` | Tier 1 (CI) · PostgreSQL `{{ pins.postgres }}` canonical; SQLite `{{ pins.sqliteEngineMin }}+` required for `UPDATE ... RETURNING` |
-| Node.js & frontends | Node `{{ pins.node }}` LTS, `@inertiajs/vue3 {{ pins.inertiaVue }}` (`{{ pins.inertia }}`), `@inertiajs/react 3.x` | Node `>= 22.0.0` | Tier 1 (CI) · `starter/package-lock.json`, `starter-melange/package-lock.json` |
+| Database engines | PostgreSQL `16` and `19`, SQLite `{{ pins.sqliteEngineMin }}+` | PostgreSQL `>= 16.0`, SQLite `>= 3.35.0` | Tier 1 (CI) · Compose defaults to PostgreSQL `{{ pins.postgres }}` |
+| Node.js & frontends | Node `{{ pins.node }}` LTS, Vite 8, `@inertiajs/vue3 {{ pins.inertiaVue }}` (`{{ pins.inertia }}`), `@inertiajs/react 3.x` | Node `>= 22.12.0` | Tier 1 (CI) · all three starter npm lockfiles |
 | Switch lockfiles | `{{ pins.defaultLockedCount }}` default, `{{ pins.s3LockedCount }}` S3, `{{ pins.smtpLockedCount }}` SMTP, `{{ pins.redisLockedCount }}` Redis, `{{ pins.oauthLockedCount }}` OAuth, `{{ pins.tlsLockedCount }}` TLS | Exact 6-way shared version parity (`0` mismatches) | Tier 1 (CI) · Verified by `scripts/check-opam-matrix.py` |
 
 ## Platform support tiers
@@ -34,14 +34,14 @@ Camavel pins and tests a single co-installable OCaml 5, Dune, Melange, database,
 
 Every pull request and `main` build executes the full OCaml, Melange, contract, frontend, driver overlay, and opam matrix verification pipeline on:
 
-- **Ubuntu `24.04` (`x86_64`)**: default workspace build, tests, PostgreSQL `{{ pins.postgres }}` integration, all five isolated production driver overlays, VitePress docs, and `scripts/check-opam-matrix.py`.
+- **Ubuntu `24.04` (`x86_64`)** builds the workspace, runs PostgreSQL 16 and 19 integration and upgrade tests, and verifies all five isolated production driver overlays, VitePress docs, and the opam matrix.
 - **macOS `15` (`arm64`)**: default workspace build, Melange dual-mode compilation, license audit, and `scripts/check-opam-matrix.py`.
-- **`debian:bookworm-slim` containers**: stripped native `ocamlopt` production runtime image built by the repository `Dockerfile` and verified under non-root UID `10001`.
+- **`debian:trixie-slim` containers (`linux/amd64`)** run the stripped native production binaries under UID `10001`. CI builds with opam `2.6.1` and tests browser authentication through Caddy.
 
 ### Tier 2 (Community-supported)
 
 - **Linux `arm64`** (`Ubuntu 24.04`, `Debian 12+`, and recent Fedora releases) with matching system C headers and `opam 2.x`.
-- **PostgreSQL `17+`** when schema and client protocol remain backward-compatible with PostgreSQL `{{ pins.postgres }}`.
+- **PostgreSQL 17 and 18** when schema and client protocol remain backward-compatible with PostgreSQL `{{ pins.postgres }}`.
 
 ### Unsupported configurations
 
@@ -63,7 +63,7 @@ brew install pkgconf libpq sqlite argon2 libffi
 
 Because Homebrew installs keg-only `libpq`, `sqlite`, and `libffi` under `/opt/homebrew/opt/...`, the `camavel` CLI automatically resolves `LIBRARY_PATH`, `PKG_CONFIG_PATH`, and `PATH` for child builds and exposes the detected paths in `camavel doctor --json`.
 
-### Ubuntu 24.04 / Debian 12 build dependencies
+### Ubuntu 24.04 / Debian 12 and 13 build dependencies
 
 ```bash
 sudo apt-get update
@@ -72,7 +72,7 @@ sudo apt-get install -y --no-install-recommends \
   libsqlite3-dev sqlite3 libargon2-dev libffi-dev
 ```
 
-### Debian runtime container packages (`debian:bookworm-slim`)
+### Debian runtime container packages (`debian:trixie-slim`)
 
 Production runtime images install only the shared runtime libraries (zero compilers or header packages):
 

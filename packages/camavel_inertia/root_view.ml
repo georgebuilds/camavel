@@ -26,8 +26,8 @@ let react_refresh_script origin =
   let body =
     Printf.sprintf
       "\n\
-       import RefreshRuntime from %s;\n\
-       RefreshRuntime.injectIntoGlobalHook(window);\n\
+       import * as RefreshRuntime from %s;\n\
+       (RefreshRuntime.default ?? RefreshRuntime).injectIntoGlobalHook(window);\n\
        window.$RefreshReg$ = () => {};\n\
        window.$RefreshSig$ = () => (type) => type;\n\
        window.__vite_plugin_react_preamble_installed__ = true;\n"

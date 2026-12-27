@@ -441,10 +441,10 @@ async function verifyRepository(repoDir) {
   } else {
     const starterPkg = JSON.parse(readFileSync(starterPkgPath, 'utf8'))
     starterVuePin = starterPkg?.dependencies?.['@inertiajs/vue3'] ?? null
-    if (starterVuePin !== '3.11.0') {
+    if (starterVuePin !== '3.12.0') {
       errors.push({
         code: 'inertia_vue3_pin_mismatch',
-        message: `Expected starter/package.json to pin "@inertiajs/vue3": "3.11.0", found ${JSON.stringify(starterVuePin)}`,
+        message: `Expected starter/package.json to pin "@inertiajs/vue3": "3.12.0", found ${JSON.stringify(starterVuePin)}`,
       })
     }
   }
@@ -460,10 +460,10 @@ async function verifyRepository(repoDir) {
   if (existsSync(installedCorePkgPath)) {
     const corePkg = JSON.parse(readFileSync(installedCorePkgPath, 'utf8'))
     installedCoreVersion = corePkg.version ?? null
-    if (installedCoreVersion !== '3.11.0') {
+    if (installedCoreVersion !== '3.12.0') {
       errors.push({
         code: 'inertia_core_installed_mismatch',
-        message: `Expected installed @inertiajs/core 3.11.0, found ${JSON.stringify(installedCoreVersion)}`,
+        message: `Expected installed @inertiajs/core 3.12.0, found ${JSON.stringify(installedCoreVersion)}`,
       })
     }
   }

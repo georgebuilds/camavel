@@ -314,14 +314,14 @@ let check_utop (r : probe_runner) : check_result =
       }
 
 let check_node_and_npm (r : probe_runner) : check_result =
-  let expected = ">= 22.0.0" in
+  let expected = ">= 22.12.0" in
   match
     (r.capture_line "node" [ "--version" ], r.capture_line "npm" [ "--version" ])
   with
   | Some node_raw, Some _npm_raw -> (
       match extract_semver node_raw with
       | Some (maj, min, patch, _tok)
-        when compare_ver (maj, min, patch) (22, 0, 0) >= 0 ->
+        when compare_ver (maj, min, patch) (22, 12, 0) >= 0 ->
           {
             id = "node_and_npm";
             label = "Node.js and npm";
@@ -339,7 +339,7 @@ let check_node_and_npm (r : probe_runner) : check_result =
             status = Fail;
             detected = Some node_raw;
             expected;
-            remediation = Some "Install Node.js >= 22.0.0 and npm.";
+            remediation = Some "Install Node.js >= 22.12.0 and npm.";
           })
   | _ ->
       {
@@ -349,8 +349,7 @@ let check_node_and_npm (r : probe_runner) : check_result =
         status = Fail;
         detected = None;
         expected;
-        remediation =
-          Some "Install Node.js >= 22.0.0 and npm for Vite and Vue 3 builds.";
+        remediation = Some "Install Node.js >= 22.12.0 and npm for Vite builds.";
       }
 
 let check_sqlite3 (r : probe_runner) : check_result =

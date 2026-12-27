@@ -1,6 +1,6 @@
 ---
 title: Deployment and operations
-description: "Package Camavel into a stripped three-phase native ocamlopt 5.5.2 release container on non-root debian:bookworm-slim (UID 10001), run camavel config:check and camavel healthcheck, coordinate two-phase SIGTERM draining behind Caddy, and execute automated chaos drills."
+description: "Package Camavel into a stripped native ocamlopt 5.5.2 release container on Debian 13 as UID 10001, run production checks, and rehearse database upgrades."
 ---
 
 # Deployment and operations
@@ -11,17 +11,34 @@ Local development with `camavel new` and `camavel dev` runs natively without Doc
 
 The production `Dockerfile` separates build-time toolchains from the runtime container across three isolated build phases:
 
-1. **OCaml native builder (`ocaml/opam:debian-12-ocaml-5.5`):** Installs C header packages (`libpq-dev`, `libargon2-dev`, `libsqlite3-dev`, `libffi-dev`, `libgmp-dev`), pins `ocamlopt 5.5.2`, runs `dune build --profile=release` (`-O3 -g` so release binaries retain stack-frame tables for `Printexc.get_backtrace` without runtime slowdown), and strips the resulting native ELF binaries (`/usr/local/bin/camavel-web` and `/usr/local/bin/camavel`). Linking preserves `camavel.argon2_preload` (`-Wl,--no-as-needed -largon2`) so `libargon2.so.1` remains loaded under GNU `ld`.
-2. **Vite asset builder (`node:22-bookworm-slim`):** Runs `npm ci`, `npm run typecheck` (`vue-tsc --noEmit`), and `npm run build` (`vite build`) to produce content-hashed bundles and `public/build/.vite/manifest.json`.
-3. **Minimal non-root runtime (`debian:bookworm-slim`, UID `10001:10001`):** Installs only `ca-certificates`, `libargon2-1`, `libffi8`, `libpq5`, and `libsqlite3-0`. It does not contain `opam`, `ocaml`, `ocamlc`, `ocamlopt`, `ocamlrun`, `dune`, `node`, `npm`, `gcc`, `curl`, `wget`, or any `.cmi`/`.cmx`/`.ml`/`.mli` compiler files.
+1. **OCaml native builder (`ocaml/opam:debian-13-ocaml-5.5`).** Selects bundled opam `2.6.1` explicitly, updates the container's opam root, and installs the repository dependencies with `--locked`. OCaml remains at `5.5.2`. Generated standalone applications resolve published dependencies from their generated `.opam` manifests. The build strips both ELF binaries and retains the Argon2 dependency required by password authentication.
+2. **Vite asset builder (`node:22-trixie-slim`).** Installs the npm lockfile and builds content-hashed bundles and `public/build/.vite/manifest.json`. Vue and TypeScript React also run `npm run typecheck`.
+3. **Minimal non-root runtime (`debian:trixie-slim`, UID `10001:10001`).** Installs `ca-certificates`, `libargon2-1`, `libffi8`, `libpq5`, and `libsqlite3-0` plus their package dependencies. The final image checks both binaries for unresolved shared libraries and checks that the web binary loads `libargon2.so.1`.
 
-Build the release image from the repository root (or from a scaffolded standalone app root):
+Build the release image from the repository root. The generated standalone Dockerfiles require the application's Camavel package versions to be available in the builder's opam repository.
 
 ```bash
 docker build -t camavel-app:release .
 ```
 
 Optional S3, SMTP, Redis, OAuth, and TLS driver overlays remain excluded by default via the root `dune-workspace` (`(dirs :standard \ drivers)`). Pass `--build-arg DUNE_WORKSPACE=dune-workspace.drivers` (or `dune-workspace.tls` for TLS alone) only when your application opts into those packages.
+
+CI exercises the release image under the production Compose stack with fresh volumes. The database health check waits for TCP connections before migrations start. Chromium registers an account, rejects an incorrect password, and signs in over HTTPS with persistent database sessions.
+
+## PostgreSQL 16 to 19 backup and restore rehearsal
+
+The production Compose default is PostgreSQL 16 with `pg_data` mounted at `/var/lib/postgresql/data`. PostgreSQL 19 is covered by integration CI. Its official image uses a volume mounted at `/var/lib/postgresql` and stores the cluster under `/var/lib/postgresql/19/docker`.
+
+Run the rehearsal from a Camavel checkout with Docker and the native CLI built:
+
+```bash
+opam exec -- dune build packages/camavel_cli/bin/main.exe starter/bin/main.exe
+opam exec -- bash scripts/rehearse-postgres-upgrade.sh
+```
+
+The script migrates an isolated 16 cluster, seeds account and session rows, dumps the database, and restores it in a single transaction on a newly initialized 19 volume. It checks that the 19 image rejects the old cluster and that a truncated archive and a schema conflict both fail without leaving a partial restore. The valid restore passes `migrate:check-drift` and `db:check`, and the restored rows persist after a container replacement. The script also restarts the original 16 cluster and confirms its data is intact.
+
+For your own migration rehearsal, provision a fresh 19 volume with the parent mount, restore the required roles and database settings, and validate extensions and representative application data. Pause writers before taking the final backup. Preserve the stopped 16 cluster for rollback and keep its volume attached only to PostgreSQL 16. If 19 has accepted writes, plan reconciliation before restarting 16. [PostgreSQL major-version upgrade policy](https://www.postgresql.org/support/versioning/)
 
 ## Pre-cutover verification (`camavel config:check` and `Config_check`)
 
@@ -48,7 +65,7 @@ let verify_key_quality (raw_key : string) =
 
 Slim runtime images do not install `curl` or `wget`, and they do not carry `dune` or `_build/`:
 
-- **Built-in HTTP probes (`camavel healthcheck`):** Container `HEALTHCHECK` definitions call `/usr/local/bin/camavel healthcheck --probe liveness` (`/healthz`) or `--probe readiness` (`/readyz`). Exit codes are `0` on HTTP `200`, `1` on non-`200` (such as `503` while draining), `2` on malformed flags or URLs, and `4` on connection refusal or timeout.
+- **Built-in HTTP probes (`camavel healthcheck`):** The image probes `/healthz` and Compose uses `/readyz` for the web service. Compose tracks process status for migrations, queue workers, and the scheduler, which do not listen for HTTP probes. Exit codes are `0` on HTTP `200`, `1` on non-`200` (such as `503` while draining), `2` on malformed flags or URLs, and `4` on connection refusal or timeout.
 - **Direct PID 1 signal delivery (`CAMAVEL_APP_BIN`):** When `camavel queue:work` or `camavel schedule:work` runs inside a container, `Camavel_cli.App_introspect` resolves `CAMAVEL_APP_BIN` (falling back to `./bin/main.exe` and `/usr/local/bin/camavel-web`) and replaces the CLI process image via `Unix.execve`. Container `SIGTERM` and `SIGKILL` signals therefore reach the Eio runtime directly without an intermediate wrapper process.
 
 ## Optional in-app pure-OCaml TLS (`camavel_driver_tls`)

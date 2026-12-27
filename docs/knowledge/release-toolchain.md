@@ -1,0 +1,16 @@
+---
+type: "architecture"
+title: "Production image and starter toolchain"
+description: "Debian 13 release images, PostgreSQL major upgrades, and the Vite starter toolchain."
+tags: [deployment, docker, postgres, frontend]
+---
+
+# Production image and starter toolchain
+
+The repository release image and CLI Dockerfile templates pair a Debian 13 builder with a Debian 13 runtime. The official OCaml builder still invokes opam 2.1 by default. Check `/usr/bin/opam-2.6 --version` for `2.6.1`, select that executable in the builder, and reinitialize the image's opam root with `opam init --reinit --disable-sandboxing --no-setup -y`. This conversion belongs inside the isolated image build. Camavel uses OCaml 5.5.2 and installs the repository lock with `--locked`.
+
+For a Trixie port of another framework such as Haskavel, pair builder and runtime libc versions, re-resolve the framework lock in the new builder, and use the target distro's native package names. Check dynamic linkage of every shipped binary inside the final runtime with `ldd`. Boot with fresh disposable volumes under the production user, run migrations and readiness checks, and exercise password authentication through the deployed proxy in a browser. Camavel verifies the web binary's Argon2 linkage explicitly.
+
+The production Compose database remains PostgreSQL 16. CI tests PostgreSQL 16 and 19. The upgrade rehearsal seeds real Camavel tables, restores into a separate PostgreSQL 19 volume at `/var/lib/postgresql`, verifies migration drift and query compatibility, and demonstrates rejecting the old volume and a truncated archive. It also verifies that a schema conflict rolls back the restore and that the original 16 cluster restarts with its data intact.
+
+New starter frontends use Vite 8 and Node.js 22.12.0 or later. Vue keeps stable TypeScript 6 for `vue-tsc` because Volar's published peer dependency requires TypeScript below 7. The Melange opam package requires OCaml below 5.6. React and Melange import the plugin's Fast Refresh preamble from their Vite entries so it can run under Camavel's default CSP. Generated app smoke tests cover Vite's asset manifest, auth forms, and live updates.

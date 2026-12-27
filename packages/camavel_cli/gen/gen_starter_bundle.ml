@@ -30,10 +30,12 @@ let standalone_dockerfile =
 # -----------------------------------------------------------------------------
 # Native ocamlopt 5.5.2 release binary builder
 # -----------------------------------------------------------------------------
-FROM ocaml/opam:debian-12-ocaml-5.5 AS ocaml-builder
+FROM ocaml/opam:debian-13-ocaml-5.5 AS ocaml-builder
 
 USER root
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN test "$(/usr/bin/opam-2.6 --version)" = 2.6.1 \
+    && ln -s /usr/bin/opam-2.6 /usr/local/bin/opam \
+    && apt-get update && apt-get install -y --no-install-recommends \
       binutils \
       file \
       libargon2-dev \
@@ -48,7 +50,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 USER opam
 WORKDIR /home/opam/src
 
-COPY --chown=opam:opam dune-project dune ./
+# Migrate the image's opam 2.1 root inside the isolated build container.
+RUN opam init --reinit --disable-sandboxing --no-setup -y
+
+COPY --chown=opam:opam dune-project dune *.opam ./
 RUN opam update && opam install . camavel_cli --deps-only -y \
     && opam install camavel_cli -y
 
@@ -71,7 +76,7 @@ RUN opam exec -- ocamlopt -version | grep -Fx "5.5.2" \
 # -----------------------------------------------------------------------------
 # Node 22 Vite production asset and manifest builder
 # -----------------------------------------------------------------------------
-FROM node:22-bookworm-slim AS asset-builder
+FROM node:22-trixie-slim AS asset-builder
 
 WORKDIR /build
 COPY package.json package-lock.json ./
@@ -85,9 +90,9 @@ RUN npm run typecheck \
     && test -s public/build/.vite/manifest.json
 
 # -----------------------------------------------------------------------------
-# Minimal non-root Debian Bookworm runtime (UID 10001)
+# Minimal non-root Debian Trixie runtime (UID 10001)
 # -----------------------------------------------------------------------------
-FROM debian:bookworm-slim AS runtime
+FROM debian:trixie-slim AS runtime
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates \
@@ -119,6 +124,14 @@ COPY --chown=root:root database/migrations /srv/camavel/database/migrations
 
 WORKDIR /srv/camavel
 USER 10001:10001
+
+RUN set -eu; \
+    for binary in camavel-web camavel; do \
+      dependencies="$(ldd "/usr/local/bin/$binary")"; \
+      printf '%s\n' "$dependencies"; \
+      ! printf '%s\n' "$dependencies" | grep -F 'not found' || exit 1; \
+    done; \
+    ldd /usr/local/bin/camavel-web | grep -F 'libargon2.so.1'
 
 ENV APP_ENV=production \
     HOST=0.0.0.0 \

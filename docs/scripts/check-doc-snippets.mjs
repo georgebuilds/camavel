@@ -518,7 +518,6 @@ function runTsVueSurface(snippets, workDir) {
       noUnusedLocals: false,
       noUnusedParameters: false,
       noFallthroughCasesInSwitch: true,
-      baseUrl: '.',
       paths: {
         '@/generated/*': [`${STARTER_RESOURCES_JS}/generated/*`],
         '@/*': [`${STARTER_RESOURCES_JS}/*`],

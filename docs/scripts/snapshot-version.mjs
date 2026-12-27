@@ -223,6 +223,7 @@ function buildSnapshotData(version) {
   const fmtText = readText(join(REPO_ROOT, '.ocamlformat'))
   const starterPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'starter/package.json'), 'utf8'))
   const ciText = readText(join(REPO_ROOT, '.github/workflows/ci.yml'))
+  const composeText = readText(join(REPO_ROOT, 'compose.prod.yaml'))
 
   const ocaml = extractOpamPin(lockedText, 'ocaml-base-compiler')
   const dune = extractOpamPin(lockedText, 'dune')
@@ -238,7 +239,7 @@ function buildSnapshotData(version) {
   const ocamlLsp = extractOpamPin(lockedText, 'ocaml-lsp-server')
   const utop = extractOpamPin(lockedText, 'utop')
   const ocamlformat = extractOrThrow(fmtText, /^version\s*=\s*([^\s]+)/m, 'ocamlformat version')
-  const postgres = extractOrThrow(ciText, /image:[ \t]*postgres:([^\s]+)/m, 'postgres image')
+  const postgres = extractOrThrow(composeText, /image:[ \t]*postgres:(\d+)(?=[-\s])/m, 'production postgres image major')
   const node = extractOrThrow(ciText, /node-version:[ \t]*["']?([^"'\s]+)["']?/m, 'node-version')
   const inertiaVue = String(starterPkg?.dependencies?.['@inertiajs/vue3'] ?? '').replace(/^[\^~]/, '')
   const inertia = `v${inertiaVue.split('.')[0]}`

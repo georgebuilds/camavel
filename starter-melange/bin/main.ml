@@ -403,7 +403,7 @@ let run_server () =
                   in
                   let handler =
                     Starter_app.Application.make_handler ~inertia_assets
-                      ~entry_key:"resources/js/app.js" ~react_refresh:true
+                      ~entry_key:"resources/js/app.js"
                       ~default_team_slug:starter_cfg.default_team_slug
                       ~posts_per_page:starter_cfg.posts_per_page env
                   in

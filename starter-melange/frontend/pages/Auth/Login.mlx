@@ -48,6 +48,7 @@ let render ~(props : Auth_contract.login_page_props)
   let on_submit ev =
     React.Event.Form.preventDefault ev;
     form.submit ~method_:Route.Method.POST ~preserve_scroll:true
+      ~preserve_state:true
       ~on_finish:(fun () -> form.set_data (fun d -> { d with password = "" }))
       props.action_url
   in

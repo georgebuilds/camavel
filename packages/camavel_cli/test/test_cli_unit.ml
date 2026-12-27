@@ -347,12 +347,15 @@ let test_doctor_version_floors () =
     ~require_postgres:true
     (with_override "psql" "psql (PostgreSQL) 16.0")
     "postgres_client" true "pass";
-  (* Node >= 22.0.0 floor *)
+  (* Node >= 22.12.0 floor *)
   assert_check_status ~label:"node 20.19.0 fails" ~require_postgres:false
     (with_override "node" "v20.19.0")
     "node_and_npm" false "fail";
-  assert_check_status ~label:"node 22.0.0 passes" ~require_postgres:false
-    (with_override "node" "v22.0.0")
+  assert_check_status ~label:"node 22.11.9 fails" ~require_postgres:false
+    (with_override "node" "v22.11.9")
+    "node_and_npm" false "fail";
+  assert_check_status ~label:"node 22.12.0 passes" ~require_postgres:false
+    (with_override "node" "v22.12.0")
     "node_and_npm" true "pass";
   (* OCaml 5.5.x window *)
   assert_check_status ~label:"ocaml 5.4.0 fails" ~require_postgres:false

@@ -25,7 +25,7 @@ The workspace locks exact compiler, build, and runtime versions in `camavel.opam
 | `cohttp-eio` | `{{ pins.cohttpEio }}` | Default HTTP/1.1 streaming server engine |
 | `ocamlformat` | `{{ pins.ocamlformat }}` | Canonical OCaml code formatting |
 | Melange | `{{ pins.melange }}` | Dual-mode JS emission for `camavel_shared` and `--melange` frontends |
-| Node.js | `{{ pins.node }}+` | Vite 6, Vue 3 / React 19, `vue-tsc`, and `tsc` toolchain |
+| Node.js | `22.12.0+` | Vite 8, Vue 3 / React 19, `vue-tsc`, and `tsc` toolchain |
 | `@inertiajs/vue3` / `@inertiajs/react` | `{{ pins.inertiaVue }}` (`{{ pins.inertia }}`) | Inertia v3 Vue 3, TypeScript React, and Melange + `reason-react` client adapters |
 | SQLite | `{{ pins.sqliteEngineMin }}+` | Zero-Docker default database (`RETURNING` requires 3.35.0+) |
 | PostgreSQL | `{{ pins.postgres }}` | Canonical production and `db:check` database |
@@ -138,7 +138,7 @@ npm ci
 camavel dev
 ```
 
-`camavel dev` binds the HTTP port once, connects to Dune's watch RPC socket, rebuilds bytecode workers via direct `ocamlrun` (and watches `@melange` in the same Dune RPC daemon on `--melange` apps without restarting the server on frontend-only edits), runs Vite 6 HMR alongside the OCaml app, and serves live HTML/JSON `500` compile overlays when a source file does not compile. Pass `--no-vite` for a backend-only loop.
+`camavel dev` binds the HTTP port once, connects to Dune's watch RPC socket, rebuilds bytecode workers via direct `ocamlrun` (and watches `@melange` in the same Dune RPC daemon on `--melange` apps without restarting the server on frontend-only edits), runs Vite 8 HMR alongside the OCaml app, and serves live HTML/JSON `500` compile overlays when a source file does not compile. Pass `--no-vite` for a backend-only loop.
 
 ## Open the interactive REPL
 

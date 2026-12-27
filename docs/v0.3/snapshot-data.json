@@ -13,7 +13,7 @@
     "postgres": "16",
     "node": "22",
     "inertia": "v3",
-    "inertiaVue": "3.11.0",
+    "inertiaVue": "3.12.0",
     "releaseVersion": "0.3.0",
     "releaseTag": "v0.3.0",
     "sqliteLocked": "5.4.2",

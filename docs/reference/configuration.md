@@ -32,7 +32,7 @@ description: "Complete reference of Camavel core and starter environment variabl
 | `SESSION_TTL_SECONDS` | No | `7200` | Legacy alias used when `SESSION_IDLE_TTL_SECONDS` is unset. |
 | `ALLOWED_ORIGINS` | No | Derived from `APP_URL` (+ local dev origins) | Comma-separated `scheme://host[:port]` origins without path, query, or fragment. Checked by `Camavel_http.Csrf`. In `Config.fingerprint`. |
 | `ASSET_VERSION` | No | `dev` | Non-empty asset version fallback when a Vite manifest is absent. In `Config.fingerprint`. |
-| `CAMAVEL_VITE_ORIGIN` | No | Unset (`None`) | Origin (`http://127.0.0.1:18350`) injected by `camavel dev` for Vite 6 HMR. In `Config.fingerprint`. |
+| `CAMAVEL_VITE_ORIGIN` | No | Unset (`None`) | Origin (`http://127.0.0.1:18350`) injected by `camavel dev` for Vite 8 HMR. In `Config.fingerprint`. |
 | `PUBLIC_DIR` | No | `public` | Non-empty static assets directory. In `Config.fingerprint`. |
 | `STORAGE_LOCAL_ROOT` | No | `storage/app` | Non-empty local storage root confining `Camavel.Storage.Local` and `.tmp/` upload staging. In `Config.fingerprint`. |
 | `MAIL_CAPTURE_DIR` | No | `storage/mail-capture` | Non-empty local development mail capture directory read by `/_dev/mail` in non-production modes. In `Config.fingerprint`. |

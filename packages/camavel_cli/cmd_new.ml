@@ -606,16 +606,12 @@ let rewrite_entry ~pkg_slug ~snake ~pascal ~vendored ~melange ~react ~rel_path
           ~replacement:"\"_build/default/frontend/output\"" c
       else if melange && String.equal rel "app/application.ml" then
         c
-        |> replace_all ~pattern:"?(react_refresh = false)"
-             ~replacement:"?(react_refresh = true)"
         |> replace_all ~pattern:"Inertia.Vite.resolve ?entry_key"
              ~replacement:
                "Inertia.Vite.resolve ~entry_key:(Option.value \
                 ~default:\"resources/js/app.js\" entry_key)"
       else if react && String.equal rel "app/application.ml" then
         c
-        |> replace_all ~pattern:"?(react_refresh = false)"
-             ~replacement:"?(react_refresh = true)"
         |> replace_all ~pattern:"Inertia.Vite.resolve ?entry_key"
              ~replacement:
                "Inertia.Vite.resolve ~entry_key:(Option.value \

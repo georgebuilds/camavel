@@ -1,15 +1,15 @@
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   plugins: [vue()],
   publicDir: false,
-  base: "/build/",
+  base: command === "build" ? "/build/" : "/",
   build: {
     manifest: true,
     outDir: "public/build",
     emptyOutDir: true,
-    rollupOptions: {
+    rolldownOptions: {
       input: "resources/js/app.ts",
     },
   },
@@ -18,4 +18,4 @@ export default defineConfig({
     port: 18350,
     strictPort: true,
   },
-});
+}));

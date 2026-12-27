@@ -5,10 +5,10 @@ import react from "@vitejs/plugin-react";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   plugins: [react()],
   publicDir: false,
-  base: "/build/",
+  base: command === "build" ? "/build/" : "/",
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "resources/js"),
@@ -18,7 +18,7 @@ export default defineConfig({
     manifest: true,
     outDir: "public/build",
     emptyOutDir: true,
-    rollupOptions: {
+    rolldownOptions: {
       input: "resources/js/app.tsx",
     },
   },
@@ -27,4 +27,4 @@ export default defineConfig({
     port: 18352,
     strictPort: true,
   },
-});
+}));

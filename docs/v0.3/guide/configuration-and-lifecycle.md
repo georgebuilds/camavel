@@ -45,7 +45,7 @@ Because `Camavel.Secret.t` is abstract, passing `Camavel_shared.Contract.string`
 
 When `APP_ENV=production`:
 
-- `DATABASE_URL` must point to PostgreSQL 16 unless you explicitly acknowledge single-node SQLite limitations by setting `CAMAVEL_ALLOW_SQLITE_IN_PRODUCTION=true`.
+- `DATABASE_URL` must point to PostgreSQL unless you explicitly acknowledge single-node SQLite limitations by setting `CAMAVEL_ALLOW_SQLITE_IN_PRODUCTION=true`. CI verifies PostgreSQL 16 and 19.
 - `APP_SECURE_COOKIES` defaults to `true` and cannot be disabled unless `APP_URL` uses `http://localhost` or `http://127.0.0.1`.
 
 See [Environment variables](/v0.3/reference/configuration) for the full table of keys and defaults.

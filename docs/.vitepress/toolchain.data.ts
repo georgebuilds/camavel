@@ -21,6 +21,7 @@ const duneProject = fileURLToPath(new URL('../../dune-project', import.meta.url)
 const ocamlformatFile = fileURLToPath(new URL('../../.ocamlformat', import.meta.url))
 const starterPkgJson = fileURLToPath(new URL('../../starter/package.json', import.meta.url))
 const ciWorkflow = fileURLToPath(new URL('../../.github/workflows/ci.yml', import.meta.url))
+const productionCompose = fileURLToPath(new URL('../../compose.prod.yaml', import.meta.url))
 
 export interface ToolchainPins {
   ocaml: string
@@ -61,6 +62,7 @@ export interface ToolchainSources {
   ocamlformatPath?: string
   starterPkgJsonPath?: string
   ciWorkflowPath?: string
+  productionComposePath?: string
 }
 
 declare const data: ToolchainPins
@@ -117,6 +119,7 @@ export function loadToolchainPins(sources: ToolchainSources = {}): ToolchainPins
   const fmtText = readFileSync(sources.ocamlformatPath ?? ocamlformatFile, 'utf8').replace(/\r\n/g, '\n')
   const starterPkg = JSON.parse(readFileSync(sources.starterPkgJsonPath ?? starterPkgJson, 'utf8'))
   const ciText = readFileSync(sources.ciWorkflowPath ?? ciWorkflow, 'utf8').replace(/\r\n/g, '\n')
+  const composeText = readFileSync(sources.productionComposePath ?? productionCompose, 'utf8')
 
   const ocaml = extractOpamPin(lockedText, 'ocaml-base-compiler')
   const dune = extractOpamPin(lockedText, 'dune')
@@ -135,7 +138,7 @@ export function loadToolchainPins(sources: ToolchainSources = {}): ToolchainPins
   const ocamlLsp = extractOpamPin(lockedText, 'ocaml-lsp-server')
   const utop = extractOpamPin(lockedText, 'utop')
   const ocamlformat = extractOrThrow(fmtText, /^version\s*=\s*([^\s]+)/m, 'ocamlformat version')
-  const postgres = extractOrThrow(ciText, /image:[ \t]*postgres:([^\s]+)/m, 'postgres image')
+  const postgres = extractOrThrow(composeText, /image:[ \t]*postgres:(\d+)(?=[-\s])/m, 'production postgres image major')
   const node = extractOrThrow(ciText, /node-version:[ \t]*["']?([^"'\s]+)["']?/m, 'node-version')
 
   const defaultLockedCount = countLockedPackages(lockedText)
@@ -197,6 +200,7 @@ export default {
     ocamlformatFile,
     starterPkgJson,
     ciWorkflow,
+    productionCompose,
   ],
   load(): ToolchainPins {
     return loadToolchainPins()

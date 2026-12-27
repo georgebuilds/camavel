@@ -3,12 +3,14 @@
 # -----------------------------------------------------------------------------
 # Native ocamlopt 5.5.2 release binary builder
 # -----------------------------------------------------------------------------
-FROM ocaml/opam:debian-12-ocaml-5.5 AS ocaml-builder
+FROM ocaml/opam:debian-13-ocaml-5.5 AS ocaml-builder
 
 ARG DUNE_WORKSPACE=dune-workspace
 
 USER root
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN test "$(/usr/bin/opam-2.6 --version)" = 2.6.1 \
+    && ln -s /usr/bin/opam-2.6 /usr/local/bin/opam \
+    && apt-get update && apt-get install -y --no-install-recommends \
       binutils \
       file \
       libargon2-dev \
@@ -23,15 +25,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 USER opam
 WORKDIR /home/opam/src
 
+# Migrate the image's opam 2.1 root inside the isolated build container.
+RUN env -u DUNE_WORKSPACE opam init --reinit --disable-sandboxing --no-setup -y
+
 COPY --chown=opam:opam *.opam camavel.opam.locked ./
 RUN env -u DUNE_WORKSPACE opam update \
-    && env -u DUNE_WORKSPACE opam install . --deps-only --jobs=2 -y
+    && env -u DUNE_WORKSPACE opam install . --deps-only --locked --jobs=2 -y
 
-COPY --chown=opam:opam dune-project dune dune-workspace dune-workspace.s3 dune-workspace.drivers ./
+COPY --chown=opam:opam dune-project dune dune-workspace dune-workspace.s3 dune-workspace.drivers dune-workspace.tls ./
 COPY --chown=opam:opam .ocamlformat LICENSE Caddyfile compose.prod.yaml .env.production.example ./
 COPY --chown=opam:opam packages ./packages
 COPY --chown=opam:opam drivers ./drivers
 COPY --chown=opam:opam starter ./starter
+COPY --chown=opam:opam starter-melange ./starter-melange
+COPY --chown=opam:opam starter-minimal ./starter-minimal
+COPY --chown=opam:opam starter-react ./starter-react
 
 RUN opam exec -- ocamlopt -version | grep -Fx "5.5.2" \
     && opam exec -- dune build --workspace="${DUNE_WORKSPACE}" --profile=release -j 2 \
@@ -47,7 +55,7 @@ RUN opam exec -- ocamlopt -version | grep -Fx "5.5.2" \
 # -----------------------------------------------------------------------------
 # Node 22 Vite production asset and manifest builder
 # -----------------------------------------------------------------------------
-FROM node:22-bookworm-slim AS asset-builder
+FROM node:22-trixie-slim AS asset-builder
 
 WORKDIR /build/starter
 COPY starter/package.json starter/package-lock.json ./
@@ -61,9 +69,9 @@ RUN npm run typecheck \
     && test -s public/build/.vite/manifest.json
 
 # -----------------------------------------------------------------------------
-# Minimal non-root Debian Bookworm runtime (UID 10001)
+# Minimal non-root Debian Trixie runtime (UID 10001)
 # -----------------------------------------------------------------------------
-FROM debian:bookworm-slim AS runtime
+FROM debian:trixie-slim AS runtime
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates \
@@ -95,6 +103,14 @@ COPY --chown=root:root starter/database/migrations /srv/camavel/database/migrati
 
 WORKDIR /srv/camavel
 USER 10001:10001
+
+RUN set -eu; \
+    for binary in camavel-web camavel; do \
+      dependencies="$(ldd "/usr/local/bin/$binary")"; \
+      printf '%s\n' "$dependencies"; \
+      ! printf '%s\n' "$dependencies" | grep -F 'not found' || exit 1; \
+    done; \
+    ldd /usr/local/bin/camavel-web | grep -F 'libargon2.so.1'
 
 ENV APP_ENV=production \
     HOST=0.0.0.0 \

@@ -514,6 +514,12 @@ let test_vite_manifest_and_dev_mode () =
         "react_refresh preamble sets global flag" true
         (contains_substring ~haystack:html_react
            ~needle:"window.__vite_plugin_react_preamble_installed__ = true;");
+      Alcotest.(check bool)
+        "React Refresh accepts named and default runtime exports" true
+        (contains_substring ~haystack:html_react
+           ~needle:
+             "(RefreshRuntime.default ?? \
+              RefreshRuntime).injectIntoGlobalHook(window);");
       let prod_no_refresh =
         Inertia.Root_view.render
           {

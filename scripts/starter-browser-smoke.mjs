@@ -165,10 +165,12 @@ async function checkStarter(browser, name) {
     const vitePort = await freePort()
     await withServer(cli, ['dev', '--host', '127.0.0.1', '--port', String(port), '--vite-port', String(vitePort)], app, port,
       (origin) => withPage(browser, origin, async (page) => {
-        const viteClient = page.waitForResponse((response) =>
-          new URL(response.url()).pathname.endsWith('/@vite/client') && response.ok())
-        await page.goto('/login')
-        await viteClient
+        await Promise.all([
+          page.waitForResponse((response) =>
+            new URL(response.url()).pathname.endsWith('/@vite/client') && response.ok()),
+          page.waitForEvent('console', (message) => message.text() === '[vite] connected.'),
+          page.goto('/login'),
+        ])
         await page.getByRole('heading', { name: 'Sign in', exact: true }).waitFor()
 
         // All three Vite clients must apply CSS HMR without reloading the document.

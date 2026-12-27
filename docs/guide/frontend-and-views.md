@@ -302,6 +302,8 @@ Use Node.js 22.12.0 or later for the Vite 8 starters. Vue uses `@vitejs/plugin-v
 
 Set `base: command === "build" ? "/build/" : "/"` when updating an older app's Vite config. Vite 8 serves the development client and entry under its configured base. The root development base keeps Camavel's script URLs valid, while the production base serves bundles under `/build/`.
 
+Camavel's React Refresh preamble handles the named runtime exports in `@vitejs/plugin-react` 6 and the default runtime export in older plugin releases.
+
 ### Confined static file streaming and byte ranges (`Camavel_http.Static`)
 
 Use `Camavel_http.Static` to serve compiled Vite bundles, images, fonts, WebAssembly, and audio or video assets directly from `public/` (with or without a reverse proxy):

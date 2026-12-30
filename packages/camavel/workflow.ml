@@ -220,6 +220,20 @@ exception Compensation_ready
 exception Workflow_cancelled_mid_run
 exception Step_terminal_failure of { step_key : string; error : string }
 
+(* The workflow store itself failed, so the run's state is unknown and the tick
+   job must be retried rather than the run failed. *)
+exception Store_failure of exn
+
+let is_control_exception = function
+  | Eio.Cancel.Cancelled _ | Workflow_suspended | Compensation_ready
+  | Workflow_cancelled_mid_run | Step_terminal_failure _ | Store_failure _ ->
+      true
+  | _ -> false
+
+let store_tx pool f =
+  try Tx.transaction pool f
+  with exn when not (is_control_exception exn) -> raise (Store_failure exn)
+
 type compensator_entry = {
   step_key : string;
   sequence_no : int;
@@ -341,7 +355,7 @@ let defer_early_tick ~pool ~queue ~run_id ~now wake_at =
       let delay_s = Ptime.Span.to_float_s (Ptime.diff target now) in
       if Jobs.defer_current ~delay_s then Ok ()
       else
-        Tx.transaction pool (fun tx ->
+        store_tx pool (fun tx ->
             ignore (enqueue_tick_tx ~available_at:target tx ~queue ~run_id);
             Ok ())
 
@@ -351,7 +365,7 @@ module Step = struct
     register_step_seen ctx ~name;
     let existing =
       Result.get_ok
-        (Tx.transaction ctx.pool (fun tx ->
+        (store_tx ctx.pool (fun tx ->
              Ok (Ws.find_step_tx tx ~run_id:ctx.run_id ~step_key:name)))
     in
     let is_replayable_completed = function
@@ -385,7 +399,7 @@ module Step = struct
           (* Refresh cancellation flag before executing a fresh step *)
           let cancelled_now =
             Result.get_ok
-              (Tx.transaction ctx.pool (fun tx ->
+              (store_tx ctx.pool (fun tx ->
                    match Ws.find_run_tx tx ~id:ctx.run_id with
                    | Some r
                      when Option.is_some r.cancel_requested_at
@@ -400,7 +414,7 @@ module Step = struct
           let now = Context.now ctx in
           let step_rec =
             Result.get_ok
-              (Tx.transaction ctx.pool (fun tx ->
+              (store_tx ctx.pool (fun tx ->
                    Ok
                      (Ws.upsert_step_started_tx tx ~run_id:ctx.run_id
                         ~step_key:name ~step_kind:Ws.Step_run
@@ -410,9 +424,7 @@ module Step = struct
           in
           let outcome =
             try fn () with
-            | ( Eio.Cancel.Cancelled _ | Workflow_suspended | Compensation_ready
-              | Workflow_cancelled_mid_run | Step_terminal_failure _ ) as exn ->
-                raise exn
+            | exn when is_control_exception exn -> raise exn
             | exn -> Error (Printexc.to_string exn)
           in
           match outcome with
@@ -421,7 +433,7 @@ module Step = struct
               let done_now = Context.now ctx in
               let completed_step =
                 Result.get_ok
-                  (Tx.transaction ctx.pool (fun tx ->
+                  (store_tx ctx.pool (fun tx ->
                        Ok
                          (Ws.complete_step_tx tx ~run_id:ctx.run_id
                             ~step_key:name ~output_json ~now:done_now)))
@@ -447,7 +459,7 @@ module Step = struct
                 in
                 let wake_at = add_seconds fail_now delay_s in
                 Result.get_ok
-                  (Tx.transaction ctx.pool (fun tx ->
+                  (store_tx ctx.pool (fun tx ->
                        ignore
                          (Ws.fail_step_tx tx ~run_id:ctx.run_id ~step_key:name
                             ~error:err_msg ~terminal:false ~now:fail_now);
@@ -459,7 +471,7 @@ module Step = struct
                 raise Workflow_suspended)
               else (
                 Result.get_ok
-                  (Tx.transaction ctx.pool (fun tx ->
+                  (store_tx ctx.pool (fun tx ->
                        ignore
                          (Ws.fail_step_tx tx ~run_id:ctx.run_id ~step_key:name
                             ~error:err_msg ~terminal:true ~now:fail_now);
@@ -478,7 +490,7 @@ module Step = struct
     register_step_seen ctx ~name;
     let existing =
       Result.get_ok
-        (Tx.transaction ctx.pool (fun tx ->
+        (store_tx ctx.pool (fun tx ->
              Ok (Ws.find_step_tx tx ~run_id:ctx.run_id ~step_key:name)))
     in
     match existing with
@@ -491,7 +503,7 @@ module Step = struct
             if wait_for_small_skew ~clock:ctx.clock ~target:wake_at ~now then (
               let done_now = Context.now ctx in
               Result.get_ok
-                (Tx.transaction ctx.pool (fun tx ->
+                (store_tx ctx.pool (fun tx ->
                      ignore
                        (Ws.complete_step_tx tx ~run_id:ctx.run_id ~step_key:name
                           ~output_json:"null" ~now:done_now);
@@ -504,7 +516,7 @@ module Step = struct
               raise Workflow_suspended)
         | None ->
             Result.get_ok
-              (Tx.transaction ctx.pool (fun tx ->
+              (store_tx ctx.pool (fun tx ->
                    ignore
                      (Ws.complete_step_tx tx ~run_id:ctx.run_id ~step_key:name
                         ~output_json:"null" ~now);
@@ -518,7 +530,7 @@ module Step = struct
             (`Assoc [ ("wakeAt", `String (rfc3339_ms wake_at)) ])
         in
         Result.get_ok
-          (Tx.transaction ctx.pool (fun tx ->
+          (store_tx ctx.pool (fun tx ->
                check_parking tx ctx;
                ignore
                  (Ws.upsert_step_started_tx tx ~run_id:ctx.run_id ~step_key:name
@@ -544,7 +556,7 @@ module Step = struct
         "Camavel.Workflow.Step.wait_event: event_name must not be empty";
     let existing =
       Result.get_ok
-        (Tx.transaction ctx.pool (fun tx ->
+        (store_tx ctx.pool (fun tx ->
              Ok (Ws.find_step_tx tx ~run_id:ctx.run_id ~step_key:name)))
     in
     match existing with
@@ -587,7 +599,7 @@ module Step = struct
         in
         let outcome =
           Result.get_ok
-            (Tx.transaction ctx.pool (fun tx ->
+            (store_tx ctx.pool (fun tx ->
                  check_parking tx ctx;
                  let st =
                    match
@@ -664,7 +676,7 @@ module Step = struct
             Ok v
         | `Decode_error msg ->
             Result.get_ok
-              (Tx.transaction ctx.pool (fun tx ->
+              (store_tx ctx.pool (fun tx ->
                    ignore
                      (Ws.fail_step_tx tx ~run_id:ctx.run_id ~step_key:name
                         ~error:msg ~terminal:true ~now:(Context.now ctx));
@@ -676,7 +688,7 @@ module Step = struct
             (* One last check if event arrived during tiny skew sleep *)
             let final =
               Result.get_ok
-                (Tx.transaction ctx.pool (fun tx ->
+                (store_tx ctx.pool (fun tx ->
                      check_parking tx ctx;
                      match
                        Ws.claim_next_event_tx tx ~run_id:ctx.run_id ~event_name
@@ -1020,92 +1032,102 @@ let execute_spec ~pool ~clock ~on_event (Packed spec) (run : Ws.run_record) =
           cancelling = Option.is_some run.cancel_requested_at;
         }
       in
+      let finish ctx ~status ?step_key ?error () =
+        let now = ptime_of_clock clock in
+        Result.get_ok
+          (store_tx pool (fun tx ->
+               Ws.mark_run_terminal_tx tx ~run_id:run.id
+                 ~status:(status :> [ `Compensated | `Failed | `Cancelled ])
+                 ~error ~now;
+               Ok ()));
+        let status =
+          match status with `Failed -> Ws.Failed | `Cancelled -> Ws.Cancelled
+        in
+        emit_event ctx ~status ?step_key ?error ();
+        Ok ()
+      in
+      let roll_back (ctx : Context.t) ~otherwise ?step_key ?error () =
+        if !(ctx.compensators) = [] then
+          finish ctx ~status:otherwise ?step_key ?error ()
+        else
+          let now = ptime_of_clock clock in
+          Result.get_ok
+            (store_tx pool (fun tx ->
+                 Ws.mark_run_compensating_tx tx ~run_id:run.id ~error ~now;
+                 Ok ()));
+          emit_event ctx ~status:Ws.Compensating ?step_key ?error ();
+          run_compensators ~pool ~clock ~spec ~run ~on_event !(ctx.compensators)
+      in
+      (* A body that raises before replaying every completed step leaves later
+         compensations unknown. Undoing only the known ones would run them out
+         of order and report a complete rollback. *)
+      let fail_body (ctx : Context.t) exn =
+        let error = "Workflow body failed: " ^ Printexc.to_string exn in
+        let unreachable =
+          Ws.list_steps pool ~run_id:run.id
+          |> List.find_opt (fun (st : Ws.step_record) ->
+              st.has_compensation
+              && (match st.status with
+                | Ws.Step_completed | Ws.Step_compensating
+                | Ws.Step_compensation_failed ->
+                    true
+                | Ws.Step_compensated | Ws.Step_running | Ws.Step_failed
+                | Ws.Step_waiting ->
+                    false)
+              && not
+                   (List.exists
+                      (fun entry -> String.equal entry.step_key st.step_key)
+                      !(ctx.compensators)))
+        in
+        match unreachable with
+        | None -> roll_back ctx ~otherwise:`Failed ~error ()
+        | Some st ->
+            finish ctx ~status:`Failed ~step_key:st.step_key
+              ~error:
+                (Printf.sprintf
+                   "%s. Nothing was rolled back, because the body did not \
+                    reach completed step %s"
+                   error st.step_key)
+              ()
+      in
       let run_discovery_and_compensate () =
         let ctx = make_ctx Compensation_discovery in
-        (try ignore (spec.run ctx input_val) with Compensation_ready -> ());
-        run_compensators ~pool ~clock ~spec ~run ~on_event !(ctx.compensators)
+        match spec.run ctx input_val with
+        | _ | (exception Compensation_ready) ->
+            run_compensators ~pool ~clock ~spec ~run ~on_event
+              !(ctx.compensators)
+        | exception Store_failure exn -> raise exn
+        | exception exn when not (is_control_exception exn) -> fail_body ctx exn
       in
       let run_forward () =
         let ctx = make_ctx Forward in
-        try
-          let output = spec.run ctx input_val in
-          let output_json = Yojson.Safe.to_string (spec.output.encode output) in
-          let done_now = ptime_of_clock clock in
-          let finished_or_cancelled =
-            Result.get_ok
-              (Tx.transaction pool (fun tx ->
-                   match Ws.find_run_tx tx ~id:run.id with
-                   | Some r when Option.is_some r.cancel_requested_at ->
-                       Ok `Cancelled
-                   | _ ->
-                       Ws.mark_run_completed_tx tx ~run_id:run.id ~output_json
-                         ~now:done_now;
-                       Ok `Completed))
-          in
-          match finished_or_cancelled with
-          | `Completed ->
-              emit_event ctx ~status:Ws.Completed ();
-              Ok ()
-          | `Cancelled ->
-              if !(ctx.compensators) = [] then (
-                Result.get_ok
-                  (Tx.transaction pool (fun tx ->
-                       Ws.mark_run_terminal_tx tx ~run_id:run.id
-                         ~status:`Cancelled ~error:None ~now:done_now;
-                       Ok ()));
-                emit_event ctx ~status:Ws.Cancelled ();
-                Ok ())
-              else (
-                Result.get_ok
-                  (Tx.transaction pool (fun tx ->
-                       Ws.mark_run_compensating_tx tx ~run_id:run.id ~error:None
-                         ~now:done_now;
-                       Ok ()));
-                emit_event ctx ~status:Ws.Compensating ();
-                run_compensators ~pool ~clock ~spec ~run ~on_event
-                  !(ctx.compensators))
+        let complete output_json =
+          let now = ptime_of_clock clock in
+          Result.get_ok
+            (store_tx pool (fun tx ->
+                 match Ws.find_run_tx tx ~id:run.id with
+                 | Some r when Option.is_some r.cancel_requested_at ->
+                     Ok `Cancelled
+                 | _ ->
+                     Ws.mark_run_completed_tx tx ~run_id:run.id ~output_json
+                       ~now;
+                     Ok `Completed))
+        in
+        match
+          complete
+            (Yojson.Safe.to_string
+               (spec.output.encode (spec.run ctx input_val)))
         with
-        | Workflow_suspended -> Ok ()
-        | Workflow_cancelled_mid_run ->
-            if !(ctx.compensators) = [] then (
-              let t_now = ptime_of_clock clock in
-              Result.get_ok
-                (Tx.transaction pool (fun tx ->
-                     Ws.mark_run_terminal_tx tx ~run_id:run.id
-                       ~status:`Cancelled ~error:None ~now:t_now;
-                     Ok ()));
-              emit_event ctx ~status:Ws.Cancelled ();
-              Ok ())
-            else
-              let t_now = ptime_of_clock clock in
-              Result.get_ok
-                (Tx.transaction pool (fun tx ->
-                     Ws.mark_run_compensating_tx tx ~run_id:run.id ~error:None
-                       ~now:t_now;
-                     Ok ()));
-              emit_event ctx ~status:Ws.Compensating ();
-              run_compensators ~pool ~clock ~spec ~run ~on_event
-                !(ctx.compensators)
-        | Step_terminal_failure { step_key; error } ->
-            if !(ctx.compensators) = [] then (
-              let t_now = ptime_of_clock clock in
-              Result.get_ok
-                (Tx.transaction pool (fun tx ->
-                     Ws.mark_run_terminal_tx tx ~run_id:run.id ~status:`Failed
-                       ~error:(Some error) ~now:t_now;
-                     Ok ()));
-              emit_event ctx ~status:Ws.Failed ~step_key ~error ();
-              Ok ())
-            else
-              let t_now = ptime_of_clock clock in
-              Result.get_ok
-                (Tx.transaction pool (fun tx ->
-                     Ws.mark_run_compensating_tx tx ~run_id:run.id
-                       ~error:(Some error) ~now:t_now;
-                     Ok ()));
-              emit_event ctx ~status:Ws.Compensating ~step_key ~error ();
-              run_compensators ~pool ~clock ~spec ~run ~on_event
-                !(ctx.compensators)
+        | `Completed ->
+            emit_event ctx ~status:Ws.Completed ();
+            Ok ()
+        | `Cancelled | (exception Workflow_cancelled_mid_run) ->
+            roll_back ctx ~otherwise:`Cancelled ()
+        | exception Workflow_suspended -> Ok ()
+        | exception Step_terminal_failure { step_key; error } ->
+            roll_back ctx ~otherwise:`Failed ~step_key ~error ()
+        | exception Store_failure exn -> raise exn
+        | exception exn when not (is_control_exception exn) -> fail_body ctx exn
       in
       let now = ptime_of_clock clock in
       match run.status with
@@ -1174,6 +1196,20 @@ let execute_spec ~pool ~clock ~on_event (Packed spec) (run : Ws.run_record) =
             in
             if not transitioned then Ok () else run_forward ())
 
+(* During a rolling deploy an older worker can claim a run that only newer
+   workers know. Deferring keeps the job's retry budget for real failures. After
+   a day without progress the job fails, so an abandoned version is visible. *)
+let unregistered_delay_s = 30.0
+let unregistered_patience_s = 86_400.0
+
+let unregistered_for_s ~clock (run : Ws.run_record) =
+  let last_due =
+    match run.wake_at with
+    | Some wake when Ptime.is_later wake ~than:run.updated_at -> wake
+    | _ -> run.updated_at
+  in
+  Ptime.Span.to_float_s (Ptime.diff (ptime_of_clock clock) last_due)
+
 module Registry = struct
   type t = (string * int, packed_spec) Hashtbl.t
 
@@ -1201,9 +1237,20 @@ module Registry = struct
               (run.workflow_name, run.workflow_version)
           with
           | None ->
-              Error
-                (Printf.sprintf "Unregistered workflow %s (version %d)"
-                   run.workflow_name run.workflow_version)
+              let error =
+                Printf.sprintf "Unregistered workflow %s (version %d)"
+                  run.workflow_name run.workflow_version
+              in
+              if
+                unregistered_for_s ~clock run < unregistered_patience_s
+                && Jobs.defer_current ~delay_s:unregistered_delay_s
+              then (
+                Telemetry.Log.warn ~component:"workflow"
+                  ~event:"workflow.version_unregistered"
+                  ~fields:[ ("runId", `String run.id) ]
+                  (error ^ "; leaving the run for another worker");
+                Ok ())
+              else Error error
           | Some packed ->
               let tc_opt = restore_trace_context run in
               with_optional_trace tc_opt (fun () ->

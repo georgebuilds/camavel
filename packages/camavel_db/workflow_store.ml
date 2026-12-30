@@ -1433,32 +1433,45 @@ let request_cancel_tx tx ~run_id ~reason ~now =
       in
       `Updated updated
 
+let rollback_started (st : step_record) =
+  match st.status with
+  | Step_compensating | Step_compensated | Step_compensation_failed -> true
+  | Step_running | Step_completed | Step_failed | Step_waiting -> false
+
 let reset_failed_for_retry_tx tx ~run_id ~now =
   match find_run_tx tx ~id:run_id with
   | None -> `Not_found
   | Some run when run.status <> Failed -> `Not_failed run
-  | Some _run ->
+  | Some run ->
+      let resume_rollback =
+        List.exists rollback_started (list_steps_tx tx ~run_id)
+      in
+      let reset_steps ~name pg sqlite =
+        match Tx.dialect tx with
+        | Dialect.Postgres -> Query.exec ~name tx pg (now, run_id)
+        | Dialect.Sqlite -> Query.exec ~name tx sqlite (rfc3339_ms now, run_id)
+      in
+      if not resume_rollback then
+        reset_steps ~name:"Workflow_store.reset_failed_steps"
+          reset_failed_steps_pg_req reset_failed_steps_sqlite_req;
+      reset_steps ~name:"Workflow_store.reset_comp_failed_steps"
+        reset_comp_failed_steps_pg_req reset_comp_failed_steps_sqlite_req;
       let updated =
         match Tx.dialect tx with
         | Dialect.Postgres ->
-            Query.exec ~name:"Workflow_store.reset_failed_steps" tx
-              reset_failed_steps_pg_req (now, run_id);
-            Query.exec ~name:"Workflow_store.reset_comp_failed_steps" tx
-              reset_comp_failed_steps_pg_req (now, run_id);
             run_of_pg_row
               (Query.find ~name:"Workflow_store.reset_run_for_retry" tx
                  reset_run_for_retry_pg_req (now, run_id))
         | Dialect.Sqlite ->
-            let ts = rfc3339_ms now in
-            Query.exec ~name:"Workflow_store.reset_failed_steps" tx
-              reset_failed_steps_sqlite_req (ts, run_id);
-            Query.exec ~name:"Workflow_store.reset_comp_failed_steps" tx
-              reset_comp_failed_steps_sqlite_req (ts, run_id);
             run_of_sqlite_row
               (Query.find ~name:"Workflow_store.reset_run_for_retry" tx
-                 reset_run_for_retry_sqlite_req (ts, run_id))
+                 reset_run_for_retry_sqlite_req
+                 (rfc3339_ms now, run_id))
       in
-      `Ready updated
+      if resume_rollback then (
+        mark_run_compensating_tx tx ~run_id ~error:run.last_error ~now;
+        `Ready (Option.value (find_run_tx tx ~id:run_id) ~default:updated))
+      else `Ready updated
 
 let upsert_step_started_tx tx ~run_id ~step_key ~step_kind ~max_attempts
     ~has_compensation ~now =

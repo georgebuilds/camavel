@@ -2847,13 +2847,11 @@ let count_prunable_webhook_events pool ~cutoff =
 
 let prune_webhook_events_tx tx ~cutoff =
   if is_pg_tx tx then
-    Camavel_db.Query.collect_list ~name:"facture.prune_webhook_events" tx
+    Camavel_db.Query.count_rows ~name:"facture.prune_webhook_events" tx
       prune_webhooks_pg_req cutoff
-    |> List.length
   else
-    Camavel_db.Query.collect_list ~name:"facture.prune_webhook_events" tx
+    Camavel_db.Query.count_rows ~name:"facture.prune_webhook_events" tx
       prune_webhooks_sqlite_req (rfc3339 cutoff)
-    |> List.length
 
 let count_prunable_expired_checkouts pool ~cutoff =
   Int64.to_int
@@ -2866,13 +2864,11 @@ let count_prunable_expired_checkouts pool ~cutoff =
 
 let prune_expired_checkouts_tx tx ~cutoff =
   if is_pg_tx tx then
-    Camavel_db.Query.collect_list ~name:"facture.prune_expired_checkouts" tx
+    Camavel_db.Query.count_rows ~name:"facture.prune_expired_checkouts" tx
       prune_checkouts_pg_req cutoff
-    |> List.length
   else
-    Camavel_db.Query.collect_list ~name:"facture.prune_expired_checkouts" tx
+    Camavel_db.Query.count_rows ~name:"facture.prune_expired_checkouts" tx
       prune_checkouts_sqlite_req (rfc3339 cutoff)
-    |> List.length
 
 let ensure_registered () =
   let module_path = "packages/camavel_facture/store.ml" in

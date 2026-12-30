@@ -32,6 +32,11 @@ let collect_list ?name tx req param =
   let op = Option.value name ~default:"Camavel_db.Query.collect_list" in
   Tx.Internal.run_call tx ~op ?name (fun (module C) -> C.collect_list req param)
 
+let count_rows ?name tx req param =
+  let op = Option.value name ~default:"Camavel_db.Query.count_rows" in
+  Tx.Internal.run_call tx ~op ?name (fun (module C) ->
+      C.fold req (fun _ n -> n + 1) param 0)
+
 let notify tx ~channel ~payload =
   match Tx.dialect tx with
   | Dialect.Postgres ->

@@ -222,6 +222,14 @@ let test_sqlite_pool_ping_and_tx () =
       in
       let res =
         Camavel_db.Tx.transaction pool (fun tx ->
+            let rows =
+              Caqti_request.Infix.(
+                (Caqti_type.unit ->* Caqti_type.int)
+                @@ "SELECT 1 UNION ALL SELECT 2")
+            in
+            Alcotest.(check int)
+              "stream count" 2
+              (Camavel_db.Query.count_rows tx rows ());
             Ok (Camavel_db.Query.find ~name:"test_db_unit.select_42" tx req ()))
       in
       match res with

@@ -940,27 +940,21 @@ let prune_cutoff now retention_days =
 
 let prune tx ~now ~retention_days =
   let cutoff = prune_cutoff now retention_days in
-  let deleted =
-    if is_pg_tx tx then
-      Camavel_db.Query.collect_list ~name:"sanctum.prune" tx prune_pg_req
-        (cutoff, cutoff)
-    else
-      Camavel_db.Query.collect_list ~name:"sanctum.prune" tx prune_sqlite_req
-        (rfc3339 cutoff, rfc3339 cutoff)
-  in
-  List.length deleted
+  if is_pg_tx tx then
+    Camavel_db.Query.count_rows ~name:"sanctum.prune" tx prune_pg_req
+      (cutoff, cutoff)
+  else
+    Camavel_db.Query.count_rows ~name:"sanctum.prune" tx prune_sqlite_req
+      (rfc3339 cutoff, rfc3339 cutoff)
 
 let prune_events tx ~now ~retention_days =
   let cutoff = prune_cutoff now retention_days in
-  let deleted =
-    if is_pg_tx tx then
-      Camavel_db.Query.collect_list ~name:"sanctum.prune_events" tx
-        prune_events_pg_req cutoff
-    else
-      Camavel_db.Query.collect_list ~name:"sanctum.prune_events" tx
-        prune_events_sqlite_req (rfc3339 cutoff)
-  in
-  List.length deleted
+  if is_pg_tx tx then
+    Camavel_db.Query.count_rows ~name:"sanctum.prune_events" tx
+      prune_events_pg_req cutoff
+  else
+    Camavel_db.Query.count_rows ~name:"sanctum.prune_events" tx
+      prune_events_sqlite_req (rfc3339 cutoff)
 
 let prune_counts_sql cutoff =
   "SELECT (SELECT COUNT(*)"

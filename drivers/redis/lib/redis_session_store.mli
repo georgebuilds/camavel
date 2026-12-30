@@ -29,3 +29,9 @@ val revoke_user_sessions :
   t ->
   user_id:Camavel_shared.Ids.User_id.t ->
   (int, Redis_client.error) result
+
+val on_password_reset :
+  t -> Camavel_db.Tx.t -> user_id:Camavel_shared.Ids.User_id.t -> unit
+(** Pass [on_password_reset t] to [Camavel.Auth.create] when using [to_store t].
+    Raises on Redis failure so the SQL reset rolls back. Redis deletions cannot
+    be rolled back if a later SQL operation fails. *)

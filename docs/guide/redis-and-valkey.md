@@ -85,10 +85,9 @@ let wire_redis_backends ~sw ~net ~clock (cfg : Redis_config.t) =
       in
 
       (* 2. Session store storing only SHA-256 cookie token digests *)
-      let session_store =
-        Redis_session_store.create ~prefix:cfg.key_prefix client
-        |> Redis_session_store.to_store
-      in
+      let sessions = Redis_session_store.create ~prefix:cfg.key_prefix client in
+      let session_store = Redis_session_store.to_store sessions in
+      let on_password_reset = Redis_session_store.on_password_reset sessions in
 
       (* 3. Atomic Lua EVALSHA sliding-window rate limiter *)
       let rate_limit_store =
@@ -105,8 +104,10 @@ let wire_redis_backends ~sw ~net ~clock (cfg : Redis_config.t) =
       (* 5. Worker wakeup hook for low-latency job polling on SQLite or PostgreSQL *)
       let wakeup_hook = Redis_wakeup.worker_hook ~net ~clock ~config:cfg () in
 
-      Ok (tiered_cache, session_store, rate_limit_store, broker_res, wakeup_hook)
+      Ok (tiered_cache, session_store, on_password_reset, rate_limit_store, broker_res, wakeup_hook)
 ```
+
+Pass the returned hook to `Camavel.Auth.create ~env ~repo ~on_password_reset ()`. Existing Redis applications must wire this explicitly. The default reset transaction deletes SQL sessions only. If you already have a reset hook, call both with the same transaction and user ID. The Redis hook raises on failure so the password change rolls back. Redis deletions cannot be undone if SQL later rolls back.
 
 Core driver seams remain directly usable in the default workspace without the overlay:
 

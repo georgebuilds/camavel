@@ -596,14 +596,17 @@ module Store = struct
         (fun ~clock s ->
           let now = Eio.Time.now clock in
           Eio.Mutex.use_rw ~protect:true mutex (fun () ->
-              List.iter
-                (fun old_hash -> Hashtbl.remove table old_hash)
-                (drain_retired_token_hashes s);
+              let retired = drain_retired_token_hashes s in
+              List.iter (fun old_hash -> Hashtbl.remove table old_hash) retired;
               let omit =
                 s.invalidated && Option.is_none s.principal && s.flash = []
                 && s.errors = []
               in
-              if omit then (
+              if
+                s.loaded_from_store && retired = []
+                && not (Hashtbl.mem table (sha256_token s.id))
+              then Ok ""
+              else if omit then (
                 Hashtbl.remove table (sha256_token s.id);
                 Ok "")
               else

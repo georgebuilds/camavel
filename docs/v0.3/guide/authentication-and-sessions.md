@@ -63,7 +63,7 @@ With `SESSION_DRIVER=database` and `SESSION_DRIVER=cookie`, `Session_store.ttl_p
 - Standard sessions: `idle_ttl_s = 7_200` (2 hours) capped by `absolute_ttl_s = 86_400` (24 hours).
 - `remember_me` sessions: `remember_idle_ttl_s = 2_592_000` (30 days) capped by `remember_absolute_ttl_s = 2_592_000` (30 days).
 
-On every privilege transition, `Camavel.Auth` calls `Session.regenerate ~rotate_csrf:true session` (or `Session.invalidate session` on sign-out). When `Session_store.Middleware.wrap` persists the response, it drains `Session.drain_retired_token_hashes session` and deletes all retired `sessions.id` rows inside `Camavel_db.Tx.transaction` before upserting the newly issued digest.
+On every privilege transition, `Camavel.Auth` calls `Session.regenerate ~rotate_csrf:true session` (or `Session.invalidate session` on sign-out). When `Session_store.Middleware.wrap` persists the response, it drains `Session.drain_retired_token_hashes session` and deletes all retired `sessions.id` rows inside `Camavel_db.Tx.transaction` before upserting the newly issued digest. Refreshes only update existing entries, so a response finishing after logout cannot recreate the removed entry. For Redis, [wire the password reset hook](./redis-and-valkey.md#wiring-cache-sessions-rate-limiting-and-realtime) to revoke sessions outside SQL.
 
 ## Password resets and anti-enumeration
 

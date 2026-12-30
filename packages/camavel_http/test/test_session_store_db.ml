@@ -587,6 +587,22 @@ let run_clean_anon_and_remember_matrix _dialect pool =
     "0 rows written to sessions table" 0
     (List.length (list_session_rows pool));
 
+  List.iter
+    (fun (store : Session.Store.t) ->
+      let s = store.load_or_create ~clock ~cookie_value:None in
+      Session.set_principal s (Some principal);
+      let cookie_value = Some (Result.get_ok (store.persist ~clock s)) in
+      let pending = store.load_or_create ~clock ~cookie_value in
+      let logout = store.load_or_create ~clock ~cookie_value in
+      Session.invalidate logout;
+      ignore (Result.get_ok (store.persist ~clock logout));
+      Alcotest.(check string)
+        "deleted entry stays absent" ""
+        (Result.get_ok (store.persist ~clock pending));
+      Alcotest.(check bool)
+        "no stored entry" false
+        (Session.loaded_from_store (store.load_or_create ~clock ~cookie_value)))
+    [ Store.in_memory (); Session.Store.in_memory (); db_store ];
   (* 2. remember_me expiry matrix across database, cookie_aead, and in_memory *)
   let codec =
     Session.Codec.create ~key_material:"0123456789abcdef0123456789abcdef"

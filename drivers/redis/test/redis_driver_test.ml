@@ -430,6 +430,9 @@ let test_cache_and_sessions () =
   Camavel_http.Session.set_principal sess2 (Some principal);
   Camavel_http.Session.set_remember_me sess2 true;
   let cookie2 = Result.get_ok (store.persist ~clock:mclock sess2) in
+  let pending =
+    store.load_or_create ~clock:mclock ~cookie_value:(Some cookie2)
+  in
   let revoked =
     Result.get_ok
       (Redis_session_store.revoke_user_sessions
@@ -437,6 +440,9 @@ let test_cache_and_sessions () =
          rstore ~user_id:uid)
   in
   Alcotest.(check int) "revoked 1 other session" 1 revoked;
+  Alcotest.(check string)
+    "no refresh after removal" ""
+    (Result.get_ok (store.persist ~clock:mclock pending));
   let after_rev2 =
     store.load_or_create ~clock:mclock ~cookie_value:(Some cookie2)
   in
@@ -450,6 +456,27 @@ let test_cache_and_sessions () =
     "except_token_hash preserved" true
     (Option.is_some (Camavel_http.Session.principal after_rev1));
 
+  if Camavel_db.Pool.sqlite_version_supported () then (
+    let path = Filename.temp_file "reset-hook" ".sqlite3" in
+    Fun.protect
+      ~finally:(fun () -> Sys.remove path)
+      (fun () ->
+        Camavel_db.Pool.with_pool ~sw ~clock
+          ~stdenv:(env :> Eio_unix.Stdenv.base)
+          ~config:
+            (Camavel_db.Pool.default_config
+               (Uri.of_string ("sqlite3://" ^ path)))
+          (fun pool ->
+            Result.get_ok
+              (Camavel_db.Tx.transaction pool (fun tx ->
+                   Redis_session_store.on_password_reset rstore tx ~user_id:uid;
+                   Ok ()))));
+    Alcotest.(check string)
+      "reset hook removes remaining session" ""
+      (Result.get_ok (store.persist ~clock:mclock after_rev1)));
+  let s = store.load_or_create ~clock:mclock ~cookie_value:None in
+  Camavel_http.Session.set_principal s (Some principal);
+  let rotated_cookie = Result.get_ok (store.persist ~clock:mclock s) in
   (* Deleted user invalidates session on next load *)
   user_alive := false;
   let after_delete =

@@ -1033,6 +1033,37 @@ let test_storage_local_and_fake () =
         && meta.content_type = "text/plain"
         && String.length meta.sha256_hex = 64
     | Error _ -> false);
+  let key = "docs/shared" in
+  let peer = Camavel.Storage.Local.make ~fs:tmp_dir ~clock ~root:"store" in
+  let write store body =
+    ignore
+      (Result.get_ok
+         (store.Camavel.Storage.put ~key ~content_type:("text/" ^ body) body))
+  in
+  write local "first";
+  let consistent = ref true in
+  Eio.Fiber.both
+    (fun () ->
+      for i = 1 to 60 do
+        write peer (string_of_int i)
+      done)
+    (fun () ->
+      for _ = 1 to 90 do
+        let body, meta =
+          Result.get_ok
+            (local.with_stream ~key (fun src meta ->
+                 let b = Buffer.create 16 in
+                 Eio.Flow.copy src (Eio.Flow.buffer_sink b);
+                 (Buffer.contents b, meta)))
+        in
+        if
+          meta.content_type <> "text/" ^ body
+          || meta.sha256_hex <> Digestif.SHA256.(digest_string body |> to_hex)
+        then consistent := false
+      done);
+  Alcotest.(check bool)
+    "stream metadata always matches the opened file" true !consistent;
+  ignore (local.delete ~key);
   (match local.exists ~key:"docs/a.txt" with
   | Ok true -> ()
   | _ -> Alcotest.fail "local exists true expected");

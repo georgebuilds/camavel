@@ -18,6 +18,7 @@ type fault_mode =
   | Inject_pipelined_bytes_after_starttls_220 of string
   | Reject_auth_535
   | Reject_rcpt_550 of string
+  | Stall_quit
   | Transient_421_on_data
 
 type t

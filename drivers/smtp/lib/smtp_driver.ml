@@ -344,8 +344,8 @@ let send t (msg : Camavel.Mail.message) =
             (`Transport_failed
                "SMTP TLS mode requires an explicit ~tls_upgrader")
         else
+          Eio.Switch.run @@ fun sw ->
           let run_session () =
-            Eio.Switch.run @@ fun sw ->
             let service = string_of_int cfg.port in
             match Eio.Net.getaddrinfo_stream ~service t.net cfg.host with
             | [] ->
@@ -556,20 +556,15 @@ let send t (msg : Camavel.Mail.message) =
                                     match read_reply br with
                                     | Error _ as e -> e
                                     | Ok (250, _) ->
-                                        (try
-                                           send_line flow "QUIT";
-                                           ignore (read_reply br)
-                                         with
-                                        | Eio.Cancel.Cancelled _ as exn ->
-                                            raise exn
-                                        | _ -> ());
                                         Ok
-                                          {
-                                            Camavel.Mail.message_id =
-                                              rendered.message_id;
-                                            driver = driver_name;
-                                            sent_at_s = now_s;
-                                          }
+                                          ( flow,
+                                            br,
+                                            {
+                                              Camavel.Mail.message_id =
+                                                rendered.message_id;
+                                              driver = driver_name;
+                                              sent_at_s = now_s;
+                                            } )
                                     | Ok (code, lines) ->
                                         let clean =
                                           sanitize_detail ~auth:cfg.auth
@@ -606,7 +601,20 @@ let send t (msg : Camavel.Mail.message) =
               Eio.Time.with_timeout t.clock cfg.command_timeout_s (fun () ->
                   Ok (run_session ()))
             with
-            | Ok res -> res
+            | Ok (Error _ as err) -> err
+            | Ok (Ok (flow, br, receipt)) ->
+                (* DATA acceptance is final even if the server never closes. *)
+                (try
+                   ignore
+                     (Eio.Time.with_timeout t.clock
+                        (min 1.0 cfg.command_timeout_s) (fun () ->
+                          send_line flow "QUIT";
+                          ignore (read_reply br);
+                          Ok ()))
+                 with
+                | Eio.Cancel.Cancelled _ as exn -> raise exn
+                | _ -> ());
+                Ok receipt
             | Error `Timeout ->
                 Error
                   (`Transport_failed

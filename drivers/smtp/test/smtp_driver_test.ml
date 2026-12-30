@@ -186,6 +186,20 @@ let test_smtp_starttls_and_implicit_tls () =
   let clock = Eio.Stdenv.clock stdenv in
   let pw_raw = "smtp-secret-pass-42" in
   let pw = secret_exn pw_raw in
+  Smtp_mock_server.with_server ~sw ~net ~fault:Stall_quit () (fun mock ->
+      let cfg =
+        Result.get_ok
+          (Smtp_driver.Config.make ~host:"127.0.0.1"
+             ~port:(Smtp_mock_server.port mock)
+             ~tls_mode:Smtp_driver.Cleartext_local_only ~command_timeout_s:0.3
+             ())
+      in
+      let mail =
+        Smtp_driver.to_mail (Smtp_driver.make ~config:cfg ~net ~clock ())
+      in
+      Alcotest.(check bool)
+        "accepted DATA survives stalled QUIT" true
+        (Result.is_ok (mail.send sample_message)));
   (* 1. Starttls_required flow *)
   Smtp_mock_server.with_server ~sw ~net ~implicit_tls:false
     ~expected_auth:("mailuser", pw_raw) () (fun mock ->

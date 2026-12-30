@@ -206,6 +206,15 @@ let claim_lease_sqlite_req =
           (scheduler_leases.last_run_at IS NULL OR \
           scheduler_leases.last_run_at < ?) RETURNING owner_id")
 
+let renew_lease_req =
+  Camavel_db.Query_registry.register ~dialects:`Both
+    ~name:"Camavel.Schedule.renew_lease"
+    ~module_path:"packages/camavel/schedule.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t3 string string string) ->? Caqti_type.string)
+      @@ "UPDATE scheduler_leases SET leased_until = ? WHERE task_name = ? AND \
+          owner_id = ? AND leased_until IS NOT NULL RETURNING owner_id")
+
 let complete_lease_req =
   Camavel_db.Query_registry.register ~dialects:`Both
     ~name:"Camavel.Schedule.complete_lease"
@@ -341,7 +350,7 @@ let execute_action (env : Env.t) ~(task : Task.t) ~slot_utc =
       | Eio.Cancel.Cancelled _ as exn -> raise exn
       | exn -> Failed (Printexc.to_string exn))
 
-let run_single_task (env : Env.t) ~owner_id ~evaluated_at ~slot_utc
+let run_single_task (env : Env.t) ~owner_id ~evaluated_at ~slot_utc ~lease_now
     (task : Task.t) =
   let tz = Option.value ~default:env.config.schedule_timezone task.timezone in
   if not (Cron.is_due task.schedule ~tz ~now:evaluated_at) then
@@ -356,32 +365,52 @@ let run_single_task (env : Env.t) ~owner_id ~evaluated_at ~slot_utc
     let status =
       match task.overlap with
       | Allow_overlap -> execute_action env ~task ~slot_utc
-      | Without_overlapping { lease_s } ->
+      | Without_overlapping { lease_s } -> (
           let claimed =
             try
-              claim_overlap_lease env.db ~task_name:task.name ~owner_id
-                ~now:evaluated_at ~slot_utc ~lease_s
+              Ok
+                (claim_overlap_lease env.db ~task_name:task.name ~owner_id
+                   ~now:(lease_now ()) ~slot_utc ~lease_s)
             with
             | Eio.Cancel.Cancelled _ as exn -> raise exn
-            | exn ->
-                ignore exn;
-                false
+            | _ -> Error ()
           in
-          if not claimed then Skipped_overlapping
-          else
-            let recorded = ref "failed" in
-            Fun.protect
-              ~finally:(fun () ->
-                try
-                  finish_overlap_lease env.db ~task_name:task.name ~owner_id
-                    ~status_str:!recorded
-                with
-                | Eio.Cancel.Cancelled _ as exn -> raise exn
-                | _ -> ())
-              (fun () ->
-                let st = execute_action env ~task ~slot_utc in
-                recorded := status_db_label st;
-                st)
+          match claimed with
+          | Error () -> Failed "Unable to claim scheduler lease"
+          | Ok false -> Skipped_overlapping
+          | Ok true ->
+              let recorded = ref "failed" in
+              Fun.protect
+                ~finally:(fun () ->
+                  try
+                    finish_overlap_lease env.db ~task_name:task.name ~owner_id
+                      ~status_str:!recorded
+                  with
+                  | Eio.Cancel.Cancelled _ as exn -> raise exn
+                  | _ -> ())
+                (fun () ->
+                  let rec renew () =
+                    Eio.Time.sleep env.clock (float_of_int lease_s /. 3.);
+                    let expiry =
+                      rfc3339_us (add_seconds (lease_now ()) lease_s)
+                    in
+                    match
+                      Camavel_db.Query.On_pool.find_opt
+                        ~name:"schedule.renew_lease" env.db renew_lease_req
+                        (expiry, task.name, owner_id)
+                    with
+                    | Some _ -> renew ()
+                    | None -> Failed "Scheduler lease lost"
+                    | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+                    | exception _ -> Failed "Unable to renew scheduler lease"
+                  in
+                  let st =
+                    Eio.Fiber.first
+                      (fun () -> execute_action env ~task ~slot_utc)
+                      renew
+                  in
+                  recorded := status_db_label st;
+                  st))
     in
     let duration_ms = (Unix.gettimeofday () -. t0) *. 1000.0 in
     { task_name = task.name; slot_utc; status; duration_ms }
@@ -390,6 +419,11 @@ let run_due (env : Env.t) reg ?owner_id ?now ?(max_concurrency = 8)
     ?on_task_outcome () =
   let evaluated_at =
     match now with Some pt -> pt | None -> ptime_of_clock env.clock
+  in
+  let started = ptime_of_clock env.clock in
+  let lease_now () =
+    let elapsed = Ptime.diff (ptime_of_clock env.clock) started in
+    Option.value ~default:evaluated_at (Ptime.add_span evaluated_at elapsed)
   in
   let slot_utc = Cron.minute_slot evaluated_at in
   let owner_id =
@@ -424,7 +458,8 @@ let run_due (env : Env.t) reg ?owner_id ?now ?(max_concurrency = 8)
                   ~finally:(fun () -> Eio.Semaphore.release sem)
                   (fun () ->
                     let outcome =
-                      run_single_task env ~owner_id ~evaluated_at ~slot_utc task
+                      run_single_task env ~owner_id ~evaluated_at ~slot_utc
+                        ~lease_now task
                     in
                     slots.(idx) <- Some outcome;
                     Option.iter (fun cb -> cb outcome) on_task_outcome)))

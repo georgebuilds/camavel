@@ -10,3 +10,5 @@ tags: ["camavel", "scheduler", "cron"]
 `Camavel.Schedule.Cron.parse` accepts positive steps representable by an OCaml integer. A step is relative to the start of its range. For example, `9-17/2` selects 9, 11, 13, 15, and 17. A step greater than the range selects only its first value.
 
 The parser iterates over the bounded field and tests each offset from the start. This keeps iteration bounded even when an accepted step is as large as `max_int`.
+
+The minute slot identifies the scheduled occurrence. A task waiting for a concurrency slot receives its full overlap lease when it starts. Running tasks renew their leases every third of the lease interval. A database failure counts as a failed task. Only a confirmed competing claim counts as an overlap skip.

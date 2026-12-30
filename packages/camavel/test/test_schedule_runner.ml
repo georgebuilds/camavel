@@ -374,7 +374,53 @@ let test_multi_instance_overlap_and_recovery () =
         1 (Atomic.get recovered);
       Alcotest.(check int)
         (dialect_name ^ " recovery executed_count=1")
-        1 r_recovered.executed_count)
+        1 r_recovered.executed_count;
+      let read_expiry () =
+        let req =
+          match Camavel_db.Pool.dialect env.db with
+          | Postgres ->
+              Caqti_request.Infix.(
+                (Caqti_type.unit ->! Caqti_type.float)
+                @@ "SELECT EXTRACT(EPOCH FROM leased_until)::float8 FROM \
+                    scheduler_leases WHERE task_name = 'waiting'")
+          | Sqlite ->
+              Caqti_request.Infix.(
+                (Caqti_type.unit ->! Caqti_type.float)
+                @@ "SELECT (julianday(leased_until) - 2440587.5) * 86400.0 \
+                    FROM scheduler_leases WHERE task_name = 'waiting'")
+        in
+        Camavel_db.Query.On_pool.find env.db req ()
+      in
+      let initial = ref 0. and renewed = ref 0. in
+      let queued =
+        Schedule.Registry.of_list_exn
+          [
+            Schedule.Task.inline ~name:"first" ~schedule:Cron.every_minute
+              (fun e ->
+                Eio.Time.sleep e.clock 0.15;
+                Ok ());
+            Schedule.Task.inline ~name:"waiting" ~schedule:Cron.every_minute
+              ~overlap:(Without_overlapping { lease_s = 5 })
+              (fun e ->
+                initial := read_expiry ();
+                Eio.Time.sleep e.clock 2.1;
+                renewed := read_expiry ();
+                Ok ());
+          ]
+      in
+      ignore (Schedule.run_due env queued ~max_concurrency:1 ~now:slot1 ());
+      let req =
+        Caqti_request.Infix.(
+          (Caqti_type.unit ->. Caqti_type.unit)
+          @@ "ALTER TABLE scheduler_leases RENAME TO missing_leases")
+      in
+      Camavel_db.Query.On_pool.exec env.db req ();
+      let failed = Schedule.run_due env reg ~now:slot1 () in
+      Alcotest.(check (triple bool bool int))
+        "age, renewal and failed claims" (true, true, 1)
+        ( !initial > Ptime.to_float_s slot1 +. 5.1,
+          !renewed > !initial,
+          failed.failed_count ))
 
 let test_task_and_registry_validation () =
   let task ?(name = "valid.task") ?timeout_s ?overlap () =

@@ -104,6 +104,8 @@ When `SIGTERM` or `SIGINT` arrives, `camavel queue:work` forwards the signal to 
 
 ## Task scheduler (`camavel schedule:*`)
 
+A task waiting for capacity gets its full overlap lease at dispatch. The scheduler renews the lease while the task runs. Lease errors count as failures, and a competing claim counts as an overlap skip.
+
 Inspect, evaluate, or continuously run cron-scheduled inline tasks and recurring background jobs with compare-and-set overlap leases (`scheduler_leases`) and PostgreSQL advisory-lock fast paths:
 
 ```bash

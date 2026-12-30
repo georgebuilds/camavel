@@ -123,7 +123,7 @@ let prune_sqlite_req =
       @@ "DELETE FROM auth_rate_buckets WHERE reset_at <= ? RETURNING \
           bucket_key")
 
-let hit pool ~app_key ~now ~rule ~subject =
+let hit_tx tx ~app_key ~now ~rule ~subject =
   if rule.max_attempts <= 0 || rule.window_s <= 0 then
     invalid_arg
       "Camavel.Auth.Throttle.hit: max_attempts and window_s must be positive";
@@ -132,16 +132,17 @@ let hit pool ~app_key ~now ~rule ~subject =
   let next_reset = add_seconds now rule.window_s in
   let next_reset_str = rfc3339 next_reset in
   let req =
-    match Camavel_db.Pool.dialect pool with
+    match Camavel_db.Tx.dialect tx with
     | Camavel_db.Dialect.Postgres -> hit_pg_req
     | Camavel_db.Dialect.Sqlite -> hit_sqlite_req
   in
   let attempts_i32, reset_at_str =
-    Camavel_db.Query.On_pool.find ~name:"auth_throttle.hit" pool req
+    Camavel_db.Query.find ~name:"auth_throttle.hit" tx req
       (key, next_reset_str, now_str, now_str)
   in
   let attempts = Int32.to_int attempts_i32 in
-  if attempts <= rule.max_attempts then Ok (rule.max_attempts - attempts)
+  if attempts <= rule.max_attempts then
+    Ok (rule.max_attempts - attempts, key, reset_at_str)
   else
     let retry_after_s =
       match parse_ptime reset_at_str with
@@ -151,6 +152,46 @@ let hit pool ~app_key ~now ~rule ~subject =
       | None -> max 1 rule.window_s
     in
     Error (`Rate_limited { scope = rule.scope; retry_after_s })
+
+let hit pool ~app_key ~now ~rule ~subject =
+  let res =
+    Result.get_ok
+      (Camavel_db.Tx.transaction pool (fun tx ->
+           Ok (hit_tx tx ~app_key ~now ~rule ~subject)))
+  in
+  Result.map (fun (remaining, _, _) -> remaining) res
+
+let refund_req =
+  Camavel_db.Query_registry.register ~dialects:`Both
+    ~name:"Camavel.Auth.Throttle.refund"
+    ~module_path:"packages/camavel/auth_throttle.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t2 string string) ->. Caqti_type.unit)
+      @@ "UPDATE auth_rate_buckets SET attempts = attempts - 1 WHERE \
+          bucket_key = ? AND reset_at = ? AND attempts > 0")
+
+let reserve_login pool ~app_key ~now ~account_scope rules =
+  Camavel_db.Tx.transaction pool (fun tx ->
+      let rec reserve acc = function
+        | [] ->
+            Ok
+              (fun () ->
+                Result.get_ok
+                  (Camavel_db.Tx.transaction pool (fun tx ->
+                       List.iter
+                         (fun (scope, key, reset) ->
+                           if scope = account_scope then
+                             Camavel_db.Query.exec tx clear_bucket_req key
+                           else Camavel_db.Query.exec tx refund_req (key, reset))
+                         (List.rev acc);
+                       Ok ())))
+        | (rule, subject) :: tail -> (
+            match hit_tx tx ~app_key ~now ~rule ~subject with
+            | Error _ as e -> e
+            | Ok (_, key, reset) ->
+                reserve ((rule.scope, key, reset) :: acc) tail)
+      in
+      reserve [] rules)
 
 let check_many pool ~app_key ~now rules =
   let strictest = ref None in

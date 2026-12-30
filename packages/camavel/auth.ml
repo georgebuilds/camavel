@@ -290,11 +290,11 @@ let authenticate t ~client_ip ~email ~password =
         ]
       in
       match
-        Throttle.peek_many t.env.db ~app_key:t.env.config.app_key ~now
-          login_rules
+        Throttle.reserve_login t.env.db ~app_key:t.env.config.app_key ~now
+          ~account_scope:t.throttle_policy.login_per_account.scope login_rules
       with
       | Error (`Rate_limited rl) -> Error (`Rate_limited rl)
-      | Ok () -> (
+      | Ok refund -> (
           let acct_opt = t.repo.find_by_email t.env.db norm_email in
           let stored_hash = Option.map (fun a -> a.password_hash) acct_opt in
           let matched = verify_account_or_dummy t ~stored_hash pwd in
@@ -315,15 +315,9 @@ let authenticate t ~client_ip ~email ~password =
                               ~password_hash:upgraded;
                             Ok ()))
                  | Error _ -> ());
-              Throttle.clear_bucket t.env.db ~app_key:t.env.config.app_key
-                ~scope:t.throttle_policy.login_per_account.scope
-                ~subject:acct_ip_subject;
+              refund ();
               Ok acct
-          | _ ->
-              ignore
-                (Throttle.check_many t.env.db ~app_key:t.env.config.app_key ~now
-                   login_rules);
-              Error `Invalid_credentials))
+          | _ -> Error `Invalid_credentials))
 
 let login t ~session ~client_ip ~email ~password ~remember_me =
   match authenticate t ~client_ip ~email ~password with

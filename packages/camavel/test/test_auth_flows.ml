@@ -711,6 +711,29 @@ let run_authenticate_without_session _dialect pool =
        with
       | Ok _ -> ()
       | Error _ -> Alcotest.fail "registration failed");
+      let in_progress = ref false in
+      let repo = make_repo () in
+      let observe db email =
+        let rule = Auth.Throttle.default_policy.login_per_account in
+        let subject = "127.0.0.1|" ^ email in
+        let key =
+          Auth.Throttle.derive_bucket_key ~app_key:env.config.app_key
+            ~scope:rule.scope ~subject
+        in
+        let req =
+          Caqti_request.Infix.(
+            (Caqti_type.string ->! Caqti_type.int64)
+            @@ "SELECT count(*) FROM auth_rate_buckets WHERE bucket_key = ? \
+                AND attempts > 0")
+        in
+        in_progress := Db.Query.On_pool.find db req key = 1L;
+        repo.find_by_email db email
+      in
+      let auth =
+        Auth.create ~env
+          ~repo:{ repo with find_by_email = observe }
+          ~password_cost:fast_cost ()
+      in
       let probe = sessions.load_or_create ~clock ~cookie_value:None in
       Alcotest.(check bool)
         "probe starts anonymous" true
@@ -723,6 +746,8 @@ let run_authenticate_without_session _dialect pool =
           Alcotest.(check string)
             "returns the account email" "auth-check@example.com" acct.email
       | Error _ -> Alcotest.fail "authenticate rejected a valid password");
+      Alcotest.(check bool)
+        "attempt reserved before account lookup" true !in_progress;
       Alcotest.(check bool)
         "authenticate does not touch the session" true
         (Option.is_none (Session.principal probe));

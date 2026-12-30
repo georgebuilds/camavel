@@ -254,27 +254,30 @@ module Store = struct
       seq := Int64.succ !seq;
       !seq
     in
+    let module Expiry = Set.Make (struct
+      type t = float * string
+
+      let compare = compare
+    end) in
+    let module Recency = Set.Make (struct
+      type t = int64 * string
+
+      let compare = compare
+    end) in
+    let expiry = ref Expiry.empty and recency = ref Recency.empty in
+    let remove key =
+      match Hashtbl.find_opt table key with
+      | None -> ()
+      | Some b ->
+          expiry := Expiry.remove (b.reset_at, key) !expiry;
+          recency := Recency.remove (b.last_seq, key) !recency;
+          Hashtbl.remove table key
+    in
     let evict_if_needed ~now_f =
-      if Hashtbl.length table > max_buckets then (
-        let expired = ref [] in
-        Hashtbl.iter
-          (fun k b -> if b.reset_at <= now_f then expired := k :: !expired)
-          table;
-        List.iter (Hashtbl.remove table) !expired;
-        while Hashtbl.length table > max_buckets do
-          let oldest = ref None in
-          Hashtbl.iter
-            (fun k b ->
-              match !oldest with
-              | None -> oldest := Some (k, b.last_seq)
-              | Some (_, s) when Int64.compare b.last_seq s < 0 ->
-                  oldest := Some (k, b.last_seq)
-              | _ -> ())
-            table;
-          match !oldest with
-          | Some (k, _) -> Hashtbl.remove table k
-          | None -> ()
-        done)
+      if Hashtbl.length table >= max_buckets then
+        let deadline, key = Expiry.min_elt !expiry in
+        if deadline <= now_f then remove key
+        else remove (snd (Recency.min_elt !recency))
     in
     let check_fn (rule : Rule.t) ~actor_key =
       let bucket_key = derive_bucket_key ~limiter:rule.name ~actor_key () in
@@ -289,21 +292,26 @@ module Store = struct
                   else b.hits + cost
                 in
                 b.hits <- next_hits;
+                recency := Recency.remove (b.last_seq, bucket_key) !recency;
                 b.last_seq <- next_seq ();
+                recency := Recency.add (b.last_seq, bucket_key) !recency;
                 (b.hits, b.reset_at)
             | _ ->
                 let reset_at = now_f +. float_of_int rule.window_s in
-                Hashtbl.replace table bucket_key
-                  { hits = cost; reset_at; last_seq = next_seq () };
+                remove bucket_key;
                 evict_if_needed ~now_f;
+                let last_seq = next_seq () in
+                Hashtbl.replace table bucket_key
+                  { hits = cost; reset_at; last_seq };
+                expiry := Expiry.add (reset_at, bucket_key) !expiry;
+                recency := Recency.add (last_seq, bucket_key) !recency;
                 (cost, reset_at))
       in
       build_decision ~rule ~now_f ~hits ~reset_f
     in
     let reset_fn ~limiter ~actor_key =
       let bucket_key = derive_bucket_key ~limiter ~actor_key () in
-      Eio.Mutex.use_rw ~protect:true mutex (fun () ->
-          Hashtbl.remove table bucket_key)
+      Eio.Mutex.use_rw ~protect:true mutex (fun () -> remove bucket_key)
     in
     { check_fn; reset_fn }
 

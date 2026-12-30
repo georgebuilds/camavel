@@ -266,6 +266,18 @@ let test_distributed_sql_and_memory_parity () =
         Rate_limit.Rule.fixed_window ~name:"mem.test" ~limit:3 ~window_s:30
           ~key_by:(Rate_limit.Key_by.ip ()) ()
       in
+      let small = Rate_limit.Store.in_memory ~clock ~max_buckets:2 () in
+      let remaining actor_key =
+        (Rate_limit.Store.check small rule ~actor_key).remaining
+      in
+      List.iter
+        (fun key -> ignore (remaining key))
+        [ "first"; "second"; "first"; "third" ];
+      Alcotest.(check int) "retain recently used" 0 (remaining "first");
+      Alcotest.(check int) "oldest was evicted" 2 (remaining "second");
+      Rate_limit.Store.reset small ~limiter:"mem.test" ~actor_key:"first";
+      Alcotest.(check int)
+        "reset clears recency and expiry" 2 (remaining "first");
       for expected_rem = 2 downto 0 do
         let d = Rate_limit.Store.check mem rule ~actor_key:"ip:10.0.0.1" in
         Alcotest.(check bool) "mem allowed" true d.allowed;

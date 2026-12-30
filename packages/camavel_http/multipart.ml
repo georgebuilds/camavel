@@ -288,8 +288,8 @@ let parse_request ?(limits = default_limits) ~temp_dir req =
             in
             drain ()
           in
-          let consume_file ~field_name ~raw_filename ~client_content_type
-              chunk_stream =
+          let stage_file ~field_name ~raw_filename ~client_content_type
+              chunk_stream first =
             incr file_count;
             if !file_count > limits.max_files then
               fail_with (Too_many_files { max_files = limits.max_files });
@@ -388,8 +388,8 @@ let parse_request ?(limits = default_limits) ~temp_dir req =
                              ("Unable to write staging file: "
                             ^ Printexc.to_string exn)))
                 in
-                let rec drain () =
-                  match Eio.Stream.take chunk_stream with
+                let rec drain chunk =
+                  match chunk with
                   | None -> (
                       match !sink_ref with
                       | Some _ -> ()
@@ -455,9 +455,9 @@ let parse_request ?(limits = default_limits) ~temp_dir req =
                                   in
                                   append_image_header remaining;
                                   write_chunk sink remaining)));
-                      drain ()
+                      drain (Eio.Stream.take chunk_stream)
                 in
-                drain ());
+                drain first);
             verify_image_dimensions ~is_complete:true;
             match (!detected_mime_ref, !temp_path_ref) with
             | Some detected_mime, Some temp_path ->
@@ -487,6 +487,21 @@ let parse_request ?(limits = default_limits) ~temp_dir req =
                 in
                 files := staged :: !files
             | _ -> fail_with (Malformed_multipart "Incomplete file part")
+          in
+          let consume_file ~field_name ~raw_filename ~client_content_type
+              chunk_stream =
+            let first =
+              let rec read () =
+                match Eio.Stream.take chunk_stream with
+                | Some "" -> read ()
+                | chunk -> chunk
+              in
+              read ()
+            in
+            if first = None && raw_filename = "" then ()
+            else
+              stage_file ~field_name ~raw_filename ~client_content_type
+                chunk_stream first
           in
           let run_parse () =
             Eio.Switch.run (fun parse_sw ->

@@ -51,6 +51,11 @@ let with_loopback_server ~env handler fn =
     (fun () -> fn ~port ~net ~clock)
 
 let test_live_methods_json_form_multipart () =
+  Alcotest.(check (option string))
+    "query retains commas" (Some "red,blue")
+    (Http.Request.query_param
+       (Http.Request.make_test GET "/search?q=red,blue&q=next")
+       "q");
   Eio_main.run @@ fun env ->
   let bearer =
     Result.get_ok (Secret.of_nonempty_token "sk_live_test_token_9911")

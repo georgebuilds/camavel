@@ -626,7 +626,16 @@ let rewrite_entry ~pkg_slug ~snake ~pascal ~vendored ~melange ~react ~rel_path
     in
     c
 
-let render_dune_project ~pkg_slug ~melange ~react =
+let starter_addons ~minimal =
+  if minimal then [] else [ "camavel_sanctum"; "camavel_facture" ]
+
+let render_dune_project ~pkg_slug ~melange ~react ~minimal =
+  let addons =
+    starter_addons ~minimal
+    |> List.map (fun name ->
+        Printf.sprintf "  (%s (and (>= 0.3.0) (< 0.4.0)))\n" name)
+    |> String.concat ""
+  in
   if melange then
     Printf.sprintf
       "(lang dune 3.25)\n\
@@ -669,9 +678,9 @@ let render_dune_project ~pkg_slug ~melange ~react =
       \  (reason-react (and (>= 0.17.0) (< 0.18.0)))\n\
       \  (reason-react-ppx (and (>= 0.17.0) (< 0.18.0)))\n\
       \  (mlx (and (>= 0.12) (< 1.0)))\n\
-      \  (camavel_test (and :with-test (>= 0.3.0) (< 0.4.0)))\n\
+       %s  (camavel_test (and :with-test (>= 0.3.0) (< 0.4.0)))\n\
       \  (odoc (and :with-doc (>= 2.4.0) (< 4.0.0)))))\n"
-      pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug
+      pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug addons
   else if react then
     Printf.sprintf
       "(lang dune 3.25)\n\n\
@@ -700,9 +709,9 @@ let render_dune_project ~pkg_slug ~melange ~react =
       \  (camavel_http (and (>= 0.3.0) (< 0.4.0)))\n\
       \  (camavel_html (and (>= 0.3.0) (< 0.4.0)))\n\
       \  (camavel_inertia (and (>= 0.3.0) (< 0.4.0)))\n\
-      \  (camavel_test (and :with-test (>= 0.3.0) (< 0.4.0)))\n\
+       %s  (camavel_test (and :with-test (>= 0.3.0) (< 0.4.0)))\n\
       \  (odoc (and :with-doc (>= 2.4.0) (< 4.0.0)))))\n"
-      pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug
+      pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug addons
   else
     Printf.sprintf
       "(lang dune 3.25)\n\
@@ -732,11 +741,17 @@ let render_dune_project ~pkg_slug ~melange ~react =
       \  (camavel_http (and (>= 0.3.0) (< 0.4.0)))\n\
       \  (camavel_html (and (>= 0.3.0) (< 0.4.0)))\n\
       \  (camavel_inertia (and (>= 0.3.0) (< 0.4.0)))\n\
-      \  (camavel_test (and :with-test (>= 0.3.0) (< 0.4.0)))\n\
+       %s  (camavel_test (and :with-test (>= 0.3.0) (< 0.4.0)))\n\
       \  (odoc (and :with-doc (>= 2.4.0) (< 4.0.0)))))\n"
-      pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug
+      pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug addons
 
-let render_opam_file ~pkg_slug ~melange ~react =
+let render_opam_file ~pkg_slug ~melange ~react ~minimal =
+  let addons =
+    starter_addons ~minimal
+    |> List.map (fun name ->
+        Printf.sprintf "  %S {>= \"0.3.0\" & < \"0.4.0\"}\n" name)
+    |> String.concat ""
+  in
   let synopsis, description, extra_deps =
     if melange then
       ( "Camavel Melange + reason-react web application",
@@ -796,7 +811,8 @@ let render_opam_file ~pkg_slug ~melange ~react =
      ]\n\
      dev-repo: \"git+https://github.com/example/%s.git\"\n\
      x-maintenance-intent: [\"(latest)\"]\n"
-    synopsis description pkg_slug pkg_slug pkg_slug pkg_slug extra_deps pkg_slug
+    synopsis description pkg_slug pkg_slug pkg_slug pkg_slug
+    (extra_deps ^ addons) pkg_slug
 
 let render_root_dune ~vendored =
   let dirs_line =
@@ -1146,11 +1162,11 @@ let run_new (opts : options) =
                          write_minimal rel_path contents)
                        overlay);
                   record_and_write "dune-project"
-                    (render_dune_project ~pkg_slug ~melange:opts.melange
-                       ~react:opts.react);
+                    (render_dune_project ~pkg_slug ~minimal:opts.minimal
+                       ~melange:opts.melange ~react:opts.react);
                   record_and_write (pkg_slug ^ ".opam")
-                    (render_opam_file ~pkg_slug ~melange:opts.melange
-                       ~react:opts.react);
+                    (render_opam_file ~pkg_slug ~minimal:opts.minimal
+                       ~melange:opts.melange ~react:opts.react);
                   record_and_write "dune" (render_root_dune ~vendored);
                   record_and_write ".gitignore" (render_root_gitignore ());
                   record_and_write "storage/.gitignore"

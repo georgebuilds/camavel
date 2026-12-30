@@ -91,6 +91,8 @@ camavel new ./my-melange-app --melange --db sqlite
 cd my-melange-app
 ```
 
+Full Vue, React, and Melange starters declare `camavel_sanctum` and `camavel_facture` in their generated `dune-project` and opam files. If you generated a full app with an earlier CLI, add both packages to its `dune-project` with the same version bounds as `camavel`, then run `dune build @install` to regenerate the opam file. Minimal apps need neither add-on.
+
 To start from a production-oriented clean application without the reference blog, add `--minimal`. It works with every frontend profile, emits framework migrations `0001` through `0005`, keeps the authentication pages, and replaces the demo home with a localized clean landing page:
 
 ```bash

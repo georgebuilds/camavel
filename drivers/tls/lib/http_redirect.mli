@@ -14,3 +14,12 @@ val make_handler :
     body. Rejects missing or untrusted [Host] headers with [400 Bad Request]
     when [canonical_host] is absent to prevent open-redirect Host header
     injection. *)
+
+val for_server :
+  Cert_reloader.t ->
+  ?canonical_host:string ->
+  https_port:int ->
+  unit ->
+  Camavel_http.Middleware.handler
+(** Without a canonical host, accepts only names on currently loaded
+    certificates. *)

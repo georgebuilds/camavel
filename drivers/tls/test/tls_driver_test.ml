@@ -189,6 +189,16 @@ let test_tls13_tls12_alpn_sni_and_downgrade () =
         }
       in
       let reloader = Result.get_ok (Reloader.create tls_cfg) in
+      List.iter
+        (fun (host, expected) ->
+          Alcotest.(check bool)
+            host expected
+            (Reloader.supports_host reloader host))
+        [
+          ("default.example.test", true);
+          ("alpha.example.test", true);
+          ("outside.example.test", false);
+        ];
       Eio_main.run @@ fun env ->
       Eio.Switch.run @@ fun sw ->
       let net = (env#net :> [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t) in

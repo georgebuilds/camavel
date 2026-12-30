@@ -8,6 +8,7 @@ val start :
   net:[> `Generic ] Eio.Net.ty Eio.Resource.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
   ?password:string ->
+  ?ignore_ping:bool ->
   unit ->
   t
 

@@ -489,10 +489,29 @@ module Subscriber = struct
         in
         Eio.Switch.on_release sw (fun () -> close t);
         Eio.Fiber.fork_daemon ~sw (fun () ->
+            let pong = ref false in
+            let rec heartbeat () =
+              let timeout = config.command_timeout_s in
+              Eio.Time.sleep clock timeout;
+              pong := false;
+              match
+                Eio.Time.with_timeout clock timeout (fun () ->
+                    match send_on_sub t [ "PING" ] with
+                    | Error _ -> Ok false
+                    | Ok () -> Ok true)
+              with
+              | Ok true ->
+                  Eio.Time.sleep clock timeout;
+                  if !pong then heartbeat () else `Disconnected
+              | _ -> `Disconnected
+            in
             let rec read_loop conn =
               if Atomic.get t.closed then `Closed
               else
                 match Resp3.read_value conn.reader with
+                | Ok (Resp3.Simple_string "PONG") ->
+                    pong := true;
+                    read_loop conn
                 | Ok frame ->
                     (match extract_message frame with
                     | Some (channel, payload) -> (
@@ -507,11 +526,20 @@ module Subscriber = struct
               if Atomic.get t.closed then `Stop_daemon
               else
                 let res =
-                  Eio.Fiber.first
-                    (fun () ->
-                      Eio.Promise.await t.stop_p;
-                      `Closed)
-                    (fun () -> read_loop current_conn)
+                  try
+                    if attempt > 0 then
+                      Option.iter (fun f -> f ~attempt) on_reconnect;
+                    Eio.Fiber.first
+                      (fun () ->
+                        Eio.Promise.await t.stop_p;
+                        `Closed)
+                      (fun () ->
+                        Eio.Fiber.first
+                          (fun () -> read_loop current_conn)
+                          heartbeat)
+                  with
+                  | Eio.Cancel.Cancelled _ as exn -> raise exn
+                  | _ -> `Disconnected
                 in
                 match res with
                 | `Closed -> `Stop_daemon
@@ -521,7 +549,7 @@ module Subscriber = struct
                         | Some c when c == current_conn -> t.conn_ref := None
                         | _ -> ());
                         close_conn current_conn);
-                    reconnect_loop (attempt + 1)
+                    reconnect_loop 1
             and reconnect_loop attempt =
               if Atomic.get t.closed then `Stop_daemon
               else
@@ -601,9 +629,7 @@ module Subscriber = struct
                                 | _ -> ());
                             close_conn new_conn;
                             `Stop_daemon)
-                          else (
-                            Option.iter (fun f -> f ~attempt) on_reconnect;
-                            outer_loop 0 new_conn))
+                          else outer_loop attempt new_conn)
             in
             outer_loop 0 first_conn);
         Ok t

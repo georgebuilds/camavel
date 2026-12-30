@@ -27,6 +27,7 @@ type t = {
   dbs : (int, (string, stored) Hashtbl.t) Hashtbl.t;
   scripts : (string, string) Hashtbl.t;
   subs : (int, sub_conn) Hashtbl.t;
+  ignore_ping : bool;
   next_sub_id : int Atomic.t;
   stop_u : unit Eio.Promise.u;
   stop_once : bool Atomic.t;
@@ -249,6 +250,7 @@ let handle_client t sock =
                   loop ())
                 else (
                   (match (cmd, args) with
+                  | "PING", [] when t.ignore_ping -> ()
                   | "PING", [] -> send_val (Resp3.Simple_string "PONG")
                   | "PING", [ msg ] -> send_val (Resp3.Bulk_string msg)
                   | "SLEEP", [ ms_s ] -> (
@@ -619,7 +621,7 @@ let close t =
   if Atomic.compare_and_set t.stop_once false true then
     Eio.Promise.resolve t.stop_u ()
 
-let start ~sw ~net ~clock ?password () =
+let start ~sw ~net ~clock ?password ?(ignore_ping = false) () =
   let listen_sock =
     Eio.Net.listen net ~sw ~backlog:64 ~reuse_addr:true
       (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
@@ -639,6 +641,7 @@ let start ~sw ~net ~clock ?password () =
       dbs = Hashtbl.create 4;
       scripts = Hashtbl.create 16;
       subs = Hashtbl.create 16;
+      ignore_ping;
       next_sub_id = Atomic.make 0;
       stop_u;
       stop_once = Atomic.make false;

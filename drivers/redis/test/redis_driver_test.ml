@@ -737,6 +737,32 @@ let test_rate_limit_broker_and_wakeup () =
       Camavel_db.Pool.sqlite_minimum_version
       (Camavel_db.Pool.sqlite_version ())
 
+let test_subscriber_heartbeat () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net env in
+  let clock = Eio.Stdenv.clock env in
+  let mock = Resp3_mock_server.start ~sw ~net ~clock ~ignore_ping:true () in
+  let config =
+    Result.get_ok
+      (Redis_config.of_uri ~command_timeout_s:0.05 ~key_prefix:"silent"
+         (Resp3_mock_server.uri mock))
+  in
+  let attempts = ref 0 in
+  let sub =
+    Result.get_ok
+      (Redis_client.Subscriber.start ~sw ~net ~clock ~config
+         ~on_message:(fun ~channel:_ ~payload:_ -> ())
+         ~on_reconnect:(fun ~attempt:_ ->
+           incr attempts;
+           if !attempts = 1 then failwith "hook unavailable")
+         ())
+  in
+  Eio.Time.sleep clock 0.65;
+  Redis_client.Subscriber.close sub;
+  Alcotest.(check bool)
+    "retried silent subscriber and failed hook" true (!attempts >= 2)
+
 let test_subscriber_close_during_reconnect () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -894,6 +920,8 @@ let () =
             "Lua EVALSHA rate limit, multi-hub Redis_broker fanout, and \
              Redis_wakeup"
             `Quick test_rate_limit_broker_and_wakeup;
+          Alcotest.test_case "Subscriber heartbeat" `Quick
+            test_subscriber_heartbeat;
           Alcotest.test_case
             "Subscriber close during reconnect never fires on_reconnect" `Quick
             test_subscriber_close_during_reconnect;

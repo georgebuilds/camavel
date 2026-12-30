@@ -102,6 +102,8 @@ val invoice_json :
 val set_checkout_json :
   t -> id:Camavel_facture.Ids.Checkout_session_id.t -> Yojson.Safe.t -> unit
 
+val set_meter : t -> id:string -> event_name:string -> unit
+
 val set_subscription_json :
   t -> id:Camavel_facture.Ids.Subscription_id.t -> Yojson.Safe.t -> unit
 

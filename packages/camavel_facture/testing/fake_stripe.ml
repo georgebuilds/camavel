@@ -28,6 +28,7 @@ type t = {
   subscriptions : (string, Yojson.Safe.t) Hashtbl.t;
   invoices : (string, Yojson.Safe.t) Hashtbl.t;
   tax_ids : (string, (string * Yojson.Safe.t) list) Hashtbl.t;
+  meter_names : (string, string) Hashtbl.t;
   meter_identifiers : (string, unit) Hashtbl.t;
   meter_events_rev : Yojson.Safe.t list ref;
   portal_sessions_rev : Yojson.Safe.t list ref;
@@ -848,6 +849,15 @@ let handle_request t (req : Camavel_http.Client.recorded_request) =
               Camavel_http.Client.Fake.Respond
                 (Camavel_http.Client.Fake.json_response json)
           | None -> respond_not_found ("No such subscription: " ^ id))
+  | Camavel_http.Method.GET, p
+    when String.starts_with ~prefix:"/v1/billing/meters/" p -> (
+      let id = Filename.basename p in
+      match Hashtbl.find_opt t.meter_names id with
+      | None -> respond_not_found ("No such meter: " ^ id)
+      | Some name ->
+          Camavel_http.Client.Fake.Respond
+            (Camavel_http.Client.Fake.json_response
+               (`Assoc [ ("id", `String id); ("event_name", `String name) ])))
   | Camavel_http.Method.GET, "/v1/subscriptions" ->
       maybe_fail_get (fun () ->
           let cust_filter = Uri.get_query_param uri "customer" in
@@ -1266,6 +1276,7 @@ let create ~clock ?(livemode = false) ?secret_key ?webhook_secret () =
       subscriptions = Hashtbl.create 16;
       invoices = Hashtbl.create 16;
       tax_ids = Hashtbl.create 16;
+      meter_names = Hashtbl.create 8;
       meter_identifiers = Hashtbl.create 32;
       meter_events_rev = ref [];
       portal_sessions_rev = ref [];
@@ -1321,6 +1332,8 @@ let tax_ids_for_customer t ~customer_id =
 
 let set_checkout_json t ~id json =
   Hashtbl.replace t.checkouts (Ids.Checkout_session_id.to_string id) json
+
+let set_meter t ~id ~event_name = Hashtbl.replace t.meter_names id event_name
 
 let set_subscription_json t ~id json =
   Hashtbl.replace t.subscriptions (Ids.Subscription_id.to_string id) json

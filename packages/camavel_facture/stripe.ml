@@ -1071,10 +1071,47 @@ end
 
 (* === Canonical Pull Reconciliation === *)
 
+(* Resolve meter IDs before acquiring customer locks. *)
+let resolve_meters service ~many response =
+  Result.bind response (fun json ->
+      let subscriptions = if many then json_list "data" json else [ json ] in
+      let ids =
+        List.concat_map
+          (fun sub ->
+            match json_member "items" sub with
+            | None -> []
+            | Some items ->
+                List.filter_map
+                  (fun item ->
+                    Option.bind (json_member "price" item) (fun price ->
+                        Option.bind
+                          (json_member "recurring" price)
+                          (json_string_or_id "meter")))
+                  (json_list "data" items))
+          subscriptions
+        |> List.sort_uniq String.compare
+      in
+      let rec fetch acc = function
+        | [] -> Ok (json, acc)
+        | id :: rest -> (
+            match
+              Client.get service.client
+                ("/v1/billing/meters/" ^ Uri.pct_encode id)
+            with
+            | Error _ as e -> e
+            | Ok meter -> (
+                match json_string "event_name" meter with
+                | Some name when name <> "" -> fetch ((id, name) :: acc) rest
+                | _ ->
+                    Error (Client.Decode_error "Stripe meter has no event name")
+                ))
+      in
+      fetch [] ids)
+
 module Reconcile = struct
   type outcome = Processed | Ignored | Failed of string
 
-  let parse_items_from_subscription ~clock json =
+  let parse_items_from_subscription ~meters ~clock json =
     let items_data =
       match json_member "items" json with
       | Some items_obj -> json_list "data" items_obj
@@ -1111,7 +1148,8 @@ module Reconcile = struct
           let meter_event_name =
             Option.bind price_obj (fun po ->
                 Option.bind (json_member "recurring" po) (fun rec_obj ->
-                    json_string "meter" rec_obj))
+                    Option.bind (json_string_or_id "meter" rec_obj) (fun id ->
+                        List.assoc_opt id meters)))
           in
           let quantity =
             if billing_scheme = Subscription.Metered then None
@@ -1149,7 +1187,7 @@ module Reconcile = struct
     in
     loop [] None None items_data
 
-  let sync_subscription_json service tx ~customer_id json =
+  let sync_subscription_json service ~fetched_at ~meters tx ~customer_id json =
     let expected_livemode = Config.livemode (config service) in
     let obj_livemode =
       Option.value ~default:expected_livemode (json_bool "livemode" json)
@@ -1164,7 +1202,9 @@ module Reconcile = struct
               Result.to_option (Money.Currency.of_string s)) )
       with
       | Some stripe_subscription_id, Some stripe_status, Some currency -> (
-          match parse_items_from_subscription ~clock:service.clock json with
+          match
+            parse_items_from_subscription ~meters ~clock:service.clock json
+          with
           | Error code -> Error code
           | Ok (items, item_period_start, item_period_end) -> (
               let raw_sub_name =
@@ -1264,7 +1304,7 @@ module Reconcile = struct
                       ?primary_price_id ?quantity ~currency ?trial_ends_at
                       ?current_period_start ?current_period_end
                       ~cancel_at_period_end ?ends_at ?canceled_at
-                      ?latest_invoice_id ~items ~now ()
+                      ?latest_invoice_id ~items ~now:fetched_at ()
                   in
                   let sync_hook_res =
                     match service.hooks.on_subscription_synced with
@@ -1391,6 +1431,7 @@ module Reconcile = struct
                     | _ -> []
                   in
                   (* Fetch subscription snapshot BEFORE opening DB tx when mode=subscription *)
+                  let fetched_at = now_ptime service.clock in
                   let fetched_sub_res =
                     match stripe_sub_id with
                     | Some sid when String.equal mode_str "subscription" -> (
@@ -1404,6 +1445,7 @@ module Reconcile = struct
                             ("/v1/subscriptions/"
                             ^ Uri.pct_encode (Ids.Subscription_id.to_string sid)
                             )
+                          |> resolve_meters service ~many:false
                         with
                         | Ok sub_json -> Ok (Some sub_json)
                         | Error err ->
@@ -1523,11 +1565,12 @@ module Reconcile = struct
                                     in
                                     let sub_res =
                                       match (fetched_sub_json, cust_opt) with
-                                      | Some sub_json, Some cust
+                                      | Some (sub_json, meters), Some cust
                                         when Option.is_none cust.anonymized_at
                                         -> (
                                           match
-                                            sync_subscription_json service tx
+                                            sync_subscription_json service
+                                              ~fetched_at ~meters tx
                                               ~customer_id:cust.id sub_json
                                           with
                                           | Ok _ -> Ok ()
@@ -1634,6 +1677,7 @@ module Reconcile = struct
         match Ids.Subscription_id.of_string obj_id with
         | Error _ -> Ok (Failed "invalid_subscription_id")
         | Ok _ -> (
+            let fetched_at = now_ptime service.clock in
             match
               Client.get service.client
                 ~query:
@@ -1642,12 +1686,13 @@ module Reconcile = struct
                     ("expand[]", "latest_invoice");
                   ]
                 ("/v1/subscriptions/" ^ Uri.pct_encode obj_id)
+              |> resolve_meters service ~many:false
             with
             | Error api_err ->
                 Error
                   ( failure_code_of_api_error api_err,
                     Client.api_error_to_string api_err )
-            | Ok json -> (
+            | Ok (json, meters) -> (
                 let expected_livemode = Config.livemode (config service) in
                 let obj_livemode =
                   Option.value ~default:expected_livemode
@@ -1676,8 +1721,8 @@ module Reconcile = struct
                             Ok Ignored
                         | Some cust -> (
                             match
-                              sync_subscription_json service tx
-                                ~customer_id:cust.id json
+                              sync_subscription_json service ~fetched_at ~meters
+                                tx ~customer_id:cust.id json
                             with
                             | Ok _ ->
                                 Store.mark_webhook_processed tx ~id:evt.id ~now;
@@ -2197,6 +2242,7 @@ module Reconcile = struct
           if cust_livemode <> expected_livemode then
             Error (Decode_failed "livemode_mismatch")
           else
+            let fetched_at = now_ptime service.clock in
             match
               Client.get service.client
                 ~query:
@@ -2208,9 +2254,10 @@ module Reconcile = struct
                     ("expand[]", "data.latest_invoice");
                   ]
                 "/v1/subscriptions"
+              |> resolve_meters service ~many:true
             with
             | Error err -> Error (Stripe_api err)
-            | Ok subs_list_json -> (
+            | Ok (subs_list_json, meters) -> (
                 match
                   Client.get service.client
                     ~query:
@@ -2293,7 +2340,8 @@ module Reconcile = struct
                                                  "subscription_customer_mismatch")
                                           else
                                             match
-                                              sync_subscription_json service tx
+                                              sync_subscription_json service
+                                                ~fetched_at ~meters tx
                                                 ~customer_id:locked.id sub_json
                                             with
                                             | Ok sub ->
@@ -2524,7 +2572,8 @@ module Subscriptions = struct
              "Cannot mutate a subscription in incomplete_expired status")
     | _ -> Ok ()
 
-  let persist_subscription_response service ~(cust : Store.customer) json =
+  let persist_subscription_response service ~fetched_at ~meters
+      ~(cust : Store.customer) json =
     let expected_livemode = Config.livemode (config service) in
     let obj_livemode =
       Option.value ~default:expected_livemode (json_bool "livemode" json)
@@ -2553,8 +2602,8 @@ module Subscriptions = struct
                 Error Customer_anonymized
             | Some locked -> (
                 match
-                  Reconcile.sync_subscription_json service tx
-                    ~customer_id:locked.id json
+                  Reconcile.sync_subscription_json service ~fetched_at ~meters
+                    tx ~customer_id:locked.id json
                 with
                 | Ok sub -> Ok sub
                 | Error msg -> Error (Stripe_api (Client.Decode_error msg))))
@@ -2675,12 +2724,16 @@ module Subscriptions = struct
     match load_owned_subscription service ~owner ~subscription_id with
     | Error e -> Error e
     | Ok (cust, _sub) -> (
+        let fetched_at = now_ptime service.clock in
         match
           Client.get service.client ~query:expand_fields
             (subscription_path subscription_id)
+          |> resolve_meters service ~many:false
         with
         | Error err -> Error (Stripe_api err)
-        | Ok json -> persist_subscription_response service ~cust json)
+        | Ok (json, meters) ->
+            persist_subscription_response service ~fetched_at ~meters ~cust json
+        )
 
   let mutate_items service ~owner ~subscription_id ~mutations
       ?(proration_behavior = Create_prorations)
@@ -2719,13 +2772,17 @@ module Subscriptions = struct
                         ~scope:"sub_mutate"
                         ~parts:[ Ids.Subscription_id.to_string subscription_id ]
                 in
+                let fetched_at = now_ptime service.clock in
                 match
                   Client.post_form service.client ~idempotency_key:idem
                     (subscription_path subscription_id)
                     fields
+                  |> resolve_meters service ~many:false
                 with
                 | Error err -> Error (Stripe_api err)
-                | Ok json -> persist_subscription_response service ~cust json)))
+                | Ok (json, meters) ->
+                    persist_subscription_response service ~fetched_at ~meters
+                      ~cust json)))
 
   let resolve_target_item ~(sub : Subscription.t) ?item_id ?price () =
     match item_id with
@@ -2893,13 +2950,17 @@ module Subscriptions = struct
                     ~parts:[ Ids.Subscription_id.to_string subscription_id ]
             in
             let fields = ("cancel_at_period_end", "true") :: expand_fields in
+            let fetched_at = now_ptime service.clock in
             match
               Client.post_form service.client ~idempotency_key:idem
                 (subscription_path subscription_id)
                 fields
+              |> resolve_meters service ~many:false
             with
             | Error err -> Error (Stripe_api err)
-            | Ok json -> persist_subscription_response service ~cust json))
+            | Ok (json, meters) ->
+                persist_subscription_response service ~fetched_at ~meters ~cust
+                  json))
 
   let cancel_at service ~owner ~subscription_id ~at ?idempotency_key () =
     let now = now_ptime service.clock in
@@ -2928,13 +2989,17 @@ module Subscriptions = struct
                 ("cancel_at", Int64.to_string (ptime_to_unix_s at))
                 :: expand_fields
               in
+              let fetched_at = now_ptime service.clock in
               match
                 Client.post_form service.client ~idempotency_key:idem
                   (subscription_path subscription_id)
                   fields
+                |> resolve_meters service ~many:false
               with
               | Error err -> Error (Stripe_api err)
-              | Ok json -> persist_subscription_response service ~cust json))
+              | Ok (json, meters) ->
+                  persist_subscription_response service ~fetched_at ~meters
+                    ~cust json))
 
   let cancel_now service ~owner ~subscription_id ?(invoice_now = false)
       ?(prorate = false) () =
@@ -2949,12 +3014,16 @@ module Subscriptions = struct
               @ (if prorate then [ ("prorate", "true") ] else [])
               @ expand_fields
             in
+            let fetched_at = now_ptime service.clock in
             match
               Client.delete service.client ~query
                 (subscription_path subscription_id)
+              |> resolve_meters service ~many:false
             with
             | Error err -> Error (Stripe_api err)
-            | Ok json -> persist_subscription_response service ~cust json))
+            | Ok (json, meters) ->
+                persist_subscription_response service ~fetched_at ~meters ~cust
+                  json))
 
   let resume service ~owner ~subscription_id ?idempotency_key () =
     match load_owned_subscription service ~owner ~subscription_id with
@@ -3004,13 +3073,17 @@ module Subscriptions = struct
                   else ("cancel_at_period_end", "false")
                 in
                 let fields = cancel_clear_field :: expand_fields in
+                let fetched_at = now_ptime service.clock in
                 match
                   Client.post_form service.client ~idempotency_key:idem
                     (subscription_path subscription_id)
                     fields
+                  |> resolve_meters service ~many:false
                 with
                 | Error err -> Error (Stripe_api err)
-                | Ok json -> persist_subscription_response service ~cust json))
+                | Ok (json, meters) ->
+                    persist_subscription_response service ~fetched_at ~meters
+                      ~cust json))
 
   let end_trial_now service ~owner ~subscription_id
       ?(proration_behavior = Create_prorations)
@@ -3038,13 +3111,17 @@ module Subscriptions = struct
               ]
               @ expand_fields
             in
+            let fetched_at = now_ptime service.clock in
             match
               Client.post_form service.client ~idempotency_key:idem
                 (subscription_path subscription_id)
                 fields
+              |> resolve_meters service ~many:false
             with
             | Error err -> Error (Stripe_api err)
-            | Ok json -> persist_subscription_response service ~cust json))
+            | Ok (json, meters) ->
+                persist_subscription_response service ~fetched_at ~meters ~cust
+                  json))
 end
 
 (* === Hosted Stripe Billing Portal === *)

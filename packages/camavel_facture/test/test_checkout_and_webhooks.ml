@@ -848,6 +848,7 @@ let test_gdpr_long_org_and_basil_subscription _dialect pool =
   let sub_basil = Ids.Subscription_id.of_string_exn "sub_basil_1" in
   let now_s = Int64.of_float (Eio.Time.now clock) in
   let period_end_s = Int64.add now_s 864_000L in
+  Fake_stripe.set_meter fake ~id:"mtr_basil" ~event_name:"basil_calls";
   Fake_stripe.set_subscription_json fake ~id:sub_basil
     (`Assoc
        [
@@ -879,8 +880,11 @@ let test_gdpr_long_org_and_basil_subscription _dialect pool =
                                ("id", `String "price_basil_pro");
                                ("product", `String "prod_basil_pro");
                                ( "recurring",
-                                 `Assoc [ ("usage_type", `String "licensed") ]
-                               );
+                                 `Assoc
+                                   [
+                                     ("usage_type", `String "metered");
+                                     ("meter", `String "mtr_basil");
+                                   ] );
                              ] );
                        ];
                    ] );
@@ -897,6 +901,9 @@ let test_gdpr_long_org_and_basil_subscription _dialect pool =
   let synced =
     Option.get (Store.find_subscription_by_stripe_id pool sub_basil)
   in
+  Alcotest.(check (option string))
+    "Stripe meter event name" (Some "basil_calls")
+    (List.hd synced.items).meter_event_name;
   Alcotest.(check bool)
     "current_period_end resolved from items.data" true
     (Option.is_some synced.current_period_end);

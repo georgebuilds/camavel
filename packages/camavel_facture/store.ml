@@ -1310,7 +1310,8 @@ let upsert_sub_pg_req =
         canceled_at = EXCLUDED.canceled_at, latest_invoice_id = \
         EXCLUDED.latest_invoice_id, stripe_synced_at = \
         EXCLUDED.stripe_synced_at, updated_at = EXCLUDED.updated_at WHERE \
-        billing_subscriptions.stripe_status NOT IN ('canceled', \
+        billing_subscriptions.stripe_synced_at <= EXCLUDED.stripe_synced_at \
+        AND billing_subscriptions.stripe_status NOT IN ('canceled', \
         'incomplete_expired') RETURNING " ^ sub_cols_pg)
 
 let upsert_sub_sqlite_req =
@@ -1332,7 +1333,8 @@ let upsert_sub_sqlite_req =
         canceled_at = EXCLUDED.canceled_at, latest_invoice_id = \
         EXCLUDED.latest_invoice_id, stripe_synced_at = \
         EXCLUDED.stripe_synced_at, updated_at = EXCLUDED.updated_at WHERE \
-        billing_subscriptions.stripe_status NOT IN ('canceled', \
+        billing_subscriptions.stripe_synced_at <= EXCLUDED.stripe_synced_at \
+        AND billing_subscriptions.stripe_status NOT IN ('canceled', \
         'incomplete_expired') RETURNING " ^ sub_cols_sqlite)
 
 let delete_sub_items_pg_req =
@@ -1539,7 +1541,7 @@ let upsert_subscription tx ~id ~customer_id ~subscription_name
   in
   match stored_sub_opt with
   | None -> (
-      (* Row is already terminal ('canceled' or 'incomplete_expired'); preserve
+      (* Row is newer or already terminal. Preserve
          its state and items monotonically instead of regressing. *)
       match find_subscription_by_stripe_id_tx tx stripe_subscription_id with
       | Some terminal -> terminal

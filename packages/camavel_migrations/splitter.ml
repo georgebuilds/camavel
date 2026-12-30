@@ -235,7 +235,27 @@ let split_statements sql =
   let len = String.length s in
   let buf = Buffer.create 256 in
   let stmts = ref [] in
+  let trigger = ref `Start in
+  let keyword word =
+    trigger :=
+      match (!trigger, String.uppercase_ascii word) with
+      | `Start, "CREATE" -> `Create
+      | `Create, ("TEMP" | "TEMPORARY") -> `Create
+      | `Create, "OR" -> `Or
+      | `Or, "REPLACE" -> `Create
+      | `Create, ("PROCEDURE" | "FUNCTION") -> `Routine
+      | (`Routine | `Begin), "BEGIN" -> `Begin
+      | `Begin, "ATOMIC" -> `Body
+      | (`Routine | `Begin), _ -> `Routine
+      | `Create, "TRIGGER" -> `Header
+      | `Header, "BEGIN" -> `Body
+      | `Header, _ -> `Header
+      | `Between, "END" -> `Other
+      | (`Body | `Between), _ -> `Body
+      | _ -> `Other
+  in
   let flush () =
+    trigger := `Start;
     let raw = Buffer.contents buf in
     Buffer.clear buf;
     let trimmed = String.trim raw in
@@ -329,8 +349,19 @@ let split_statements sql =
             else incr i
           done;
           Buffer.add_substring buf s start (!i - start))
+    else if is_tag_start c then (
+      let start = !i in
+      while !i < len && is_ident_char s.[!i] do
+        incr i
+      done;
+      if !trigger <> `Other then keyword (String.sub s start (!i - start));
+      Buffer.add_substring buf s start (!i - start))
     else if c = ';' then (
-      flush ();
+      (match !trigger with
+      | `Body | `Between ->
+          Buffer.add_char buf c;
+          trigger := `Between
+      | _ -> flush ());
       incr i)
     else (
       Buffer.add_char buf c;

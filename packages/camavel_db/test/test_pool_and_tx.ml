@@ -225,6 +225,23 @@ let test_savepoint_and_on_unique dialect pool =
   let u2 = "30000000-0000-4000-8000-000000000002" in
   let u3 = "30000000-0000-4000-8000-000000000003" in
   let u4 = "30000000-0000-4000-8000-000000000004" in
+  (if dialect = Camavel_db.Dialect.Postgres then
+     let rejected =
+       try
+         ignore
+           (Camavel_db.Tx.transaction pool (fun tx ->
+                let insert () =
+                  Camavel_db.Query.exec tx insert_user_req
+                    (u1, "rollback@camavel.test", "hash1")
+                in
+                insert ();
+                (try insert () with Camavel_db.Error.Db_error _ -> ());
+                Ok ()));
+         false
+       with Camavel_db.Error.Db_error _ -> true
+     in
+     Alcotest.(check bool)
+       "caught PostgreSQL error prevents successful commit" true rejected);
   let res =
     Camavel_db.Tx.transaction pool (fun tx ->
         Camavel_db.Query.exec ~name:"insert.u1" tx insert_user_req

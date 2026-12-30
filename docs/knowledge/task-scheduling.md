@@ -11,4 +11,4 @@ tags: ["camavel", "scheduler", "cron"]
 
 The parser iterates over the bounded field and tests each offset from the start. This keeps iteration bounded even when an accepted step is as large as `max_int`.
 
-The minute slot identifies the scheduled occurrence. A task waiting for a concurrency slot receives its full overlap lease when it starts. Running tasks renew their leases every third of the lease interval. A database failure counts as a failed task. Only a confirmed competing claim counts as an overlap skip.
+The minute slot identifies the scheduled occurrence. A task waiting for a concurrency slot receives its full overlap lease when it starts. Running tasks renew their leases every third of the lease interval. A database failure counts as a failed task. Only a confirmed competing claim counts as an overlap skip. For dates beyond the last explicit IANA transition, the scheduler expands recurring TZif month-week-weekday rules through the supported date range. It rejects unsupported footer rules at timezone load.

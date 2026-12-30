@@ -345,7 +345,21 @@ let test_ws_accept_key_and_qcheck () =
             && Eio.Buf_read.at_end_of_input reader
         | Error _ -> false)
   in
-  QCheck2.Test.check_exn prop
+  QCheck2.Test.check_exn prop;
+  let payload = String.make 300_000 'x' in
+  let wire =
+    Realtime.Ws.encode_frame
+      { fin = true; opcode = Text; masked = false; mask_key = None; payload }
+  in
+  let reader =
+    Eio.Buf_read.of_flow ~max_size:262144 (Eio.Flow.string_source wire)
+  in
+  let frame =
+    Result.get_ok (Realtime.Ws.read_frame ~max_payload_bytes:400_000 reader)
+  in
+  Alcotest.(check int)
+    "large allowed frame" 300_000
+    (String.length frame.payload)
 
 let test_ws_origin_cswsh_unit () =
   let base_headers =
@@ -570,6 +584,33 @@ let test_ws_live_protocol_and_backpressure () =
           | _ -> Alcotest.fail "expected Close 1009");
           Eio.Flow.close sock);
 
+      Eio.Switch.run (fun c_sw ->
+          for i = 0 to 6 do
+            ignore
+              (Result.get_ok
+                 (Realtime.Hub.publish_raw hub ~clock ~channel:"posts:replay"
+                    ~event_name:"history" ~id:(string_of_int i) (`Int i)))
+          done;
+          let sock, reader, _, _ =
+            ws_connect_handshake ~sw:c_sw ~net ~port ()
+          in
+          Eio.Flow.copy_string
+            (masked_client_frame ~fin:true ~opcode:Text
+               {|{"type":"subscribe","channel":"posts:replay","lastEventId":"0"}|})
+            sock;
+          for i = 0 to 6 do
+            match Realtime.Ws.read_frame ~max_payload_bytes:4096 reader with
+            | Ok { opcode = Text; payload; _ } ->
+                Alcotest.(check string)
+                  "ordered replay"
+                  (if i = 0 then "subscribed" else string_of_int i)
+                  Yojson.Safe.Util.(
+                    Yojson.Safe.from_string payload
+                    |> member (if i = 0 then "type" else "id")
+                    |> to_string)
+            | _ -> Alcotest.fail "lost replay"
+          done;
+          Eio.Flow.close sock);
       (* 6. Bounded send-queue slow-consumer disconnect -> Close 1013 *)
       Eio.Switch.run (fun c_sw ->
           let sock, reader, _, _ =

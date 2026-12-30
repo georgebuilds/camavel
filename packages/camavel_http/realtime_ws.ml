@@ -208,7 +208,19 @@ let encode_frame (f : frame) =
   Buffer.contents buf
 
 let read_exact_opt reader n =
-  try Ok (Eio.Buf_read.take n reader) with
+  try
+    if n <= 16384 then Ok (Eio.Buf_read.take n reader)
+    else
+      let buf = Buffer.create 16384 in
+      let rec loop left =
+        if left = 0 then Ok (Buffer.contents buf)
+        else
+          let amount = min left 16384 in
+          Buffer.add_string buf (Eio.Buf_read.take amount reader);
+          loop (left - amount)
+      in
+      loop n
+  with
   | End_of_file -> Error `Eof
   | Eio.Io (Eio.Net.E (Connection_reset _), _) -> Error `Eof
 

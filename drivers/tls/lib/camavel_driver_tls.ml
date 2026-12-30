@@ -10,3 +10,7 @@ module Client_tls = Client_tls
 let https_wrapper ?alpn_protocols () =
   Result.map Client_tls.https_wrapper
     (Client_tls.system_default ?alpn_protocols ())
+
+let tls_upgrader () =
+  Result.map Client_tls.upgrader
+    (Client_tls.system_default ~alpn_protocols:[] ())

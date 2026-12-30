@@ -22,3 +22,19 @@ val https_wrapper :
     [Camavel_driver_s3.S3_driver.make ~https],
     [Camavel_driver_smtp.Http_mail_driver.make ~https], and
     [Camavel_driver_oauth.Oauth_client.create ~https]. *)
+
+(** {1 SMTP and Redis TLS} *)
+
+val tls_upgrader :
+  unit ->
+  ( sw:Eio.Switch.t ->
+    host:string ->
+    Client_tls.flow ->
+    (Client_tls.flow, string) result,
+    Client_tls.error )
+  result
+(** Constructs a verified TLS 1.2/1.3 upgrader backed by the operating system's
+    CA trust store (honoring [SSL_CERT_FILE]) without offering ALPN protocols.
+    Pass it as [~tls_upgrader] to [Camavel_driver_smtp.Smtp_driver.make] for
+    STARTTLS or implicit TLS, and to [Camavel_driver_redis.Redis_client.create]
+    for [rediss://]. *)

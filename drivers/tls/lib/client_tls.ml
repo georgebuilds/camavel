@@ -74,37 +74,42 @@ let strip_ipv6_brackets s =
   if len >= 2 && s.[0] = '[' && s.[len - 1] = ']' then String.sub s 1 (len - 2)
   else s
 
-let wrap_flow t (uri : Uri.t)
-    (raw_flow : [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t)
-    : [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t =
+type flow = [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t
+
+let invalid_host raw_host =
+  invalid_arg
+    (Printf.sprintf "Camavel_driver_tls.Client_tls: invalid TLS host %S"
+       raw_host)
+
+let wrap_host t ~host:raw_host (raw_flow : flow) : flow =
   ensure_rng ();
+  let trimmed = strip_ipv6_brackets (String.trim raw_host) in
+  if String.length trimmed = 0 then
+    invalid_arg "Camavel_driver_tls.Client_tls: TLS host is empty";
+  let tls_flow =
+    match Ipaddr.of_string trimmed with
+    | Ok ip -> Tls_eio.client_of_flow t.tls_config ~ip raw_flow
+    | Error _ -> (
+        match Result.bind (Domain_name.of_string trimmed) Domain_name.host with
+        | Error _ -> invalid_host trimmed
+        | Ok host -> Tls_eio.client_of_flow t.tls_config ~host raw_flow)
+  in
+  (tls_flow :> flow)
+
+let wrap_flow t (uri : Uri.t) (raw_flow : flow) : flow =
   match Uri.host uri with
   | None ->
       invalid_arg "Camavel_driver_tls.Client_tls: HTTPS URI is missing a host"
-  | Some raw_host ->
-      let trimmed = strip_ipv6_brackets (String.trim raw_host) in
-      if String.length trimmed = 0 then
-        invalid_arg "Camavel_driver_tls.Client_tls: HTTPS URI host is empty";
-      let tls_flow =
-        match Ipaddr.of_string trimmed with
-        | Ok ip -> Tls_eio.client_of_flow t.tls_config ~ip raw_flow
-        | Error _ -> (
-            match Domain_name.of_string trimmed with
-            | Error _ ->
-                invalid_arg
-                  (Printf.sprintf
-                     "Camavel_driver_tls.Client_tls: invalid HTTPS host %S"
-                     trimmed)
-            | Ok dn -> (
-                match Domain_name.host dn with
-                | Ok host -> Tls_eio.client_of_flow t.tls_config ~host raw_flow
-                | Error _ ->
-                    invalid_arg
-                      (Printf.sprintf
-                         "Camavel_driver_tls.Client_tls: invalid HTTPS host %S"
-                         trimmed)))
-      in
-      (tls_flow
-        :> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t)
+  | Some host -> wrap_host t ~host raw_flow
 
 let https_wrapper t = wrap_flow t
+
+let upgrader t ~sw:_ ~host raw_flow =
+  match wrap_host t ~host raw_flow with
+  | flow -> Ok flow
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception Invalid_argument reason -> Error reason
+  | exception exn ->
+      Error
+        (Printf.sprintf "TLS handshake with %S failed: %s" host
+           (Printexc.to_string exn))

@@ -889,6 +889,72 @@ let test_outbound_client_tls () =
             ("Expected Transport_error for hostname mismatch, got: "
             ^ Http.Client.error_to_string other))
 
+let test_upgrader_verifies_chain_and_host () =
+  (match Camavel_driver_tls.tls_upgrader () with
+  | Ok (_ : sw:Eio.Switch.t -> host:string -> _ -> _) -> ()
+  | Error err -> Alcotest.fail (Client_tls.error_to_string err));
+  Eio_main.run @@ fun env ->
+  let net = Eio.Stdenv.net env in
+  let ca = Ephemeral_pki.create_ca ~common_name:"Upgrader CA" () in
+  let other_ca = Ephemeral_pki.create_ca ~common_name:"Other CA" () in
+  let issued =
+    Ephemeral_pki.issue_server_cert ~ca ~hosts:[ "relay.example.test" ] ()
+  in
+  let server_cfg =
+    Result.get_ok
+      (Tls.Config.server ~certificates:(`Single (issued.chain, issued.key)) ())
+  in
+  let upgrader_for (ca : Ephemeral_pki.ca) =
+    Client_tls.upgrader
+      (Result.get_ok
+         (Client_tls.of_ca_pem ~alpn_protocols:[]
+            (X509.Certificate.encode_pem ca.cert)))
+  in
+  (* The peer greets in cleartext first, as an SMTP relay does before STARTTLS. *)
+  let attempt ~ca ~host =
+    Eio.Switch.run @@ fun sw ->
+    let sock =
+      Eio.Net.listen net ~sw ~reuse_addr:true ~backlog:1
+        (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+    in
+    let port = port_of_listening_socket sock in
+    Eio.Fiber.fork ~sw (fun () ->
+        let flow, _ = Eio.Net.accept ~sw sock in
+        Eio.Flow.copy_string "220 ready\r\n" flow;
+        match Tls_eio.server_of_flow server_cfg flow with
+        | tls -> (
+            try
+              let line =
+                Eio.Buf_read.line (Eio.Buf_read.of_flow ~max_size:1024 tls)
+              in
+              Eio.Flow.copy_string ("echo " ^ line ^ "\n") tls
+            with _ -> ())
+        | exception _ -> Eio.Flow.close flow);
+    let raw =
+      Eio.Net.connect ~sw net (`Tcp (Eio.Net.Ipaddr.V4.loopback, port))
+    in
+    Eio.Flow.read_exact raw (Cstruct.create 11);
+    match
+      (upgrader_for ca) ~sw ~host
+        (raw :> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t)
+    with
+    | Error _ as err ->
+        Eio.Flow.close raw;
+        err
+    | Ok tls ->
+        Eio.Flow.copy_string "hello\n" tls;
+        Ok (Eio.Buf_read.line (Eio.Buf_read.of_flow ~max_size:1024 tls))
+  in
+  Alcotest.(check (result string string))
+    "verified upgrade" (Ok "echo hello")
+    (attempt ~ca ~host:"relay.example.test");
+  let refused label result =
+    Alcotest.(check bool) label true (Result.is_error result)
+  in
+  refused "wrong host" (attempt ~ca ~host:"mail.example.test");
+  refused "untrusted CA" (attempt ~ca:other_ca ~host:"relay.example.test");
+  refused "invalid host" (attempt ~ca ~host:"")
+
 let test_cert_reloader_cas_and_cancellation () =
   let dir = mk_temp_dir "camavel_tls_cas" in
   Fun.protect
@@ -1041,5 +1107,8 @@ let () =
             "outbound https_wrapper with Camavel_http.Client, ca-certs, \
              ephemeral CA, untrusted CA, and hostname mismatch"
             `Quick test_outbound_client_tls;
+          Alcotest.test_case
+            "SMTP and Redis upgrader verifies the chain and the host name"
+            `Quick test_upgrader_verifies_chain_and_host;
         ] );
     ]

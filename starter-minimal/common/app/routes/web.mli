@@ -9,3 +9,5 @@ val dev_entries :
   ?load_session:(Camavel_http.Request.t -> Camavel_http.Session.t) ->
   unit ->
   Http.Context.t Camavel_http.Router.entry list
+
+val verifies_multipart_csrf : Camavel_http.Request.t -> bool

@@ -43,3 +43,5 @@ let default_rate_limits ~proxies =
 
 let dev_entries ~config ~fs ?load_session () =
   Camavel.Mail.Dev_inspector.router_entries ~config ~fs ?load_session ()
+
+let verifies_multipart_csrf _ = false

@@ -311,6 +311,9 @@ let make_handler ?inertia_assets ?entry_key ?(react_refresh = false)
           ~session ~policy ?form_token req
       with
       | Ok () -> next req
+      | Error `Missing_token when Routes.Web.verifies_multipart_csrf req ->
+          (* The upload handler verifies the multipart field after authorization. *)
+          next req
       | Error err -> Http_lib.Csrf.error_response req err
   in
   let api_csrf_mw next req =

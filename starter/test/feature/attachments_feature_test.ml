@@ -824,6 +824,30 @@ let test_rfc5987_downloads_and_three_surfaces _dialect pool =
   in
   Client.assert_status 200 r_htmx_page;
   Client.assert_html_contains "id=\"post-attachments-panel\"" r_htmx_page;
+  let plain_upload token =
+    Client.post_multipart client ~with_csrf:false
+      ~headers:[ ("Origin", "http://127.0.0.1:8000") ]
+      (Printf.sprintf "/html/posts/%s/attachments" post_id_s)
+      [
+        Client.Field_part
+          { name = Camavel_http.Csrf.form_field_name; value = token };
+        Client.File_part
+          {
+            name = "file";
+            filename = "plain.txt";
+            content_type = Some "text/plain";
+            content = "plain browser upload";
+          };
+      ]
+  in
+  Client.assert_status 419 (plain_upload "invalid");
+  Client.assert_status 303
+    (plain_upload (Option.get (Client.xsrf_token client)));
+  let plain_att = List.hd (Attachments.list_for_post pool post.id) in
+  Client.assert_status 204
+    (Client.delete client
+       (Printf.sprintf "/api/posts/%s/attachments/%s" post_id_s
+          (Ids.Attachment_id.to_string plain_att.id)));
   let r_htmx_up =
     Client.post_htmx_multipart client ~target:"post-attachments-panel"
       (Printf.sprintf "/html/posts/%s/attachments" post_id_s)

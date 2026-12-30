@@ -356,14 +356,18 @@ let run ~sw ~clock ?stop ?wakeup_hook ~pool ~registry ~(config : config) () =
                       wrap record (fun () -> spec.handler pool typed_payload)
                 in
                 try
-                  let res = Jobs.with_job_id record.id invoke in
+                  let res =
+                    Jobs.with_deferral (fun () ->
+                        Jobs.with_job_id record.id invoke)
+                  in
                   Atomic.set handler_done true;
                   res
                 with
                 | Eio.Cancel.Cancelled _ as exn -> raise exn
                 | exn ->
                     Atomic.set handler_done true;
-                    Error ("uncaught exception: " ^ Printexc.to_string exn))
+                    ( Error ("uncaught exception: " ^ Printexc.to_string exn),
+                      None ))
           in
           match run_handler_result () with
           | exception Lease_lost_exn -> emit_event record ~started_s Lease_lost
@@ -388,7 +392,16 @@ let run ~sw ~clock ?stop ?wakeup_hook ~pool ~registry ~(config : config) () =
                 emit_event record ~started_s Lease_lost
               else
                 match res with
-                | Ok () ->
+                | Ok (), Some delay_s ->
+                    if
+                      Jobs.defer pool ~job_id:record.id
+                        ~worker_id:(owner record) ~delay_s
+                    then (
+                      Atomic.incr retried;
+                      emit_event record ~started_s
+                        (Retried { delay_s; error = "Job deferred" }))
+                    else emit_event record ~started_s Lease_lost
+                | Ok (), None ->
                     if
                       Jobs.complete pool ~job_id:record.id
                         ~worker_id:(owner record)
@@ -396,7 +409,7 @@ let run ~sw ~clock ?stop ?wakeup_hook ~pool ~registry ~(config : config) () =
                       Atomic.incr succeeded;
                       emit_event record ~started_s Succeeded)
                     else emit_event record ~started_s Lease_lost
-                | Error error_msg ->
+                | Error error_msg, _ ->
                     handle_failure_outcome record ~started_s
                       ~backoff:spec.backoff ~error_msg))
   in

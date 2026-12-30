@@ -229,6 +229,20 @@ module Registry = struct
     Hashtbl.to_seq_keys tbl |> List.of_seq |> List.sort String.compare
 end
 
+let deferral_key : float option ref Eio.Fiber.key = Eio.Fiber.create_key ()
+
+let defer_current ~delay_s =
+  match Eio.Fiber.get deferral_key with
+  | None -> false
+  | Some delay ->
+      delay := Some delay_s;
+      true
+
+let with_deferral f =
+  let delay = ref None in
+  let result = Eio.Fiber.with_binding deferral_key delay f in
+  (result, !delay)
+
 let current_job_id_key : int64 Eio.Fiber.key = Eio.Fiber.create_key ()
 
 let current_job_id () =
@@ -414,6 +428,25 @@ let reschedule_retry_sqlite_req =
       (Caqti_type.(t3 string int64 string) ->? Caqti_type.int64)
       @@ "UPDATE jobs SET available_at = ?, leased_until = NULL, leased_by = \
           NULL WHERE id = ? AND leased_by = ? RETURNING id")
+
+let defer_pg_req =
+  Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel_db.Jobs.defer_pg" ~module_path:"packages/camavel_db/jobs.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t3 float int64 string) ->? Caqti_type.int64)
+      @@ "UPDATE jobs SET attempts = attempts - 1, available_at = now() + (? * \
+          interval '1 second'), leased_until = NULL, leased_by = NULL WHERE id \
+          = ? AND leased_by = ? RETURNING id")
+
+let defer_sqlite_req =
+  Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Camavel_db.Jobs.defer_sqlite"
+    ~module_path:"packages/camavel_db/jobs.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t3 string int64 string) ->? Caqti_type.int64)
+      @@ "UPDATE jobs SET attempts = attempts - 1, available_at = ?, \
+          leased_until = NULL, leased_by = NULL WHERE id = ? AND leased_by = ? \
+          RETURNING id")
 
 let release_lease_pg_req =
   Query_registry.register ~dialects:`Postgres_only
@@ -737,6 +770,26 @@ let reschedule_retry pool ~job_id ~worker_id ~delay_s =
   in
   Option.is_some found
 
+let defer pool ~job_id ~worker_id ~delay_s =
+  let safe_delay =
+    if Float.is_finite delay_s then Float.max 0.0 delay_s else 0.0
+  in
+  let found =
+    match Pool.dialect pool with
+    | Dialect.Postgres ->
+        Query.On_pool.find_opt ~name:"Camavel_db.Jobs.defer_pg" pool
+          defer_pg_req
+          (safe_delay, job_id, worker_id)
+    | Dialect.Sqlite ->
+        let next_avail_iso =
+          rfc3339_ms (add_seconds (Ptime_clock.now ()) safe_delay)
+        in
+        Query.On_pool.find_opt ~name:"Camavel_db.Jobs.defer_sqlite" pool
+          defer_sqlite_req
+          (next_avail_iso, job_id, worker_id)
+  in
+  Option.is_some found
+
 let release_lease pool ~job_id ~worker_id ~decrement_attempt =
   let found =
     match Pool.dialect pool with
@@ -827,12 +880,16 @@ let run_record pool (registry : Registry.t) (record : job_record) =
       ignore (fail_or_retry pool ~record ~backoff:(Fixed 0.0) ~error_msg:err);
       Error err
   | Some (Registry.Packed spec) -> (
-      match run_job pool spec record with
-      | Ok () ->
+      match with_deferral (fun () -> run_job pool spec record) with
+      | Ok (), Some delay_s ->
+          let worker_id = Option.get record.leased_by in
+          if defer pool ~job_id:record.id ~worker_id ~delay_s then Ok ()
+          else Error "Job lease lost during deferral"
+      | Ok (), None ->
           let wid = Option.value record.leased_by ~default:"" in
           ignore (complete pool ~job_id:record.id ~worker_id:wid);
           Ok ()
-      | Error err ->
+      | Error err, _ ->
           ignore
             (fail_or_retry pool ~record ~backoff:spec.backoff ~error_msg:err);
           Error err)
@@ -904,6 +961,8 @@ let ensure_registered () =
       renew_lease_pg_req,
       renew_lease_sqlite_req,
       complete_fenced_req,
+      defer_pg_req,
+      defer_sqlite_req,
       reschedule_retry_pg_req,
       reschedule_retry_sqlite_req,
       release_lease_pg_req,

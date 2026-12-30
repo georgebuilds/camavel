@@ -128,7 +128,7 @@ let run_list_from_argv ~argv ~build_registry () =
       emit_json_ok ~command:"schedule:list" ~data;
       0
 
-let run_tick_from_argv ~argv ~build_registry () =
+let run_tick_from_argv ~argv ~build_registry ?make_mail () =
   let now_raw = ref None in
   let max_concurrency = ref 8 in
   let database_url = ref None in
@@ -178,7 +178,11 @@ let run_tick_from_argv ~argv ~build_registry () =
                 let report =
                   Eio_main.run @@ fun stdenv ->
                   Eio.Switch.run @@ fun sw ->
-                  Env.with_live ~sw ~stdenv ~config:cfg (fun env ->
+                  let mail =
+                    Env.build_mail ?make_mail ~net:stdenv#net
+                      ~clock:stdenv#clock cfg
+                  in
+                  Env.with_live ~sw ~stdenv ~config:cfg ?mail (fun env ->
                       Fun.protect
                         ~finally:(fun () ->
                           Camavel_db.Pool.drain env.db ~timeout_s:3.0)
@@ -220,12 +224,16 @@ let run_tick_from_argv ~argv ~build_registry () =
                   1
               with
               | Eio.Cancel.Cancelled _ as exn -> raise exn
+              | Env.Mail_transport_required message ->
+                  emit_json_error ~command:"schedule:run"
+                    ~code:"mail_transport_required" ~message;
+                  3
               | exn ->
                   emit_json_error ~command:"schedule:run"
                     ~code:"runtime_io_error" ~message:(Printexc.to_string exn);
                   4)))
 
-let run_work_from_argv ~argv ~build_registry () =
+let run_work_from_argv ~argv ~build_registry ?make_mail () =
   let poll_interval_ms = ref 1000 in
   let drain_timeout_s = ref 30.0 in
   let max_concurrency = ref 8 in
@@ -300,7 +308,10 @@ let run_work_from_argv ~argv ~build_registry () =
             let clock = Eio.Stdenv.clock stdenv in
             Shutdown.with_graceful_shutdown ~sw ~clock ~handle_signals:true
               ~drain_timeout_s:!drain_timeout_s (fun shutdown ->
-                Env.with_live ~sw ~stdenv ~config:cfg (fun env ->
+                let mail =
+                  Env.build_mail ?make_mail ~net:stdenv#net ~clock cfg
+                in
+                Env.with_live ~sw ~stdenv ~config:cfg ?mail (fun env ->
                     Fun.protect
                       ~finally:(fun () ->
                         Camavel_db.Pool.drain env.db ~timeout_s:3.0)
@@ -344,6 +355,14 @@ let run_work_from_argv ~argv ~build_registry () =
             0
           with
           | Eio.Cancel.Cancelled _ as exn -> raise exn
+          | Env.Mail_transport_required message ->
+              if !json then
+                emit_json_error ~command:"schedule:work"
+                  ~code:"mail_transport_required" ~message
+              else (
+                prerr_endline message;
+                flush stderr);
+              3
           | exn ->
               let msg = Printexc.to_string exn in
               if !json then

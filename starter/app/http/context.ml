@@ -8,6 +8,7 @@ type t = {
   auth : Camavel.Auth.t;
   billing : Camavel_facture.Stripe.service option;
   notify_password_reset :
+    tx:Camavel_db.Tx.t ->
     user_id:Starter_shared.Ids.User_id.t ->
     email:string ->
     reset_url:string ->

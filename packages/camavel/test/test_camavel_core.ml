@@ -492,6 +492,50 @@ let test_validation_qcheck_500 () =
 
 (* ---- Services_and_env suite ---- *)
 
+let test_production_requires_mail_transport () =
+  Camavel_test.Db_harness.skip_unless_sqlite_returning ();
+  let flag = "CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION" in
+  let config =
+    {
+      (Camavel.Config.make_test ()) with
+      app_env = Camavel.Config.App_env.Production;
+    }
+  in
+  let driver_name ?mail () =
+    Eio_main.run @@ fun stdenv ->
+    Eio.Switch.run @@ fun sw ->
+    Camavel.Env.with_live ~sw ~stdenv ~config ?mail (fun env ->
+        env.mail.driver_name)
+  in
+  let relay =
+    Camavel.Mail.Driver.make ~driver_name:"relay" ~send:(fun _ ->
+        Error `Empty_recipients)
+  in
+  Fun.protect
+    ~finally:(fun () -> Unix.putenv flag "")
+    (fun () ->
+      Unix.putenv flag "false";
+      (match driver_name () with
+      | _ -> Alcotest.fail "production started without a mail transport"
+      | exception Camavel.Env.Mail_transport_required message ->
+          List.iter
+            (fun fragment ->
+              Alcotest.(check bool)
+                ("message names " ^ fragment)
+                true
+                (contains_substring ~sub:fragment message))
+            [
+              "opam install camavel_driver_smtp camavel_driver_tls";
+              "app/mail/mail_transport.ml";
+              "CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION=true";
+            ]);
+      Alcotest.(check string)
+        "an installed transport starts" "relay"
+        (driver_name ~mail:relay ());
+      Unix.putenv flag "true";
+      Alcotest.(check string)
+        "explicit capture starts" "capture" (driver_name ()))
+
 let test_services_and_live_env () =
   Camavel_test.Db_harness.skip_unless_sqlite_returning ();
   Eio_main.run @@ fun stdenv ->
@@ -2009,6 +2053,9 @@ let () =
         ] );
       ( "Services_and_env",
         [
+          Alcotest.test_case
+            "production requires a mail transport or explicit capture" `Quick
+            test_production_requires_mail_transport;
           Alcotest.test_case
             "Env.with_live, mail, storage, cache, executor_pool" `Quick
             test_services_and_live_env;

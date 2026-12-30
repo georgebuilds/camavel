@@ -133,47 +133,31 @@ let route_meta : Camavel_shared.Route.Meta.t list =
       Http_lib.Router.scope Routes.Api.bindings;
     ]
 
-let reset_req_counter = Atomic.make 1
-
-let default_notify_password_reset (env : Camavel.Env.t) ~user_id ~email
+let default_notify_password_reset (env : Camavel.Env.t) ~tx ~user_id ~email
     ~reset_url =
-  let uri = Uri.of_string reset_url in
-  let token_opt = Uri.get_query_param uri "token" in
-  match token_opt with
-  | Some reset_token_plain -> (
-      let expires_in_minutes =
-        Result.get_ok (Changelog_shared.Ids.Int32_count.of_int 60)
-      in
-      let request_id =
-        Printf.sprintf "req_%d_%d" (Unix.getpid ())
-          (Atomic.fetch_and_add reset_req_counter 1)
-      in
-      let payload : Mail.Password_reset_mail.payload =
-        {
-          user_id;
-          recipient_email = email;
-          reset_token_plain;
-          expires_in_minutes;
-          request_id;
-        }
-      in
-      match
-        Camavel.Mail.send_now ~config:env.config env.mail
+  let result =
+    match Uri.get_query_param (Uri.of_string reset_url) "token" with
+    | None -> Error "the reset URL has no token"
+    | Some reset_token_plain ->
+        let payload : Mail.Password_reset_mail.payload =
+          {
+            user_id;
+            recipient_email = email;
+            reset_token_plain;
+            expires_in_minutes =
+              Result.get_ok (Starter_shared.Ids.Int32_count.of_int 60);
+            request_id = Camavel.Uuid_v7.generate_string ~clock:env.clock ();
+          }
+        in
+        Camavel.Mail.queue_checked ~app_key:env.config.app_key tx
           Mail.Password_reset_mail.mailable payload
-      with
-      | Ok _ -> ()
-      | Error err ->
-          Printf.eprintf "[camavel] password reset mail delivery failed: %s\n%!"
-            (Format.asprintf "%a" Camavel.Mail.pp_error err))
-  | None -> ()
-
-let pilot_test_hooks_enabled () =
-  match Sys.getenv_opt "CAMAVEL_PILOT_TEST_HOOKS" with
-  | Some raw -> (
-      match String.lowercase_ascii (String.trim raw) with
-      | "true" | "1" -> true
-      | _ -> false)
-  | None -> false
+        |> Result.map_error Camavel.Mail.error_to_string
+  in
+  match result with
+  | Ok (_ : Camavel.Mail.Job_id.t) -> ()
+  | Error reason ->
+      Printf.eprintf "[camavel] password reset mail was not queued: %s\n%!"
+        reason
 
 let make_handler ?inertia_assets ?entry_key ?(react_refresh = true)
     ?(default_team_slug = "acme") ?(posts_per_page = 20) ?password_cost

@@ -158,6 +158,14 @@ let run_non_enumerating_forgot_password _dialect pool =
   Client.assert_inertia_flash ~key:"success" ~expected:expected_flash
     r_unknown_after;
 
+  (* The request queues mail for a worker instead of waiting for delivery. *)
+  Alcotest.(check int)
+    "no delivery during the request" 0
+    (List.length (Camavel.Mail.Fake.sent fake_mail));
+  Alcotest.(check int)
+    "one mail job is queued" 1
+    (Starter_test_support.Queued_mail.run env);
+
   (* Only registered email produced captured reset mail *)
   let sent = Camavel.Mail.Fake.sent fake_mail in
   Alcotest.(check int) "exactly 1 email captured" 1 (List.length sent);

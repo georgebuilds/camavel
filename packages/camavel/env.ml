@@ -16,6 +16,56 @@ type t = {
   shutdown : Shutdown.t option;
 }
 
+type mail_factory =
+  net:[ `Generic ] Eio.Net.ty Eio.Resource.t ->
+  clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  Config.t ->
+  Mail.t option
+
+exception Mail_transport_required of string
+
+let () =
+  Printexc.register_printer (function
+    | Mail_transport_required message -> Some message
+    | _ -> None)
+
+let mail_transport_required_message (config : Config.t) =
+  String.concat "\n"
+    [
+      "APP_ENV=production requires a mail transport, but this process started \
+       without one. Mail would be written to " ^ config.mail_capture_dir
+      ^ " and never delivered. MAIL_DRIVER does not install a driver by itself.";
+      "To deliver mail:";
+      "  1. Run: opam install camavel_driver_smtp camavel_driver_tls";
+      "  2. Add camavel_driver_smtp and camavel_driver_tls to the libraries in \
+       app/dune and to the dependencies in dune-project.";
+      "  3. Return the driver from app/mail/mail_transport.ml. In an \
+       application without that file, pass the driver as ~mail to \
+       Camavel.Env.with_live and as ~make_mail to \
+       Camavel.Worker_cli.run_from_argv, \
+       Camavel.Schedule_cli.run_tick_from_argv, and \
+       Camavel.Schedule_cli.run_work_from_argv.";
+      "To capture mail on disk instead, for example in staging, set \
+       CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION=true.";
+      "Guide: \
+       https://georgebuilds.github.io/camavel/guide/mail-and-capture#send-mail-in-production";
+    ]
+
+let resolve_mail ~fs ~clock ~(config : Config.t) = function
+  | Some mail -> mail
+  | None
+    when Config.App_env.equal config.app_env Config.App_env.Production
+         && not (Config.mail_capture_allowed_in_production ()) ->
+      raise (Mail_transport_required (mail_transport_required_message config))
+  | None -> Mail.capture_local ~fs ~clock ~dir:config.mail_capture_dir
+
+let build_mail ?make_mail ~net ~clock config =
+  Option.bind make_mail (fun (factory : mail_factory) ->
+      factory
+        ~net:(net :> [ `Generic ] Eio.Net.ty Eio.Resource.t)
+        ~clock:(clock :> float Eio.Time.clock_ty Eio.Resource.t)
+        config)
+
 let ensure_rng = Rng_init.ensure
 
 let default_sessions ~(db : Camavel_db.Pool.t) (config : Config.t) =
@@ -67,11 +117,7 @@ let make ~config ~clock ~fs ~net ~executor_pool ~db ?sessions ?mail ?storage
   let sessions =
     match sessions with Some s -> s | None -> default_sessions ~db config
   in
-  let mail =
-    match mail with
-    | Some m -> m
-    | None -> Mail.capture_local ~fs ~clock ~dir:config.mail_capture_dir
-  in
+  let mail = resolve_mail ~fs ~clock ~config mail in
   let storage =
     match storage with
     | Some s -> s
@@ -124,6 +170,11 @@ let with_live ~sw ~stdenv ~(config : Config.t) ?sessions ?mail ?storage
   let clock_res = (clock :> float Eio.Time.clock_ty Eio.Resource.t) in
   let fs = Eio.Stdenv.fs stdenv in
   let net = Eio.Stdenv.net stdenv in
+  let mail =
+    resolve_mail
+      ~fs:(fs :> Eio.Fs.dir_ty Eio.Path.t)
+      ~clock:clock_res ~config mail
+  in
   let telemetry =
     match telemetry with
     | Some t -> t
@@ -143,7 +194,7 @@ let with_live ~sw ~stdenv ~(config : Config.t) ?sessions ?mail ?storage
   in
   Camavel_db.Pool.with_pool ~sw ~clock ~stdenv ~config:pool_cfg (fun db ->
       let env =
-        make ~config ~clock ~fs ~net ~executor_pool ~db ?sessions ?mail ?storage
+        make ~config ~clock ~fs ~net ~executor_pool ~db ?sessions ~mail ?storage
           ?local_cache ?cache ?rate_limiter ~telemetry ?shutdown ()
       in
       fn env)

@@ -21,6 +21,28 @@ type t = {
   shutdown : Shutdown.t option;
 }
 
+type mail_factory =
+  net:[ `Generic ] Eio.Net.ty Eio.Resource.t ->
+  clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  Config.t ->
+  Mail.t option
+(** Builds the application's mail transport. [None] keeps the default of
+    capturing mail on local disk, which {!make} refuses in production. *)
+
+exception Mail_transport_required of string
+(** Raised by {!make} and {!with_live} when [config.app_env] is [Production],
+    [?mail] is absent, and [CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION] is not
+    [true]. The message lists the steps that install a driver or allow capture.
+*)
+
+val build_mail :
+  ?make_mail:mail_factory ->
+  net:[> `Generic ] Eio.Net.ty Eio.Resource.t ->
+  clock:_ Eio.Time.clock ->
+  Config.t ->
+  Mail.t option
+(** Applies [make_mail] to widened capabilities, for use as [?mail]. *)
+
 val make :
   config:Config.t ->
   clock:_ Eio.Time.clock ->
@@ -55,10 +77,10 @@ val with_live :
   'a
 (** Initializes [Mirage_crypto_rng_unix.use_default ()] idempotently, creates
     the multicore [Eio.Executor_pool.t], opens [Camavel_db.Pool.with_pool], and
-    wires default sessions, local mail capture, local disk storage,
-    process-local [local_cache], configured [cache] ([Cache.Sql] or
-    [Cache.Memory]), and configured [rate_limiter] ([Rate_limit.Store.sql] or
-    [Rate_limit.Store.in_memory]). *)
+    wires default sessions, local mail capture (see {!Mail_transport_required}
+    for production), local disk storage, process-local [local_cache], configured
+    [cache] ([Cache.Sql] or [Cache.Memory]), and configured [rate_limiter]
+    ([Rate_limit.Store.sql] or [Rate_limit.Store.in_memory]). *)
 
 val current_asset_version : t -> string
 val set_asset_version : t -> string -> unit

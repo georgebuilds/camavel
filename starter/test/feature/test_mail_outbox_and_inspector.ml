@@ -515,7 +515,7 @@ let test_dev_inspector_prod_404 () =
 
   let prod_env =
     make_env ~sw ~stdenv ~clock ~pool ~app_env:Camavel.Config.App_env.Production
-      ~mail_capture_dir:capture_dir ()
+      ~mail_capture_dir:capture_dir ~mail:capture_drv ()
   in
   let check_404_no_store label (resp : Client.test_response) =
     Client.assert_status 404 resp;
@@ -928,6 +928,9 @@ let test_mail_assertions_journey _dialect pool =
       (`Assoc [ ("email", `String "ada@example.com") ])
   in
   Client.assert_status 302 r_fp;
+  Alcotest.(check int)
+    "reset mail is queued" 1
+    (Starter_test_support.Queued_mail.run env);
 
   (* 3. Inspect via Camavel_test.Mail_assertions *)
   Mail_assert.assert_sent_count 3 fake_h;

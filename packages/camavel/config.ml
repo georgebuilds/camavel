@@ -1193,6 +1193,19 @@ let load ?fs ?dotenv_path ?(env = Sys.getenv_opt) () =
   | d_issues, Ok _ -> Error d_issues
   | d_issues, Error issues -> Error (d_issues @ issues)
 
+let default_dotenv_path () =
+  match Sys.getenv_opt "CAMAVEL_DOTENV_PATH" with
+  | Some p when String.length (String.trim p) > 0 -> String.trim p
+  | _ -> if Sys.file_exists ".env" then ".env" else "starter/.env"
+
+let mail_capture_allowed_in_production ?(env = Sys.getenv_opt) () =
+  let dotenv =
+    Result.value ~default:[] (load_dotenv_posix (default_dotenv_path ()))
+  in
+  parse_bool ~key:"CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION" ~default:false
+    (Source.make ~dotenv ~env ())
+  = Ok true
+
 let seconds_to_ms s = Int.of_float (Float.round (s *. 1000.0))
 
 let fingerprint cfg =

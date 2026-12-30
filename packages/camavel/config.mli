@@ -132,6 +132,12 @@ val load :
     [Sys.getenv_opt]), and runs [decode]. Dotenv syntax errors are reported as
     [Boot_error.issue] items alongside variable validation issues. *)
 
+val mail_capture_allowed_in_production :
+  ?env:(string -> string option) -> unit -> bool
+(** Whether [CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION] is [true] or [1] in the
+    process environment, or in the dotenv file at [CAMAVEL_DOTENV_PATH], [.env],
+    or [starter/.env]. *)
+
 val fingerprint : t -> string
 (** Lowercase 64-hex SHA-256 digest over canonical non-secret configuration JSON
     ([schemaVersion: 1]). Excludes [app_key] and database credentials. *)

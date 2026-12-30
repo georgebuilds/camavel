@@ -342,7 +342,7 @@ let login t ~session ~client_ip ~email ~password ~remember_me =
 
 let logout _t ~session = Camavel_http.Session.invalidate session
 
-let request_password_reset t ~client_ip ~email =
+let request_password_reset ?on_issued t ~client_ip ~email =
   match validate_email_field email with
   | Error errs -> Error (`Validation errs)
   | Ok norm_email -> (
@@ -367,9 +367,12 @@ let request_password_reset t ~client_ip ~email =
           | Some acct -> (
               match
                 Camavel_db.Tx.transaction t.env.db (fun tx ->
-                    Ok
-                      (Reset_token.issue_tx tx ~now ~ttl_s:t.reset_ttl_s
-                         ~user_id:acct.user_id ()))
+                    let issued =
+                      Reset_token.issue_tx tx ~now ~ttl_s:t.reset_ttl_s
+                        ~user_id:acct.user_id ()
+                    in
+                    Option.iter (fun hook -> hook tx issued) on_issued;
+                    Ok issued)
               with
               | Ok issued -> Ok (Some issued)
               | Error () -> Ok None)))

@@ -237,7 +237,8 @@ let format_human_summary (s : Camavel_db.Worker.summary) =
     s.drained_cleanly s.claimed s.succeeded s.retried s.failed_archived
     s.poison_archived s.lease_renewals s.released_on_shutdown
 
-let run_from_argv ~argv ~build_registry ?around_handler ?on_job_event () =
+let run_from_argv ~argv ~build_registry ?around_handler ?on_job_event ?make_mail
+    () =
   let json_requested = argv_has_json argv in
   match parse_argv argv with
   | Error msg ->
@@ -279,7 +280,10 @@ let run_from_argv ~argv ~build_registry ?around_handler ?on_job_event () =
               in
               Shutdown.with_graceful_shutdown ~sw ~clock ~handle_signals:true
                 ~drain_timeout_s (fun shutdown ->
-                  Env.with_live ~sw ~stdenv ~config:cfg ~shutdown
+                  let mail =
+                    Env.build_mail ?make_mail ~net:stdenv#net ~clock cfg
+                  in
+                  Env.with_live ~sw ~stdenv ~config:cfg ~shutdown ?mail
                     (fun app_env ->
                       Fun.protect
                         ~finally:(fun () ->
@@ -358,6 +362,10 @@ let run_from_argv ~argv ~build_registry ?around_handler ?on_job_event () =
             0
           with
           | Eio.Cancel.Cancelled _ as exn -> raise exn
+          | Env.Mail_transport_required msg ->
+              emit_error ~json:opts.json ~code:"mail_transport_required"
+                ~message:msg ();
+              3
           | Invalid_argument msg ->
               emit_error ~json:opts.json ~code:"usage_error" ~message:msg ();
               2

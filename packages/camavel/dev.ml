@@ -61,7 +61,20 @@ let with_env ?dotenv_path ?database_url fn =
       (Camavel_db.Database_url.expose_uri_for_driver config.database_url)
   in
   Camavel_db.Pool.with_pool ~sw ~clock ~stdenv ~config:pool_cfg (fun db ->
-      let env = Env.make ~config ~clock ~fs ~net ~executor_pool ~db () in
+      let mail =
+        if
+          Config.App_env.equal config.app_env Config.App_env.Production
+          && not (Config.mail_capture_allowed_in_production ())
+        then
+          Some
+            (Mail.Driver.make ~driver_name:"unconfigured" ~send:(fun _ ->
+                 Error
+                   (`Transport_failed
+                      "Camavel.Dev does not configure a mail transport in \
+                       production; queue the message for a worker instead")))
+        else None
+      in
+      let env = Env.make ~config ~clock ~fs ~net ~executor_pool ~db ?mail () in
       Fun.protect
         ~finally:(fun () -> Camavel_db.Pool.drain env.db ~timeout_s:3.0)
         (fun () -> fn env))

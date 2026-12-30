@@ -10,6 +10,7 @@ val run_from_argv :
     (unit -> (unit, string) result) ->
     (unit, string) result) ->
   ?on_job_event:(Camavel_db.Worker.job_event -> unit) ->
+  ?make_mail:Env.mail_factory ->
   unit ->
   int
 (** Parses [--camavel-queue-work] options ([--database-url], [--queues],
@@ -20,4 +21,6 @@ val run_from_argv :
     with [max_size = max config.db_pool_max_size (concurrency + 2)], runs
     [Camavel_db.Worker.run], drains [env.db], emits deterministic
     [schemaVersion: 1] JSON on stdout when [--json] is passed (or human summary
-    lines otherwise), and returns standard Camavel CLI exit codes [0..4]. *)
+    lines otherwise), and returns standard Camavel CLI exit codes [0..4].
+    [make_mail] supplies the worker's mail transport; without it, a production
+    worker exits [3] unless mail capture is explicitly allowed. *)

@@ -560,7 +560,7 @@ let run_password_reset dialect pool =
       ~inertia_assets:
         (Camavel_inertia.Vite.test_stub ~asset_version:"test-v1" ())
       ~password_cost:Auth_harness.fast_password_cost
-      ~notify_password_reset:(fun ~user_id:_ ~email:_ ~reset_url:url ->
+      ~notify_password_reset:(fun ~tx:_ ~user_id:_ ~email:_ ~reset_url:url ->
         reset_url := Some url)
       env
   in

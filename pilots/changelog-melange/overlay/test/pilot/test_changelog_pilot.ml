@@ -309,7 +309,7 @@ let test_changelog_end_to_end _dialect pool =
       auth =
         Camavel.Auth.create ~env
           ~repo:Changelog_app.Models.Accounts.auth_repository ();
-      notify_password_reset = (fun ~user_id:_ ~email:_ ~reset_url:_ -> ());
+      notify_password_reset = (fun ~tx:_ ~user_id:_ ~email:_ ~reset_url:_ -> ());
     }
   in
   let rolled_back =

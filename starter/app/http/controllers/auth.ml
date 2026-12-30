@@ -120,6 +120,21 @@ let build_reset_url ~(ctx : Context.t) ~email ~raw_token =
   in
   base ^ path ^ "?" ^ qs
 
+let request_password_reset (ctx : Context.t) ~client_ip ~email =
+  let email_for_link =
+    match Camavel.Auth.Email_norm.normalize email with
+    | Ok normalized -> normalized
+    | Error _ -> String.lowercase_ascii (String.trim email)
+  in
+  Camavel.Auth.request_password_reset ctx.auth ~client_ip ~email
+    ~on_issued:(fun tx (issued : Camavel.Auth.Reset_token.issued) ->
+      let raw_token =
+        Camavel.Auth.Reset_token.expose_for_url issued.raw_token
+      in
+      ctx.notify_password_reset ~tx ~user_id:issued.user_id
+        ~email:email_for_link
+        ~reset_url:(build_reset_url ~ctx ~email:email_for_link ~raw_token))
+
 let render_login_inertia (ctx : Context.t) ~session ~req ?retry_after_seconds ()
     =
   Http.Session.touch session;
@@ -310,10 +325,7 @@ let forgot_password_store (ctx : Context.t) () req =
       Inertia.redirect_with_errors ~session ~req ~fallback (Fe.to_assoc errs)
   | Ok input -> (
       let client_ip = Camavel.Auth.client_ip ctx.auth req in
-      match
-        Camavel.Auth.request_password_reset ctx.auth ~client_ip
-          ~email:input.email
-      with
+      match request_password_reset ctx ~client_ip ~email:input.email with
       | Error (`Rate_limited rl) ->
           Http.Session.put_flash_message session ~level:`Warning
             (Printf.sprintf
@@ -324,23 +336,7 @@ let forgot_password_store (ctx : Context.t) () req =
       | Error (`Validation errs) ->
           Inertia.redirect_with_errors ~session ~req ~fallback
             (Fe.to_assoc errs)
-      | Ok issued_opt ->
-          (match issued_opt with
-          | None -> ()
-          | Some issued ->
-              let norm_email =
-                match Camavel.Auth.Email_norm.normalize input.email with
-                | Ok e -> e
-                | Error _ -> String.lowercase_ascii (String.trim input.email)
-              in
-              let raw_token =
-                Camavel.Auth.Reset_token.expose_for_url issued.raw_token
-              in
-              let reset_url =
-                build_reset_url ~ctx ~email:norm_email ~raw_token
-              in
-              ctx.notify_password_reset ~user_id:issued.user_id
-                ~email:norm_email ~reset_url);
+      | Ok (_ : Camavel.Auth.Reset_token.issued option) ->
           Http.Session.put_flash_message session ~level:`Success
             forgot_password_flash_message;
           Inertia.redirect_to ~req Web_paths.forgot_password_show ())
@@ -577,30 +573,14 @@ let html_forgot_password_store (ctx : Context.t) () req =
       ~page:(fun () -> Views.Auth_html.render_forgot_password_page vm)
   in
   let client_ip = Camavel.Auth.client_ip ctx.auth req in
-  match
-    Camavel.Auth.request_password_reset ctx.auth ~client_ip ~email:input.email
-  with
+  match request_password_reset ctx ~client_ip ~email:input.email with
   | Error (`Rate_limited rl) ->
       Http.Response.html Http.Status.too_many_requests
         (render_vm ~retry_after_seconds:rl.retry_after_s ())
       |> Camavel.Auth.Throttle.with_retry_after_headers rl
   | Error (`Validation errs) ->
       Http.Response.html Http.Status.unprocessable (render_vm ~errors:errs ())
-  | Ok issued_opt ->
-      (match issued_opt with
-      | None -> ()
-      | Some issued ->
-          let norm_email =
-            match Camavel.Auth.Email_norm.normalize input.email with
-            | Ok e -> e
-            | Error _ -> String.lowercase_ascii (String.trim input.email)
-          in
-          let raw_token =
-            Camavel.Auth.Reset_token.expose_for_url issued.raw_token
-          in
-          let reset_url = build_reset_url ~ctx ~email:norm_email ~raw_token in
-          ctx.notify_password_reset ~user_id:issued.user_id ~email:norm_email
-            ~reset_url);
+  | Ok (_ : Camavel.Auth.Reset_token.issued option) ->
       if Html.is_htmx req then
         Http.Response.html Http.Status.ok
           (render_vm ~flash_success:forgot_password_flash_message ())

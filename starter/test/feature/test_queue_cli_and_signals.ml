@@ -300,7 +300,7 @@ let run_sigkill_recovery _dialect pool uri =
       Alcotest.(check bool)
         "victim terminated by SIGKILL" true
         (status = Unix.WSIGNALED Sys.sigkill);
-      (* Row must still be in jobs with attempts=1 and leased_by='victim-worker' *)
+      (* Row must still be in jobs with attempts=1 and its unique victim-worker lease *)
       (match
          Camavel_db.Query.On_pool.find_opt ~name:"test.post_kill_state" pool
            job_state_req job_id
@@ -309,8 +309,13 @@ let run_sigkill_recovery _dialect pool uri =
       | Some (attempts, leased_by, leased_until) ->
           Alcotest.(check int)
             "attempts = 1 after SIGKILL" 1 (Int32.to_int attempts);
-          Alcotest.(check (option string))
-            "leased_by = victim-worker" (Some "victim-worker") leased_by;
+          Alcotest.(check bool)
+            "unique victim-worker claim" true
+            (Option.fold ~none:false
+               ~some:(fun owner ->
+                 String.starts_with ~prefix:"victim-worker:" owner
+                 && String.length owner = String.length "victim-worker:" + 32)
+               leased_by);
           Alcotest.(check bool)
             "leased_until IS NOT NULL" true
             (Option.is_some leased_until));

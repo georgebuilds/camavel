@@ -161,9 +161,18 @@ let hit pool ~app_key ~now ~rule ~subject =
   in
   Result.map (fun (remaining, _, _) -> remaining) res
 
-let refund_req =
-  Camavel_db.Query_registry.register ~dialects:`Both
-    ~name:"Camavel.Auth.Throttle.refund"
+let refund_pg_req =
+  Camavel_db.Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel.Auth.Throttle.refund_pg"
+    ~module_path:"packages/camavel/auth_throttle.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t2 string string) ->. Caqti_type.unit)
+      @@ "UPDATE auth_rate_buckets SET attempts = attempts - 1 WHERE \
+          bucket_key = ? AND reset_at = ?::text::timestamptz AND attempts > 0")
+
+let refund_sqlite_req =
+  Camavel_db.Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Camavel.Auth.Throttle.refund_sqlite"
     ~module_path:"packages/camavel/auth_throttle.ml"
     Caqti_request.Infix.(
       (Caqti_type.(t2 string string) ->. Caqti_type.unit)
@@ -172,6 +181,11 @@ let refund_req =
 
 let reserve_login pool ~app_key ~now ~account_scope rules =
   Camavel_db.Tx.transaction pool (fun tx ->
+      let refund_req =
+        match Camavel_db.Tx.dialect tx with
+        | Postgres -> refund_pg_req
+        | Sqlite -> refund_sqlite_req
+      in
       let rec reserve acc = function
         | [] ->
             Ok

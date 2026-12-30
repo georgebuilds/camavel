@@ -206,9 +206,19 @@ let claim_lease_sqlite_req =
           (scheduler_leases.last_run_at IS NULL OR \
           scheduler_leases.last_run_at < ?) RETURNING owner_id")
 
-let renew_lease_req =
-  Camavel_db.Query_registry.register ~dialects:`Both
-    ~name:"Camavel.Schedule.renew_lease"
+let renew_lease_pg_req =
+  Camavel_db.Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel.Schedule.renew_lease_pg"
+    ~module_path:"packages/camavel/schedule.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t3 string string string) ->? Caqti_type.string)
+      @@ "UPDATE scheduler_leases SET leased_until = ?::text::timestamptz \
+          WHERE task_name = ? AND owner_id = ? AND leased_until IS NOT NULL \
+          RETURNING owner_id")
+
+let renew_lease_sqlite_req =
+  Camavel_db.Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Camavel.Schedule.renew_lease_sqlite"
     ~module_path:"packages/camavel/schedule.ml"
     Caqti_request.Infix.(
       (Caqti_type.(t3 string string string) ->? Caqti_type.string)
@@ -396,7 +406,10 @@ let run_single_task (env : Env.t) ~owner_id ~evaluated_at ~slot_utc ~lease_now
                     in
                     match
                       Camavel_db.Query.On_pool.find_opt
-                        ~name:"schedule.renew_lease" env.db renew_lease_req
+                        ~name:"schedule.renew_lease" env.db
+                        (match Camavel_db.Pool.dialect env.db with
+                        | Postgres -> renew_lease_pg_req
+                        | Sqlite -> renew_lease_sqlite_req)
                         (expiry, task.name, owner_id)
                     with
                     | Some _ -> renew ()

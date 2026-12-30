@@ -109,6 +109,124 @@ module Timezone = struct
           if not !ok then Error "TZif transition index out of range"
           else Ok (version, transitions, default_offset_s, block_end)
 
+  (* Expand recurring TZif rules into the same ordered transition table used
+     for historical offsets and for cron's skipped-hour checks. *)
+  let extend_transitions transitions footer =
+    let invalid () = invalid_arg "unsupported TZif footer" in
+    let seconds text =
+      let sign = if text.[0] = '-' then -1 else 1 in
+      let start = if text.[0] = '-' || text.[0] = '+' then 1 else 0 in
+      let parts =
+        String.sub text start (String.length text - start)
+        |> String.split_on_char ':' |> List.map int_of_string
+      in
+      sign
+      *
+      match parts with
+      | [ h ] -> h * 3600
+      | [ h; m ] when m < 60 -> (h * 3600) + (m * 60)
+      | [ h; m; s ] when m < 60 && s < 60 -> (h * 3600) + (m * 60) + s
+      | _ -> invalid ()
+    in
+    let rule text =
+      let date, at =
+        match String.split_on_char '/' text with
+        | [ d ] -> (d, 7200)
+        | [ d; t ] -> (d, seconds t)
+        | _ -> invalid ()
+      in
+      let month, week, weekday =
+        Scanf.sscanf date "M%d.%d.%d%!" (fun m w d -> (m, w, d))
+      in
+      if
+        month < 1 || month > 12 || week < 1 || week > 5 || weekday < 0
+        || weekday > 6
+      then invalid ();
+      fun year offset ->
+        let first = Option.get (Ptime.of_date (year, month, 1)) in
+        let day =
+          match Ptime.weekday first with
+          | `Sun -> 0
+          | `Mon -> 1
+          | `Tue -> 2
+          | `Wed -> 3
+          | `Thu -> 4
+          | `Fri -> 5
+          | `Sat -> 6
+        in
+        let d = ((weekday + 7 - day) mod 7) + ((week - 1) * 7) in
+        let d =
+          if Option.is_none (Ptime.of_date (year, month, d + 1)) then d - 7
+          else d
+        in
+        Int64.add
+          (Int64.of_float (Ptime.to_float_s first))
+          (Int64.of_int ((d * 86400) + at - offset))
+    in
+    try
+      match String.split_on_char ',' footer with
+      | [ "" ] -> Ok transitions
+      | zone :: rules ->
+          let i = ref 0 and n = String.length zone in
+          let take pred =
+            let start = !i in
+            while !i < n && pred zone.[!i] do
+              incr i
+            done;
+            if !i = start then invalid ();
+            String.sub zone start (!i - start)
+          in
+          let name () =
+            if zone.[!i] = '<' then i := String.index_from zone !i '>' + 1
+            else
+              ignore
+                (take (function 'a' .. 'z' | 'A' .. 'Z' -> true | _ -> false))
+          in
+          let offset () =
+            -seconds
+               (take (function
+                 | '0' .. '9' | '+' | '-' | ':' -> true
+                 | _ -> false))
+          in
+          name ();
+          let standard = offset () in
+          if !i = n && rules = [] then Ok transitions
+          else (
+            name ();
+            let summer = if !i = n then standard + 3600 else offset () in
+            if !i <> n then invalid ();
+            let start, finish =
+              match rules with [ a; b ] -> (rule a, rule b) | _ -> invalid ()
+            in
+            let last =
+              if Array.length transitions = 0 then Int64.min_int
+              else fst transitions.(Array.length transitions - 1)
+            in
+            let first_year =
+              match Ptime.of_float_s (Int64.to_float last) with
+              | Some pt ->
+                  let y, _, _ = Ptime.to_date pt in
+                  max 0 (y - 1)
+              | None -> if last < 0L then 0 else 10000
+            in
+            let extra = ref [] in
+            let add t offset =
+              if t > last then extra := (t, offset) :: !extra
+            in
+            for y = first_year to 9999 do
+              add (start y standard) summer;
+              add (finish y summer) standard
+            done;
+            Ok
+              (Array.append transitions
+                 (Array.of_list (List.sort compare !extra))))
+      | [] -> invalid ()
+    with
+    | Invalid_argument _ | Failure _ | Not_found | End_of_file
+    | Scanf.Scan_failure _
+    ->
+      Error "Unsupported TZif footer rule"
+
   let parse_tzif_bytes ~name data =
     match parse_tzif_block ~is_64bit:false data 0 with
     | Error _ as e -> e
@@ -125,8 +243,15 @@ module Timezone = struct
         | '2' | '3' | '4' -> (
             match parse_tzif_block ~is_64bit:true data v1_end with
             | Error _ as e -> e
-            | Ok (_, transitions, default_offset_s, _) ->
-                Ok (Iana { name; transitions; default_offset_s }))
+            | Ok (_, transitions, default_offset_s, stop) ->
+                let footer =
+                  String.sub data stop (String.length data - stop)
+                  |> String.trim
+                in
+                Result.map
+                  (fun transitions ->
+                    Iana { name; transitions; default_offset_s })
+                  (extend_transitions transitions footer))
         | other ->
             Error
               (Printf.sprintf "Unsupported TZif version byte 0x%02x in %s"

@@ -220,6 +220,10 @@ let test_timezone_fixed_and_iana_dst () =
      Skip cleanly in minimal containers where tzdata (/usr/share/zoneinfo) is absent. *)
   if Sys.file_exists "/usr/share/zoneinfo/America/Chicago" then (
     let chicago = Result.get_ok (Tz.of_string "America/Chicago") in
+    Alcotest.(check bool)
+      "summer DST beyond the final explicit transition" true
+      (Cron.is_due daily_09 ~tz:chicago
+         ~now:(ptime_of_rfc3339 "2050-07-01T14:00:00Z"));
     Alcotest.(check string) "Chicago name" "America/Chicago" (Tz.name chicago);
     let daily_0230 = Result.get_ok (Cron.daily_at ~hour:2 ~minute:30) in
     let next_spring =

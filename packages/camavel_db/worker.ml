@@ -259,12 +259,19 @@ let run ~sw ~clock ?stop ?wakeup_hook ~pool ~registry ~(config : config) () =
         try cb ev with Eio.Cancel.Cancelled _ as exn -> raise exn | _ -> ())
   in
 
+  let claim_ids = Random.State.make_self_init () in
+  let next_owner () =
+    Printf.sprintf "%s:%016Lx%016Lx" config.worker_id
+      (Random.State.bits64 claim_ids)
+      (Random.State.bits64 claim_ids)
+  in
+  let owner (record : Jobs.job_record) = Option.get record.leased_by in
   let handle_failure_outcome (record : Jobs.job_record) ~started_s ~backoff
       ~error_msg =
     if record.attempts < record.max_attempts then
       let delay_s = Jobs.compute_backoff_s backoff ~attempt:record.attempts in
       if
-        Jobs.reschedule_retry pool ~job_id:record.id ~worker_id:config.worker_id
+        Jobs.reschedule_retry pool ~job_id:record.id ~worker_id:(owner record)
           ~delay_s
       then (
         Atomic.incr retried;
@@ -272,7 +279,7 @@ let run ~sw ~clock ?stop ?wakeup_hook ~pool ~registry ~(config : config) () =
       else emit_event record ~started_s Lease_lost
     else
       match
-        Jobs.archive_failed pool ~job_id:record.id ~worker_id:config.worker_id
+        Jobs.archive_failed pool ~job_id:record.id ~worker_id:(owner record)
           ~last_error:error_msg
       with
       | Some fid ->
@@ -291,7 +298,7 @@ let run ~sw ~clock ?stop ?wakeup_hook ~pool ~registry ~(config : config) () =
     | Error failure -> (
         let msg = Jobs.decode_failure_to_string failure in
         match
-          Jobs.archive_failed pool ~job_id:record.id ~worker_id:config.worker_id
+          Jobs.archive_failed pool ~job_id:record.id ~worker_id:(owner record)
             ~last_error:msg
         with
         | Some fid ->
@@ -304,7 +311,7 @@ let run ~sw ~clock ?stop ?wakeup_hook ~pool ~registry ~(config : config) () =
            default_lease_s so short-lease jobs expire promptly on crash. *)
         let aligned_ok =
           if Float.abs (spec.lease_s -. config.default_lease_s) > 0.001 then
-            Jobs.renew_lease pool ~job_id:record.id ~worker_id:config.worker_id
+            Jobs.renew_lease pool ~job_id:record.id ~worker_id:(owner record)
               ~lease_s:spec.lease_s
           else true
         in
@@ -324,8 +331,7 @@ let run ~sw ~clock ?stop ?wakeup_hook ~pool ~registry ~(config : config) () =
                           try
                             Some
                               (Jobs.renew_lease pool ~job_id:record.id
-                                 ~worker_id:config.worker_id
-                                 ~lease_s:spec.lease_s)
+                                 ~worker_id:(owner record) ~lease_s:spec.lease_s)
                           with
                           | Eio.Cancel.Cancelled _ as exn -> raise exn
                           | _ -> None
@@ -367,7 +373,7 @@ let run ~sw ~clock ?stop ?wakeup_hook ~pool ~registry ~(config : config) () =
                     try
                       if
                         Jobs.release_lease pool ~job_id:record.id
-                          ~worker_id:config.worker_id ~decrement_attempt:true
+                          ~worker_id:(owner record) ~decrement_attempt:true
                       then (
                         Atomic.incr released_on_shutdown;
                         emit_event record ~started_s Released_on_shutdown)
@@ -385,7 +391,7 @@ let run ~sw ~clock ?stop ?wakeup_hook ~pool ~registry ~(config : config) () =
                 | Ok () ->
                     if
                       Jobs.complete pool ~job_id:record.id
-                        ~worker_id:config.worker_id
+                        ~worker_id:(owner record)
                     then (
                       Atomic.incr succeeded;
                       emit_event record ~started_s Succeeded)
@@ -404,7 +410,7 @@ let run ~sw ~clock ?stop ?wakeup_hook ~pool ~registry ~(config : config) () =
         | Archive_immediately -> (
             match
               Jobs.archive_failed pool ~job_id:record.id
-                ~worker_id:config.worker_id ~last_error:msg
+                ~worker_id:(owner record) ~last_error:msg
             with
             | Some fid ->
                 Atomic.incr poison_archived;
@@ -465,7 +471,7 @@ let run ~sw ~clock ?stop ?wakeup_hook ~pool ~registry ~(config : config) () =
         | `Reserved gen_before -> (
             let claimed_opt =
               try
-                Jobs.claim_next pool ~worker_id:config.worker_id
+                Jobs.claim_next pool ~worker_id:(next_owner ())
                   ~queues:config.queues ~lease_s:config.default_lease_s
               with
               | Eio.Cancel.Cancelled _ as exn ->
@@ -473,7 +479,13 @@ let run ~sw ~clock ?stop ?wakeup_hook ~pool ~registry ~(config : config) () =
                       Eio.Mutex.use_rw ~protect:true mu (fun () ->
                           reserved_claims := max 0 (!reserved_claims - 1)));
                   raise exn
-              | _ -> None
+              | _ when config.once ->
+                  ignore (release_unclaimed_slot ~gen_before);
+                  failwith "Queue worker could not claim a job"
+              | _ ->
+                  Eio.traceln
+                    "Queue worker claim failed, waiting for the next poll";
+                  None
             in
             match claimed_opt with
             | None -> (
@@ -483,7 +495,16 @@ let run ~sw ~clock ?stop ?wakeup_hook ~pool ~registry ~(config : config) () =
                 | `Retry_now -> loop ())
             | Some record ->
                 let total_claimed = Atomic.fetch_and_add claimed 1 + 1 in
-                execute_record record;
+                (try execute_record record with
+                | Eio.Cancel.Cancelled _ as exn -> raise exn
+                | _ when config.once ->
+                    failwith "Queue worker could not finalize a job"
+                | _ ->
+                    Eio.traceln
+                      "Queue worker could not finalize job %Ld, leaving it for \
+                       lease recovery"
+                      record.id;
+                    Eio.Time.sleep clock (Float.max 0.01 config.poll_interval_s));
                 (match effective_max_jobs with
                 | Some max_n when total_claimed >= max_n ->
                     request_stop

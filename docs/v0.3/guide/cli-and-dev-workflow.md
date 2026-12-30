@@ -98,6 +98,8 @@ camavel queue:retry 7 --json
 camavel queue:retry --all --queue mail --json
 ```
 
+A one-shot worker reports a database claim or completion failure as an error. Long-running workers log the failure and continue polling. If completion failed, the job remains eligible for recovery after its lease expires. Each claim has a distinct owner in `jobs.leased_by`. Worker events still report the configured worker ID. Custom workers using `Jobs.claim_next` directly should supply a unique owner per claim and reuse it for renewal and finalization.
+
 When `SIGTERM` or `SIGINT` arrives, `camavel queue:work` forwards the signal to the application worker process, stops claiming new jobs immediately, waits up to `--drain-timeout-s` for active handlers to complete, and releases leases cleanly with decremented `attempts` if a slow handler exceeds the drain budget.
 
 ## Task scheduler (`camavel schedule:*`)

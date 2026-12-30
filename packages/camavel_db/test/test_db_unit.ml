@@ -88,6 +88,15 @@ let test_database_url_redaction () =
 
 let test_database_url_parse_and_redact_matrix () =
   let module U = Camavel_db.Database_url in
+  List.iter
+    (fun sep ->
+      let value =
+        U.redact_raw ("postgresql://user:private" ^ sep ^ "more@host/db")
+      in
+      Alcotest.(check bool)
+        "delimiter in userinfo redacted" false
+        (String.starts_with ~prefix:"postgresql://user:private" value))
+    [ "/"; "?"; "#" ];
   let expect_error label raw check =
     match U.parse raw with
     | Ok _ -> Alcotest.fail (label ^ " unexpectedly parsed")

@@ -152,6 +152,20 @@ let run_email_verification_lifecycle _dialect pool =
     (Email_verification.verify verification ~session:anonymous direct_req);
   let user_session = sessions.load_or_create ~clock ~cookie_value:None in
   Session.set_principal user_session (Some user);
+  let change_email old_email email =
+    let req =
+      Caqti_request.Infix.(
+        (Caqti_type.(t2 string string) ->. Caqti_type.unit)
+        @@ "UPDATE users SET email = ? WHERE email = ?")
+    in
+    Camavel_db.Query.On_pool.exec pool req (email, old_email)
+  in
+  change_email "ada@example.com" "changed@example.com";
+  Alcotest.(check bool)
+    "old link cannot verify changed address" true
+    (Result.is_error
+       (Email_verification.verify verification ~session:user_session direct_req));
+  change_email "changed@example.com" "ada@example.com";
   let wrong_path_req =
     Uri.with_path issued_uri "/not-email-verification"
     |> Uri.to_string

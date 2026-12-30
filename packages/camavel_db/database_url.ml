@@ -128,7 +128,12 @@ let redact_raw raw =
       in
       let authority = String.sub raw auth_start (auth_end - auth_start) in
       let rest = String.sub raw auth_end (String.length raw - auth_end) in
-      prefix ^ scrub_authority authority ^ scrub_rest rest
+      if
+        (not (String.contains authority '@'))
+        && String.contains rest '@'
+        && String.contains authority ':'
+      then prefix ^ redacted_token
+      else prefix ^ scrub_authority authority ^ scrub_rest rest
   | None ->
       let auth_end =
         find_first_char_from raw 0 (function

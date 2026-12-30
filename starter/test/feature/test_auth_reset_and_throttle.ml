@@ -88,9 +88,37 @@ let run_non_enumerating_forgot_password _dialect pool =
     make_env ~sw ~stdenv ~clock ~pool
       ~mail:(Camavel.Mail.Fake.service fake_mail)
   in
+  let user =
+    seed_user ~env ~pool ~email:"ada@example.com"
+      ~password:"correct-passphrase-123"
+  in
+  let module Accounts = Starter_app.Models.Accounts in
+  let repo = Accounts.auth_repository in
+  let stale_repo =
+    {
+      repo with
+      find_by_email =
+        (fun db email ->
+          Option.map
+            (fun (a : Camavel.Auth.account_record) ->
+              { a with password_hash = "legacy-before-reset" })
+            (repo.find_by_email db email));
+    }
+  in
+  let auth =
+    Camavel.Auth.create ~env ~repo:stale_repo
+      ~password_cost:Auth_harness.fast_password_cost
+      ~legacy_verifier:(fun ~pool:_ ~encoded:_ _ -> true)
+      ()
+    |> Camavel.Auth.with_password_rehash Accounts.rehash
+  in
   ignore
-    (seed_user ~env ~pool ~email:"ada@example.com"
-       ~password:"correct-passphrase-123");
+    (Camavel.Auth.authenticate auth ~client_ip:"127.0.1.9" ~email:user.email
+       ~password:"old-passphrase-123");
+  Alcotest.(check bool)
+    "rehash preserves a concurrent reset" true
+    ((Option.get (Accounts.find_by_id pool user.id)).password_hash
+   = user.password_hash);
   let handler =
     Starter_app.Application.make_handler
       ~inertia_assets:(Inertia.Vite.test_stub ~asset_version:"test-v1" ())

@@ -91,6 +91,12 @@ type t = {
   resolve_client_ip : Camavel_http.Request.t -> string;
   legacy_verifier :
     (pool:Eio.Executor_pool.t -> encoded:string -> string -> bool) option;
+  rehash :
+    Camavel_db.Tx.t ->
+    user_id:Camavel_shared.Id.User_id.t ->
+    expected:string ->
+    password_hash:Password.encoded_hash ->
+    unit;
   on_password_reset :
     (Camavel_db.Tx.t -> user_id:Camavel_shared.Id.User_id.t -> unit) option;
 }
@@ -112,9 +118,13 @@ let create ~env ~repo ?(password_cost = Password.owasp_production)
     reset_ttl_s;
     resolve_client_ip;
     legacy_verifier;
+    rehash =
+      (fun tx ~user_id ~expected:_ ~password_hash ->
+        repo.update_password_hash tx ~user_id ~password_hash);
     on_password_reset;
   }
 
+let with_password_rehash rehash t = { t with rehash }
 let client_ip t req = t.resolve_client_ip req
 
 let now_ptime (env : Env.t) =
@@ -311,7 +321,8 @@ let authenticate t ~client_ip ~email ~password =
                  | Ok upgraded ->
                      ignore
                        (Camavel_db.Tx.transaction t.env.db (fun tx ->
-                            t.repo.update_password_hash tx ~user_id:acct.user_id
+                            t.rehash tx ~user_id:acct.user_id
+                              ~expected:acct.password_hash
                               ~password_hash:upgraded;
                             Ok ()))
                  | Error _ -> ());

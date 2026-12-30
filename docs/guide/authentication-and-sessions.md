@@ -26,6 +26,8 @@ Authentication in Camavel enforces five load-bearing invariants by default:
 - `Password.verify_user_or_dummy` executes a real `Executor_pool` Argon2id verification against `dummy_hash` when `stored_hash` is `None`, returning `false` with matching latency.
 - `Password.needs_rehash` is a pure check returning `true` when an encoded hash uses weaker cost parameters or a non-Argon2id format, enabling `Camavel.Auth.login` to transparently rehash legacy passwords on sign-in.
 - Optional `?legacy_verifier:(pool:Eio.Executor_pool.t -> encoded:string -> string -> bool)` on `Camavel.Auth.create` lets applications migrating from legacy stacks (such as Laravel `$2y$` bcrypt hashes) verify existing non-Argon2id hashes off-loop on `env.executor_pool` without adding legacy C libraries to core `camavel`. When `legacy_verifier` returns `true`, `Camavel.Auth.login` immediately rehashes the plaintext password to OWASP Argon2id via `Password.rehash_verified` and persists it through `repo.update_password_hash`; when it returns `false`, a dummy Argon2id verification still runs to preserve anti-enumeration timing parity.
+
+The full starter pipes the result of `Auth.create` through `Camavel.Auth.with_password_rehash Models.Accounts.rehash`. This callback updates the hash only when the account still has the hash verified at login. For custom repositories, use the same hook with an atomic conditional update matching both the user ID and `expected`. Without the hook, the existing `update_password_hash` callback cannot distinguish an automatic upgrade from an explicit reset.
 - On Linux, `camavel.argon2_preload` prevents `ld --as-needed` from dropping `libargon2` symbols in both native and bytecode builds.
 
 ```ocaml check

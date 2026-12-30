@@ -142,6 +142,18 @@ val create :
     the reset token, updates the password hash, and revokes the user's session
     rows. If it raises, the whole reset rolls back. *)
 
+val with_password_rehash :
+  (Camavel_db.Tx.t ->
+  user_id:Camavel_shared.Id.User_id.t ->
+  expected:string ->
+  password_hash:Password.encoded_hash ->
+  unit) ->
+  t ->
+  t
+(** Use a conditional write for automatic upgrades. The callback must update
+    only when the stored hash still equals [expected]. Explicit password resets
+    continue to use [repository.update_password_hash]. *)
+
 val client_ip : t -> Camavel_http.Request.t -> string
 
 val sanitize_intended_path : ?default:string -> string option -> string

@@ -221,6 +221,7 @@ let make_handler ?inertia_assets ?entry_key ?(react_refresh = false)
         in
         Camavel_sanctum.Store.revoke_for_password_reset tx ~now ~user_id)
       ()
+    |> Camavel.Auth.with_password_rehash Models.Accounts.rehash
   in
   let notify_password_reset =
     match notify_password_reset with

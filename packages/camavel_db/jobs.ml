@@ -299,6 +299,8 @@ let sqlite_job_row_type =
     (t6 int64 string string int32 string int32)
     (t5 int32 string (option string) (option string) string)
 
+(* Only the earliest ready tick for each run may compete for a lease.
+   SKIP LOCKED must not advance to a second tick for the same run. *)
 let claim_next_pg_req =
   Query_registry.register ~dialects:`Postgres_only
     ~name:"Camavel_db.Jobs.claim_next_pg"
@@ -308,6 +310,11 @@ let claim_next_pg_req =
       @@ "WITH candidate AS (SELECT id FROM jobs WHERE queue = \
           ANY(string_to_array(?, ',')) AND available_at <= now() AND attempts \
           < max_attempts AND (leased_until IS NULL OR leased_until <= now()) \
+          AND (job_name <> 'camavel.workflow.tick' OR NOT EXISTS ( SELECT 1 \
+          FROM jobs AS peer WHERE peer.job_name = jobs.job_name AND peer.queue \
+          = jobs.queue AND peer.payload = jobs.payload AND peer.id <> jobs.id \
+          AND (peer.leased_until > now() OR (peer.attempts < peer.max_attempts \
+          AND (peer.available_at,peer.id) < (jobs.available_at,jobs.id))))) \
           ORDER BY available_at ASC, id ASC FOR UPDATE SKIP LOCKED LIMIT 1) \
           UPDATE jobs AS j SET attempts = j.attempts + 1, leased_until = now() \
           + (? * interval '1 second'), leased_by = ? FROM candidate WHERE j.id \
@@ -325,10 +332,16 @@ let claim_next_sqlite_req =
       @@ "UPDATE jobs SET attempts = attempts + 1, leased_until = ?, leased_by \
           = ? WHERE id = (SELECT id FROM jobs WHERE instr(',' || ? || ',', ',' \
           || queue || ',') > 0 AND available_at <= ? AND attempts < \
-          max_attempts AND (leased_until IS NULL OR leased_until <= ?) ORDER \
-          BY available_at ASC, id ASC LIMIT 1) RETURNING id, queue, job_name, \
-          payload_version, payload, attempts, max_attempts, available_at, \
-          leased_until, leased_by, created_at")
+          max_attempts AND (leased_until IS NULL OR leased_until <= ?) AND \
+          (job_name <> 'camavel.workflow.tick' OR NOT EXISTS ( SELECT 1 FROM \
+          jobs AS peer WHERE peer.job_name = jobs.job_name AND peer.queue = \
+          jobs.queue AND peer.payload = jobs.payload AND peer.id <> jobs.id \
+          AND (peer.leased_until > strftime('%Y-%m-%dT%H:%M:%fZ','now') OR \
+          (peer.attempts < peer.max_attempts AND (peer.available_at,peer.id) < \
+          (jobs.available_at,jobs.id))))) ORDER BY available_at ASC, id ASC \
+          LIMIT 1) RETURNING id, queue, job_name, payload_version, payload, \
+          attempts, max_attempts, available_at, leased_until, leased_by, \
+          created_at")
 
 let sweep_exhausted_pg_req =
   Query_registry.register ~dialects:`Postgres_only

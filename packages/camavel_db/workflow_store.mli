@@ -127,7 +127,10 @@ val create_run :
     [Existing row] idempotently without aborting the surrounding transaction. *)
 
 val find_run : Pool.t -> id:string -> run_record option
+
 val find_run_tx : Tx.t -> id:string -> run_record option
+(** Serializes run transitions with signals and cancellation. PostgreSQL locks
+    the row until the transaction ends. *)
 
 val list_runs :
   Pool.t ->

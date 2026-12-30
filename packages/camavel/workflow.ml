@@ -334,6 +334,17 @@ let wait_for_small_skew ~clock ~target ~now =
     true)
   else false
 
+let defer_early_tick ~pool ~queue ~run_id ~now wake_at =
+  match wake_at with
+  | None -> Ok ()
+  | Some target ->
+      let delay_s = Ptime.Span.to_float_s (Ptime.diff target now) in
+      if Jobs.defer_current ~delay_s then Ok ()
+      else
+        Tx.transaction pool (fun tx ->
+            ignore (enqueue_tick_tx ~available_at:target tx ~queue ~run_id);
+            Ok ())
+
 module Step = struct
   let run (ctx : Context.t) ~name ~(codec : 'a Codec.t) ?(retry = Retry.once)
       ?compensate fn =
@@ -456,6 +467,13 @@ module Step = struct
                 raise
                   (Step_terminal_failure { step_key = name; error = err_msg })))
 
+  let check_parking tx (ctx : Context.t) =
+    match Ws.find_run_tx tx ~id:ctx.run_id with
+    | Some r when Option.is_some r.cancel_requested_at ->
+        raise Workflow_cancelled_mid_run
+    | Some { status = Ws.Running; _ } -> ()
+    | _ -> raise Workflow_suspended
+
   let sleep (ctx : Context.t) ~name ~duration_s =
     register_step_seen ctx ~name;
     let existing =
@@ -479,7 +497,11 @@ module Step = struct
                           ~output_json:"null" ~now:done_now);
                      Ok ()));
               emit_event ctx ~status:Ws.Running ~step_key:name ())
-            else raise Workflow_suspended
+            else (
+              Result.get_ok
+                (defer_early_tick ~pool:ctx.pool ~queue:ctx.queue
+                   ~run_id:ctx.run_id ~now (Some wake_at));
+              raise Workflow_suspended)
         | None ->
             Result.get_ok
               (Tx.transaction ctx.pool (fun tx ->
@@ -497,6 +519,7 @@ module Step = struct
         in
         Result.get_ok
           (Tx.transaction ctx.pool (fun tx ->
+               check_parking tx ctx;
                ignore
                  (Ws.upsert_step_started_tx tx ~run_id:ctx.run_id ~step_key:name
                     ~step_kind:Ws.Step_sleep ~max_attempts:1
@@ -565,6 +588,7 @@ module Step = struct
         let outcome =
           Result.get_ok
             (Tx.transaction ctx.pool (fun tx ->
+                 check_parking tx ctx;
                  let st =
                    match
                      Ws.find_step_tx tx ~run_id:ctx.run_id ~step_key:name
@@ -653,6 +677,7 @@ module Step = struct
             let final =
               Result.get_ok
                 (Tx.transaction ctx.pool (fun tx ->
+                     check_parking tx ctx;
                      match
                        Ws.claim_next_event_tx tx ~run_id:ctx.run_id ~event_name
                          ~step_key:name ~now:done_now
@@ -1092,7 +1117,9 @@ let execute_spec ~pool ~clock ~on_event (Packed spec) (run : Ws.run_record) =
             | None -> true
             | Some w -> wait_for_small_skew ~clock ~target:w ~now
           in
-          if not ready then Ok ()
+          if not ready then
+            defer_early_tick ~pool ~queue:run.queue ~run_id:run.id ~now
+              run.wake_at
           else
             let transitioned =
               Result.get_ok
@@ -1124,7 +1151,9 @@ let execute_spec ~pool ~clock ~on_event (Packed spec) (run : Ws.run_record) =
             | None -> false
             | Some w -> wait_for_small_skew ~clock ~target:w ~now
           in
-          if (not has_buffered_event) && not timed_out then Ok ()
+          if (not has_buffered_event) && not timed_out then
+            defer_early_tick ~pool ~queue:run.queue ~run_id:run.id ~now
+              run.wake_at
           else
             let transitioned =
               Result.get_ok

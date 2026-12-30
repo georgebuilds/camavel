@@ -621,6 +621,11 @@ let find_run_by_id_pg_req =
     (Caqti_type.string ->? pg_run_row_type)
     @@ "SELECT " ^ run_cols_pg ^ " FROM workflow_runs WHERE id = ?")
 
+let lock_run_pg_req =
+  Caqti_request.Infix.(
+    (Caqti_type.string ->? pg_run_row_type)
+    @@ "SELECT " ^ run_cols_pg ^ " FROM workflow_runs WHERE id = ? FOR UPDATE")
+
 let find_run_by_id_sqlite_req =
   Caqti_request.Infix.(
     (Caqti_type.string ->? sqlite_run_row_type)
@@ -1056,6 +1061,7 @@ let ensure_registered () =
     insert_run_sqlite_req;
   reg `Postgres_only "Camavel_db.Workflow_store.find_run_by_id_pg"
     find_run_by_id_pg_req;
+  reg `Postgres_only "Camavel_db.Workflow_store.lock_run_pg" lock_run_pg_req;
   reg `Sqlite_only "Camavel_db.Workflow_store.find_run_by_id_sqlite"
     find_run_by_id_sqlite_req;
   reg `Postgres_only "Camavel_db.Workflow_store.find_run_by_idem_pg"
@@ -1172,8 +1178,7 @@ let find_run_tx tx ~id =
   match Tx.dialect tx with
   | Dialect.Postgres ->
       Option.map run_of_pg_row
-        (Query.find_opt ~name:"Workflow_store.find_run" tx find_run_by_id_pg_req
-           id)
+        (Query.find_opt ~name:"Workflow_store.find_run" tx lock_run_pg_req id)
   | Dialect.Sqlite ->
       Option.map run_of_sqlite_row
         (Query.find_opt ~name:"Workflow_store.find_run" tx

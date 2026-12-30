@@ -253,6 +253,90 @@ let run_suite ~label ~sw ~clock pool =
     ~on_event:(fun ev -> events_seen := ev :: !events_seen)
     ();
 
+  let cancel_before_park =
+    Wf.define ~name:("park_cancel." ^ label) ~version:1 ~input:Wf.Codec.unit
+      ~output:Wf.Codec.unit
+      ~run:(fun ctx () ->
+        ignore
+          (Result.get_ok
+             (Tx.transaction pool (fun tx ->
+                  Wf.cancel tx ~run_id:(Wf.Context.run_id ctx) ())));
+        Wf.Step.sleep ctx ~name:"later" ~duration_s:300.)
+      ()
+  in
+  Wf.Registry.register wf_reg cancel_before_park;
+  let start spec key =
+    Result.get_ok
+      (Tx.transaction pool (fun tx ->
+           match Result.get_ok (Wf.start tx spec ~idempotency_key:key ()) with
+           | Wf.Started r | Wf.Already_started r -> Ok r.id))
+  in
+  let cancel_id = start cancel_before_park "cancel-park" in
+  let once () =
+    let config =
+      Worker.default_config ~once:true ~queues:[ "default" ]
+        (Camavel_db.Pool.dialect pool)
+    in
+    Worker.run ~sw ~clock ~pool ~registry:jobs_reg ~config ()
+  in
+  ignore (once ());
+  ignore (once ());
+  Alcotest.(check string)
+    "cancellation survives parking" "cancelled"
+    (Ws.run_status_to_string
+       (Option.get (Ws.find_run pool ~id:cancel_id)).status);
+  let early_id = start sleep_wf "early" in
+  Result.get_ok
+    (Tx.transaction pool (fun tx ->
+         let now = Ptime_clock.now () in
+         let wake_at =
+           Option.get (Ptime.add_span now (Ptime.Span.of_int_s 300))
+         in
+         Ws.mark_run_sleeping_tx tx ~run_id:early_id ~step_key:"nap" ~wake_at
+           ~now;
+         Ok ()));
+  Alcotest.(check int) "early tick postponed" 1 (once ()).retried;
+  let active_id = start sleep_wf "concurrent" in
+  (if Camavel_db.Pool.dialect pool = Camavel_db.Dialect.Postgres then
+     let signalled = Atomic.make false in
+     Eio.Switch.run (fun signal_sw ->
+         let go, start_signal = Eio.Promise.create () in
+         Eio.Fiber.fork ~sw:signal_sw (fun () ->
+             Eio.Promise.await go;
+             ignore
+               (Result.get_ok
+                  (Tx.transaction pool (fun signalling_tx ->
+                       Wf.signal signalling_tx ~run_id:active_id
+                         ~event_name:"go" ~codec:Wf.Codec.unit ())));
+             Atomic.set signalled true);
+         Result.get_ok
+           (Tx.transaction pool (fun tx ->
+                ignore (Ws.find_run_tx tx ~id:active_id);
+                Eio.Promise.resolve start_signal ();
+                Eio.Time.sleep clock 0.05;
+                Alcotest.(check bool)
+                  "signal waits for run transition" false (Atomic.get signalled);
+                Ok ()))));
+  let duplicate =
+    Caqti_request.Infix.(
+      (Caqti_type.unit ->. Caqti_type.unit)
+      @@ "INSERT INTO jobs (queue, job_name, payload, payload_version, \
+          max_attempts) SELECT queue, job_name, payload, payload_version, \
+          max_attempts FROM jobs ORDER BY id DESC LIMIT 1")
+  in
+  Camavel_db.Query.On_pool.exec pool duplicate ();
+  let claim worker_id =
+    Jobs.claim_next pool ~queues:[ "default" ] ~worker_id ~lease_s:30.
+  in
+  let first = Option.get (claim "first") in
+  Alcotest.(check bool)
+    "only one live tick per run" true
+    (Option.is_none (claim "second"));
+  ignore (Jobs.complete pool ~job_id:first.id ~worker_id:"first");
+  ignore
+    (Result.get_ok
+       (Tx.transaction pool (fun tx -> Wf.cancel tx ~run_id:active_id ())));
+  ignore (once ());
   (* Execute simple_wf *)
   run_worker_until ~sw ~clock ~pool ~jobs_registry:jobs_reg ~timeout_s:5.0
     ~predicate:(fun () ->

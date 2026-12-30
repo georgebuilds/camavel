@@ -202,9 +202,17 @@ let transaction ?isolation ?sqlite_mode (pool : Pool.t)
               | Open_idle -> (
                   (match tx.statement_error with
                   | None -> ()
-                  | Some (name, err) ->
-                      rollback_tx_protected tx;
-                      Error.raise_caqti ?query_name:name err);
+                  | Some (name, err) -> (
+                      (* Client decoding failures leave the transaction usable.
+                         A failed server transaction refuses a savepoint. *)
+                      match
+                        Pool.Internal.exec_oneshot conn
+                          "SAVEPOINT camavel_commit_check"
+                      with
+                      | Ok () -> ()
+                      | Error _ ->
+                          rollback_tx_protected tx;
+                          Error.raise_caqti ?query_name:name err));
                   tx.state <- Committing;
                   match Pool.Internal.exec_oneshot conn "COMMIT" with
                   | Ok () ->

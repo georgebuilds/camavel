@@ -484,7 +484,14 @@ let test_cache_and_sessions () =
   in
   Alcotest.(check bool)
     "deleted user returns anonymous session" true
-    (Option.is_none (Camavel_http.Session.principal after_delete))
+    (Option.is_none (Camavel_http.Session.principal after_delete));
+  Redis_client.close client;
+  Alcotest.(check bool)
+    "failed deletion propagates" true
+    (try
+       ignore (cache.increment ~key:"dead" ~by:1L ~ttl_s:0.);
+       false
+     with Failure _ -> true)
 
 (* ------------------------------------------------------------------ *)
 (* Suite 3: Rate_limit_broker_and_wakeup                               *)
@@ -844,6 +851,19 @@ let test_optional_live_redis () =
       cache.put ~key:"live_k" ~ttl_s:10.0 "live_v";
       Alcotest.(check (option string))
         "live GET" (Some "live_v") (cache.get ~key:"live_k");
+      let wild =
+        Redis_cache.create ~prefix:"camavel_live_sq*" client
+        |> Redis_cache.to_cache
+      in
+      wild.put ~key:"owned" ~ttl_s:10. "value";
+      wild.flush ();
+      let large = 9007199254740993L in
+      cache.forget ~key:"big";
+      let exact = cache.increment ~key:"big" ~by:large ~ttl_s:10. in
+      Alcotest.(check (triple (option string) (option string) int64))
+        "literal namespace and exact counter"
+        (Some "live_v", None, large)
+        (cache.get ~key:"live_k", wild.get ~key:"owned", exact);
       cache.flush ()
 
 let () =

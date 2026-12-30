@@ -11,14 +11,14 @@ let locality = Camavel.Cache.Shared_multi_instance
 
 let increment_lua_script =
   "local key = KEYS[1]\n\
-   local delta = tonumber(ARGV[1])\n\
+   local delta = ARGV[1]\n\
    local ttl_ms = tonumber(ARGV[2])\n\
    local existed = redis.call('EXISTS', key)\n\
-   local next_val = redis.call('INCRBY', key, delta)\n\
+   redis.call('INCRBY', key, delta)\n\
    if existed == 0 and ttl_ms > 0 then\n\
    redis.call('PEXPIRE', key, ttl_ms)\n\
    end\n\
-   return next_val"
+   return redis.call('GET', key)"
 
 let create ?prefix client =
   let base_prefix =
@@ -76,7 +76,16 @@ let to_cache t =
     | Error err -> failwith (Redis_client.error_to_string err)
   in
   let flush () =
-    let pattern = t.prefix ^ ":*" in
+    let prefix = t.prefix ^ ":" in
+    let pattern = Buffer.create (String.length prefix + 1) in
+    String.iter
+      (fun c ->
+        (match c with
+        | '*' | '?' | '[' | ']' | '\\' -> Buffer.add_char pattern '\\'
+        | _ -> ());
+        Buffer.add_char pattern c)
+      prefix;
+    let pattern = Buffer.contents pattern ^ "*" in
     let rec scan cursor =
       match
         Redis_client.command t.client
@@ -92,7 +101,9 @@ let to_cache t =
           let key_strs =
             List.filter_map
               (function
-                | Resp3.Bulk_string s | Resp3.Simple_string s -> Some s
+                | (Resp3.Bulk_string s | Resp3.Simple_string s)
+                  when String.starts_with ~prefix s ->
+                    Some s
                 | _ -> None)
               keys
           in
@@ -108,7 +119,7 @@ let to_cache t =
   let[@warning "-16"] increment ~key ?(by = 1L) ~ttl_s =
     let k = full_key t key in
     if (not (Float.is_finite ttl_s)) || ttl_s <= 0.0 then (
-      ignore (Redis_client.unlink t.client [ k ]);
+      forget ~key;
       by)
     else
       match

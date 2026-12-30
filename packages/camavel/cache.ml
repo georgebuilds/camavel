@@ -312,6 +312,9 @@ module Memory = struct
       let now = Eio.Time.now h.clock in
       Eio.Mutex.use_rw ~protect:true h.mutex (fun () ->
           match Hashtbl.find_opt h.table full_key with
+          | _ when (not (Float.is_finite ttl_s)) || ttl_s <= 0. ->
+              Hashtbl.remove h.table full_key;
+              by
           | Some e when now < e.expires_at ->
               let cur =
                 Option.value ~default:0L (Int64.of_string_opt e.value)
@@ -451,8 +454,16 @@ module Sql = struct
       Caqti_request.Infix.(
         (Caqti_type.unit ->. Caqti_type.unit) @@ "DELETE FROM cache_entries")
 
+  let flush_sqlite_req =
+    Camavel_db.Query_registry.register ~dialects:`Sqlite_only
+      ~name:"Camavel.Cache.Sql.flush_sqlite"
+      ~module_path:"packages/camavel/cache.ml"
+      Caqti_request.Infix.(
+        (Caqti_type.string ->. Caqti_type.unit)
+        @@ "DELETE FROM cache_entries WHERE instr(cache_key, ?) = 1")
+
   let flush_prefix_req =
-    Camavel_db.Query_registry.register ~dialects:`Both
+    Camavel_db.Query_registry.register ~dialects:`Postgres_only
       ~name:"Camavel.Cache.Sql.flush_prefix"
       ~module_path:"packages/camavel/cache.ml"
       Caqti_request.Infix.(
@@ -593,9 +604,13 @@ module Sql = struct
     let flush () =
       match prefix with
       | Some p when String.length p > 0 ->
-          let pat = escape_like p ^ ":%" in
-          Camavel_db.Query.On_pool.exec ~name:"cache.sql.flush_prefix" pool
-            flush_prefix_req pat
+          if not is_pg then
+            Camavel_db.Query.On_pool.exec ~name:"cache.sql.flush_sqlite" pool
+              flush_sqlite_req (p ^ ":")
+          else
+            let pat = escape_like p ^ ":%" in
+            Camavel_db.Query.On_pool.exec ~name:"cache.sql.flush_prefix" pool
+              flush_prefix_req pat
       | _ ->
           Camavel_db.Query.On_pool.exec ~name:"cache.sql.flush_all" pool
             flush_all_req ()
@@ -624,16 +639,30 @@ module Tiered = struct
       invalid_arg
         "Camavel.Cache.Tiered.make: l1_max_ttl_s must be finite and > 0.0";
     let flight = Single_flight.create () in
+    (* Keep promotion state bounded while reads wait on the shared cache. *)
+    let stripes =
+      Array.init 64 (fun _ -> (Eio.Mutex.create (), Atomic.make 0))
+    in
+    let stripe key = stripes.(Hashtbl.hash key mod Array.length stripes) in
+    let promote key ttl_s read =
+      let mu, generation = stripe key in
+      let before = Atomic.get generation in
+      let result = read () in
+      Option.iter
+        (fun value ->
+          Eio.Mutex.use_rw ~protect:true mu (fun () ->
+              if
+                Atomic.get generation = before
+                && Float.is_finite ttl_s && ttl_s > 0.
+              then l1.put ~key ~ttl_s value))
+        result;
+      result
+    in
     let clamp_l1 ttl_s = Float.min ttl_s l1_max_ttl_s in
     let get ~key =
       match l1.get ~key with
       | Some _ as hit -> hit
-      | None -> (
-          match l2.get ~key with
-          | None -> None
-          | Some v ->
-              l1.put ~key ~ttl_s:l1_max_ttl_s v;
-              Some v)
+      | None -> promote key l1_max_ttl_s (fun () -> l2.get ~key)
     in
     let put ~key ~ttl_s value =
       l2.put ~key ~ttl_s value;
@@ -648,11 +677,10 @@ module Tiered = struct
               match l1.get ~key with
               | Some v -> v
               | None -> (
-                  match l2.get ~key with
-                  | Some v ->
-                      if Float.is_finite ttl_s && ttl_s > 0.0 then
-                        l1.put ~key ~ttl_s:(clamp_l1 ttl_s) v;
-                      v
+                  match
+                    promote key (clamp_l1 ttl_s) (fun () -> l2.get ~key)
+                  with
+                  | Some v -> v
                   | None ->
                       let v = compute () in
                       l2.put ~key ~ttl_s v;
@@ -669,8 +697,14 @@ module Tiered = struct
       l1.flush ()
     in
     let[@warning "-16"] increment ~key ?by ~ttl_s =
-      l1.forget ~key;
-      l2.increment ~key ?by ~ttl_s
+      let mu, generation = stripe key in
+      Fun.protect
+        ~finally:(fun () ->
+          Eio.Cancel.protect (fun () ->
+              Eio.Mutex.use_rw ~protect:true mu (fun () ->
+                  Atomic.incr generation;
+                  l1.forget ~key)))
+        (fun () -> l2.increment ~key ?by ~ttl_s)
     in
     Driver.make
       ~driver_name:("tiered_" ^ l2.driver_name)

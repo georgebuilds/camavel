@@ -196,12 +196,14 @@ let hash_password_exn t plaintext =
       failwith
         (Format.asprintf "Camavel.Auth: Argon2id error: %a" Password.pp_error e)
 
+let throttle_ip = Camavel_http.Trusted_proxy.throttle_key
+
 let register t ~session ~client_ip ~new_user_id ~email ~password
     ~password_confirmation =
   let now = now_ptime t.env in
   match
     Throttle.hit t.env.db ~app_key:t.env.config.app_key ~now
-      ~rule:t.throttle_policy.register_per_ip ~subject:client_ip
+      ~rule:t.throttle_policy.register_per_ip ~subject:(throttle_ip client_ip)
   with
   | Error (`Rate_limited rl) -> Error (`Rate_limited rl)
   | Ok _ -> (
@@ -283,7 +285,7 @@ let authenticate t ~client_ip ~email ~password =
   | Error errs -> Error (`Validation errs)
   | Ok (norm_email, pwd) -> (
       let now = now_ptime t.env in
-      let acct_ip_subject = client_ip ^ "|" ^ norm_email in
+      let acct_ip_subject = throttle_ip client_ip ^ "|" ^ norm_email in
       let global_acct_rule : Throttle.rule =
         {
           scope = "login:acct_global";
@@ -294,7 +296,7 @@ let authenticate t ~client_ip ~email ~password =
       in
       let login_rules =
         [
-          (t.throttle_policy.login_per_ip, client_ip);
+          (t.throttle_policy.login_per_ip, throttle_ip client_ip);
           (t.throttle_policy.login_per_account, acct_ip_subject);
           (global_acct_rule, norm_email);
         ]
@@ -350,7 +352,7 @@ let request_password_reset ?on_issued t ~client_ip ~email =
       match
         Throttle.check_many t.env.db ~app_key:t.env.config.app_key ~now
           [
-            (t.throttle_policy.reset_request_per_ip, client_ip);
+            (t.throttle_policy.reset_request_per_ip, throttle_ip client_ip);
             (t.throttle_policy.reset_request_per_account, norm_email);
           ]
       with
@@ -382,7 +384,8 @@ let reset_password t ~session ~client_ip ~raw_token ~password
   let now = now_ptime t.env in
   match
     Throttle.hit t.env.db ~app_key:t.env.config.app_key ~now
-      ~rule:t.throttle_policy.reset_consume_per_ip ~subject:client_ip
+      ~rule:t.throttle_policy.reset_consume_per_ip
+      ~subject:(throttle_ip client_ip)
   with
   | Error (`Rate_limited rl) -> Error (`Rate_limited rl)
   | Ok _ -> (

@@ -107,7 +107,8 @@ let resend t ~session ~client_ip =
         Throttle.check_many t.env.Env.db
           ~app_key:t.env.Env.config.Config.app_key ~now
           [
-            (t.throttle_policy.per_ip, client_ip);
+            ( t.throttle_policy.per_ip,
+              Camavel_http.Trusted_proxy.throttle_key client_ip );
             ( t.throttle_policy.per_account,
               User_id.to_string principal.Session.Principal.user_id );
           ]

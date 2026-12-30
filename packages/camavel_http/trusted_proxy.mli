@@ -74,6 +74,12 @@ val middleware : t -> Middleware.t
     [Request.client_addr] to [resolved.client_ip] while preserving raw socket
     peer provenance in [resolved.peer_ip]. *)
 
+val throttle_key : string -> string
+(** The identity that rate limits should count for a client address. An IPv6
+    address maps to its [/64] network, because one client normally controls
+    every address in it. IPv4 and IPv4-mapped addresses stay individual, and
+    text that is not an address is returned unchanged. *)
+
 val client_ip : Request.t -> string
 val effective_scheme : Request.t -> scheme
 val is_https : Request.t -> bool

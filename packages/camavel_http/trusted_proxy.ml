@@ -315,6 +315,14 @@ let middleware t next req =
       in
       next updated_req
 
+let throttle_key addr =
+  match parse_peer_addr addr with
+  | `Ip ip -> (
+      match normalize_ip ip with
+      | Ipaddr.V4 v4 -> Ipaddr.V4.to_string v4
+      | Ipaddr.V6 v6 -> Ipaddr.V6.Prefix.(to_string (prefix (make 64 v6))))
+  | `Unix | `Unknown -> addr
+
 let client_ip req =
   match Request.attr attr_key req with
   | Some r -> r.client_ip

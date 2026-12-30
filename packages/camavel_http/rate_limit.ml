@@ -26,7 +26,7 @@ module Key_by = struct
       | Some resolved -> resolved.client_ip
       | None -> (Trusted_proxy.resolve proxies req).client_ip
     in
-    `Key ("ip:" ^ client_ip)
+    `Key ("ip:" ^ Trusted_proxy.throttle_key client_ip)
 
   let principal_of_request req =
     match Session_store.Middleware.get_session req with

@@ -140,7 +140,7 @@ let authenticate_with_failure_limit ?(prefix = Token.default_prefix) ~pool
     |> with_no_store
   in
   let with_attempt req resolve =
-    let subject = Camavel_http.Trusted_proxy.client_ip req in
+    let subject = Camavel_http.Trusted_proxy.(throttle_key (client_ip req)) in
     let rule = Rate.failure_rule in
     match
       Throttle.peek_many pool ~app_key ~now:(now clock) [ (rule, subject) ]

@@ -516,10 +516,26 @@ let max_response_buf_size = 1024 * 1024
 
 let flow_of_body_reader =
   let handler = Eio.Flow.Pi.source (module Safe_reader_flow) in
-  fun reader ->
-    Eio.Resource.T
-      ( Safe_reader_flow.create (fun () -> Resp_io.read_body_chunk reader),
-        handler )
+  fun ~clock ~timeout ~size reader ->
+    let remaining = ref size in
+    let read () =
+      let chunk =
+        Eio.Time.with_timeout_exn clock timeout (fun () ->
+            Resp_io.read_body_chunk reader)
+      in
+      let n =
+        match chunk with
+        | Cohttp.Transfer.Done -> 0
+        | Chunk s | Final_chunk s -> String.length s
+      in
+      remaining := Int64.sub !remaining (Int64.of_int n);
+      (match chunk with
+      | (Cohttp.Transfer.Done | Final_chunk _) when !remaining > 0L ->
+          failwith "Incomplete S3 response"
+      | _ -> ());
+      chunk
+    in
+    Eio.Resource.T (Safe_reader_flow.create read, handler)
 
 let read_bounded_body ~max_bytes resp input =
   match Cohttp.Response.has_body resp with
@@ -595,24 +611,26 @@ let decode_meta_from_headers ~clock ~key headers =
     updated_at_s = Eio.Time.now clock;
   }
 
-let with_timeout_io t ~op f =
-  try
-    match
-      Eio.Time.with_timeout t.clock t.config.request_timeout_s (fun () ->
-          Ok (f ()))
-    with
-    | Ok res -> res
-    | Error `Timeout ->
-        Error
-          (`Io_error
-             (Printf.sprintf "S3 %s timed out after %.1fs" op
-                t.config.request_timeout_s))
-  with
+let with_io ~op f =
+  try f () with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
       Error
         (`Io_error
            (Printf.sprintf "S3 %s I/O error: %s" op (Printexc.to_string exn)))
+
+let with_timeout_io t ~op f =
+  with_io ~op (fun () ->
+      match
+        Eio.Time.with_timeout t.clock t.config.request_timeout_s (fun () ->
+            Ok (f ()))
+      with
+      | Ok res -> res
+      | Error `Timeout ->
+          Error
+            (`Io_error
+               (Printf.sprintf "S3 %s timed out after %.1fs" op
+                  t.config.request_timeout_s)))
 
 let random_scratch_name () =
   let k = Camavel.Storage.Key.generate () |> Camavel.Storage.Key.to_string in
@@ -833,7 +851,7 @@ let get_stream t ~key consumer =
       let valid_key = Result.get_ok (Camavel.Storage.validate_key key) in
       match current_timestamp t with
       | Error _ as err -> err
-      | Ok timestamp ->
+      | Ok timestamp -> (
           let signed =
             Sigv4.sign_request
               ~credentials:(credentials_of_config t.config)
@@ -842,38 +860,46 @@ let get_stream t ~key consumer =
               ~headers:[ ("Host", target.host_header) ]
               ~payload:(Sigv4.Signed_sha256 Sigv4.empty_sha256_hex) ()
           in
-          with_timeout_io t ~op:"GET" (fun () ->
-              Eio.Switch.run @@ fun sw ->
-              match
-                send_empty_body_request ~sw t ~op:"GET" ~meth:`GET ~target
-                  ~signed
-              with
-              | Error _ as err -> err
-              | Ok (resp, input) ->
-                  let status_code =
-                    Http.Status.to_int (Http.Response.status resp)
-                  in
-                  if status_code = 200 then
-                    let meta =
-                      decode_meta_from_headers ~clock:t.clock ~key:valid_key
-                        (Http.Response.headers resp)
+          Eio.Switch.run @@ fun sw ->
+          match
+            with_timeout_io t ~op:"GET" (fun () ->
+                match
+                  send_empty_body_request ~sw t ~op:"GET" ~meth:`GET ~target
+                    ~signed
+                with
+                | Error _ as err -> err
+                | Ok (resp, input) ->
+                    let status_code =
+                      Http.Status.to_int (Http.Response.status resp)
                     in
-                    let flow =
-                      match Cohttp.Response.has_body resp with
-                      | `No ->
-                          (Eio.Flow.string_source ""
-                            :> Eio.Flow.source_ty Eio.Resource.t)
-                      | `Yes | `Unknown ->
-                          flow_of_body_reader
-                            (Resp_io.make_body_reader resp input)
-                    in
-                    Ok (consumer flow meta)
-                  else if status_code = 404 then Error (`Not_found valid_key)
-                  else
-                    let body = read_bounded_body ~max_bytes:16_384 resp input in
-                    Error
-                      (`Io_error (format_s3_error ~op:"GET" ~status_code ~body)))
-      )
+                    if status_code = 200 then
+                      let meta =
+                        decode_meta_from_headers ~clock:t.clock ~key:valid_key
+                          (Http.Response.headers resp)
+                      in
+                      let flow =
+                        match Cohttp.Response.has_body resp with
+                        | `No ->
+                            (Eio.Flow.string_source ""
+                              :> Eio.Flow.source_ty Eio.Resource.t)
+                        | `Yes | `Unknown ->
+                            flow_of_body_reader ~clock:t.clock
+                              ~timeout:t.config.request_timeout_s
+                              ~size:meta.size_bytes
+                              (Resp_io.make_body_reader resp input)
+                      in
+                      Ok (fun () -> Ok (consumer flow meta))
+                    else if status_code = 404 then Error (`Not_found valid_key)
+                    else
+                      let body =
+                        read_bounded_body ~max_bytes:16_384 resp input
+                      in
+                      Error
+                        (`Io_error
+                           (format_s3_error ~op:"GET" ~status_code ~body)))
+          with
+          | Error _ as e -> e
+          | Ok consume -> with_io ~op:"GET" consume))
 
 let get t ~key =
   get_stream t ~key (fun flow meta ->
@@ -893,10 +919,11 @@ let get t ~key =
         | exception End_of_file -> ()
       in
       loop ();
-      let sha256_hex =
-        if meta.sha256_hex <> "" then meta.sha256_hex
-        else Digestif.SHA256.(get !ctx |> to_hex)
-      in
+      let sha256_hex = Digestif.SHA256.(get !ctx |> to_hex) in
+      if
+        meta.sha256_hex <> ""
+        && String.lowercase_ascii meta.sha256_hex <> sha256_hex
+      then failwith "S3 response checksum mismatch";
       let size_bytes =
         if Int64.compare meta.size_bytes 0L > 0 then meta.size_bytes else !total
       in

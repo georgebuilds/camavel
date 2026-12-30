@@ -826,7 +826,7 @@ let test_safe_reader_flow_and_bounded_body_eof () =
   let net = Eio.Stdenv.net env in
   let fs = Eio.Stdenv.fs env in
   let clock = Eio.Stdenv.clock env in
-  let with_raw_response response_fn f =
+  let with_raw_response ?(timeout = 30.) response_fn f =
     Eio.Switch.run (fun srv_sw ->
         let listen_sock =
           Eio.Net.listen net ~sw:srv_sw ~reuse_addr:true ~backlog:8
@@ -860,7 +860,11 @@ let test_safe_reader_flow_and_bounded_body_eof () =
                ~access_key_id:aws_ref_credentials.access_key_id
                ~secret_access_key:aws_ref_credentials.secret_access_key ())
         in
-        let drv = S3_driver.make ~config:cfg ~net ~fs ~clock () in
+        let drv =
+          S3_driver.make
+            ~config:{ cfg with request_timeout_s = timeout }
+            ~net ~fs ~clock ()
+        in
         Fun.protect
           ~finally:(fun () -> Eio.Promise.resolve done_u ())
           (fun () -> f drv))
@@ -877,6 +881,25 @@ let test_safe_reader_flow_and_bounded_body_eof () =
     in
     loop ()
   in
+  with_raw_response
+    (fun conn ->
+      Eio.Flow.copy_string "HTTP/1.1 200 OK\r\nContent-Length: 12\r\n\r\nshort"
+        conn;
+      Eio.Flow.shutdown conn `Send)
+    (fun drv ->
+      match S3_driver.get drv ~key:"short.txt" with
+      | Error (`Io_error _) -> ()
+      | _ -> Alcotest.fail "short download succeeded");
+  with_raw_response ~timeout:0.1
+    (fun conn ->
+      Eio.Flow.copy_string "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" conn)
+    (fun drv ->
+      Alcotest.(check string)
+        "slow consumer" "ok"
+        (Result.get_ok
+           (S3_driver.get_stream drv ~key:"slow.txt" (fun flow _ ->
+                Eio.Time.sleep clock 0.2;
+                read_all_small ~chunk_size:1 flow))));
   (* 1. Fixed Content-Length single Final_chunk drained with 4-byte reads on keep-alive *)
   with_raw_response
     (fun conn ->

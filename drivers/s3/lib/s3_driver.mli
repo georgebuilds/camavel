@@ -36,7 +36,8 @@ module Config : sig
         (** Default [104_857_600L] (100 MiB) ceiling when [?max_bytes] is
             omitted. *)
     request_timeout_s : float;
-        (** Per-operation Eio deadline, default [30.0] seconds. *)
+        (** Eio deadline, default [30.0] seconds. GET applies it separately to
+            response setup and each body read, excluding consumer work. *)
   }
 
   val make :

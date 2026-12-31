@@ -337,14 +337,34 @@ let run_suite ~label ~sw ~clock pool =
                 Alcotest.(check bool)
                   "signal waits for run transition" false (Atomic.get signalled);
                 Ok ()))));
+  (* The second tick comes from another request, so its payload carries other
+     trace metadata. *)
   let duplicate =
     Caqti_request.Infix.(
-      (Caqti_type.unit ->. Caqti_type.unit)
-      @@ "INSERT INTO jobs (queue, job_name, payload, payload_version, \
-          max_attempts) SELECT queue, job_name, payload, payload_version, \
-          max_attempts FROM jobs ORDER BY id DESC LIMIT 1")
+      (Caqti_type.string ->. Caqti_type.unit)
+      @@
+      match Camavel_db.Pool.dialect pool with
+      | Postgres ->
+          "INSERT INTO jobs (queue, job_name, payload, payload_version, \
+           max_attempts) SELECT queue, job_name, ?::text::jsonb, \
+           payload_version, max_attempts FROM jobs ORDER BY id DESC LIMIT 1"
+      | Sqlite ->
+          "INSERT INTO jobs (queue, job_name, payload, payload_version, \
+           max_attempts) SELECT queue, job_name, ?, payload_version, \
+           max_attempts FROM jobs ORDER BY id DESC LIMIT 1")
   in
-  Camavel_db.Query.On_pool.exec pool duplicate ();
+  `Assoc [ ("runId", `String active_id) ]
+  |> Camavel_db.Trace_context.embed_in_job_payload
+       (Some
+          {
+            correlation_id = "another-request";
+            trace_id = "0af7651916cd43dd8448eb211c80319c";
+            span_id = "b7ad6b7169203331";
+            parent_span_id = None;
+            sampled = true;
+          })
+  |> Yojson.Safe.to_string
+  |> Camavel_db.Query.On_pool.exec pool duplicate;
   let claim worker_id =
     Jobs.claim_next pool ~queues:[ "default" ] ~worker_id ~lease_s:30.
   in
@@ -352,24 +372,10 @@ let run_suite ~label ~sw ~clock pool =
   Alcotest.(check bool)
     "only one live tick per run" true
     (Option.is_none (claim "second"));
-  (* This tick carries another request's trace metadata. *)
-  let other_request : Camavel_db.Trace_context.t =
-    {
-      correlation_id = "another-request";
-      trace_id = "0af7651916cd43dd8448eb211c80319c";
-      span_id = "b7ad6b7169203331";
-      parent_span_id = None;
-      sampled = true;
-    }
-  in
-  Camavel_db.Trace_context.with_context other_request (fun () ->
-      ignore
-        (Result.get_ok
-           (Tx.transaction pool (fun tx -> Wf.cancel tx ~run_id:active_id ()))));
-  Alcotest.(check bool)
-    "only one live tick per run across requests" true
-    (Option.is_none (claim "second"));
   ignore (Jobs.complete pool ~job_id:first.id ~worker_id:"first");
+  ignore
+    (Result.get_ok
+       (Tx.transaction pool (fun tx -> Wf.cancel tx ~run_id:active_id ())));
   ignore (once ());
   (* Execute simple_wf *)
   run_worker_until ~sw ~clock ~pool ~jobs_registry:jobs_reg ~timeout_s:5.0

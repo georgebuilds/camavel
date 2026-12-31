@@ -35,6 +35,7 @@ async function reachProvider(page, origin) {
 }
 
 let browser
+let passed = false
 try {
   const origin = await Promise.race([
     (async () => {
@@ -71,10 +72,17 @@ try {
     await page.goto(origin)
     await heading(page, 'Signed out')
   })
-  console.log('ES384 browser sign-in passed; a forged token was refused.')
+  passed = true
 } finally {
   await browser?.close()
   child.stdin.end()
   const stopped = await Promise.race([exited, new Promise((ok) => setTimeout(ok, 5000).unref())])
   if (!stopped) child.kill('SIGKILL')
+  // An earlier failure is more useful than the exit status it may have caused.
+  if (passed) {
+    assert(stopped, 'The application did not stop within 5 seconds')
+    const [code, signal] = stopped
+    assert.equal(code, 0, `The application stopped with ${signal ?? `exit code ${code}`}`)
+  }
 }
+console.log('ES384 browser sign-in passed; a forged token was refused.')

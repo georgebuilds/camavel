@@ -363,6 +363,42 @@ let test_es384_rejections () =
         [ a.sub; b.sub ]
   | _ -> Alcotest.fail "valid ES384 token refused");
 
+  (* Some providers drop leading zero bytes from a coordinate. The private
+     scalars 1, 2, 3, ... give the same keys in every run. *)
+  let rec with_leading_zero ~offset scalar =
+    let raw = Bytes.make 48 '\x00' in
+    Bytes.set_uint16_be raw 46 scalar;
+    let priv =
+      Result.get_ok
+        (Mirage_crypto_ec.P384.Dsa.priv_of_octets (Bytes.to_string raw))
+    in
+    let pub = Mirage_crypto_ec.P384.Dsa.pub_of_priv priv in
+    let octets = Mirage_crypto_ec.P384.Dsa.pub_to_octets pub in
+    if octets.[offset] = '\x00' then
+      (priv, pub, String.sub octets (offset + 1) 47)
+    else with_leading_zero ~offset (scalar + 1)
+  in
+  List.iter
+    (fun (name, offset) ->
+      let priv, pub, stripped = with_leading_zero ~offset 1 in
+      let jwk =
+        match p384_jwk ~kid pub with
+        | `Assoc fields ->
+            `Assoc
+              ((name, `String (Oauth_mock_server.b64url stripped))
+              :: List.remove_assoc name fields)
+        | other -> other
+      in
+      match
+        verify (parse_keys [ jwk ])
+          (Oauth_mock_server.sign_es384 ~key:priv ~kid claims)
+      with
+      | Ok _ -> ()
+      | Error e ->
+          Alcotest.fail
+            (Format.asprintf "47-byte %s: %a" name Jwk_verify.pp_verify_error e))
+    [ ("x", 1); ("y", 49) ];
+
   (* Signature encoding *)
   let encoded label encode =
     expect label invalid p384

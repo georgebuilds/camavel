@@ -1,6 +1,6 @@
 {
  "source": "https://github.com/C2SP/wycheproof/blob/cb2308fa39a7451e03405ef4796d62dc9924d82d/testvectors_v1/ecdsa_secp384r1_sha384_p1363_test.json",
- "license": "Apache-2.0, Copyright Google LLC and the Wycheproof contributors",
+ "license": "Apache-2.0, Copyright Google LLC and the Wycheproof contributors. The text is in es384_wycheproof.LICENSE.",
  "note": "Reduced to keys and [tcId, message hex, signature hex, result]. Values are unchanged.",
  "numberOfTests": 280,
  "groups": [

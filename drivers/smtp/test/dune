@@ -15,6 +15,7 @@
   camavel_driver_smtp
   unix
   eio
+  eio.mock
   eio_main
   cstruct
   http

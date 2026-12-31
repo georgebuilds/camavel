@@ -794,6 +794,42 @@ let test_subscriber_heartbeat () =
   Alcotest.(check bool)
     "retried silent subscriber and failed hook" true (!attempts >= 2)
 
+let test_subscriber_survives_slow_and_failing_callbacks () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net env in
+  let clock = Eio.Stdenv.clock env in
+  let mock = Resp3_mock_server.start ~sw ~net ~clock () in
+  let config =
+    Result.get_ok
+      (Redis_config.of_uri ~command_timeout_s:0.05 ~key_prefix:"slow"
+         (Resp3_mock_server.uri mock))
+  in
+  let attempts = ref 0 and received = ref 0 in
+  let sub =
+    Result.get_ok
+      (Redis_client.Subscriber.start ~sw ~net ~clock ~config
+         ~on_message:(fun ~channel:_ ~payload:_ ->
+           Eio.Time.sleep clock 0.3;
+           incr received)
+         ~on_reconnect:(fun ~attempt:_ ->
+           incr attempts;
+           failwith "hook unavailable")
+         ())
+  in
+  Result.get_ok (Redis_client.Subscriber.subscribe sub "news");
+  Eio.Time.sleep clock 0.02;
+  let client = Result.get_ok (Redis_client.create ~sw ~net ~clock config) in
+  ignore (Redis_client.command client [ "PUBLISH"; "news"; "hello" ]);
+  Eio.Time.sleep clock 0.5;
+  Alcotest.(check (pair int int))
+    "a slow callback finishes on the same connection" (1, 0)
+    (!received, !attempts);
+  Resp3_mock_server.drop_subscribers mock;
+  Eio.Time.sleep clock 0.6;
+  Redis_client.Subscriber.close sub;
+  Alcotest.(check int) "a failing hook does not reconnect again" 1 !attempts
+
 let test_subscriber_close_during_reconnect () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -951,6 +987,8 @@ let () =
             "Lua EVALSHA rate limit, multi-hub Redis_broker fanout, and \
              Redis_wakeup"
             `Quick test_rate_limit_broker_and_wakeup;
+          Alcotest.test_case "Subscriber slow and failing callbacks" `Quick
+            test_subscriber_survives_slow_and_failing_callbacks;
           Alcotest.test_case "Subscriber heartbeat" `Quick
             test_subscriber_heartbeat;
           Alcotest.test_case

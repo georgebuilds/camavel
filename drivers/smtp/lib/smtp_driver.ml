@@ -317,14 +317,22 @@ let sanitize_detail ~auth detail =
 let driver_name = "smtp"
 
 (* A relay can publish an address family that this host cannot reach, so later
-   addresses are tried when a connection fails. *)
-let rec connect_first ~sw net = function
+   addresses are tried when a connection fails. An address that does not answer
+   may only use its share of [timeout_s], and at most 5 seconds. *)
+let rec connect_first ~sw ~clock ~timeout_s net = function
   | [] -> invalid_arg "connect_first: no address"
   | [ addr ] -> (Eio.Net.connect ~sw net addr :> Tls_transport.flow)
-  | addr :: rest -> (
-      match Eio.Net.connect ~sw net addr with
+  | addr :: rest as addrs -> (
+      let limit =
+        Float.min 5.0 (timeout_s /. float_of_int (List.length addrs + 1))
+      in
+      match
+        Eio.Time.with_timeout_exn clock limit (fun () ->
+            Eio.Net.connect ~sw net addr)
+      with
       | flow -> (flow :> Tls_transport.flow)
-      | exception Eio.Io _ -> connect_first ~sw net rest)
+      | exception (Eio.Io _ | Eio.Time.Timeout) ->
+          connect_first ~sw ~clock ~timeout_s:(timeout_s -. limit) net rest)
 
 let send t (msg : Camavel.Mail.message) =
   let now_s = Eio.Time.now t.clock in
@@ -364,7 +372,10 @@ let send t (msg : Camavel.Mail.message) =
                      (Printf.sprintf "SMTP DNS resolution failed for %S"
                         cfg.host))
             | addrs -> (
-                let raw_flow = connect_first ~sw t.net addrs in
+                let raw_flow =
+                  connect_first ~sw ~clock:t.clock
+                    ~timeout_s:cfg.command_timeout_s t.net addrs
+                in
                 let establish_channel () =
                   match cfg.tls_mode with
                   | Implicit_tls -> (

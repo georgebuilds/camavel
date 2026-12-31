@@ -511,6 +511,33 @@ let test_smtp_tries_every_address () =
       | Ok _ -> ()
       | Error error -> Alcotest.fail (Camavel.Mail.error_to_string error))
 
+let test_smtp_leaves_unresponsive_address () =
+  Eio_main.run @@ fun stdenv ->
+  let clock = Eio.Stdenv.clock stdenv in
+  let net = Eio_mock.Net.make "net" in
+  let addr = `Tcp (Eio.Net.Ipaddr.V4.loopback, 25) in
+  Eio_mock.Net.on_getaddrinfo net [ `Return [ addr; addr ] ];
+  let second = ref false in
+  Eio_mock.Net.on_connect net
+    [
+      `Run Eio.Fiber.await_cancel;
+      `Run
+        (fun () ->
+          second := true;
+          failwith "second address reached");
+    ];
+  let config =
+    Result.get_ok
+      (Smtp_driver.Config.make ~host:"relay.test" ~port:25
+         ~tls_mode:Smtp_driver.Cleartext_local_only ~command_timeout_s:0.6 ())
+  in
+  (match
+     Smtp_driver.send (Smtp_driver.make ~config ~net ~clock ()) sample_message
+   with
+  | Ok _ -> Alcotest.fail "the mock relay does not accept mail"
+  | Error _ -> ());
+  Alcotest.(check bool) "the next address is tried in time" true !second
+
 (* ---- 4. Http_transactional_mail ---- *)
 
 let test_http_mail_resend_and_postmark () =
@@ -673,6 +700,8 @@ let () =
             `Quick test_smtp_security_and_error_guards;
           Alcotest.test_case "every resolved relay address is tried" `Quick
             test_smtp_tries_every_address;
+          Alcotest.test_case "an unresponsive address is left in time" `Quick
+            test_smtp_leaves_unresponsive_address;
         ] );
       ( "Http_transactional_mail",
         [

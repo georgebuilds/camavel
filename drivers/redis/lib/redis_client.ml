@@ -515,6 +515,9 @@ module Subscriber = struct
         Eio.Switch.on_release sw (fun () -> close t);
         Eio.Fiber.fork_daemon ~sw (fun () ->
             let pong = ref false in
+            (* PONG frames are not read while [on_message] runs, so a slow
+               callback does not mean that the connection is dead. *)
+            let busy = ref false in
             let rec heartbeat () =
               let timeout = config.command_timeout_s in
               Eio.Time.sleep clock timeout;
@@ -527,7 +530,7 @@ module Subscriber = struct
               with
               | Ok true ->
                   Eio.Time.sleep clock timeout;
-                  if !pong then heartbeat () else `Disconnected
+                  if !pong || !busy then heartbeat () else `Disconnected
               | _ -> `Disconnected
             in
             let rec read_loop conn =
@@ -539,10 +542,16 @@ module Subscriber = struct
                     read_loop conn
                 | Ok frame ->
                     (match extract_message frame with
-                    | Some (channel, payload) -> (
-                        try on_message ~channel ~payload with
-                        | Eio.Cancel.Cancelled _ as exn -> raise exn
-                        | _ -> ())
+                    | Some (channel, payload) ->
+                        busy := true;
+                        Fun.protect
+                          ~finally:(fun () ->
+                            busy := false;
+                            pong := true)
+                          (fun () ->
+                            try on_message ~channel ~payload with
+                            | Eio.Cancel.Cancelled _ as exn -> raise exn
+                            | _ -> ())
                     | None -> ());
                     read_loop conn
                 | Error _ -> `Disconnected
@@ -553,7 +562,13 @@ module Subscriber = struct
                 let res =
                   try
                     if attempt > 0 then
-                      Option.iter (fun f -> f ~attempt) on_reconnect;
+                      Option.iter
+                        (fun f ->
+                          (* The connection is good even if the hook fails. *)
+                          try f ~attempt with
+                          | Eio.Cancel.Cancelled _ as exn -> raise exn
+                          | _ -> ())
+                        on_reconnect;
                     Eio.Fiber.first
                       (fun () ->
                         Eio.Promise.await t.stop_p;

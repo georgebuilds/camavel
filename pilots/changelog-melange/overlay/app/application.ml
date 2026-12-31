@@ -145,7 +145,7 @@ let default_notify_password_reset (env : Camavel.Env.t) ~tx ~user_id ~email
             recipient_email = email;
             reset_token_plain;
             expires_in_minutes =
-              Result.get_ok (Starter_shared.Ids.Int32_count.of_int 60);
+              Result.get_ok (Changelog_shared.Ids.Int32_count.of_int 60);
             request_id = Camavel.Uuid_v7.generate_string ~clock:env.clock ();
           }
         in
@@ -158,6 +158,14 @@ let default_notify_password_reset (env : Camavel.Env.t) ~tx ~user_id ~email
   | Error reason ->
       Printf.eprintf "[camavel] password reset mail was not queued: %s\n%!"
         reason
+
+let pilot_test_hooks_enabled () =
+  match Sys.getenv_opt "CAMAVEL_PILOT_TEST_HOOKS" with
+  | Some raw -> (
+      match String.lowercase_ascii (String.trim raw) with
+      | "true" | "1" -> true
+      | _ -> false)
+  | None -> false
 
 let make_handler ?inertia_assets ?entry_key ?(react_refresh = true)
     ?(default_team_slug = "acme") ?(posts_per_page = 20) ?password_cost
@@ -270,6 +278,9 @@ let make_handler ?inertia_assets ?entry_key ?(react_refresh = true)
           ~session ~policy ?form_token req
       with
       | Ok () -> next req
+      | Error `Missing_token when Routes.Web.verifies_multipart_csrf req ->
+          (* The upload handler verifies the multipart field after authorization. *)
+          next req
       | Error err -> Http_lib.Csrf.error_response req err
   in
   let api_csrf_mw next req =

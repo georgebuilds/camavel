@@ -143,7 +143,7 @@ let default_notify_password_reset (env : Camavel.Env.t) ~tx ~user_id ~email
             recipient_email = email;
             reset_token_plain;
             expires_in_minutes =
-              Result.get_ok (Starter_shared.Ids.Int32_count.of_int 60);
+              Result.get_ok (Helpdesk_shared.Ids.Int32_count.of_int 60);
             request_id = Camavel.Uuid_v7.generate_string ~clock:env.clock ();
           }
         in
@@ -156,6 +156,17 @@ let default_notify_password_reset (env : Camavel.Env.t) ~tx ~user_id ~email
   | Error reason ->
       Printf.eprintf "[camavel] password reset mail was not queued: %s\n%!"
         reason
+
+let raw_canary_summary_from_env () =
+  let app_key_raw = Option.value (Sys.getenv_opt "APP_KEY") ~default:"unset" in
+  let metrics_raw =
+    Option.value (Sys.getenv_opt "METRICS_BEARER_TOKEN") ~default:"unset"
+  in
+  let db_raw = Option.value (Sys.getenv_opt "DATABASE_URL") ~default:"unset" in
+  Printf.sprintf
+    "drill unhandled exception app_key=%s metrics=%s dsn=%s sql=SELECT \
+     secret_token FROM support_teams"
+    app_key_raw metrics_raw db_raw
 
 let make_handler ?inertia_assets ?entry_key ?(react_refresh = false)
     ?(default_team_slug = "acme") ?(posts_per_page = 20) ?password_cost
@@ -268,6 +279,9 @@ let make_handler ?inertia_assets ?entry_key ?(react_refresh = false)
           ~session ~policy ?form_token req
       with
       | Ok () -> next req
+      | Error `Missing_token when Routes.Web.verifies_multipart_csrf req ->
+          (* The upload handler verifies the multipart field after authorization. *)
+          next req
       | Error err -> Http_lib.Csrf.error_response req err
   in
   let api_csrf_mw next req =

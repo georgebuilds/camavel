@@ -489,6 +489,28 @@ let test_smtp_security_and_error_guards () =
             (contains_sub ~sub:"421" msg)
       | _ -> Alcotest.fail "Expected Transport_failed on 421")
 
+(* The mock relay listens on IPv4 only. Where localhost also resolves to ::1,
+   the first connection is refused and the next address has to be tried. *)
+let test_smtp_tries_every_address () =
+  Eio_main.run @@ fun stdenv ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net stdenv in
+  let clock = Eio.Stdenv.clock stdenv in
+  Smtp_mock_server.with_server ~sw ~net () (fun mock ->
+      let config =
+        Result.get_ok
+          (Smtp_driver.Config.make ~host:"localhost"
+             ~port:(Smtp_mock_server.port mock)
+             ~tls_mode:Smtp_driver.Cleartext_local_only ())
+      in
+      match
+        Smtp_driver.send
+          (Smtp_driver.make ~config ~net ~clock ())
+          sample_message
+      with
+      | Ok _ -> ()
+      | Error error -> Alcotest.fail (Camavel.Mail.error_to_string error))
+
 (* ---- 4. Http_transactional_mail ---- *)
 
 let test_http_mail_resend_and_postmark () =
@@ -649,6 +671,8 @@ let () =
             "Missing STARTTLS, CVE-2011-0411 injection, cleartext auth guard, \
              CRLF guard, 535/550/421 mapping"
             `Quick test_smtp_security_and_error_guards;
+          Alcotest.test_case "every resolved relay address is tried" `Quick
+            test_smtp_tries_every_address;
         ] );
       ( "Http_transactional_mail",
         [

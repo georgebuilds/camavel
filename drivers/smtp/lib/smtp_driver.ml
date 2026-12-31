@@ -316,6 +316,16 @@ let sanitize_detail ~auth detail =
 
 let driver_name = "smtp"
 
+(* A relay can publish an address family that this host cannot reach, so later
+   addresses are tried when a connection fails. *)
+let rec connect_first ~sw net = function
+  | [] -> invalid_arg "connect_first: no address"
+  | [ addr ] -> (Eio.Net.connect ~sw net addr :> Tls_transport.flow)
+  | addr :: rest -> (
+      match Eio.Net.connect ~sw net addr with
+      | flow -> (flow :> Tls_transport.flow)
+      | exception Eio.Io _ -> connect_first ~sw net rest)
+
 let send t (msg : Camavel.Mail.message) =
   let now_s = Eio.Time.now t.clock in
   let now_pt = Option.value (Ptime.of_float_s now_s) ~default:Ptime.epoch in
@@ -353,10 +363,8 @@ let send t (msg : Camavel.Mail.message) =
                   (`Transport_failed
                      (Printf.sprintf "SMTP DNS resolution failed for %S"
                         cfg.host))
-            | addr :: _ -> (
-                let raw_flow =
-                  (Eio.Net.connect ~sw t.net addr :> Tls_transport.flow)
-                in
+            | addrs -> (
+                let raw_flow = connect_first ~sw t.net addrs in
                 let establish_channel () =
                   match cfg.tls_mode with
                   | Implicit_tls -> (

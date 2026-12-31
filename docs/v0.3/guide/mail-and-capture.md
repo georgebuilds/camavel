@@ -194,7 +194,7 @@ The connection is refused when the relay's certificate is not trusted by the ope
 
 **Staging without a relay.** Set `CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION=true` to start without a transport. Messages are then written to `MAIL_CAPTURE_DIR` and are not delivered. They can contain password reset links, so do not use this setting where real users sign in.
 
-**Applications generated before this release** do not have `app/mail/mail_transport.ml`. Pass the driver as `~mail` to `Camavel.Env.with_live`, and pass a `~make_mail` function to `Camavel.Worker_cli.run_from_argv`, `Camavel.Schedule_cli.run_tick_from_argv`, and `Camavel.Schedule_cli.run_work_from_argv` in `bin/main.ml`.
+**Applications generated before `0.3.2`** do not have `app/mail/mail_transport.ml`. Pass the driver as `~mail` to `Camavel.Env.with_live`, and pass a `~make_mail` function to `Camavel.Worker_cli.run_from_argv`, `Camavel.Schedule_cli.run_tick_from_argv`, and `Camavel.Schedule_cli.run_work_from_argv` in `bin/main.ml`.
 
 Their `compose.prod.yaml` also does not pass the mail settings to the containers. Add these lines to the shared `environment` block, or the containers do not see the values from your `.env` file:
 

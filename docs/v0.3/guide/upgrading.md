@@ -59,13 +59,13 @@ opam exec -- dune runtest
 camavel doctor --json
 ```
 
-### Upgrading a `0.3.0` or `0.3.1` application to a later `0.3.x` release
+### Upgrading a `0.3.0` or `0.3.1` application to `0.3.2`
 
 The dependency range `(and (>= 0.3.0) (< 0.4.0))` stays the same, and the public API is compatible. Applications own their generated code, so some fixes need the manual changes below.
 
 **Required before you deploy to production**
 
-1. **Install a mail transport.** The web server, queue worker, and scheduler now refuse to start in production without one, because mail was previously written to disk and recorded as sent. Follow [Send mail in production](/v0.3/guide/mail-and-capture#send-mail-in-production), including the part about applications generated before this release, which lists the lines to add to `compose.prod.yaml`. To keep capturing mail in staging, set `CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION=true`.
+1. **Install a mail transport.** The web server, queue worker, and scheduler now refuse to start in production without one, because mail was previously written to disk and recorded as sent. Follow [Send mail in production](/v0.3/guide/mail-and-capture#send-mail-in-production), including the part about applications generated before `0.3.2`, which lists the lines to add to `compose.prod.yaml`. To keep capturing mail in staging, set `CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION=true`.
 2. **Declare the add-ons.** Full (not `--minimal`) applications link `camavel_sanctum` and `camavel_facture`. Add both to the `depends` in `dune-project`, so that a clean installation finds them.
 3. **Let the Stripe key read meters.** This applies only to restricted keys and metered subscriptions. Earlier releases stored the meter ID as `meter_event_name`; subscription syncs now store the event name, which they read from Stripe. Without the permission, syncs continue but the event name stays empty.
 

@@ -6,9 +6,11 @@ Camavel follows pre-1.0 Semantic Versioning across all eighteen opam packages, w
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-31
+
 ### Upgrade
 
-The application dependency range `>= 0.3.0` and `< 0.4.0` covers this release. Follow the [0.3.x upgrade steps](docs/guide/upgrading.md#upgrading-a-0-3-0-or-0-3-1-application-to-a-later-0-3-x-release). In particular:
+The application dependency range `>= 0.3.0` and `< 0.4.0` covers this release. Follow the [0.3.2 upgrade steps](docs/guide/upgrading.md#upgrading-a-0-3-0-or-0-3-1-application-to-0-3-2). In particular:
 
 - **Production mail:** the web server, queue worker, and scheduler refuse to start in production without a mail transport. Install a driver, or set `CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION=true` in staging. Previously mail was written to disk and recorded as sent.
 - **Password reset mail:** newly generated applications queue reset messages, so production needs a worker on the `mail` queue. The generated Compose file runs one. Existing applications can make the same change.
@@ -49,6 +51,10 @@ The application dependency range `>= 0.3.0` and `< 0.4.0` covers this release. F
 - HTTP: commas in query values are kept, empty optional uploads are skipped, large WebSocket frames are streamed, and page numbers beyond the largest offset return an empty page.
 - Drivers: S3 downloads are verified and read with separate deadlines, silent Redis subscriptions reconnect, and TLS redirects accept only names on the loaded certificates.
 - Sanctum and Facture: first token use and refused known tokens are recorded, pruning uses constant memory, newer Stripe subscriptions are not overwritten by older data, and billing meters resolve by event name.
+
+### Packages
+
+This release provides the eighteen MIT-licensed opam packages in six GitHub release archives. The five production drivers have independent archives.
 
 ## [0.3.1] - 2026-12-27
 

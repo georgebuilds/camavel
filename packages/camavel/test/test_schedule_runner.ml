@@ -409,11 +409,32 @@ let test_multi_instance_overlap_and_recovery () =
           ]
       in
       ignore (Schedule.run_due env queued ~max_concurrency:1 ~now:slot1 ());
-      let req =
+      let rename source target =
         Caqti_request.Infix.(
-          (Caqti_type.unit ->. Caqti_type.unit)
-          @@ "ALTER TABLE scheduler_leases RENAME TO missing_leases")
+          (Caqti_type.unit ->. Caqti_type.unit) ~oneshot:true
+          @@ Printf.sprintf "ALTER TABLE %s RENAME TO %s" source target)
       in
+      let req = rename "scheduler_leases" "missing_leases" in
+      let interrupted =
+        Schedule.Registry.of_list_exn
+          [
+            Schedule.Task.inline ~name:"interrupted" ~schedule:Cron.every_minute
+              ~overlap:(Without_overlapping { lease_s = 5 })
+              (fun e ->
+                (* The first renewal, after 1.7 seconds, fails. *)
+                Camavel_db.Query.On_pool.exec e.db req ();
+                Eio.Time.sleep e.clock 2.0;
+                Camavel_db.Query.On_pool.exec e.db
+                  (rename "missing_leases" "scheduler_leases")
+                  ();
+                Eio.Time.sleep e.clock 0.7;
+                Ok ());
+          ]
+      in
+      let kept = Schedule.run_due env interrupted ~now:slot1 () in
+      Alcotest.(check (pair int int))
+        "one failed renewal does not cancel the task" (1, 0)
+        (kept.executed_count, kept.failed_count);
       Camavel_db.Query.On_pool.exec env.db req ();
       let failed = Schedule.run_due env reg ~now:slot1 () in
       Alcotest.(check (triple bool bool int))

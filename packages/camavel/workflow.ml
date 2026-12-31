@@ -224,6 +224,12 @@ exception Step_terminal_failure of { step_key : string; error : string }
    job must be retried rather than the run failed. *)
 exception Store_failure of exn
 
+let () =
+  Printexc.register_printer (function
+    | Store_failure exn ->
+        Some ("Workflow store failure: " ^ Printexc.to_string exn)
+    | _ -> None)
+
 let is_control_exception = function
   | Eio.Cancel.Cancelled _ | Workflow_suspended | Compensation_ready
   | Workflow_cancelled_mid_run | Step_terminal_failure _ | Store_failure _ ->
@@ -1085,8 +1091,8 @@ let execute_spec ~pool ~clock ~on_event (Packed spec) (run : Ws.run_record) =
             finish ctx ~status:`Failed ~step_key:st.step_key
               ~error:
                 (Printf.sprintf
-                   "%s. Nothing was rolled back, because the body did not \
-                    reach completed step %s"
+                   "%s. The completed steps that remain were not rolled back, \
+                    because the body did not reach step %s"
                    error st.step_key)
               ()
       in

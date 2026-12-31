@@ -352,10 +352,24 @@ let run_suite ~label ~sw ~clock pool =
   Alcotest.(check bool)
     "only one live tick per run" true
     (Option.is_none (claim "second"));
+  (* This tick carries another request's trace metadata. *)
+  let other_request : Camavel_db.Trace_context.t =
+    {
+      correlation_id = "another-request";
+      trace_id = "0af7651916cd43dd8448eb211c80319c";
+      span_id = "b7ad6b7169203331";
+      parent_span_id = None;
+      sampled = true;
+    }
+  in
+  Camavel_db.Trace_context.with_context other_request (fun () ->
+      ignore
+        (Result.get_ok
+           (Tx.transaction pool (fun tx -> Wf.cancel tx ~run_id:active_id ()))));
+  Alcotest.(check bool)
+    "only one live tick per run across requests" true
+    (Option.is_none (claim "second"));
   ignore (Jobs.complete pool ~job_id:first.id ~worker_id:"first");
-  ignore
-    (Result.get_ok
-       (Tx.transaction pool (fun tx -> Wf.cancel tx ~run_id:active_id ())));
   ignore (once ());
   (* Execute simple_wf *)
   run_worker_until ~sw ~clock ~pool ~jobs_registry:jobs_reg ~timeout_s:5.0

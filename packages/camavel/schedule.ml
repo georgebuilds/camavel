@@ -399,28 +399,46 @@ let run_single_task (env : Env.t) ~owner_id ~evaluated_at ~slot_utc ~lease_now
                   | Eio.Cancel.Cancelled _ as exn -> raise exn
                   | _ -> ())
                 (fun () ->
-                  let rec renew () =
-                    Eio.Time.sleep env.clock (float_of_int lease_s /. 3.);
+                  let lease = float_of_int lease_s in
+                  (* A renewal that fails is retried while the lease is still
+                     held. The task stops shortly before another process could
+                     claim the slot. *)
+                  let rec renew ~give_up_at ~delay =
+                    Eio.Time.sleep env.clock delay;
+                    let started = Eio.Time.now env.clock in
                     let expiry =
                       rfc3339_us (add_seconds (lease_now ()) lease_s)
                     in
                     match
-                      Camavel_db.Query.On_pool.find_opt
-                        ~name:"schedule.renew_lease" env.db
-                        (match Camavel_db.Pool.dialect env.db with
-                        | Postgres -> renew_lease_pg_req
-                        | Sqlite -> renew_lease_sqlite_req)
-                        (expiry, task.name, owner_id)
+                      Eio.Time.with_timeout_exn env.clock
+                        (Float.max 0.1 (give_up_at -. started))
+                        (fun () ->
+                          Camavel_db.Query.On_pool.find_opt
+                            ~name:"schedule.renew_lease" env.db
+                            (match Camavel_db.Pool.dialect env.db with
+                            | Postgres -> renew_lease_pg_req
+                            | Sqlite -> renew_lease_sqlite_req)
+                            (expiry, task.name, owner_id))
                     with
-                    | Some _ -> renew ()
+                    | Some _ ->
+                        renew
+                          ~give_up_at:(started +. (lease *. 0.9))
+                          ~delay:(lease /. 3.)
                     | None -> Failed "Scheduler lease lost"
                     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-                    | exception _ -> Failed "Unable to renew scheduler lease"
+                    | exception _ ->
+                        let delay = Float.min 5. (lease /. 10.) in
+                        if Eio.Time.now env.clock +. delay < give_up_at then
+                          renew ~give_up_at ~delay
+                        else Failed "Unable to renew scheduler lease"
                   in
                   let st =
                     Eio.Fiber.first
                       (fun () -> execute_action env ~task ~slot_utc)
-                      renew
+                      (fun () ->
+                        renew
+                          ~give_up_at:(Eio.Time.now env.clock +. (lease *. 0.9))
+                          ~delay:(lease /. 3.))
                   in
                   recorded := status_db_label st;
                   st))

@@ -299,7 +299,9 @@ let sqlite_job_row_type =
     (t6 int64 string string int32 string int32)
     (t5 int32 string (option string) (option string) string)
 
-(* Only the earliest ready tick for each run may compete for a lease.
+(* Only the earliest ready tick for each run may compete for a lease. Ticks are
+   matched by run ID because the rest of the payload carries trace metadata,
+   which differs between the requests that enqueued them.
    SKIP LOCKED must not advance to a second tick for the same run. *)
 let claim_next_pg_req =
   Query_registry.register ~dialects:`Postgres_only
@@ -312,15 +314,16 @@ let claim_next_pg_req =
           < max_attempts AND (leased_until IS NULL OR leased_until <= now()) \
           AND (job_name <> 'camavel.workflow.tick' OR NOT EXISTS ( SELECT 1 \
           FROM jobs AS peer WHERE peer.job_name = jobs.job_name AND peer.queue \
-          = jobs.queue AND peer.payload = jobs.payload AND peer.id <> jobs.id \
-          AND (peer.leased_until > now() OR (peer.attempts < peer.max_attempts \
-          AND (peer.available_at,peer.id) < (jobs.available_at,jobs.id))))) \
-          ORDER BY available_at ASC, id ASC FOR UPDATE SKIP LOCKED LIMIT 1) \
-          UPDATE jobs AS j SET attempts = j.attempts + 1, leased_until = now() \
-          + (? * interval '1 second'), leased_by = ? FROM candidate WHERE j.id \
-          = candidate.id RETURNING j.id, j.queue, j.job_name, \
-          j.payload_version, j.payload::text, j.attempts, j.max_attempts, \
-          j.available_at, j.leased_until, j.leased_by, j.created_at")
+          = jobs.queue AND peer.payload->>'runId' = jobs.payload->>'runId' AND \
+          peer.id <> jobs.id AND (peer.leased_until > now() OR (peer.attempts \
+          < peer.max_attempts AND (peer.available_at,peer.id) < \
+          (jobs.available_at,jobs.id))))) ORDER BY available_at ASC, id ASC \
+          FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE jobs AS j SET attempts = \
+          j.attempts + 1, leased_until = now() + (? * interval '1 second'), \
+          leased_by = ? FROM candidate WHERE j.id = candidate.id RETURNING \
+          j.id, j.queue, j.job_name, j.payload_version, j.payload::text, \
+          j.attempts, j.max_attempts, j.available_at, j.leased_until, \
+          j.leased_by, j.created_at")
 
 let claim_next_sqlite_req =
   Query_registry.register ~dialects:`Sqlite_only
@@ -335,8 +338,9 @@ let claim_next_sqlite_req =
           max_attempts AND (leased_until IS NULL OR leased_until <= ?) AND \
           (job_name <> 'camavel.workflow.tick' OR NOT EXISTS ( SELECT 1 FROM \
           jobs AS peer WHERE peer.job_name = jobs.job_name AND peer.queue = \
-          jobs.queue AND peer.payload = jobs.payload AND peer.id <> jobs.id \
-          AND (peer.leased_until > strftime('%Y-%m-%dT%H:%M:%fZ','now') OR \
+          jobs.queue AND json_extract(peer.payload, '$.runId') = \
+          json_extract(jobs.payload, '$.runId') AND peer.id <> jobs.id AND \
+          (peer.leased_until > strftime('%Y-%m-%dT%H:%M:%fZ','now') OR \
           (peer.attempts < peer.max_attempts AND (peer.available_at,peer.id) < \
           (jobs.available_at,jobs.id))))) ORDER BY available_at ASC, id ASC \
           LIMIT 1) RETURNING id, queue, job_name, payload_version, payload, \

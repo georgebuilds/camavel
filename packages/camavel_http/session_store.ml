@@ -570,6 +570,27 @@ module Driver = struct
     }
 end
 
+exception Unavailable of string
+
+let () =
+  Printexc.register_printer (function
+    | Unavailable reason -> Some ("Session store unavailable: " ^ reason)
+    | _ -> None)
+
+(* The response does not set or clear the session cookie, so the visitor stays
+   signed in when the store returns. *)
+let unavailable_response req =
+  let headers =
+    Headers.of_list
+      [ ("Retry-After", "5"); ("Cache-Control", "no-store, private") ]
+  in
+  if Request.prefers_json req then
+    Response.json ~headers Status.service_unavailable
+      (`Assoc [ ("error", `String "session_store_unavailable") ])
+  else
+    Response.text ~headers Status.service_unavailable
+      "The service is temporarily unavailable. Please try again."
+
 module Middleware = struct
   let session_key : Session.t Request.Attr.key =
     Request.Attr.create_key ~name:"camavel.http.session" ()
@@ -587,31 +608,34 @@ module Middleware = struct
   let wrap ~(store : Session.Store.t) ~clock ~secure_cookies
       ?(policy = default_ttl_policy) ?(skip_persist = fun _ -> false) next req =
     let cookie_value = Request.cookie req store.cookie_name in
-    let session = store.load_or_create ~clock ~cookie_value in
-    let req_with_session = Request.with_attr session_key session req in
-    let resp = next req_with_session in
-    if skip_persist req || not (Session.needs_persist session) then resp
-    else
-      let omit = should_omit_persist session in
-      let is_secure = secure_cookies || Trusted_proxy.is_https req in
-      match store.persist ~clock session with
-      | Error _ ->
-          Response.text Status.internal_server_error "Failed to persist session"
-      | Ok cookie_val ->
-          let session_cookie =
-            if omit || String.length cookie_val = 0 then
-              Session.clear_cookie_header ~cookie_name:store.cookie_name
-                ~secure:is_secure
-            else
-              let now_s = Eio.Time.now clock in
-              let max_age_s =
-                max 1 (effective_remaining_ttl_s policy ~now_s session)
+    match store.load_or_create ~clock ~cookie_value with
+    | exception Unavailable _ -> unavailable_response req
+    | session -> (
+        let req_with_session = Request.with_attr session_key session req in
+        let resp = next req_with_session in
+        if skip_persist req || not (Session.needs_persist session) then resp
+        else
+          let omit = should_omit_persist session in
+          let is_secure = secure_cookies || Trusted_proxy.is_https req in
+          match store.persist ~clock session with
+          | Error _ ->
+              Response.text Status.internal_server_error
+                "Failed to persist session"
+          | Ok cookie_val ->
+              let session_cookie =
+                if omit || String.length cookie_val = 0 then
+                  Session.clear_cookie_header ~cookie_name:store.cookie_name
+                    ~secure:is_secure
+                else
+                  let now_s = Eio.Time.now clock in
+                  let max_age_s =
+                    max 1 (effective_remaining_ttl_s policy ~now_s session)
+                  in
+                  Session.cookie_header ~cookie_name:store.cookie_name
+                    ~max_age_s ~secure:is_secure cookie_val
               in
-              Session.cookie_header ~cookie_name:store.cookie_name ~max_age_s
-                ~secure:is_secure cookie_val
-          in
-          resp
-          |> Response.add_set_cookie session_cookie
-          |> Response.add_set_cookie
-               (Csrf.xsrf_cookie_header ~secure:is_secure session)
+              resp
+              |> Response.add_set_cookie session_cookie
+              |> Response.add_set_cookie
+                   (Csrf.xsrf_cookie_header ~secure:is_secure session))
 end

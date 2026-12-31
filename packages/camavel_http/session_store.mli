@@ -114,6 +114,11 @@ module Driver : sig
     Session.Store.t
 end
 
+exception Unavailable of string
+(** Raised by [load_or_create] of a driver that cannot read its backend. The
+    reason must not contain credentials. {!Middleware.wrap} answers with [503]
+    and leaves the session cookie unchanged. *)
+
 module Middleware : sig
   val session_key : Session.t Request.Attr.key
   val get_session : Request.t -> Session.t option

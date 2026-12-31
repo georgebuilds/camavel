@@ -277,13 +277,13 @@ let acquire t =
   in
   match slot with
   | `Closed -> Error Pool_closed
-  | `Existing c -> Ok c
+  | `Existing c -> Ok (`Reused, c)
   | `Create -> (
       match
         open_connection ~sw:t.sw ~net:t.net ~clock:t.clock
           ?tls_upgrader:t.tls_upgrader t.config
       with
-      | Ok c -> Ok c
+      | Ok c -> Ok (`New, c)
       | Error _ as err ->
           Eio.Cancel.protect (fun () ->
               Eio.Mutex.use_rw ~protect:true t.mu (fun () ->
@@ -314,29 +314,55 @@ let release_broken t conn =
       t.total <- max 0 (t.total - 1);
       Eio.Condition.broadcast t.cond)
 
+let command_on t conn args =
+  match
+    send_raw_on_conn ~clock:t.clock ~timeout_s:t.config.command_timeout_s
+      ~cfg:t.config conn args
+  with
+  | Ok (Resp3.Simple_error { code; message })
+  | Ok (Resp3.Bulk_error { code; message }) ->
+      release_ok t conn;
+      Error
+        (Server_error { code; message = sanitize_error_msg t.config message })
+  | Ok v ->
+      release_ok t conn;
+      Ok v
+  | Error _ as err ->
+      release_broken t conn;
+      err
+  | exception (Eio.Cancel.Cancelled _ as exn) ->
+      Eio.Cancel.protect (fun () -> release_broken t conn);
+      raise exn
+
 let command t args =
   match acquire t with
   | Error _ as err -> err
-  | Ok conn -> (
-      match
-        send_raw_on_conn ~clock:t.clock ~timeout_s:t.config.command_timeout_s
-          ~cfg:t.config conn args
-      with
-      | Ok (Resp3.Simple_error { code; message })
-      | Ok (Resp3.Bulk_error { code; message }) ->
-          release_ok t conn;
-          Error
-            (Server_error
-               { code; message = sanitize_error_msg t.config message })
-      | Ok v ->
-          release_ok t conn;
-          Ok v
-      | Error _ as err ->
-          release_broken t conn;
-          err
-      | exception (Eio.Cancel.Cancelled _ as exn) ->
-          Eio.Cancel.protect (fun () -> release_broken t conn);
-          raise exn)
+  | Ok (_, conn) -> command_on t conn args
+
+let drop_idle t =
+  let stale =
+    Eio.Mutex.use_rw ~protect:true t.mu (fun () ->
+        let conns = List.of_seq (Queue.to_seq t.idle) in
+        Queue.clear t.idle;
+        t.total <- max 0 (t.total - List.length conns);
+        Eio.Condition.broadcast t.cond;
+        conns)
+  in
+  List.iter close_conn stale
+
+(* Only for commands that are safe to repeat. A restart of the server or the
+   network leaves closed connections in the pool, so a read that finds one
+   discards the idle connections and tries once more on a new one. *)
+let read_command t args =
+  match acquire t with
+  | Error _ as err -> err
+  | Ok (origin, conn) -> (
+      match (command_on t conn args, origin) with
+      | ( Error (Connect_failed _ | Protocol Resp3.Unexpected_eof),
+          `Reused ) ->
+          drop_idle t;
+          command t args
+      | result, _ -> result)
 
 let ping t =
   match command t [ "PING" ] with
@@ -345,7 +371,7 @@ let ping t =
   | Error _ as err -> err
 
 let get t key =
-  match command t [ "GET"; key ] with
+  match read_command t [ "GET"; key ] with
   | Ok Resp3.Null -> Ok None
   | Ok (Resp3.Bulk_string s) | Ok (Resp3.Simple_string s) -> Ok (Some s)
   | Ok _ -> Error (Protocol (Resp3.Protocol_error "Unexpected GET reply"))

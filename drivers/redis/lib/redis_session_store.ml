@@ -77,7 +77,11 @@ let load_or_create t ~clock ~cookie_value =
         Camavel_http.Session_store.Driver.fresh_at ~now_s
       in
       match Redis_client.get t.client key with
-      | Error _ | Ok None -> Camavel_http.Session_store.Driver.fresh_at ~now_s
+      | Error err ->
+          raise
+            (Camavel_http.Session_store.Unavailable
+               (Redis_client.error_to_string err))
+      | Ok None -> Camavel_http.Session_store.Driver.fresh_at ~now_s
       | Ok (Some raw_json) -> (
           match Yojson.Safe.from_string raw_json with
           | exception Yojson.Json_error _ -> drop_and_fresh ()

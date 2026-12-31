@@ -27,6 +27,7 @@ type t = {
   dbs : (int, (string, stored) Hashtbl.t) Hashtbl.t;
   scripts : (string, string) Hashtbl.t;
   subs : (int, sub_conn) Hashtbl.t;
+  clients : (int, unit -> unit) Hashtbl.t;
   ignore_ping : bool;
   next_sub_id : int Atomic.t;
   stop_u : unit Eio.Promise.u;
@@ -641,6 +642,7 @@ let start ~sw ~net ~clock ?password ?(ignore_ping = false) () =
       dbs = Hashtbl.create 4;
       scripts = Hashtbl.create 16;
       subs = Hashtbl.create 16;
+      clients = Hashtbl.create 16;
       ignore_ping;
       next_sub_id = Atomic.make 0;
       stop_u;
@@ -652,7 +654,13 @@ let start ~sw ~net ~clock ?password ?(ignore_ping = false) () =
       Eio.Net.run_server ~max_connections:128 ~stop:stop_p
         ~on_error:(fun _ -> ())
         listen_sock
-        (fun sock _addr -> handle_client t sock);
+        (fun sock _addr ->
+          let id = Atomic.fetch_and_add t.next_sub_id 1 in
+          Hashtbl.replace t.clients id (fun () ->
+              Eio.Flow.shutdown sock `All);
+          Fun.protect
+            ~finally:(fun () -> Hashtbl.remove t.clients id)
+            (fun () -> handle_client t sock));
       `Stop_daemon);
   t
 
@@ -679,6 +687,10 @@ let all_string_values t =
 
 let clear_scripts t =
   Stdlib.Mutex.protect t.mu (fun () -> Hashtbl.clear t.scripts)
+
+let drop_clients t =
+  Hashtbl.fold (fun _ drop acc -> drop :: acc) t.clients []
+  |> List.iter (fun drop -> try drop () with _ -> ())
 
 let drop_subscribers t =
   let conns =

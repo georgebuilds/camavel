@@ -485,7 +485,41 @@ let test_cache_and_sessions () =
   Alcotest.(check bool)
     "deleted user returns anonymous session" true
     (Option.is_none (Camavel_http.Session.principal after_delete));
+
+  (* A dropped pooled connection is replaced, and an outage keeps the cookie *)
+  user_alive := true;
+  let keep = store.load_or_create ~clock:mclock ~cookie_value:None in
+  Camavel_http.Session.put keep ~key:"draft" "kept";
+  let keep_cookie = Result.get_ok (store.persist ~clock:mclock keep) in
+  let handler =
+    Camavel_http.Session_store.Middleware.wrap ~store ~clock:mclock
+      ~secure_cookies:false (fun req ->
+        let session =
+          Camavel_http.Session_store.Middleware.require_session req
+        in
+        Camavel_http.Response.text Camavel_http.Status.ok
+          (Option.value ~default:"signed out"
+             (Camavel_http.Session.get session ~key:"draft")))
+  in
+  let visit () =
+    let resp =
+      handler
+        (Camavel_http.Request.make ~meth:Camavel_http.Method.GET ~target:"/"
+           ~headers:[ ("Cookie", store.cookie_name ^ "=" ^ keep_cookie) ]
+           ())
+    in
+    ( Camavel_http.Response.status resp,
+      Option.is_some (Camavel_http.Response.header resp "Set-Cookie") )
+  in
+  Alcotest.(check int) "session is readable" 200 (fst (visit ()));
+  Resp3_mock_server.drop_clients mock;
+  Alcotest.(check int)
+    "a stale connection is retried" 200
+    (fst (visit ()));
   Redis_client.close client;
+  Alcotest.(check (pair int bool))
+    "an outage returns 503 and keeps the cookie" (503, false)
+    (visit ());
   Alcotest.(check bool)
     "failed deletion propagates" true
     (try

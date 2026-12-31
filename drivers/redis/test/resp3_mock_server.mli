@@ -17,5 +17,6 @@ val uri : ?db:int -> ?password:string -> t -> Uri.t
 val all_keys : t -> string list
 val all_string_values : t -> string list
 val clear_scripts : t -> unit
+val drop_clients : t -> unit
 val drop_subscribers : t -> unit
 val close : t -> unit

@@ -35,6 +35,8 @@ val config : t -> Redis_config.t
 val command : t -> string list -> (Resp3.value, error) result
 val ping : t -> (string, error) result
 val get : t -> string -> (string option, error) result
+(** Retries once on a new connection when a pooled connection was already closed.
+*)
 
 val set :
   t ->

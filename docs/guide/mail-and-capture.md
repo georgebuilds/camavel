@@ -83,11 +83,12 @@ Email header injection is blocked at both construction time and transport dispat
 
 In development, `Camavel.Env` wires `Camavel.Mail.Capture_driver.make` (aliased as `Camavel.Mail.capture_local`) to write paired RFC 5322 + quoted-printable `multipart/alternative` `.eml` files and `schemaVersion: 1` `.json` metadata files into `MAIL_CAPTURE_DIR` (default `storage/mail-capture/`). Files are staged in `.tmp/` with `0o700`/`0o600` permissions and renamed atomically, retaining up to `200` newest entries and extracting every `http(s)://` action link.
 
-`Camavel.Mail.Dev_inspector` mounts a local inbox at `/_dev/mail` in `development` and `test` (restricted to loopback clients by default unless `~allow_remote_dev:true` is passed, and served with a dedicated strict `Content-Security-Policy`):
+`Camavel.Mail.Dev_inspector` mounts a local inbox at `/_dev/mail` in `development` and `test` (restricted to direct loopback clients unless `~allow_remote_dev:true` is passed, and served with a dedicated strict `Content-Security-Policy`):
 
 - `GET /_dev/mail`: HTML inbox or `Accept: application/json` listing with extracted action links.
 - `GET /_dev/mail/:id`: strict ID validation (`^[0-9]{8}T[0-9]{9}Z-[0-9a-f]{32}$`), recipient visibility (`To`, `Cc`, `Bcc`, `Reply-To`), sandboxed `<iframe sandbox="" srcdoc="...">` HTML preview with an embedded restrictive meta CSP, plain-text tab (`?tab=text`), raw headers and `.eml` tab (`?tab=headers`), or `.eml` download (`?format=eml`).
 - `DELETE /_dev/mail` (and `POST /_dev/mail/clear` with `_method=DELETE`): CSRF-verified and origin-checked inbox clear (failing closed when `Origin` and `Referer` are absent).
+- **Tunnels and proxies are refused:** A request that carries `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`, or `X-Real-IP` receives `403`, even when the proxy runs on your machine. To read captured mail through a tunnel or a dev container proxy, pass `~allow_remote_dev:true` to `router_entries` in `app/routes/web.ml`. Anyone who can reach the tunnel can then read captured mail, including password reset links.
 - **Double-gated production `404`:** When `APP_ENV=production`, both `Dev_inspector.router_entries` and `Dev_inspector.handler` short-circuit with HTTP `404 Not Found` and `Cache-Control: no-store` without touching disk.
 
 ## Transactional outbox (`Mail.queue` and `0007`)

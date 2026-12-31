@@ -578,6 +578,17 @@ let detail_to_yojson (e : Mail_capture.captured_entry) =
       ("emlBytes", `Int e.eml_bytes);
     ]
 
+let is_forwarded req =
+  List.exists
+    (fun name -> Option.is_some (Http.Request.header req name))
+    [
+      "Forwarded";
+      "X-Forwarded-For";
+      "X-Forwarded-Host";
+      "X-Forwarded-Proto";
+      "X-Real-IP";
+    ]
+
 let handler ~(config : Config.t) ~fs ?load_session ?(allow_remote_dev = false)
     () : Http.handler =
  fun req ->
@@ -586,7 +597,8 @@ let handler ~(config : Config.t) ~fs ?load_session ?(allow_remote_dev = false)
     not_found_no_store ()
   else if
     (not allow_remote_dev)
-    && not (is_loopback_client_addr (Http.Request.client_addr req))
+    && (is_forwarded req
+       || not (is_loopback_client_addr (Http.Request.client_addr req)))
   then forbidden_no_store ()
   else
     let sub_path = strip_dev_mail_prefix (Http.Request.path req) in

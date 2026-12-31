@@ -360,6 +360,28 @@ let test_dev_inspector_nonprod () =
     "non-loopback client_addr allowed when allow_remote_dev=true" 200
     remote_allowed_resp.status;
 
+  (* F-063: a proxy on this machine forwards other people's requests. *)
+  List.iter
+    (fun (name, value) ->
+      let forwarded_req =
+        Camavel_http.Request.make_test ~sw ~client_addr:"127.0.0.1"
+          ~headers:[ (name, value) ]
+          Camavel_shared.Route.Method.GET "/_dev/mail"
+      in
+      Alcotest.(check int)
+        (name ^ " is refused by default")
+        403 (direct_default forwarded_req).status;
+      Alcotest.(check int)
+        (name ^ " is allowed with allow_remote_dev")
+        200 (direct_allow_remote forwarded_req).status)
+    [
+      ("Forwarded", "for=203.0.113.42");
+      ("X-Forwarded-For", "203.0.113.42");
+      ("X-Forwarded-Host", "tunnel.example.test");
+      ("X-Forwarded-Proto", "https");
+      ("X-Real-IP", "203.0.113.42");
+    ];
+
   (* POST /_dev/mail/clear without _method=DELETE returns 405 *)
   let r_bad_clear =
     Client.post_form client "/_dev/mail/clear" [ ("other", "1") ]

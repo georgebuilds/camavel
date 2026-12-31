@@ -4,6 +4,7 @@
  (deps
   (glob_files fixtures/protocol_v3/*.json))
  (libraries
+  camavel_test_support
   camavel_inertia
   camavel_html
   camavel_http

@@ -489,23 +489,35 @@ let test_smtp_security_and_error_guards () =
             (contains_sub ~sub:"421" msg)
       | _ -> Alcotest.fail "Expected Transport_failed on 421")
 
-(* The mock relay listens on IPv4 only. Where localhost also resolves to ::1,
-   the first connection is refused and the next address has to be tried. *)
+(* The first resolved address refuses the connection, so the next one has to be
+   tried. The resolver is a mock, because a build environment may not resolve
+   localhost or may give it only one address. *)
 let test_smtp_tries_every_address () =
   Eio_main.run @@ fun stdenv ->
   Eio.Switch.run @@ fun sw ->
   let net = Eio.Stdenv.net stdenv in
   let clock = Eio.Stdenv.clock stdenv in
   Smtp_mock_server.with_server ~sw ~net () (fun mock ->
+      let port = Smtp_mock_server.port mock in
+      let relay = `Tcp (Eio.Net.Ipaddr.V4.loopback, port) in
+      let resolver = Eio_mock.Net.make "resolver" in
+      Eio_mock.Net.on_getaddrinfo resolver
+        [ `Return [ `Tcp (Eio.Net.Ipaddr.V6.loopback, port); relay ] ];
+      Eio_mock.Net.on_connect resolver
+        [
+          `Raise
+            (Eio.Net.err
+               (Connection_failure (Refused Eio_mock.Simulated_failure)));
+          `Run (fun () -> Eio.Net.connect ~sw net relay);
+        ];
       let config =
         Result.get_ok
-          (Smtp_driver.Config.make ~host:"localhost"
-             ~port:(Smtp_mock_server.port mock)
+          (Smtp_driver.Config.make ~host:"relay.test" ~port
              ~tls_mode:Smtp_driver.Cleartext_local_only ())
       in
       match
         Smtp_driver.send
-          (Smtp_driver.make ~config ~net ~clock ())
+          (Smtp_driver.make ~config ~net:resolver ~clock ())
           sample_message
       with
       | Ok _ -> ()
@@ -687,25 +699,25 @@ let () =
         ] );
       ( "Smtp_starttls_and_implicit",
         [
-          Alcotest.test_case
+          Loopback_case.test_case
             "Starttls_required (587) and Implicit_tls (465) delivery, Bcc \
              envelope, Config decode/pp"
             `Quick test_smtp_starttls_and_implicit_tls;
         ] );
       ( "Smtp_security_and_errors",
         [
-          Alcotest.test_case
+          Loopback_case.test_case
             "Missing STARTTLS, CVE-2011-0411 injection, cleartext auth guard, \
              CRLF guard, 535/550/421 mapping"
             `Quick test_smtp_security_and_error_guards;
-          Alcotest.test_case "every resolved relay address is tried" `Quick
+          Loopback_case.test_case "every resolved relay address is tried" `Quick
             test_smtp_tries_every_address;
           Alcotest.test_case "an unresponsive address is left in time" `Quick
             test_smtp_leaves_unresponsive_address;
         ] );
       ( "Http_transactional_mail",
         [
-          Alcotest.test_case
+          Loopback_case.test_case
             "Resend and Postmark delivery, 422 vs 401/429/500 mapping, token \
              redaction, Config decode"
             `Quick test_http_mail_resend_and_postmark;

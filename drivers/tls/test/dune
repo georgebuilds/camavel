@@ -1,6 +1,6 @@
 (test
  (name tls_driver_test)
- (modules ephemeral_pki tls_driver_test)
+ (modules ephemeral_pki loopback_case tls_driver_test)
  (package camavel_driver_tls)
  (modes exe)
  (libraries
@@ -9,6 +9,7 @@
   camavel_driver_tls
   eio
   eio.unix
+  eio.mock
   eio_main
   cstruct
   tls

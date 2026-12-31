@@ -105,6 +105,20 @@ let test_crlf_checksum_and_directives () =
    with
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "expected error on legacy directive");
+  let rebuild = "-- camavel: sqlite-rebuild=true\nDROP TABLE t;" in
+  Alcotest.(check bool)
+    "sqlite-rebuild parses" true
+    (Splitter.parse_directives ~path:"test.sql" rebuild
+     = Ok Splitter.Transactional
+    && Splitter.is_sqlite_rebuild rebuild);
+  Alcotest.(check bool)
+    "sqlite-rebuild is opt-in" false
+    (Splitter.is_sqlite_rebuild "DROP TABLE t;");
+  Alcotest.(check bool)
+    "sqlite-rebuild rejects transaction=false" true
+    (Result.is_error
+       (Splitter.parse_directives ~path:"test.sql"
+          ("-- camavel: transaction=false\n" ^ rebuild)));
   match
     Splitter.parse_directives ~path:"test.sql"
       "SELECT 1;\n-- camavel: transaction=false\n"

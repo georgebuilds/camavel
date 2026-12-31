@@ -1270,6 +1270,73 @@ let test_runner_bad_sql_error () =
   | Error err ->
       Alcotest.fail ("bad SQL returned wrong error: " ^ R.error_to_string err)
 
+(* F-031: replacing a parent table must not cascade into its children. *)
+let test_sqlite_rebuild () =
+  let module R = Camavel_migrations.Runner in
+  with_temp_dir @@ fun dir ->
+  let migrations = Filename.concat dir "migrations" in
+  Unix.mkdir migrations 0o755;
+  let add name sql = write_file (Filename.concat migrations name) sql in
+  add "0001_create.sql"
+    "CREATE TABLE parents (id INTEGER PRIMARY KEY, name TEXT);\n\
+     CREATE TABLE children (id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL \
+     REFERENCES parents(id) ON DELETE CASCADE);\n\
+     INSERT INTO parents VALUES (1, 'a'), (2, 'b');\n\
+     INSERT INTO children VALUES (10, 1), (20, 2);\n";
+  let rebuild ~where =
+    "-- camavel: sqlite-rebuild=true\n\
+     CREATE TABLE parents_new (id INTEGER PRIMARY KEY, name TEXT NOT NULL);\n\
+     INSERT INTO parents_new SELECT id, name FROM parents" ^ where
+    ^ ";\nDROP TABLE parents;\nALTER TABLE parents_new RENAME TO parents;\n"
+  in
+  add "0002_rebuild.sql" (rebuild ~where:"");
+  let url = Uri.of_string ("sqlite3://" ^ Filename.concat dir "r.sqlite3") in
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let stdenv = (env :> Caqti_eio.stdenv) in
+  let up () =
+    R.up ~sw ~env:stdenv ~database_url:url
+      ~config:{ R.default_config with migrations_dir = migrations }
+  in
+  let count sql =
+    match Caqti_eio_unix.connect ~sw ~stdenv url with
+    | Error e -> Alcotest.fail (Caqti_error.show e)
+    | Ok (module C : Caqti_eio.CONNECTION) -> (
+        let req =
+          Caqti_request.Infix.(Caqti_type.unit ->! Caqti_type.int)
+            ~oneshot:true sql
+        in
+        match C.find req () with
+        | Ok n ->
+            C.disconnect ();
+            n
+        | Error e -> Alcotest.fail (Caqti_error.show e))
+  in
+  let children = "SELECT count(*) FROM children" in
+  (match up () with
+  | Ok _ -> ()
+  | Error e -> Alcotest.fail (R.error_to_string e));
+  Alcotest.(check int) "children survive the rebuild" 2 (count children);
+  (* Dropping a parent row that a child needs must roll the rebuild back. *)
+  add "0003_lossy.sql" (rebuild ~where:" WHERE id = 1");
+  (match up () with
+  | Ok _ -> Alcotest.fail "a rebuild that orphans rows was committed"
+  | Error e ->
+      let msg = R.error_to_string e in
+      if not (Astring.String.is_infix ~affix:"children -> parents" msg) then
+        Alcotest.fail ("unexpected error: " ^ msg));
+  Alcotest.(check int)
+    "parents restored" 2
+    (count "SELECT count(*) FROM parents");
+  Alcotest.(check int) "children restored" 2 (count children);
+  (* Foreign keys are back on for the next migration of the same run. *)
+  add "0003_lossy.sql" (rebuild ~where:"");
+  add "0004_delete.sql" "DELETE FROM parents WHERE id = 1;\n";
+  (match up () with
+  | Ok _ -> ()
+  | Error e -> Alcotest.fail (R.error_to_string e));
+  Alcotest.(check int) "cascade works after a rebuild" 1 (count children)
+
 let () =
   Alcotest.run "camavel_migrations"
     [
@@ -1301,5 +1368,7 @@ let () =
             test_runner_missing_dir_and_url_errors;
           Alcotest.test_case "runner bad SQL statement error" `Quick
             test_runner_bad_sql_error;
+          Alcotest.test_case "SQLite table rebuild keeps child rows" `Quick
+            test_sqlite_rebuild;
         ] );
     ]

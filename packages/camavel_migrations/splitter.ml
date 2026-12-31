@@ -53,6 +53,8 @@ let starts_with_ci ~prefix s =
        (String.lowercase_ascii (String.sub s 0 plen))
        (String.lowercase_ascii prefix)
 
+type directive = Tx_mode of tx_mode | Sqlite_rebuild
+
 let parse_camavel_directive ~path rest =
   let trimmed = String.trim rest in
   match String.index_opt trimmed '=' with
@@ -60,7 +62,7 @@ let parse_camavel_directive ~path rest =
       Error
         (Printf.sprintf
            "%s: invalid '-- camavel:' directive %S (expected \
-            'transaction=false' or 'transaction=true')"
+            'transaction=false', 'transaction=true' or 'sqlite-rebuild=true')"
            path trimmed)
   | Some eq_idx -> (
       let key = String.trim (String.sub trimmed 0 eq_idx) in
@@ -69,21 +71,24 @@ let parse_camavel_directive ~path rest =
           (String.sub trimmed (eq_idx + 1) (String.length trimmed - eq_idx - 1))
       in
       match (key, value) with
-      | "transaction", "false" -> Ok Non_transactional
-      | "transaction", "true" -> Ok Transactional
+      | "transaction", "false" -> Ok (Tx_mode Non_transactional)
+      | "transaction", "true" -> Ok (Tx_mode Transactional)
+      | "sqlite-rebuild", "true" -> Ok Sqlite_rebuild
       | _ ->
           Error
             (Printf.sprintf
                "%s: unknown '-- camavel:' directive %S (expected \
-                'transaction=false' or 'transaction=true')"
+                'transaction=false', 'transaction=true' or \
+                'sqlite-rebuild=true')"
                path trimmed))
 
-let parse_directives ~path sql =
+let parse_header ~path sql =
   let s = normalize_newlines sql in
   let len = String.length s in
   let i = ref 0 in
   let seen_sql = ref false in
   let tx_mode : tx_mode option ref = ref None in
+  let sqlite_rebuild = ref false in
   let err : string option ref = ref None in
   let skip_single_quoted ~escape start_idx =
     let j = ref start_idx in
@@ -157,7 +162,8 @@ let parse_directives ~path sql =
           in
           match parse_camavel_directive ~path rest with
           | Error msg -> err := Some msg
-          | Ok m -> (
+          | Ok Sqlite_rebuild -> sqlite_rebuild := true
+          | Ok (Tx_mode m) -> (
               match !tx_mode with
               | None -> tx_mode := Some m
               | Some prev when prev = m -> ()
@@ -200,7 +206,22 @@ let parse_directives ~path sql =
   done;
   match !err with
   | Some msg -> Error msg
-  | None -> Ok (Option.value !tx_mode ~default:Transactional)
+  | None -> (
+      match (!tx_mode, !sqlite_rebuild) with
+      | Some Non_transactional, true ->
+          Error
+            (Printf.sprintf
+               "%s: 'sqlite-rebuild=true' needs a transaction and cannot be \
+                combined with 'transaction=false'"
+               path)
+      | mode, rebuild -> Ok (Option.value mode ~default:Transactional, rebuild))
+
+let parse_directives ~path sql = Result.map fst (parse_header ~path sql)
+
+let is_sqlite_rebuild sql =
+  match parse_header ~path:"" sql with
+  | Ok (_, rebuild) -> rebuild
+  | Error _ -> false
 
 let has_sql_token s =
   let len = String.length s in

@@ -17,6 +17,21 @@ Tests for camavel new scaffolding, package-only --framework-path vendoring, bund
   $ camavel new ./acme-blog --force --json | python3 -c 'import json, sys; d = json.load(sys.stdin); assert d["ok"]; print("new_force_ok")'
   new_force_ok
 
+A new .env is private to its owner, --force keeps an existing one byte for byte, and the next steps install the frontend packages:
+
+  $ stat -c %a acme-blog/.env
+  600
+  $ cp acme-blog/.env before.env && echo 'MY_SECRET=keep' | tee -a acme-blog/.env >> before.env
+  $ camavel new ./acme-blog --force | grep -v '^Created'
+  Kept the existing .env file unchanged.
+  Next steps:
+    cd ./acme-blog
+    npm install
+    camavel migrate
+    camavel dev
+  $ cmp before.env acme-blog/.env && echo kept
+  kept
+
 3. Verify .env APP_KEY length (64 hex chars) and all 6 .agents/skills/*/SKILL.md invariants:
 
   $ python3 - <<'PY'

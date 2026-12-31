@@ -491,6 +491,25 @@ let write_file path contents =
     ~finally:(fun () -> close_out_noerr oc)
     (fun () -> output_string oc contents)
 
+(** Creates [path] with mode [0600]. Returns [false] and leaves the file alone
+    when it already exists. *)
+let create_private_file path contents =
+  mkdir_p 0o755 (Filename.dirname path);
+  match
+    Unix.openfile path
+      [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_EXCL; Unix.O_CLOEXEC ]
+      0o600
+  with
+  | exception Unix.Unix_error (Unix.EEXIST, _, _) -> false
+  | fd ->
+      let oc = Unix.out_channel_of_descr fd in
+      Fun.protect
+        ~finally:(fun () -> close_out_noerr oc)
+        (fun () ->
+          output_string oc contents;
+          close_out oc);
+      true
+
 let rng_initialized = Atomic.make false
 
 let generate_app_key_hex () =
@@ -1175,9 +1194,13 @@ let run_new (opts : options) =
                   record_and_write ".env.example"
                     (render_env ~pkg_slug ~db:opts.db ~minimal:opts.minimal
                        ~app_key:"replace-with-64-hex-bytes");
-                  record_and_write ".env"
-                    (render_env ~pkg_slug ~db:opts.db ~minimal:opts.minimal
-                       ~app_key);
+                  let env_created =
+                    create_private_file
+                      (Filename.concat target_dir ".env")
+                      (render_env ~pkg_slug ~db:opts.db ~minimal:opts.minimal
+                         ~app_key)
+                  in
+                  if env_created then created := ".env" :: !created;
                   let created_files = List.sort String.compare !created in
                   (* Normalize formatting after renaming Starter_* -> <Pascal>_* so
                      `dune build @fmt` succeeds immediately with zero diff. *)
@@ -1259,19 +1282,12 @@ let run_new (opts : options) =
                       with _ -> ())
                     dune_files;
                   let next_steps =
-                    if opts.melange || opts.react then
-                      [
-                        Printf.sprintf "cd %s" target_dir;
-                        "npm install";
-                        "camavel migrate";
-                        "camavel dev";
-                      ]
-                    else
-                      [
-                        Printf.sprintf "cd %s" target_dir;
-                        "camavel migrate";
-                        "camavel dev";
-                      ]
+                    [
+                      Printf.sprintf "cd %s" target_dir;
+                      "npm install";
+                      "camavel migrate";
+                      "camavel dev";
+                    ]
                   in
                   let frontend_str =
                     if opts.melange then "melange-react"
@@ -1300,6 +1316,7 @@ let run_new (opts : options) =
                           ( "createdFiles",
                             `List (List.map (fun s -> `String s) created_files)
                           );
+                          ("envPreserved", `Bool (not env_created));
                           ( "nextSteps",
                             `List (List.map (fun s -> `String s) next_steps) );
                         ])
@@ -1312,8 +1329,10 @@ let run_new (opts : options) =
                          files)."
                         pkg_slug frontend_str (db_to_string opts.db) target_dir
                         (List.length created_files);
-                      "Next steps:";
                     ]
+                    @ (if env_created then []
+                       else [ "Kept the existing .env file unchanged." ])
+                    @ [ "Next steps:" ]
                     @ List.map (fun s -> "  " ^ s) next_steps
                   in
                   (Exit_code.Ok, envelope, human)))

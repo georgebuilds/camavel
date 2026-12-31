@@ -31,7 +31,8 @@ let rec rm_rf path =
 
 let with_temp_dir prefix fn =
   let dir =
-    Filename.concat "/tmp"
+    Filename.concat
+      (Filename.get_temp_dir_name ())
       (Printf.sprintf "%s_%d_%06x" prefix (Unix.getpid ())
          (Random.bits () land 0xFFFFFF))
   in

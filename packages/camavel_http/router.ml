@@ -186,15 +186,24 @@ let csrf_policy_for_request entries req =
   let compiled = compile_entries ~prefix_opt:None ~outer_mw:[] entries in
   let req_path = Request.path req in
   let req_meth = Request.meth req in
-  let rec find = function
-    | [] -> Csrf.Enforce
-    | Compiled_mount _ :: rest -> find rest
-    | Compiled_route { route; csrf_policy; _ } :: rest -> (
-        match Camavel_shared.Route.match_path route req_path with
-        | Some _ when Camavel_shared.Route.meth route = req_meth -> csrf_policy
-        | _ -> find rest)
+  let find meth =
+    List.find_map
+      (function
+        | Compiled_mount _ -> None
+        | Compiled_route { route; csrf_policy; _ } ->
+            if
+              Camavel_shared.Route.meth route = meth
+              && Option.is_some (Camavel_shared.Route.match_path route req_path)
+            then Some csrf_policy
+            else None)
+      compiled
   in
-  find compiled
+  let policy =
+    match find req_meth with
+    | None when req_meth = Method.HEAD -> find Method.GET
+    | found -> found
+  in
+  Option.value policy ~default:Csrf.Enforce
 
 let match_mount_prefix ~prefix req_path =
   if String.equal prefix "/" then Some req_path
@@ -226,16 +235,25 @@ let dispatch ~env ?default_max_body_bytes ~load_principal ~on_unauthenticated
     let req_path = Request.path req in
     let req_meth = Request.meth req in
     let matched_methods = ref [] in
+    let head_fallback = ref None in
     let rec find = function
       | [] -> (
-          match !matched_methods with
-          | [] -> Response.empty Status.not_found
-          | methods ->
+          match (!head_fallback, !matched_methods) with
+          | Some respond, _ -> respond ()
+          | None, [] -> Response.empty Status.not_found
+          | None, methods ->
+              let methods =
+                if List.mem "GET" methods then
+                  append_unique_method methods "HEAD"
+                else methods
+              in
               Response.empty Status.method_not_allowed
               |> Response.with_header "Allow" (String.concat ", " methods))
       | Compiled_mount { prefix; middleware; handler } :: rest -> (
           match match_mount_prefix ~prefix req_path with
           | None -> find rest
+          (* A GET route that precedes the mount also answers HEAD. *)
+          | Some _ when Option.is_some !head_fallback -> find rest
           | Some stripped_path ->
               let full_mount_prefix =
                 let existing = Request.mount_prefix req in
@@ -258,7 +276,7 @@ let dispatch ~env ?default_max_body_bytes ~load_principal ~on_unauthenticated
           | None -> find rest
           | Some params ->
               let route_meth = Camavel_shared.Route.meth route in
-              if route_meth = req_meth then
+              let respond () =
                 let cap_mw =
                   match (max_body_bytes, default_max_body_bytes) with
                   | Some cap, _ -> [ with_route_body_cap ~max_bytes:cap ]
@@ -271,7 +289,13 @@ let dispatch ~env ?default_max_body_bytes ~load_principal ~on_unauthenticated
                     params r
                 in
                 Middleware.pipeline (middleware @ cap_mw) leaf req
+              in
+              if route_meth = req_meth then respond ()
               else (
+                if
+                  req_meth = Method.HEAD && route_meth = Method.GET
+                  && Option.is_none !head_fallback
+                then head_fallback := Some respond;
                 matched_methods :=
                   append_unique_method !matched_methods
                     (Method.to_string route_meth);

@@ -75,7 +75,7 @@ let is_safe_target target =
     done;
     !ok
 
-let make_handler ?canonical_host ?allowed_hosts ~https_port () =
+let build ~accept ?canonical_host ?allowed_hosts ~https_port () =
   if https_port < 1 || https_port > 65535 then
     invalid_arg
       (Printf.sprintf
@@ -119,7 +119,7 @@ let make_handler ?canonical_host ?allowed_hosts ~https_port () =
                 | None -> None
                 | Some h -> (
                     match normalized_allowed with
-                    | None -> Some h
+                    | None -> if accept h then Some h else None
                     | Some allowed ->
                         if List.exists (String.equal h) allowed then Some h
                         else None)))
@@ -135,3 +135,10 @@ let make_handler ?canonical_host ?allowed_hosts ~https_port () =
           Camavel_http.Response.make
             ~headers:(Camavel_http.Headers.of_list [ ("Location", location) ])
             308 Camavel_http.Body.Empty
+
+let make_handler = build ~accept:(fun _ -> true)
+
+let for_server reloader ?canonical_host ~https_port () =
+  build
+    ~accept:(Cert_reloader.supports_host reloader)
+    ?canonical_host ~https_port ()

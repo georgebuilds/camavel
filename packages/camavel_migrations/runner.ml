@@ -917,8 +917,29 @@ let run_statements ~database_url ~state_recorded ~recovery_commands conn
 let elapsed_ms_since t0 =
   max 0 (int_of_float (Float.round ((Unix.gettimeofday () -. t0) *. 1000.0)))
 
-let apply_one_migration ~clock ~dialect ~database_url conn ~(config : config)
-    (mf : migration_file) =
+let sqlite_foreign_key_violations (conn : Caqti_eio.connection) =
+  let (module C : Caqti_eio.CONNECTION) = conn in
+  let req =
+    Caqti_request.Infix.(
+      Caqti_type.unit ->* Caqti_type.(t4 string (option int64) string int))
+      ~oneshot:true "PRAGMA foreign_key_check"
+  in
+  match C.collect_list req () with
+  | Error err -> Error (Caqti_error.show err)
+  | Ok [] -> Ok ()
+  | Ok rows ->
+      let pairs =
+        List.map (fun (table, _, parent, _) -> table ^ " -> " ^ parent) rows
+        |> List.sort_uniq String.compare
+      in
+      Error
+        (Printf.sprintf
+           "foreign_key_check found %d row(s) with a missing parent (%s); the \
+            migration was rolled back"
+           (List.length rows) (String.concat ", " pairs))
+
+let apply_migration_file ~clock ~dialect ~database_url ~before_commit conn
+    ~(config : config) (mf : migration_file) =
   let m_t0 = Unix.gettimeofday () in
   let stmts = Splitter.split_statements mf.sql in
   match mf.tx_mode with
@@ -939,9 +960,10 @@ let apply_one_migration ~clock ~dialect ~database_url conn ~(config : config)
           | Ok () -> (
               let exec_ms = elapsed_ms_since m_t0 in
               match
-                Ledger.insert_row conn ~version:mf.version ~name:mf.name
-                  ~checksum_sha256:mf.checksum_sha256 ~state:Ledger.Applied
-                  ~execution_ms:exec_ms
+                Result.bind (before_commit conn) (fun () ->
+                    Ledger.insert_row conn ~version:mf.version ~name:mf.name
+                      ~checksum_sha256:mf.checksum_sha256 ~state:Ledger.Applied
+                      ~execution_ms:exec_ms)
               with
               | Error msg ->
                   rollback_safe conn;
@@ -1083,6 +1105,39 @@ let apply_one_migration ~clock ~dialect ~database_url conn ~(config : config)
                                            scrub_secrets ~database_url
                                              (Caqti_error.show err);
                                        }))))))))
+
+let apply_one_migration ~clock ~dialect ~database_url conn ~config
+    (mf : migration_file) =
+  let rebuild =
+    Camavel_db.Dialect.equal dialect Camavel_db.Dialect.Sqlite
+    && Splitter.is_sqlite_rebuild mf.sql
+  in
+  if not rebuild then
+    apply_migration_file ~clock ~dialect ~database_url
+      ~before_commit:(fun _ -> Ok ())
+      conn ~config mf
+  else
+    (* SQLite ignores this pragma inside a transaction. *)
+    let set_foreign_keys state =
+      exec_oneshot conn ("PRAGMA foreign_keys = " ^ state)
+      |> Result.map_error (fun err ->
+          Connection_failed (scrub_secrets ~database_url (Caqti_error.show err)))
+    in
+    match set_foreign_keys "OFF" with
+    | Error _ as e -> e
+    | Ok () -> (
+        match
+          apply_migration_file ~clock ~dialect ~database_url
+            ~before_commit:sqlite_foreign_key_violations conn ~config mf
+        with
+        | result -> (
+            match (set_foreign_keys "ON", result) with
+            | (Error _ as e), Ok _ -> e
+            | _, result -> result)
+        | exception exn ->
+            let bt = Printexc.get_raw_backtrace () in
+            Eio.Cancel.protect (fun () -> ignore (set_foreign_keys "ON"));
+            Printexc.raise_with_backtrace exn bt)
 
 let with_exclusive_lock ~clock ~dialect ~database_url ~(config : config) conn f
     =

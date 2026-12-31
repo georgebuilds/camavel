@@ -1,5 +1,10 @@
 # Activity Log
 
+## 2026-12-30
+
+- Added [Production mail delivery](mail-delivery.md): production processes require a mail transport, and password reset messages are queued.
+- Updated [Task scheduling](task-scheduling.md) for concurrent ticks and [Camavel Facture billing add-on](camavel-facture.md) for checkout replacement and webhook recovery.
+
 ## 2026-12-27
 
 - Recorded the [production image and starter toolchain](release-toolchain.md), including the Debian 13 and PostgreSQL upgrade rehearsals.

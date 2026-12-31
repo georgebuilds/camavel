@@ -513,10 +513,22 @@ let start_checkout (ctx : Context.t) (principal : Http.Session.Principal.t) ()
   let fields = read_input_fields req in
   let return_path = safe_return_path fields in
   require_billing_service ctx session req ~return_path (fun svc ->
+      let owner = Facture.Billable.of_principal principal in
+      let existing =
+        pick_primary_subscription ~now:(now_ptime ctx)
+          (Facture.Store.list_subscriptions_for_owner ctx.env.db owner)
+      in
       let price_raw =
         Option.value ~default:"price_team_monthly" (field_opt fields "price_id")
       in
       match find_catalog_plan price_raw with
+      (* A stale page can still offer checkout. A second checkout would start a
+         second paid subscription. *)
+      | _ when Option.is_some existing ->
+          Http.Session.put_flash_message session ~level:`Error
+            "You already have a subscription. Change your plan here instead.";
+          redirect_back ~req
+            ~return_path:(Route.url Web_paths.billing_settings ())
       | None ->
           Http.Session.put_flash_message session ~level:`Error
             "Selected plan is not available.";
@@ -552,8 +564,7 @@ let start_checkout (ctx : Context.t) (principal : Http.Session.Principal.t) ()
             trimmed ^ base_return_path ^ query_sep ^ "checkout=cancelled"
           in
           match
-            Facture.Stripe.Checkout.start_subscription svc
-              ~owner:(Facture.Billable.of_principal principal)
+            Facture.Stripe.Checkout.start_subscription svc ~owner
               ~customer_email:principal.email
               ~items:
                 [ Facture.Stripe.Checkout.Price { price; quantity = Some 1 } ]

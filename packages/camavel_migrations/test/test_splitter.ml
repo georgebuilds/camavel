@@ -1,6 +1,20 @@
 module Splitter = Camavel_migrations.Splitter
 
 let test_basic_and_literals () =
+  Alcotest.(check int)
+    "atomic function and following query" 2
+    (List.length
+       (Splitter.split_statements
+          "CREATE OR REPLACE FUNCTION f() RETURNS int LANGUAGE SQL BEGIN \
+           ATOMIC SELECT CASE WHEN true THEN 1 END; SELECT 2; END; SELECT 3;"));
+  let trigger =
+    "CREATE TEMP TRIGGER log AFTER INSERT ON t BEGIN INSERT INTO audit \
+     VALUES(CASE WHEN new.x = 1 THEN 'END;' ELSE 'no' END); /* END; */ UPDATE \
+     t SET x=2; END; SELECT 1;"
+  in
+  Alcotest.(check int)
+    "SQLite trigger and following query" 2
+    (List.length (Splitter.split_statements trigger));
   let sql =
     {|
     CREATE TABLE items (
@@ -91,6 +105,20 @@ let test_crlf_checksum_and_directives () =
    with
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "expected error on legacy directive");
+  let rebuild = "-- camavel: sqlite-rebuild=true\nDROP TABLE t;" in
+  Alcotest.(check bool)
+    "sqlite-rebuild parses" true
+    (Splitter.parse_directives ~path:"test.sql" rebuild
+     = Ok Splitter.Transactional
+    && Splitter.is_sqlite_rebuild rebuild);
+  Alcotest.(check bool)
+    "sqlite-rebuild is opt-in" false
+    (Splitter.is_sqlite_rebuild "DROP TABLE t;");
+  Alcotest.(check bool)
+    "sqlite-rebuild rejects transaction=false" true
+    (Result.is_error
+       (Splitter.parse_directives ~path:"test.sql"
+          ("-- camavel: transaction=false\n" ^ rebuild)));
   match
     Splitter.parse_directives ~path:"test.sql"
       "SELECT 1;\n-- camavel: transaction=false\n"

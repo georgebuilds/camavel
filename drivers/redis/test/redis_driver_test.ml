@@ -430,6 +430,9 @@ let test_cache_and_sessions () =
   Camavel_http.Session.set_principal sess2 (Some principal);
   Camavel_http.Session.set_remember_me sess2 true;
   let cookie2 = Result.get_ok (store.persist ~clock:mclock sess2) in
+  let pending =
+    store.load_or_create ~clock:mclock ~cookie_value:(Some cookie2)
+  in
   let revoked =
     Result.get_ok
       (Redis_session_store.revoke_user_sessions
@@ -437,6 +440,9 @@ let test_cache_and_sessions () =
          rstore ~user_id:uid)
   in
   Alcotest.(check int) "revoked 1 other session" 1 revoked;
+  Alcotest.(check string)
+    "no refresh after removal" ""
+    (Result.get_ok (store.persist ~clock:mclock pending));
   let after_rev2 =
     store.load_or_create ~clock:mclock ~cookie_value:(Some cookie2)
   in
@@ -450,6 +456,27 @@ let test_cache_and_sessions () =
     "except_token_hash preserved" true
     (Option.is_some (Camavel_http.Session.principal after_rev1));
 
+  if Camavel_db.Pool.sqlite_version_supported () then (
+    let path = Filename.temp_file "reset-hook" ".sqlite3" in
+    Fun.protect
+      ~finally:(fun () -> Sys.remove path)
+      (fun () ->
+        Camavel_db.Pool.with_pool ~sw ~clock
+          ~stdenv:(env :> Eio_unix.Stdenv.base)
+          ~config:
+            (Camavel_db.Pool.default_config
+               (Uri.of_string ("sqlite3://" ^ path)))
+          (fun pool ->
+            Result.get_ok
+              (Camavel_db.Tx.transaction pool (fun tx ->
+                   Redis_session_store.on_password_reset rstore tx ~user_id:uid;
+                   Ok ()))));
+    Alcotest.(check string)
+      "reset hook removes remaining session" ""
+      (Result.get_ok (store.persist ~clock:mclock after_rev1)));
+  let s = store.load_or_create ~clock:mclock ~cookie_value:None in
+  Camavel_http.Session.set_principal s (Some principal);
+  let rotated_cookie = Result.get_ok (store.persist ~clock:mclock s) in
   (* Deleted user invalidates session on next load *)
   user_alive := false;
   let after_delete =
@@ -457,7 +484,45 @@ let test_cache_and_sessions () =
   in
   Alcotest.(check bool)
     "deleted user returns anonymous session" true
-    (Option.is_none (Camavel_http.Session.principal after_delete))
+    (Option.is_none (Camavel_http.Session.principal after_delete));
+
+  (* A dropped pooled connection is replaced, and an outage keeps the cookie *)
+  user_alive := true;
+  let keep = store.load_or_create ~clock:mclock ~cookie_value:None in
+  Camavel_http.Session.put keep ~key:"draft" "kept";
+  let keep_cookie = Result.get_ok (store.persist ~clock:mclock keep) in
+  let handler =
+    Camavel_http.Session_store.Middleware.wrap ~store ~clock:mclock
+      ~secure_cookies:false (fun req ->
+        let session =
+          Camavel_http.Session_store.Middleware.require_session req
+        in
+        Camavel_http.Response.text Camavel_http.Status.ok
+          (Option.value ~default:"signed out"
+             (Camavel_http.Session.get session ~key:"draft")))
+  in
+  let visit () =
+    let resp =
+      handler
+        (Camavel_http.Request.make ~meth:Camavel_http.Method.GET ~target:"/"
+           ~headers:[ ("Cookie", store.cookie_name ^ "=" ^ keep_cookie) ]
+           ())
+    in
+    ( Camavel_http.Response.status resp,
+      Option.is_some (Camavel_http.Response.header resp "Set-Cookie") )
+  in
+  Alcotest.(check int) "session is readable" 200 (fst (visit ()));
+  Resp3_mock_server.drop_clients mock;
+  Alcotest.(check int) "a stale connection is retried" 200 (fst (visit ()));
+  Redis_client.close client;
+  Alcotest.(check (pair int bool))
+    "an outage returns 503 and keeps the cookie" (503, false) (visit ());
+  Alcotest.(check bool)
+    "failed deletion propagates" true
+    (try
+       ignore (cache.increment ~key:"dead" ~by:1L ~ttl_s:0.);
+       false
+     with Failure _ -> true)
 
 (* ------------------------------------------------------------------ *)
 (* Suite 3: Rate_limit_broker_and_wakeup                               *)
@@ -703,6 +768,68 @@ let test_rate_limit_broker_and_wakeup () =
       Camavel_db.Pool.sqlite_minimum_version
       (Camavel_db.Pool.sqlite_version ())
 
+let test_subscriber_heartbeat () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net env in
+  let clock = Eio.Stdenv.clock env in
+  let mock = Resp3_mock_server.start ~sw ~net ~clock ~ignore_ping:true () in
+  let config =
+    Result.get_ok
+      (Redis_config.of_uri ~command_timeout_s:0.05 ~key_prefix:"silent"
+         (Resp3_mock_server.uri mock))
+  in
+  let attempts = ref 0 in
+  let sub =
+    Result.get_ok
+      (Redis_client.Subscriber.start ~sw ~net ~clock ~config
+         ~on_message:(fun ~channel:_ ~payload:_ -> ())
+         ~on_reconnect:(fun ~attempt:_ ->
+           incr attempts;
+           if !attempts = 1 then failwith "hook unavailable")
+         ())
+  in
+  Eio.Time.sleep clock 0.65;
+  Redis_client.Subscriber.close sub;
+  Alcotest.(check bool)
+    "retried silent subscriber and failed hook" true (!attempts >= 2)
+
+let test_subscriber_survives_slow_and_failing_callbacks () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net env in
+  let clock = Eio.Stdenv.clock env in
+  let mock = Resp3_mock_server.start ~sw ~net ~clock () in
+  let config =
+    Result.get_ok
+      (Redis_config.of_uri ~command_timeout_s:0.05 ~key_prefix:"slow"
+         (Resp3_mock_server.uri mock))
+  in
+  let attempts = ref 0 and received = ref 0 in
+  let sub =
+    Result.get_ok
+      (Redis_client.Subscriber.start ~sw ~net ~clock ~config
+         ~on_message:(fun ~channel:_ ~payload:_ ->
+           Eio.Time.sleep clock 0.3;
+           incr received)
+         ~on_reconnect:(fun ~attempt:_ ->
+           incr attempts;
+           failwith "hook unavailable")
+         ())
+  in
+  Result.get_ok (Redis_client.Subscriber.subscribe sub "news");
+  Eio.Time.sleep clock 0.02;
+  let client = Result.get_ok (Redis_client.create ~sw ~net ~clock config) in
+  ignore (Redis_client.command client [ "PUBLISH"; "news"; "hello" ]);
+  Eio.Time.sleep clock 0.5;
+  Alcotest.(check (pair int int))
+    "a slow callback finishes on the same connection" (1, 0)
+    (!received, !attempts);
+  Resp3_mock_server.drop_subscribers mock;
+  Eio.Time.sleep clock 0.6;
+  Redis_client.Subscriber.close sub;
+  Alcotest.(check int) "a failing hook does not reconnect again" 1 !attempts
+
 let test_subscriber_close_during_reconnect () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -817,6 +944,19 @@ let test_optional_live_redis () =
       cache.put ~key:"live_k" ~ttl_s:10.0 "live_v";
       Alcotest.(check (option string))
         "live GET" (Some "live_v") (cache.get ~key:"live_k");
+      let wild =
+        Redis_cache.create ~prefix:"camavel_live_sq*" client
+        |> Redis_cache.to_cache
+      in
+      wild.put ~key:"owned" ~ttl_s:10. "value";
+      wild.flush ();
+      let large = 9007199254740993L in
+      cache.forget ~key:"big";
+      let exact = cache.increment ~key:"big" ~by:large ~ttl_s:10. in
+      Alcotest.(check (triple (option string) (option string) int64))
+        "literal namespace and exact counter"
+        (Some "live_v", None, large)
+        (cache.get ~key:"live_k", wild.get ~key:"owned", exact);
       cache.flush ()
 
 let () =
@@ -847,6 +987,10 @@ let () =
             "Lua EVALSHA rate limit, multi-hub Redis_broker fanout, and \
              Redis_wakeup"
             `Quick test_rate_limit_broker_and_wakeup;
+          Alcotest.test_case "Subscriber slow and failing callbacks" `Quick
+            test_subscriber_survives_slow_and_failing_callbacks;
+          Alcotest.test_case "Subscriber heartbeat" `Quick
+            test_subscriber_heartbeat;
           Alcotest.test_case
             "Subscriber close during reconnect never fires on_reconnect" `Quick
             test_subscriber_close_during_reconnect;

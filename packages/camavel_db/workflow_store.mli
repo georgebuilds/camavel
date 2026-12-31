@@ -127,7 +127,10 @@ val create_run :
     [Existing row] idempotently without aborting the surrounding transaction. *)
 
 val find_run : Pool.t -> id:string -> run_record option
+
 val find_run_tx : Tx.t -> id:string -> run_record option
+(** Serializes run transitions with signals and cancellation. PostgreSQL locks
+    the row until the transaction ends. *)
 
 val list_runs :
   Pool.t ->
@@ -193,6 +196,10 @@ val reset_failed_for_retry_tx :
   run_id:string ->
   now:Ptime.t ->
   [ `Ready of run_record | `Not_failed of run_record | `Not_found ]
+(** Makes a failed run runnable again. A run that failed after its rollback
+    started returns to [Compensating], so the next tick finishes the rollback
+    without repeating steps that were already undone. Any other failed run
+    returns to [Running] and continues from its last completed step. *)
 
 (** {1 Step operations} *)
 

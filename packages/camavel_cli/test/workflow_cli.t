@@ -32,7 +32,7 @@ CLI verification for camavel workflow:list, workflow:inspect, workflow:retry, an
   $ sqlite3 "$PWD/workflow_cli.sqlite3" "
   > INSERT INTO workflow_runs (id, workflow_name, workflow_version, idempotency_key, queue, status, input_json, last_error, correlation_id)
   > VALUES
-  >   ('wfr_failed_1', 'order.fulfill', 1, 'ord-1', 'default', 'failed', '{\"orderId\":1}', 'timeout', 'corr-1'),
+  >   ('wfr_failed_1', 'order.fulfill', 1, 'ord-1', 'default', 'failed', '{\"orderId\":1,\"nested\":[{\"password\":\"sample-private-value\"}]}', 'timeout', 'corr-1'),
   >   ('wfr_parked_comp', 'order.fulfill', 1, 'ord-2', 'default', 'waiting_event', '{\"orderId\":2}', NULL, 'corr-2'),
   >   ('wfr_parked_plain', 'order.notify', 1, 'ord-3', 'default', 'sleeping', '{\"orderId\":3}', NULL, 'corr-3');
   > INSERT INTO workflow_steps (run_id, step_key, step_kind, sequence_no, status, attempts, max_attempts, has_compensation, output_json, last_error)
@@ -72,6 +72,8 @@ CLI verification for camavel workflow:list, workflow:inspect, workflow:retry, an
   > nf = json.load(open("inspect_missing.json"))
   > assert d["schemaVersion"] == 1 and d["ok"] is True and d["command"] == "workflow:inspect"
   > assert d["data"]["run"]["id"] == "wfr_failed_1"
+  > assert d["data"]["run"]["input"]["nested"][0]["password"] == "[REDACTED]"
+  > assert "sample-private-value" not in json.dumps(d)
   > assert len(d["data"]["steps"]) == 2
   > assert d["data"]["steps"][0]["stepKey"] == "charge" and d["data"]["steps"][0]["status"] == "completed"
   > assert d["data"]["steps"][1]["stepKey"] == "ship" and d["data"]["steps"][1]["status"] == "failed"

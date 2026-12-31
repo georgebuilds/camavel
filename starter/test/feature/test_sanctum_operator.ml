@@ -300,7 +300,7 @@ let run_e2e ~sw ~stdenv ~pool ~database_url =
     (List.length (list []));
   check_list "revoked" [ "--include-revoked" ];
   check_list "revoked" [ "--include-revoked"; "--user"; user.email ];
-  check_show "revoked" [ "created"; "revoked" ];
+  check_show "revoked" [ "created"; "first_used"; "revoked" ];
   let revoked_show = read_command [ "token:show"; lookup_id ] in
   Alcotest.(check bool)
     "human show includes revocation state and event" true
@@ -427,7 +427,7 @@ let run_e2e ~sw ~stdenv ~pool ~database_url =
   Alcotest.(check bool)
     "previous revocation metadata is preserved" true
     (previously_revoked = Store.find_by_lookup_id pool lookup_id);
-  check_show "revoked" [ "created"; "revoked" ];
+  check_show "revoked" [ "created"; "first_used"; "refused_revoked"; "revoked" ];
   Alcotest.(check bool)
     "other account token is unchanged" true
     (unrelated = Store.find_by_lookup_id pool unrelated_lookup);

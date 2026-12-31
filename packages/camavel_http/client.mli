@@ -104,6 +104,13 @@ val make :
     requests; omitting [~https] fails closed with [Https_not_configured] on any
     [https://] target.
 
+    When [?base_url] is set, the client sends [?bearer_token], [?basic_auth],
+    [?secret_headers] and any [Authorization], [Proxy-Authorization] or [Cookie]
+    entry of [?default_headers] only to the origin (scheme, host and port) of
+    [base_url]. A request for an absolute URL on another origin must pass its
+    own credentials. A client without [?base_url] sends its defaults with every
+    request.
+
     All secrets provided via [?bearer_token], [?basic_auth], [?secret_headers],
     and [?redact_secrets] are automatically scrubbed from every returned
     [error]. Raises [Invalid_argument] if [timeout_s] is not finite and

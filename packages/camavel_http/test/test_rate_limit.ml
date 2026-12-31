@@ -266,6 +266,18 @@ let test_distributed_sql_and_memory_parity () =
         Rate_limit.Rule.fixed_window ~name:"mem.test" ~limit:3 ~window_s:30
           ~key_by:(Rate_limit.Key_by.ip ()) ()
       in
+      let small = Rate_limit.Store.in_memory ~clock ~max_buckets:2 () in
+      let remaining actor_key =
+        (Rate_limit.Store.check small rule ~actor_key).remaining
+      in
+      List.iter
+        (fun key -> ignore (remaining key))
+        [ "first"; "second"; "first"; "third" ];
+      Alcotest.(check int) "retain recently used" 0 (remaining "first");
+      Alcotest.(check int) "oldest was evicted" 2 (remaining "second");
+      Rate_limit.Store.reset small ~limiter:"mem.test" ~actor_key:"first";
+      Alcotest.(check int)
+        "reset clears recency and expiry" 2 (remaining "first");
       for expected_rem = 2 downto 0 do
         let d = Rate_limit.Store.check mem rule ~actor_key:"ip:10.0.0.1" in
         Alcotest.(check bool) "mem allowed" true d.allowed;
@@ -468,6 +480,17 @@ let test_rule_validation () =
   | `Key "custom:value" -> ()
   | _ -> Alcotest.fail "custom key extractor mismatch"
 
+let test_ipv6_network_key () =
+  let check name want addr =
+    Alcotest.(check string) name want (Trusted_proxy.throttle_key addr)
+  in
+  check "IPv6 maps to its /64" "2001:db8:1:2::/64" "2001:db8:1:2:aaaa::1";
+  check "same /64" "2001:db8:1:2::/64" "2001:0db8:1:2:ffff:1:2:3";
+  check "next /64 differs" "2001:db8:1:3::/64" "2001:db8:1:3::1";
+  check "IPv4 stays individual" "203.0.113.7" "203.0.113.7";
+  check "IPv4-mapped is IPv4" "203.0.113.7" "::ffff:203.0.113.7";
+  check "non-address text" "unix" "unix"
+
 let () =
   Alcotest.run "test_rate_limit"
     [
@@ -486,5 +509,7 @@ let () =
             "XFF spoof resistance, Trusted_proxy CIDRs, user_or_ip NAT \
              isolation, and stacked middleware_many"
             `Quick test_key_extractors_and_spoof_resistance;
+          Alcotest.test_case "IPv6 clients share a /64 budget" `Quick
+            test_ipv6_network_key;
         ] );
     ]

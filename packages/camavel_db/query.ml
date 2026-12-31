@@ -32,6 +32,11 @@ let collect_list ?name tx req param =
   let op = Option.value name ~default:"Camavel_db.Query.collect_list" in
   Tx.Internal.run_call tx ~op ?name (fun (module C) -> C.collect_list req param)
 
+let count_rows ?name tx req param =
+  let op = Option.value name ~default:"Camavel_db.Query.count_rows" in
+  Tx.Internal.run_call tx ~op ?name (fun (module C) ->
+      C.fold req (fun _ n -> n + 1) param 0)
+
 let notify tx ~channel ~payload =
   match Tx.dialect tx with
   | Dialect.Postgres ->
@@ -437,7 +442,11 @@ module Page = struct
       from_table;
     let page = max 1 page in
     let per_page = clamp_per_page per_page in
-    let offset = (page - 1) * per_page in
+    (* No row can exist beyond the largest offset that an [int] can hold. *)
+    let offset =
+      if page - 1 > max_int / per_page then None
+      else Some ((page - 1) * per_page)
+    in
     let (Scope.Compiled { where_sql; order_sql; param_type; param_value }) =
       Scope.compile scope
     in
@@ -465,8 +474,11 @@ module Page = struct
       Caqti_request.Infix.(rows_param_t ->* row_type) ~oneshot:true rows_sql
     in
     let raw_rows =
-      target_collect ~name:(name ^ ".rows") target rows_req
-        (param_value, (per_page, offset))
+      match offset with
+      | None -> []
+      | Some offset ->
+          target_collect ~name:(name ^ ".rows") target rows_req
+            (param_value, (per_page, offset))
     in
     let items = List.filter_map decode raw_rows in
     let total_pages =
@@ -479,7 +491,7 @@ module Page = struct
       total_count;
       total_pages;
       has_prev = page > 1;
-      has_next = page * per_page < total_count;
+      has_next = page < total_pages;
     }
 
   let paginate_keyset_impl ~name ~target ~id_pg_cast ~sort_pg_cast

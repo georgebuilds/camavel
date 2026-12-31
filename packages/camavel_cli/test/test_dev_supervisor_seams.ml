@@ -29,9 +29,16 @@ let rec rm_rf path =
       Unix.rmdir path)
     else Unix.unlink path
 
+(* Unix socket paths are limited to about 100 bytes, and the macOS temporary
+   directory uses most of them. Dune's Linux sandbox allows only its own
+   temporary directory, which is short. *)
+let short_temp_dir () =
+  let dir = Filename.get_temp_dir_name () in
+  if String.length dir > 40 then "/tmp" else dir
+
 let with_temp_dir prefix fn =
   let dir =
-    Filename.concat "/tmp"
+    Filename.concat (short_temp_dir ())
       (Printf.sprintf "%s_%d_%06x" prefix (Unix.getpid ())
          (Random.bits () land 0xFFFFFF))
   in

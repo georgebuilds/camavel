@@ -70,3 +70,18 @@ val https_wrapper : t -> Camavel_http.Client.https_wrapper
     [Camavel_http.Client.make], [Camavel_driver_s3.S3_driver.make],
     [Camavel_driver_smtp.Http_mail_driver.make], and
     [Camavel_driver_oauth.Oauth_client.create]. *)
+
+(** {1 STARTTLS and non-HTTP protocols} *)
+
+type flow = [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t
+
+val upgrader :
+  t -> sw:Eio.Switch.t -> host:string -> flow -> (flow, string) result
+(** [upgrader t] matches the [?tls_upgrader] argument of
+    [Camavel_driver_smtp.Smtp_driver.make] and
+    [Camavel_driver_redis.Redis_client.create]. It performs a TLS 1.2/1.3 client
+    handshake over an open connection, verifying the certificate chain and that
+    the certificate covers [host] (a DNS name or an IP address). A failed
+    handshake or an invalid [host] returns [Error], and cancellation is
+    re-raised. Build [t] with [~alpn_protocols:[]], because the default offers
+    [http/1.1]; {!Camavel_driver_tls.tls_upgrader} does this for you. *)

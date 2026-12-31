@@ -863,6 +863,119 @@ let test_worker_cancel_no_mutex_poison () =
           Alcotest.fail "Worker cancellation poisoned Eio.Mutex"
       | Ok () -> Alcotest.fail "Expected worker switch cancellation")
 
+let test_listener_progress () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  let socket = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Fun.protect
+    ~finally:(fun () -> Unix.close socket)
+    (fun () ->
+      Unix.bind socket (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+      Unix.listen socket 1;
+      let port =
+        match Unix.getsockname socket with
+        | Unix.ADDR_INET (_, port) -> port
+        | _ -> assert false
+      in
+      let config =
+        Camavel_db.Pg_listener.default_config
+          (Uri.of_string
+             (Printf.sprintf
+                "postgresql://127.0.0.1:%d/postgres?sslmode=disable" port))
+      in
+      let stop, finish = Eio.Promise.create () in
+      let _, listen =
+        Camavel_db.Pg_listener.run ~clock ~stop ~on_wakeup:ignore
+          ~on_ready:ignore ~config
+      in
+      let closed = Atomic.make false in
+      let server =
+        Thread.create
+          (fun () ->
+            let client, _ = Unix.accept socket in
+            Thread.delay 0.3;
+            Atomic.set closed true;
+            Unix.close client)
+          ()
+      in
+      let progressed =
+        Eio.Switch.run (fun sw ->
+            Eio.Fiber.fork ~sw listen;
+            Eio.Time.sleep clock 0.02;
+            Eio.Promise.resolve finish ();
+            not (Atomic.get closed))
+      in
+      Thread.join server;
+      Alcotest.(check bool) "timer ran during connection setup" true progressed)
+
+let exec_ddl pool sql =
+  let req =
+    Caqti_request.Infix.(Caqti_type.unit ->. Caqti_type.unit) ~oneshot:true sql
+  in
+  Camavel_db.Query.On_pool.exec ~name:"test.worker_ddl" pool req ()
+
+let run_claim_error dialect pool _uri =
+  exec_ddl pool "ALTER TABLE jobs RENAME TO unavailable_jobs";
+  let clock = Camavel_db.Pool.Internal.clock pool in
+  let config =
+    Camavel_db.Worker.default_config ~once:true ~worker_id:"once"
+      ~queues:[ "default" ] dialect
+  in
+  let registry = Camavel_db.Jobs.Registry.create () in
+  let raised =
+    try
+      Eio.Switch.run (fun sw ->
+          ignore (Camavel_db.Worker.run ~sw ~clock ~pool ~registry ~config ()));
+      false
+    with _ -> true
+  in
+  Alcotest.(check bool) "claim failure is not an empty queue" true raised
+
+let run_completion_error dialect pool _uri =
+  let clock = Camavel_db.Pool.Internal.clock pool in
+  let registry = Camavel_db.Jobs.Registry.create () in
+  let owners = ref [] in
+  let around_handler (job : Camavel_db.Jobs.job_record) run =
+    owners := job.leased_by :: !owners;
+    run ()
+  in
+  let spec = make_string_spec ~name:"test.finish" (fun _ _ -> Ok ()) in
+  Camavel_db.Jobs.Registry.register registry spec;
+  Result.get_ok
+    (Camavel_db.Tx.transaction pool (fun tx ->
+         List.iter
+           (fun item -> ignore (Camavel_db.Jobs.enqueue tx spec item))
+           [ "first"; "second" ];
+         Ok ()));
+  (match dialect with
+  | Camavel_db.Dialect.Sqlite ->
+      exec_ddl pool
+        "CREATE TRIGGER stop_first BEFORE DELETE ON jobs WHEN OLD.payload LIKE \
+         '%first%' BEGIN SELECT RAISE(ABORT, 'finish failed'); END"
+  | Camavel_db.Dialect.Postgres ->
+      exec_ddl pool
+        "CREATE FUNCTION stop_first() RETURNS trigger LANGUAGE plpgsql AS \
+         'BEGIN IF OLD.payload::text LIKE ''%first%'' THEN RAISE EXCEPTION \
+         ''finish failed''; END IF; RETURN OLD; END'";
+      exec_ddl pool
+        "CREATE TRIGGER stop_first BEFORE DELETE ON jobs FOR EACH ROW EXECUTE \
+         FUNCTION stop_first()");
+  let config =
+    Camavel_db.Worker.default_config ~around_handler ~max_jobs:2 ~concurrency:1
+      ~enable_pg_listen:false ~worker_id:"finish" ~queues:[ "default" ] dialect
+  in
+  let result =
+    Eio.Switch.run (fun sw ->
+        Camavel_db.Worker.run ~sw ~clock ~pool ~registry ~config ())
+  in
+  Alcotest.(check int)
+    "distinct ownership per claim" 2
+    (List.length (List.sort_uniq compare !owners));
+  Alcotest.(check int) "next job completes" 1 result.succeeded;
+  Alcotest.(check int64)
+    "failed completion retained" 1L
+    (Camavel_db.Query.On_pool.find pool count_jobs_req ())
+
 let dual_with_uri ?(sqlite_max = 4) ?(pg_max = 6) name fn =
   let mdir = migrations_dir () in
   [
@@ -879,6 +992,11 @@ let dual_with_uri ?(sqlite_max = 4) ?(pg_max = 6) name fn =
 let () =
   Alcotest.run "worker"
     [
+      ( "Listener_progress",
+        [ Alcotest.test_case "slow handshake" `Quick test_listener_progress ] );
+      ("Claim_failure", dual_with_uri "once fails" run_claim_error);
+      ( "Completion_failure",
+        dual_with_uri "worker continues" run_completion_error );
       ( "Pg_listen_wakeup_and_isolation",
         [
           Alcotest.test_case

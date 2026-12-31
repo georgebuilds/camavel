@@ -495,6 +495,21 @@ module Model = struct
 
   let start_checkout s o v =
     let s, ci = ensure_customer s o in
+    (* Lapsed sessions are expired at Stripe before a replacement. *)
+    let s =
+      {
+        s with
+        checkouts =
+          List.map
+            (fun ck ->
+              if
+                ck.ck_cust = ci && (not ck.ck_pruned) && ck.ck_status = "open"
+                && ck.ck_expires <= s.now && ck.t_status <> "complete"
+              then { ck with ck_status = "expired"; t_status = "expired" }
+              else ck)
+            s.checkouts;
+      }
+    in
     let active =
       let rec go i best = function
         | [] -> best

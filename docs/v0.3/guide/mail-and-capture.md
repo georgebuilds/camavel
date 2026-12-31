@@ -83,11 +83,12 @@ Email header injection is blocked at both construction time and transport dispat
 
 In development, `Camavel.Env` wires `Camavel.Mail.Capture_driver.make` (aliased as `Camavel.Mail.capture_local`) to write paired RFC 5322 + quoted-printable `multipart/alternative` `.eml` files and `schemaVersion: 1` `.json` metadata files into `MAIL_CAPTURE_DIR` (default `storage/mail-capture/`). Files are staged in `.tmp/` with `0o700`/`0o600` permissions and renamed atomically, retaining up to `200` newest entries and extracting every `http(s)://` action link.
 
-`Camavel.Mail.Dev_inspector` mounts a local inbox at `/_dev/mail` in `development` and `test` (restricted to loopback clients by default unless `~allow_remote_dev:true` is passed, and served with a dedicated strict `Content-Security-Policy`):
+`Camavel.Mail.Dev_inspector` mounts a local inbox at `/_dev/mail` in `development` and `test` (restricted to direct loopback clients unless `~allow_remote_dev:true` is passed, and served with a dedicated strict `Content-Security-Policy`):
 
 - `GET /_dev/mail`: HTML inbox or `Accept: application/json` listing with extracted action links.
 - `GET /_dev/mail/:id`: strict ID validation (`^[0-9]{8}T[0-9]{9}Z-[0-9a-f]{32}$`), recipient visibility (`To`, `Cc`, `Bcc`, `Reply-To`), sandboxed `<iframe sandbox="" srcdoc="...">` HTML preview with an embedded restrictive meta CSP, plain-text tab (`?tab=text`), raw headers and `.eml` tab (`?tab=headers`), or `.eml` download (`?format=eml`).
 - `DELETE /_dev/mail` (and `POST /_dev/mail/clear` with `_method=DELETE`): CSRF-verified and origin-checked inbox clear (failing closed when `Origin` and `Referer` are absent).
+- **Tunnels and proxies are refused:** A request that carries `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`, or `X-Real-IP` receives `403`, even when the proxy runs on your machine. To read captured mail through a tunnel or a dev container proxy, pass `~allow_remote_dev:true` to `router_entries` in `app/routes/web.ml`. Anyone who can reach the tunnel can then read captured mail, including password reset links.
 - **Double-gated production `404`:** When `APP_ENV=production`, both `Dev_inspector.router_entries` and `Dev_inspector.handler` short-circuit with HTTP `404 Not Found` and `Cache-Control: no-store` without touching disk.
 
 ## Transactional outbox (`Mail.queue` and `0007`)
@@ -97,7 +98,7 @@ Synchronous mail transport I/O must not execute while holding an open database t
 - Inside `Camavel_db.Tx.transaction`, call `Camavel.Mail.queue tx mailable payload` (or `queue_later ~available_at` / `queue_checked`, passing `~app_key` for `sensitive` mailables). It eagerly validates the envelope and rendered bodies and atomically inserts correlated rows into `jobs` (`queue = "mail"`) and `mail_outbox_audit` (migration `0007_create_mail_outbox_audit.{sql,sqlite.sql}`). When a transaction rolls back or cancels, zero mail jobs or audit rows survive.
 - Outside transactions, call `Camavel.Mail.send_now ~config env.mail mailable payload`. `send_now` checks `Camavel_db.Tx.is_active_in_fiber ()` and returns ``Error `Mail_io_inside_transaction`` immediately if called inside an active transaction.
 - Queue workers execute `Camavel.Mail.Outbox.job_spec ~config ~mail mailable` outside `Tx.t`, deduplicating repeated `idempotency_key` runs and transitioning `mail_outbox_audit.status` from `'queued'` to `'sent'` or `'failed'`.
-- Outbox claims carry a timestamp. A claim at or past `?claim_stale_after_s` (900 seconds by default) is treated as crashed and reclaimed by another worker, so delivery is at-least-once across a crash after the provider accepts a message and before `mark_sent`; that narrow window can deliver a duplicate. Pass `~claim_stale_after_s` to `job_spec` or `register` to tune the timeout, and use idempotency keys to deduplicate ordinary retries.
+- Outbox claims carry a timestamp. Workers postpone a job with a live claim until the claim expires without consuming a retry attempt. A claim at or past `?claim_stale_after_s` (900 seconds by default) is treated as crashed and reclaimed by another worker, so delivery is at-least-once across a crash after the provider accepts a message and before `mark_sent`; that narrow window can deliver a duplicate. Pass `~claim_stale_after_s` to `job_spec` or `register` to tune the timeout, and use idempotency keys to deduplicate ordinary retries.
 - `Starter_app.Jobs.Job_registry.build` registers both `Starter_app.Jobs.Notify_post_published.spec` (`queue = "default"`) and all starter mailables (`queue = "mail"`), so `camavel queue:work --queues default,mail` processes application jobs and transactional emails in one worker process.
 
 ## Starter mailables and host-header safety
@@ -135,6 +136,78 @@ let enqueue_and_assert_reset_mail
   in
   List.iter Camavel_test.Mail_assertions.assert_both_bodies_present sent;
   (job_id, sent)
+```
+
+## Send mail in production
+
+With `APP_ENV=production`, the web server, the queue worker, and the scheduler refuse to start until the application installs a mail transport. Without one, mail would be written to disk and recorded as sent. `MAIL_DRIVER=smtp` does not install a driver by itself. The worker and the scheduler exit with status `3` and the error code `mail_transport_required`.
+
+To send through an SMTP relay with verified TLS:
+
+1. Install the SMTP and TLS drivers:
+
+   ```bash
+   opam install camavel_driver_smtp camavel_driver_tls
+   ```
+
+2. Add `camavel_driver_smtp` and `camavel_driver_tls` to the `libraries` in `app/dune`, and to the `depends` of your package in `dune-project`:
+
+   ```dune
+   (camavel_driver_smtp (and (>= 0.3.0) (< 0.4.0)))
+   (camavel_driver_tls (and (>= 0.3.0) (< 0.4.0)))
+   ```
+
+3. Replace `app/mail/mail_transport.ml`. The web server, the worker, and the scheduler all use this function:
+
+```ocaml
+let make ~net ~clock (config : Camavel.Config.t) : Camavel.Mail.t option =
+  let module Smtp = Camavel_driver_smtp.Smtp_driver in
+  if
+    not
+      (Camavel.Config.App_env.equal config.app_env
+         Camavel.Config.App_env.Production)
+  then None
+  else
+    let smtp_config =
+      match Smtp.Config.decode (Camavel.Config.Source.of_process ()) with
+      | Ok smtp_config -> smtp_config
+      | Error error -> failwith (Camavel.Config.Boot_error.to_human_string error)
+    in
+    let tls_upgrader =
+      match Camavel_driver_tls.tls_upgrader () with
+      | Ok tls_upgrader -> tls_upgrader
+      | Error error ->
+          failwith (Camavel_driver_tls.Client_tls.error_to_string error)
+    in
+    Some
+      (Smtp.to_mail
+         (Smtp.make ~config:smtp_config ~net ~clock ~tls_upgrader ()))
+```
+
+4. Run `dune build @install --auto-promote`, then `dune build`. The first command updates `<app>.opam` from `dune-project` and exits with status `1` when it changes the file. Commit that file, because the production Dockerfile installs the drivers from it.
+5. Set `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD`, and `MAIL_FROM_ADDRESS` in the production environment. The other settings are in the [configuration reference](/v0.3/reference/configuration). `SMTP_TLS_MODE` defaults to `starttls` on port 587; use `implicit_tls` for port 465.
+6. Run a queue worker that processes the `mail` queue.
+
+The connection is refused when the relay's certificate is not trusted by the operating system or does not cover `SMTP_HOST`. For a relay with a private certificate authority, set `SSL_CERT_FILE` to its CA bundle.
+
+**Queued mail needs a running worker.** Password reset messages are written to the outbox in the same transaction as the reset token, so the request does not wait for the relay. Without a worker on the `mail` queue, reset messages stay in the `jobs` table and users do not receive them. The generated `compose.prod.yaml` starts one with `queue:work --queue default,mail`. If you deploy without Compose, run that command under your process manager. In development, the web process of a newly generated application delivers queued jobs itself. In an older application, run `camavel queue:work --queue default,mail` next to `camavel dev`.
+
+**Staging without a relay.** Set `CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION=true` to start without a transport. Messages are then written to `MAIL_CAPTURE_DIR` and are not delivered. They can contain password reset links, so do not use this setting where real users sign in.
+
+**Applications generated before this release** do not have `app/mail/mail_transport.ml`. Pass the driver as `~mail` to `Camavel.Env.with_live`, and pass a `~make_mail` function to `Camavel.Worker_cli.run_from_argv`, `Camavel.Schedule_cli.run_tick_from_argv`, and `Camavel.Schedule_cli.run_work_from_argv` in `bin/main.ml`.
+
+Their `compose.prod.yaml` also does not pass the mail settings to the containers. Add these lines to the shared `environment` block, or the containers do not see the values from your `.env` file:
+
+```yaml
+CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION: ${CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION:-false}
+SMTP_HOST: ${SMTP_HOST:-}
+SMTP_PORT: ${SMTP_PORT:-}
+SMTP_TLS_MODE: ${SMTP_TLS_MODE:-}
+SMTP_EHLO_DOMAIN: ${SMTP_EHLO_DOMAIN:-}
+SMTP_USERNAME: ${SMTP_USERNAME:-}
+SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+MAIL_HTTP_PROVIDER: ${MAIL_HTTP_PROVIDER:-}
+MAIL_HTTP_API_TOKEN: ${MAIL_HTTP_API_TOKEN:-}
 ```
 
 ## Optional SMTP and HTTPS production mail drivers (`camavel_driver_smtp`)

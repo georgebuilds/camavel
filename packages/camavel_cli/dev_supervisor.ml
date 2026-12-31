@@ -1381,12 +1381,24 @@ let run ~sw:_ ~env ~(config : config) : unit =
           Eio.Condition.broadcast build_cond;
           `Stop_daemon);
 
+      let warn_vite ~event fields message =
+        prerr_endline ("camavel dev: " ^ message);
+        emit_json_event ~enabled:config.json_events
+          ((("event", `String event) :: fields)
+          @ [ ("message", `String message) ])
+      in
+
       (* Optional Vite companion process *)
       let vite_proc =
         if not config.vite_enabled then None
         else
           let vite_bin = Filename.concat app_root "node_modules/.bin/vite" in
-          if not (Sys.file_exists vite_bin) then None
+          if not (Sys.file_exists vite_bin) then (
+            warn_vite ~event:"vite_unavailable" []
+              "Vite is not installed (node_modules/.bin/vite is missing), so \
+               frontend assets will not hot-reload. Run npm install and \
+               restart camavel dev. The backend continues without Vite.";
+            None)
           else
             let dev_null = Unix.openfile "/dev/null" [ Unix.O_WRONLY ] 0o644 in
             let null_sink =
@@ -1423,6 +1435,19 @@ let run ~sw:_ ~env ~(config : config) : unit =
                 ("pid", `Int (Eio.Process.pid p));
                 ("port", `Int config.vite_port);
               ];
+            Eio.Fiber.fork_daemon ~sw:sup_sw (fun () ->
+                let status = Eio.Process.await p in
+                if not (Atomic.get stop_flag || Eio.Promise.is_resolved stop_p)
+                then
+                  warn_vite ~event:"vite_exited"
+                    [ ("port", `Int config.vite_port) ]
+                    (Format.asprintf
+                       "Vite stopped (%a), so frontend assets are unavailable. \
+                        Check that port %d is free, run npx vite to see its \
+                        error, and restart camavel dev. The backend continues \
+                        without Vite."
+                       Eio.Process.pp_status status config.vite_port);
+                `Stop_daemon);
             Some p
       in
 
@@ -1824,7 +1849,7 @@ let run ~sw:_ ~env ~(config : config) : unit =
                     ]
               in
               let vite_override =
-                if config.vite_enabled then
+                if Option.is_some vite_proc then
                   let origin =
                     Printf.sprintf "http://127.0.0.1:%d" config.vite_port
                   in

@@ -35,6 +35,14 @@ x-app-common: &app-common
     MAIL_DRIVER: ${MAIL_DRIVER:-smtp}
     MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-noreply@example.com}
     MAIL_FROM_NAME: ${MAIL_FROM_NAME:-Camavel}
+    SMTP_HOST: ${SMTP_HOST:-}
+    SMTP_PORT: ${SMTP_PORT:-}
+    SMTP_TLS_MODE: ${SMTP_TLS_MODE:-}
+    SMTP_EHLO_DOMAIN: ${SMTP_EHLO_DOMAIN:-}
+    SMTP_USERNAME: ${SMTP_USERNAME:-}
+    SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    MAIL_HTTP_PROVIDER: ${MAIL_HTTP_PROVIDER:-}
+    MAIL_HTTP_API_TOKEN: ${MAIL_HTTP_API_TOKEN:-}
     PUBLIC_DIR: /srv/camavel/public
     STORAGE_LOCAL_ROOT: /srv/camavel/storage/app
     MAIL_CAPTURE_DIR: /srv/camavel/storage/mail-capture

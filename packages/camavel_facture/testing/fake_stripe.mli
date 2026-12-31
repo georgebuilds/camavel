@@ -26,6 +26,9 @@ val now : t -> Ptime.t
 val recorded_requests : t -> Camavel_http.Client.recorded_request list
 val clear_recorded : t -> unit
 
+val fail_next_checkout_expire :
+  t -> Camavel_http.Client.Fake.stub_outcome -> unit
+
 val fail_next_checkout_create :
   t -> Camavel_http.Client.Fake.stub_outcome -> unit
 (** Injects a one-shot failure (timeout, HTTP error, or exception) for the next
@@ -101,6 +104,11 @@ val invoice_json :
 
 val set_checkout_json :
   t -> id:Camavel_facture.Ids.Checkout_session_id.t -> Yojson.Safe.t -> unit
+
+val remove_meter : t -> id:string -> unit
+(** Makes later reads of the meter return HTTP 404. *)
+
+val set_meter : t -> id:string -> event_name:string -> unit
 
 val set_subscription_json :
   t -> id:Camavel_facture.Ids.Subscription_id.t -> Yojson.Safe.t -> unit

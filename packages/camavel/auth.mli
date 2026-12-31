@@ -142,6 +142,18 @@ val create :
     the reset token, updates the password hash, and revokes the user's session
     rows. If it raises, the whole reset rolls back. *)
 
+val with_password_rehash :
+  (Camavel_db.Tx.t ->
+  user_id:Camavel_shared.Id.User_id.t ->
+  expected:string ->
+  password_hash:Password.encoded_hash ->
+  unit) ->
+  t ->
+  t
+(** Use a conditional write for automatic upgrades. The callback must update
+    only when the stored hash still equals [expected]. Explicit password resets
+    continue to use [repository.update_password_hash]. *)
+
 val client_ip : t -> Camavel_http.Request.t -> string
 
 val sanitize_intended_path : ?default:string -> string option -> string
@@ -202,6 +214,7 @@ val logout : t -> session:Camavel_http.Session.t -> unit
     server-side [sessions] row and clears the browser session cookie. *)
 
 val request_password_reset :
+  ?on_issued:(Camavel_db.Tx.t -> Reset_token.issued -> unit) ->
   t ->
   client_ip:string ->
   email:string ->
@@ -212,7 +225,11 @@ val request_password_reset :
 (** Enforces [reset_request_per_ip] and [reset_request_per_account]. Returns
     [Ok (Some issued)] when [email] matches an account or [Ok None] after a
     constant-shape dummy digest step when [email] is unknown, allowing callers
-    to render a non-enumerating success response in both cases. *)
+    to render a non-enumerating success response in both cases. [on_issued] runs
+    inside the transaction that stores the token, so a reset mail queued there
+    with [Mail.queue_checked] commits with it. Prefer it to sending mail after
+    this function returns: only a known account would wait for the mail relay.
+*)
 
 val reset_password :
   t ->

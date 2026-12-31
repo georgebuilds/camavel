@@ -54,4 +54,6 @@ end
 
 val in_memory : ?replay_buffer_size:int -> unit -> t
 (** Thread-safe single-node broker with a bounded per-channel ring buffer
-    (default [64] events) for [Last-Event-ID] replay. *)
+    (default [64] events) for [Last-Event-ID] replay. History is kept for at
+    most 1,024 channels that do not have a subscriber. Beyond that, the broker
+    discards the history of the channel that was used least recently. *)

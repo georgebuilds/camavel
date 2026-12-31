@@ -229,6 +229,20 @@ module Registry = struct
     Hashtbl.to_seq_keys tbl |> List.of_seq |> List.sort String.compare
 end
 
+let deferral_key : float option ref Eio.Fiber.key = Eio.Fiber.create_key ()
+
+let defer_current ~delay_s =
+  match Eio.Fiber.get deferral_key with
+  | None -> false
+  | Some delay ->
+      delay := Some delay_s;
+      true
+
+let with_deferral f =
+  let delay = ref None in
+  let result = Eio.Fiber.with_binding deferral_key delay f in
+  (result, !delay)
+
 let current_job_id_key : int64 Eio.Fiber.key = Eio.Fiber.create_key ()
 
 let current_job_id () =
@@ -285,6 +299,10 @@ let sqlite_job_row_type =
     (t6 int64 string string int32 string int32)
     (t5 int32 string (option string) (option string) string)
 
+(* Only the earliest ready tick for each run may compete for a lease. Ticks are
+   matched by run ID because the rest of the payload carries trace metadata,
+   which differs between the requests that enqueued them.
+   SKIP LOCKED must not advance to a second tick for the same run. *)
 let claim_next_pg_req =
   Query_registry.register ~dialects:`Postgres_only
     ~name:"Camavel_db.Jobs.claim_next_pg"
@@ -294,12 +312,18 @@ let claim_next_pg_req =
       @@ "WITH candidate AS (SELECT id FROM jobs WHERE queue = \
           ANY(string_to_array(?, ',')) AND available_at <= now() AND attempts \
           < max_attempts AND (leased_until IS NULL OR leased_until <= now()) \
-          ORDER BY available_at ASC, id ASC FOR UPDATE SKIP LOCKED LIMIT 1) \
-          UPDATE jobs AS j SET attempts = j.attempts + 1, leased_until = now() \
-          + (? * interval '1 second'), leased_by = ? FROM candidate WHERE j.id \
-          = candidate.id RETURNING j.id, j.queue, j.job_name, \
-          j.payload_version, j.payload::text, j.attempts, j.max_attempts, \
-          j.available_at, j.leased_until, j.leased_by, j.created_at")
+          AND (job_name <> 'camavel.workflow.tick' OR NOT EXISTS ( SELECT 1 \
+          FROM jobs AS peer WHERE peer.job_name = jobs.job_name AND peer.queue \
+          = jobs.queue AND peer.payload->>'runId' = jobs.payload->>'runId' AND \
+          peer.id <> jobs.id AND (peer.leased_until > now() OR (peer.attempts \
+          < peer.max_attempts AND (peer.available_at,peer.id) < \
+          (jobs.available_at,jobs.id))))) ORDER BY available_at ASC, id ASC \
+          FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE jobs AS j SET attempts = \
+          j.attempts + 1, leased_until = now() + (? * interval '1 second'), \
+          leased_by = ? FROM candidate WHERE j.id = candidate.id RETURNING \
+          j.id, j.queue, j.job_name, j.payload_version, j.payload::text, \
+          j.attempts, j.max_attempts, j.available_at, j.leased_until, \
+          j.leased_by, j.created_at")
 
 let claim_next_sqlite_req =
   Query_registry.register ~dialects:`Sqlite_only
@@ -311,10 +335,17 @@ let claim_next_sqlite_req =
       @@ "UPDATE jobs SET attempts = attempts + 1, leased_until = ?, leased_by \
           = ? WHERE id = (SELECT id FROM jobs WHERE instr(',' || ? || ',', ',' \
           || queue || ',') > 0 AND available_at <= ? AND attempts < \
-          max_attempts AND (leased_until IS NULL OR leased_until <= ?) ORDER \
-          BY available_at ASC, id ASC LIMIT 1) RETURNING id, queue, job_name, \
-          payload_version, payload, attempts, max_attempts, available_at, \
-          leased_until, leased_by, created_at")
+          max_attempts AND (leased_until IS NULL OR leased_until <= ?) AND \
+          (job_name <> 'camavel.workflow.tick' OR NOT EXISTS ( SELECT 1 FROM \
+          jobs AS peer WHERE peer.job_name = jobs.job_name AND peer.queue = \
+          jobs.queue AND json_extract(peer.payload, '$.runId') = \
+          json_extract(jobs.payload, '$.runId') AND peer.id <> jobs.id AND \
+          (peer.leased_until > strftime('%Y-%m-%dT%H:%M:%fZ','now') OR \
+          (peer.attempts < peer.max_attempts AND (peer.available_at,peer.id) < \
+          (jobs.available_at,jobs.id))))) ORDER BY available_at ASC, id ASC \
+          LIMIT 1) RETURNING id, queue, job_name, payload_version, payload, \
+          attempts, max_attempts, available_at, leased_until, leased_by, \
+          created_at")
 
 let sweep_exhausted_pg_req =
   Query_registry.register ~dialects:`Postgres_only
@@ -414,6 +445,25 @@ let reschedule_retry_sqlite_req =
       (Caqti_type.(t3 string int64 string) ->? Caqti_type.int64)
       @@ "UPDATE jobs SET available_at = ?, leased_until = NULL, leased_by = \
           NULL WHERE id = ? AND leased_by = ? RETURNING id")
+
+let defer_pg_req =
+  Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel_db.Jobs.defer_pg" ~module_path:"packages/camavel_db/jobs.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t3 float int64 string) ->? Caqti_type.int64)
+      @@ "UPDATE jobs SET attempts = attempts - 1, available_at = now() + (? * \
+          interval '1 second'), leased_until = NULL, leased_by = NULL WHERE id \
+          = ? AND leased_by = ? RETURNING id")
+
+let defer_sqlite_req =
+  Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Camavel_db.Jobs.defer_sqlite"
+    ~module_path:"packages/camavel_db/jobs.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t3 string int64 string) ->? Caqti_type.int64)
+      @@ "UPDATE jobs SET attempts = attempts - 1, available_at = ?, \
+          leased_until = NULL, leased_by = NULL WHERE id = ? AND leased_by = ? \
+          RETURNING id")
 
 let release_lease_pg_req =
   Query_registry.register ~dialects:`Postgres_only
@@ -737,6 +787,26 @@ let reschedule_retry pool ~job_id ~worker_id ~delay_s =
   in
   Option.is_some found
 
+let defer pool ~job_id ~worker_id ~delay_s =
+  let safe_delay =
+    if Float.is_finite delay_s then Float.max 0.0 delay_s else 0.0
+  in
+  let found =
+    match Pool.dialect pool with
+    | Dialect.Postgres ->
+        Query.On_pool.find_opt ~name:"Camavel_db.Jobs.defer_pg" pool
+          defer_pg_req
+          (safe_delay, job_id, worker_id)
+    | Dialect.Sqlite ->
+        let next_avail_iso =
+          rfc3339_ms (add_seconds (Ptime_clock.now ()) safe_delay)
+        in
+        Query.On_pool.find_opt ~name:"Camavel_db.Jobs.defer_sqlite" pool
+          defer_sqlite_req
+          (next_avail_iso, job_id, worker_id)
+  in
+  Option.is_some found
+
 let release_lease pool ~job_id ~worker_id ~decrement_attempt =
   let found =
     match Pool.dialect pool with
@@ -827,12 +897,16 @@ let run_record pool (registry : Registry.t) (record : job_record) =
       ignore (fail_or_retry pool ~record ~backoff:(Fixed 0.0) ~error_msg:err);
       Error err
   | Some (Registry.Packed spec) -> (
-      match run_job pool spec record with
-      | Ok () ->
+      match with_deferral (fun () -> run_job pool spec record) with
+      | Ok (), Some delay_s ->
+          let worker_id = Option.get record.leased_by in
+          if defer pool ~job_id:record.id ~worker_id ~delay_s then Ok ()
+          else Error "Job lease lost during deferral"
+      | Ok (), None ->
           let wid = Option.value record.leased_by ~default:"" in
           ignore (complete pool ~job_id:record.id ~worker_id:wid);
           Ok ()
-      | Error err ->
+      | Error err, _ ->
           ignore
             (fail_or_retry pool ~record ~backoff:spec.backoff ~error_msg:err);
           Error err)
@@ -904,6 +978,8 @@ let ensure_registered () =
       renew_lease_pg_req,
       renew_lease_sqlite_req,
       complete_fenced_req,
+      defer_pg_req,
+      defer_sqlite_req,
       reschedule_retry_pg_req,
       reschedule_retry_sqlite_req,
       release_lease_pg_req,

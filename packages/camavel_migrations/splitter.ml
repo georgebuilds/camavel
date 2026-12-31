@@ -53,6 +53,8 @@ let starts_with_ci ~prefix s =
        (String.lowercase_ascii (String.sub s 0 plen))
        (String.lowercase_ascii prefix)
 
+type directive = Tx_mode of tx_mode | Sqlite_rebuild
+
 let parse_camavel_directive ~path rest =
   let trimmed = String.trim rest in
   match String.index_opt trimmed '=' with
@@ -60,7 +62,7 @@ let parse_camavel_directive ~path rest =
       Error
         (Printf.sprintf
            "%s: invalid '-- camavel:' directive %S (expected \
-            'transaction=false' or 'transaction=true')"
+            'transaction=false', 'transaction=true' or 'sqlite-rebuild=true')"
            path trimmed)
   | Some eq_idx -> (
       let key = String.trim (String.sub trimmed 0 eq_idx) in
@@ -69,21 +71,24 @@ let parse_camavel_directive ~path rest =
           (String.sub trimmed (eq_idx + 1) (String.length trimmed - eq_idx - 1))
       in
       match (key, value) with
-      | "transaction", "false" -> Ok Non_transactional
-      | "transaction", "true" -> Ok Transactional
+      | "transaction", "false" -> Ok (Tx_mode Non_transactional)
+      | "transaction", "true" -> Ok (Tx_mode Transactional)
+      | "sqlite-rebuild", "true" -> Ok Sqlite_rebuild
       | _ ->
           Error
             (Printf.sprintf
                "%s: unknown '-- camavel:' directive %S (expected \
-                'transaction=false' or 'transaction=true')"
+                'transaction=false', 'transaction=true' or \
+                'sqlite-rebuild=true')"
                path trimmed))
 
-let parse_directives ~path sql =
+let parse_header ~path sql =
   let s = normalize_newlines sql in
   let len = String.length s in
   let i = ref 0 in
   let seen_sql = ref false in
   let tx_mode : tx_mode option ref = ref None in
+  let sqlite_rebuild = ref false in
   let err : string option ref = ref None in
   let skip_single_quoted ~escape start_idx =
     let j = ref start_idx in
@@ -157,7 +162,8 @@ let parse_directives ~path sql =
           in
           match parse_camavel_directive ~path rest with
           | Error msg -> err := Some msg
-          | Ok m -> (
+          | Ok Sqlite_rebuild -> sqlite_rebuild := true
+          | Ok (Tx_mode m) -> (
               match !tx_mode with
               | None -> tx_mode := Some m
               | Some prev when prev = m -> ()
@@ -200,7 +206,22 @@ let parse_directives ~path sql =
   done;
   match !err with
   | Some msg -> Error msg
-  | None -> Ok (Option.value !tx_mode ~default:Transactional)
+  | None -> (
+      match (!tx_mode, !sqlite_rebuild) with
+      | Some Non_transactional, true ->
+          Error
+            (Printf.sprintf
+               "%s: 'sqlite-rebuild=true' needs a transaction and cannot be \
+                combined with 'transaction=false'"
+               path)
+      | mode, rebuild -> Ok (Option.value mode ~default:Transactional, rebuild))
+
+let parse_directives ~path sql = Result.map fst (parse_header ~path sql)
+
+let is_sqlite_rebuild sql =
+  match parse_header ~path:"" sql with
+  | Ok (_, rebuild) -> rebuild
+  | Error _ -> false
 
 let has_sql_token s =
   let len = String.length s in
@@ -235,7 +256,27 @@ let split_statements sql =
   let len = String.length s in
   let buf = Buffer.create 256 in
   let stmts = ref [] in
+  let trigger = ref `Start in
+  let keyword word =
+    trigger :=
+      match (!trigger, String.uppercase_ascii word) with
+      | `Start, "CREATE" -> `Create
+      | `Create, ("TEMP" | "TEMPORARY") -> `Create
+      | `Create, "OR" -> `Or
+      | `Or, "REPLACE" -> `Create
+      | `Create, ("PROCEDURE" | "FUNCTION") -> `Routine
+      | (`Routine | `Begin), "BEGIN" -> `Begin
+      | `Begin, "ATOMIC" -> `Body
+      | (`Routine | `Begin), _ -> `Routine
+      | `Create, "TRIGGER" -> `Header
+      | `Header, "BEGIN" -> `Body
+      | `Header, _ -> `Header
+      | `Between, "END" -> `Other
+      | (`Body | `Between), _ -> `Body
+      | _ -> `Other
+  in
   let flush () =
+    trigger := `Start;
     let raw = Buffer.contents buf in
     Buffer.clear buf;
     let trimmed = String.trim raw in
@@ -329,8 +370,19 @@ let split_statements sql =
             else incr i
           done;
           Buffer.add_substring buf s start (!i - start))
+    else if is_tag_start c then (
+      let start = !i in
+      while !i < len && is_ident_char s.[!i] do
+        incr i
+      done;
+      if !trigger <> `Other then keyword (String.sub s start (!i - start));
+      Buffer.add_substring buf s start (!i - start))
     else if c = ';' then (
-      flush ();
+      (match !trigger with
+      | `Body | `Between ->
+          Buffer.add_char buf c;
+          trigger := `Between
+      | _ -> flush ());
       incr i)
     else (
       Buffer.add_char buf c;

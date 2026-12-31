@@ -587,6 +587,22 @@ let run_clean_anon_and_remember_matrix _dialect pool =
     "0 rows written to sessions table" 0
     (List.length (list_session_rows pool));
 
+  List.iter
+    (fun (store : Session.Store.t) ->
+      let s = store.load_or_create ~clock ~cookie_value:None in
+      Session.set_principal s (Some principal);
+      let cookie_value = Some (Result.get_ok (store.persist ~clock s)) in
+      let pending = store.load_or_create ~clock ~cookie_value in
+      let logout = store.load_or_create ~clock ~cookie_value in
+      Session.invalidate logout;
+      ignore (Result.get_ok (store.persist ~clock logout));
+      Alcotest.(check string)
+        "deleted entry stays absent" ""
+        (Result.get_ok (store.persist ~clock pending));
+      Alcotest.(check bool)
+        "no stored entry" false
+        (Session.loaded_from_store (store.load_or_create ~clock ~cookie_value)))
+    [ Store.in_memory (); Session.Store.in_memory (); db_store ];
   (* 2. remember_me expiry matrix across database, cookie_aead, and in_memory *)
   let codec =
     Session.Codec.create ~key_material:"0123456789abcdef0123456789abcdef"
@@ -660,7 +676,7 @@ let run_skip_persist _dialect pool =
   let cookie = Result.get_ok (store.persist ~clock session) in
   let before = list_session_rows pool in
   let activity_before = session_activity () in
-  let run ?(skip = false) () =
+  let run ?(skip = false) ?(during = ignore) () =
     let req =
       Http.Request.make_test
         ~headers:[ ("Cookie", "camavel_session=" ^ cookie) ]
@@ -668,7 +684,9 @@ let run_skip_persist _dialect pool =
     in
     Store.Middleware.wrap ~store ~clock ~secure_cookies:false
       ~skip_persist:(fun _ -> skip)
-      (fun _req -> Http.Response.text Http.Status.ok "ok")
+      (fun _req ->
+        during ();
+        Http.Response.text Http.Status.ok "ok")
       req
   in
   Eio_mock.Clock.set_time mock_clock (t0 +. 60.0);
@@ -691,7 +709,20 @@ let run_skip_persist _dialect pool =
        (parse_cookie_from_response ~name:"camavel_session" persisted));
   Alcotest.(check bool)
     "without skip_persist last_active_at changes" true
-    (activity_before <> session_activity ())
+    (activity_before <> session_activity ());
+  Eio_mock.Clock.set_time mock_clock (t0 +. 180.0);
+  let late =
+    run
+      ~during:(fun () -> ignore (Store.revoke_user_sessions pool ~user_id:uid))
+      ()
+  in
+  Alcotest.(check int)
+    "a request that outlives its session leaves the cookies alone" 0
+    (List.length
+       (Http.Headers.get_all (Http.Response.headers late) "Set-Cookie"));
+  Alcotest.(check int)
+    "the revoked session is not stored again" 0
+    (List.length (list_session_rows pool))
 
 let () =
   Alcotest.run "test_session_store_db"

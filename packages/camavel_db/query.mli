@@ -41,6 +41,13 @@ val collect_list :
   'a ->
   'b list
 
+val count_rows :
+  ?name:string ->
+  Tx.t ->
+  ('a, 'b, [< `Zero | `One | `Many ]) Caqti_request.t ->
+  'a ->
+  int
+
 val notify : Tx.t -> channel:string -> payload:string -> unit
 
 module On_pool : sig

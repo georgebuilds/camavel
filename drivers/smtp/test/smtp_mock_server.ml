@@ -21,6 +21,7 @@ type fault_mode =
   | Inject_pipelined_bytes_after_starttls_220 of string
   | Reject_auth_535
   | Reject_rcpt_550 of string
+  | Stall_quit
   | Transient_421_on_data
 
 module Xor_flow = struct
@@ -278,6 +279,7 @@ let handle_connection ~implicit_tls ~expected_auth ~fault ~server_upgrader
                   loop ())
             else if String.equal upper "QUIT" then (
               quit_received := true;
+              if fault = Stall_quit then Eio.Fiber.await_cancel ();
               send !cur_flow "221 2.0.0 Bye")
             else (
               send !cur_flow "500 Command unrecognized";

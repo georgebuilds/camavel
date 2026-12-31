@@ -374,7 +374,150 @@ let test_multi_instance_overlap_and_recovery () =
         1 (Atomic.get recovered);
       Alcotest.(check int)
         (dialect_name ^ " recovery executed_count=1")
-        1 r_recovered.executed_count)
+        1 r_recovered.executed_count;
+      let read_expiry () =
+        let req =
+          match Camavel_db.Pool.dialect env.db with
+          | Postgres ->
+              Caqti_request.Infix.(
+                (Caqti_type.unit ->! Caqti_type.float)
+                @@ "SELECT EXTRACT(EPOCH FROM leased_until)::float8 FROM \
+                    scheduler_leases WHERE task_name = 'waiting'")
+          | Sqlite ->
+              Caqti_request.Infix.(
+                (Caqti_type.unit ->! Caqti_type.float)
+                @@ "SELECT (julianday(leased_until) - 2440587.5) * 86400.0 \
+                    FROM scheduler_leases WHERE task_name = 'waiting'")
+        in
+        Camavel_db.Query.On_pool.find env.db req ()
+      in
+      let initial = ref 0. and renewed = ref 0. in
+      let queued =
+        Schedule.Registry.of_list_exn
+          [
+            Schedule.Task.inline ~name:"first" ~schedule:Cron.every_minute
+              (fun e ->
+                Eio.Time.sleep e.clock 0.15;
+                Ok ());
+            Schedule.Task.inline ~name:"waiting" ~schedule:Cron.every_minute
+              ~overlap:(Without_overlapping { lease_s = 5 })
+              (fun e ->
+                initial := read_expiry ();
+                Eio.Time.sleep e.clock 2.1;
+                renewed := read_expiry ();
+                Ok ());
+          ]
+      in
+      ignore (Schedule.run_due env queued ~max_concurrency:1 ~now:slot1 ());
+      let rename source target =
+        Caqti_request.Infix.(
+          (Caqti_type.unit ->. Caqti_type.unit) ~oneshot:true
+          @@ Printf.sprintf "ALTER TABLE %s RENAME TO %s" source target)
+      in
+      let req = rename "scheduler_leases" "missing_leases" in
+      let interrupted =
+        Schedule.Registry.of_list_exn
+          [
+            Schedule.Task.inline ~name:"interrupted" ~schedule:Cron.every_minute
+              ~overlap:(Without_overlapping { lease_s = 5 })
+              (fun e ->
+                (* The first renewal, after 1.7 seconds, fails. *)
+                Camavel_db.Query.On_pool.exec e.db req ();
+                Eio.Time.sleep e.clock 2.0;
+                Camavel_db.Query.On_pool.exec e.db
+                  (rename "missing_leases" "scheduler_leases")
+                  ();
+                Eio.Time.sleep e.clock 0.7;
+                Ok ());
+          ]
+      in
+      let kept = Schedule.run_due env interrupted ~now:slot1 () in
+      Alcotest.(check (pair int int))
+        "one failed renewal does not cancel the task" (1, 0)
+        (kept.executed_count, kept.failed_count);
+      Camavel_db.Query.On_pool.exec env.db req ();
+      let failed = Schedule.run_due env reg ~now:slot1 () in
+      Alcotest.(check (triple bool bool int))
+        "age, renewal and failed claims" (true, true, 1)
+        ( !initial > Ptime.to_float_s slot1 +. 5.1,
+          !renewed > !initial,
+          failed.failed_count ))
+
+(* A clock that tests can move forward by whole minutes. *)
+module Shifted_clock = struct
+  type t = { real : float Eio.Time.clock_ty Eio.Resource.t; shift : float ref }
+  type time = float
+
+  let now t = Eio.Time.now t.real +. !(t.shift)
+  let sleep_until t at = Eio.Time.sleep_until t.real (at -. !(t.shift))
+end
+
+let shifted_clock real shift : float Eio.Time.clock_ty Eio.Resource.t =
+  Eio.Resource.T
+    ({ Shifted_clock.real; shift }, Eio.Time.Pi.clock (module Shifted_clock))
+
+let test_ticks_run_concurrently () =
+  run_both_dialects (fun ~dialect_name ~db_url:_ env ->
+      let shift = ref 0.0 in
+      let env =
+        { env with Camavel.Env.clock = shifted_clock env.clock shift }
+      in
+      let release, resolve_release = Eio.Promise.create () in
+      let long_starts = ref 0 and exclusive_starts = ref 0 and quick = ref 0 in
+      let inline = Schedule.Task.inline ~schedule:Cron.every_minute in
+      let reg =
+        Schedule.Registry.of_list_exn
+          [
+            inline ~name:"long.allowed" ~timeout_s:3600.0 (fun _ ->
+                incr long_starts;
+                Eio.Promise.await release;
+                Ok ());
+            inline ~name:"long.exclusive" ~timeout_s:3600.0
+              ~overlap:(Schedule.Without_overlapping { lease_s = 7200 })
+              (fun _ ->
+                incr exclusive_starts;
+                Eio.Promise.await release;
+                Ok ());
+            inline ~name:"quick" (fun _ ->
+                incr quick;
+                Ok ());
+          ]
+      in
+      let skipped = ref 0 and ticks = ref 0 in
+      let wait what pred =
+        let rec loop n =
+          if not (pred ()) then
+            if n = 0 then Alcotest.failf "%s: timed out: %s" dialect_name what
+            else (
+              Eio.Time.sleep env.clock 0.01;
+              loop (n - 1))
+        in
+        loop 500
+      in
+      Eio.Switch.run @@ fun sw ->
+      Camavel.Shutdown.with_graceful_shutdown ~sw ~clock:env.clock
+        ~handle_signals:false ~drain_timeout_s:5.0
+      @@ fun shutdown ->
+      Eio.Fiber.both
+        (fun () ->
+          Schedule.work ~sw ~shutdown ~poll_interval_s:0.01 ~max_concurrency:4
+            ~on_tick:(fun _ -> incr ticks)
+            ~on_task_outcome:(fun o ->
+              if o.status = Schedule.Skipped_overlapping then incr skipped)
+            env reg)
+        (fun () ->
+          wait "first tick" (fun () ->
+              !quick = 1 && !long_starts = 1 && !exclusive_starts = 1);
+          shift := !shift +. 60.0;
+          wait "second tick starts while the first one is running" (fun () ->
+              !quick = 2 && !long_starts = 2);
+          Alcotest.(check int)
+            "exclusive task does not overlap" 1 !exclusive_starts;
+          Alcotest.(check int) "overlap is reported" 1 !skipped;
+          Alcotest.(check int) "no tick finished yet" 0 !ticks;
+          Eio.Promise.resolve resolve_release ();
+          Camavel.Shutdown.trigger shutdown);
+      Alcotest.(check int) "shutdown waits for both ticks" 2 !ticks)
 
 let test_task_and_registry_validation () =
   let task ?(name = "valid.task") ?timeout_s ?overlap () =
@@ -441,6 +584,8 @@ let () =
             "simultaneous race, same-minute dedup, cross-minute overlap guard, \
              and crash lease recovery"
             `Quick test_multi_instance_overlap_and_recovery;
+          Alcotest.test_case "a long task does not delay later minutes" `Quick
+            test_ticks_run_concurrently;
           Alcotest.test_case "task and registry validation" `Quick
             test_task_and_registry_validation;
         ] );

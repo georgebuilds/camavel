@@ -340,6 +340,18 @@ let test_subscriptions_checkouts_invoices_and_webhooks _dialect pool =
             ]
           ~now ())
   in
+  let retained =
+    tx pool (fun tx ->
+        Store.upsert_subscription tx ~id:sub.id ~customer_id:cust.id
+          ~subscription_name:"default"
+          ~stripe_subscription_id:sub.stripe_subscription_id
+          ~stripe_status:Subscription.Past_due ~currency:Money.Currency.usd
+          ~cancel_at_period_end:false ~items:[] ~now:(add_seconds now (-1)) ())
+  in
+  Alcotest.(check bool)
+    "stale snapshot retains status and items" true
+    (retained.stripe_status = Subscription.Active
+    && List.length retained.items = 1);
   Alcotest.(check int) "1 subscription item" 1 (List.length sub.items);
   Alcotest.(check bool)
     "entitlement check passes" true
@@ -487,10 +499,10 @@ let test_opt_in_query_registry () =
     "opt-in: 0 facture queries before ensure_registered" 0 (count_facture ());
   Store.ensure_registered ();
   Alcotest.(check int)
-    "83 facture queries registered after ensure_registered" 83
+    "86 facture queries registered after ensure_registered" 86
     (count_facture ());
   Store.ensure_registered ();
-  Alcotest.(check int) "ensure_registered is idempotent" 83 (count_facture ())
+  Alcotest.(check int) "ensure_registered is idempotent" 86 (count_facture ())
 
 let () =
   Alcotest.run "camavel_facture_store"

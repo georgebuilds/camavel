@@ -129,6 +129,27 @@ let upsert_session_sqlite_req =
           excluded.csrf_secret, payload = excluded.payload, last_active_at = \
           excluded.last_active_at, expires_at = excluded.expires_at")
 
+let refresh_session_pg_req =
+  Camavel_db.Query_registry.register ~dialects:`Postgres_only
+    ~name:"Camavel_http.Session_store.refresh_session_pg"
+    ~module_path:"packages/camavel_http/session_store.ml"
+    Caqti_request.Infix.(
+      Caqti_type.(t6 (option string) string string string string string)
+      ->? Caqti_type.string
+      @@ "UPDATE sessions SET user_id = ?::text::uuid, csrf_secret = ?, \
+          payload = ?::text::jsonb, last_active_at = ?::text::timestamptz, \
+          expires_at = ?::text::timestamptz WHERE id = ? RETURNING id")
+
+let refresh_session_sqlite_req =
+  Camavel_db.Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Camavel_http.Session_store.refresh_session_sqlite"
+    ~module_path:"packages/camavel_http/session_store.ml"
+    Caqti_request.Infix.(
+      Caqti_type.(t6 (option string) string string string string string)
+      ->? Caqti_type.string
+      @@ "UPDATE sessions SET user_id = ?, csrf_secret = ?, payload = ?, \
+          last_active_at = ?, expires_at = ? WHERE id = ? RETURNING id")
+
 let delete_session_req =
   Camavel_db.Query_registry.register ~dialects:`Both
     ~name:"Camavel_http.Session_store.delete_session"
@@ -263,11 +284,15 @@ let in_memory ?(policy = default_ttl_policy) ?(cookie_name = "camavel_session")
         let now_s = Eio.Time.now clock in
         Eio.Mutex.use_rw ~protect:true mutex (fun () ->
             if not (Session.needs_persist s) then Ok ""
-            else (
-              List.iter
-                (fun h -> Hashtbl.remove table h)
-                (Session.drain_retired_token_hashes s);
-              if should_omit_persist s then (
+            else
+              let retired = Session.drain_retired_token_hashes s in
+              List.iter (fun h -> Hashtbl.remove table h) retired;
+              if
+                Session.loaded_from_store s
+                && retired = []
+                && not (Hashtbl.mem table (Session.sha256_token (Session.id s)))
+              then Ok ""
+              else if should_omit_persist s then (
                 Hashtbl.remove table (Session.sha256_token (Session.id s));
                 Ok "")
               else
@@ -282,7 +307,7 @@ let in_memory ?(policy = default_ttl_policy) ?(cookie_name = "camavel_session")
                 Hashtbl.replace table
                   (Session.sha256_token (Session.id s))
                   { snapshot = snap; last_active_s = now_s; expires_at_s };
-                Ok (Session.id s))));
+                Ok (Session.id s)));
   }
 
 let delete_stale_row pool token_hash =
@@ -300,6 +325,11 @@ let database ~pool ?(policy = default_ttl_policy)
     match Camavel_db.Pool.dialect pool with
     | Camavel_db.Dialect.Postgres -> load_session_pg_req
     | Camavel_db.Dialect.Sqlite -> load_session_sqlite_req
+  in
+  let refresh_req =
+    match Camavel_db.Pool.dialect pool with
+    | Camavel_db.Dialect.Postgres -> refresh_session_pg_req
+    | Camavel_db.Dialect.Sqlite -> refresh_session_sqlite_req
   in
   let upsert_req =
     match Camavel_db.Pool.dialect pool with
@@ -429,15 +459,29 @@ let database ~pool ?(policy = default_ttl_policy)
                     Session.Internal.payload_to_yojson s
                     |> Yojson.Safe.to_string
                   in
-                  Camavel_db.Query.exec ~name:"session_store.upsert" tx
-                    upsert_req
-                    ( current_hash,
-                      user_id_opt,
-                      Session.csrf_secret s,
-                      payload_json,
-                      rfc3339_of_float now_s,
-                      rfc3339_of_float expires_at_s );
-                  Ok (Session.id s))
+                  if Session.loaded_from_store s && retired = [] then
+                    match
+                      Camavel_db.Query.find_opt ~name:"session_store.refresh" tx
+                        refresh_req
+                        ( user_id_opt,
+                          Session.csrf_secret s,
+                          payload_json,
+                          rfc3339_of_float now_s,
+                          rfc3339_of_float expires_at_s,
+                          current_hash )
+                    with
+                    | None -> Ok ""
+                    | Some _ -> Ok (Session.id s)
+                  else (
+                    Camavel_db.Query.exec ~name:"session_store.upsert" tx
+                      upsert_req
+                      ( current_hash,
+                        user_id_opt,
+                        Session.csrf_secret s,
+                        payload_json,
+                        rfc3339_of_float now_s,
+                        rfc3339_of_float expires_at_s );
+                    Ok (Session.id s)))
           with
           | Eio.Cancel.Cancelled _ as exn -> raise exn
           | exn -> Error (`Store_error (Printexc.to_string exn)));
@@ -526,6 +570,27 @@ module Driver = struct
     }
 end
 
+exception Unavailable of string
+
+let () =
+  Printexc.register_printer (function
+    | Unavailable reason -> Some ("Session store unavailable: " ^ reason)
+    | _ -> None)
+
+(* The response does not set or clear the session cookie, so the visitor stays
+   signed in when the store returns. *)
+let unavailable_response req =
+  let headers =
+    Headers.of_list
+      [ ("Retry-After", "5"); ("Cache-Control", "no-store, private") ]
+  in
+  if Request.prefers_json req then
+    Response.json ~headers Status.service_unavailable
+      (`Assoc [ ("error", `String "session_store_unavailable") ])
+  else
+    Response.text ~headers Status.service_unavailable
+      "The service is temporarily unavailable. Please try again."
+
 module Middleware = struct
   let session_key : Session.t Request.Attr.key =
     Request.Attr.create_key ~name:"camavel.http.session" ()
@@ -543,31 +608,38 @@ module Middleware = struct
   let wrap ~(store : Session.Store.t) ~clock ~secure_cookies
       ?(policy = default_ttl_policy) ?(skip_persist = fun _ -> false) next req =
     let cookie_value = Request.cookie req store.cookie_name in
-    let session = store.load_or_create ~clock ~cookie_value in
-    let req_with_session = Request.with_attr session_key session req in
-    let resp = next req_with_session in
-    if skip_persist req || not (Session.needs_persist session) then resp
-    else
-      let omit = should_omit_persist session in
-      let is_secure = secure_cookies || Trusted_proxy.is_https req in
-      match store.persist ~clock session with
-      | Error _ ->
-          Response.text Status.internal_server_error "Failed to persist session"
-      | Ok cookie_val ->
-          let session_cookie =
-            if omit || String.length cookie_val = 0 then
-              Session.clear_cookie_header ~cookie_name:store.cookie_name
-                ~secure:is_secure
-            else
-              let now_s = Eio.Time.now clock in
-              let max_age_s =
-                max 1 (effective_remaining_ttl_s policy ~now_s session)
+    match store.load_or_create ~clock ~cookie_value with
+    | exception Unavailable _ -> unavailable_response req
+    | session -> (
+        let req_with_session = Request.with_attr session_key session req in
+        let resp = next req_with_session in
+        if skip_persist req || not (Session.needs_persist session) then resp
+        else
+          let omit = should_omit_persist session in
+          let is_secure = secure_cookies || Trusted_proxy.is_https req in
+          match store.persist ~clock session with
+          | Error _ ->
+              Response.text Status.internal_server_error
+                "Failed to persist session"
+          | Ok "" when not omit ->
+              (* The row is gone. Another request may have already given this
+                 browser a newer session, so leave its cookies alone. *)
+              resp
+          | Ok cookie_val ->
+              let session_cookie =
+                if omit then
+                  Session.clear_cookie_header ~cookie_name:store.cookie_name
+                    ~secure:is_secure
+                else
+                  let now_s = Eio.Time.now clock in
+                  let max_age_s =
+                    max 1 (effective_remaining_ttl_s policy ~now_s session)
+                  in
+                  Session.cookie_header ~cookie_name:store.cookie_name
+                    ~max_age_s ~secure:is_secure cookie_val
               in
-              Session.cookie_header ~cookie_name:store.cookie_name ~max_age_s
-                ~secure:is_secure cookie_val
-          in
-          resp
-          |> Response.add_set_cookie session_cookie
-          |> Response.add_set_cookie
-               (Csrf.xsrf_cookie_header ~secure:is_secure session)
+              resp
+              |> Response.add_set_cookie session_cookie
+              |> Response.add_set_cookie
+                   (Csrf.xsrf_cookie_header ~secure:is_secure session))
 end

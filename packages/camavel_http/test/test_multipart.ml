@@ -146,6 +146,7 @@ let test_valid_fields_and_staged_file () =
         (body
            [
              field "title" "Hello";
+             file ~filename:"" "optional" "";
              file ~filename:"../unsafe.txt" "upload" payload;
            ])
       POST "/upload"

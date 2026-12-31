@@ -1310,7 +1310,8 @@ let upsert_sub_pg_req =
         canceled_at = EXCLUDED.canceled_at, latest_invoice_id = \
         EXCLUDED.latest_invoice_id, stripe_synced_at = \
         EXCLUDED.stripe_synced_at, updated_at = EXCLUDED.updated_at WHERE \
-        billing_subscriptions.stripe_status NOT IN ('canceled', \
+        billing_subscriptions.stripe_synced_at <= EXCLUDED.stripe_synced_at \
+        AND billing_subscriptions.stripe_status NOT IN ('canceled', \
         'incomplete_expired') RETURNING " ^ sub_cols_pg)
 
 let upsert_sub_sqlite_req =
@@ -1332,7 +1333,8 @@ let upsert_sub_sqlite_req =
         canceled_at = EXCLUDED.canceled_at, latest_invoice_id = \
         EXCLUDED.latest_invoice_id, stripe_synced_at = \
         EXCLUDED.stripe_synced_at, updated_at = EXCLUDED.updated_at WHERE \
-        billing_subscriptions.stripe_status NOT IN ('canceled', \
+        billing_subscriptions.stripe_synced_at <= EXCLUDED.stripe_synced_at \
+        AND billing_subscriptions.stripe_status NOT IN ('canceled', \
         'incomplete_expired') RETURNING " ^ sub_cols_sqlite)
 
 let delete_sub_items_pg_req =
@@ -1446,6 +1448,35 @@ let list_items_tx tx ~subscription_id =
       list_sub_items_sqlite_req subscription_id
     |> List.filter_map item_of_row_sqlite
 
+(* A metered item can arrive without its event name when Stripe did not return
+   the meter. Keep the name stored for the same price. Releases up to 0.3.1
+   stored the meter ID there, which is not an event name. *)
+let keep_meter_names tx ~subscription_id items =
+  let unnamed (it : subscription_item_input) =
+    it.billing_scheme = Subscription.Metered
+    && Option.is_none it.meter_event_name
+  in
+  if not (List.exists unnamed items) then items
+  else
+    let stored = list_items_tx tx ~subscription_id in
+    List.map
+      (fun (it : subscription_item_input) ->
+        if not (unnamed it) then it
+        else
+          let meter_event_name =
+            List.find_map
+              (fun (old : Subscription.item) ->
+                match old.meter_event_name with
+                | Some name
+                  when Ids.Price_id.equal old.stripe_price_id it.stripe_price_id
+                       && not (String.starts_with ~prefix:"mtr_" name) ->
+                    Some name
+                | _ -> None)
+              stored
+          in
+          { it with meter_event_name })
+      items
+
 let list_items_pool pool ~subscription_id =
   if is_pg_pool pool then
     Camavel_db.Query.On_pool.collect_list ~name:"facture.list_sub_items" pool
@@ -1539,7 +1570,7 @@ let upsert_subscription tx ~id ~customer_id ~subscription_name
   in
   match stored_sub_opt with
   | None -> (
-      (* Row is already terminal ('canceled' or 'incomplete_expired'); preserve
+      (* Row is newer or already terminal. Preserve
          its state and items monotonically instead of regressing. *)
       match find_subscription_by_stripe_id_tx tx stripe_subscription_id with
       | Some terminal -> terminal
@@ -1547,6 +1578,7 @@ let upsert_subscription tx ~id ~customer_id ~subscription_name
           failwith
             "Camavel_facture.Store.upsert_subscription: invalid stored row")
   | Some stored_sub ->
+      let items = keep_meter_names tx ~subscription_id:stored_sub.id items in
       (if is_pg_tx tx then (
          Camavel_db.Query.exec ~name:"facture.delete_sub_items" tx
            delete_sub_items_pg_req stored_sub.id;
@@ -1885,6 +1917,26 @@ let find_active_checkout_for_customer_sqlite_req =
        request_fingerprint = ?) AND status IN ('reserved', 'open') AND \
        expires_at > ? ORDER BY created_at DESC LIMIT 1")
 
+let list_lapsed_open_checkouts_pg_req =
+  Caqti_request.Infix.(
+    Caqti_type.(t2 (t4 string string (option string) (option string)) ptime)
+    ->* cs_row_pg
+    @@ "SELECT " ^ cs_cols_pg
+    ^ " FROM billing_checkout_sessions WHERE customer_id = ?::text::uuid AND \
+       mode = ? AND (?::text IS NULL OR subscription_name = ?) AND status = \
+       'open' AND stripe_session_id IS NOT NULL AND expires_at <= \
+       ?::timestamptz ORDER BY created_at DESC")
+
+let list_lapsed_open_checkouts_sqlite_req =
+  Caqti_request.Infix.(
+    Caqti_type.(t2 (t4 string string (option string) (option string)) string)
+    ->* cs_row_sqlite
+    @@ "SELECT " ^ cs_cols_sqlite
+    ^ " FROM billing_checkout_sessions WHERE customer_id = ? AND mode = ? AND \
+       (? IS NULL OR subscription_name = ?) AND status = 'open' AND \
+       stripe_session_id IS NOT NULL AND expires_at <= ? ORDER BY created_at \
+       DESC")
+
 let find_latest_open_checkout_pg_req =
   Caqti_request.Infix.(
     (Caqti_type.(t2 string ptime) ->? cs_row_pg)
@@ -2041,6 +2093,25 @@ let find_active_checkout_for_customer_tx tx ~customer_id ~mode
       ( (customer_id, mode_s, subscription_name, subscription_name),
         (request_fingerprint, request_fingerprint, rfc3339 now) )
     |> fun opt -> Option.bind opt checkout_of_row_sqlite
+
+let list_lapsed_open_checkouts pool ~customer_id ~mode ?subscription_name ~now
+    () =
+  let key =
+    ( customer_id,
+      checkout_mode_to_string mode,
+      subscription_name,
+      subscription_name )
+  in
+  let name = "facture.list_lapsed_open_checkouts" in
+  if is_pg_pool pool then
+    Camavel_db.Query.On_pool.collect_list ~name pool
+      list_lapsed_open_checkouts_pg_req (key, now)
+    |> List.filter_map checkout_of_row_pg
+  else
+    Camavel_db.Query.On_pool.collect_list ~name pool
+      list_lapsed_open_checkouts_sqlite_req
+      (key, rfc3339 now)
+    |> List.filter_map checkout_of_row_sqlite
 
 let find_latest_open_checkout_for_customer pool ~customer_id ~now =
   if is_pg_pool pool then
@@ -2562,6 +2633,10 @@ let set_webhook_job_id_req =
     (Caqti_type.(t2 int64 int64) ->. Caqti_type.unit)
     @@ "UPDATE billing_webhook_events SET job_id = ? WHERE id = ?")
 
+let job_exists_req =
+  Caqti_request.Infix.(
+    (Caqti_type.int64 ->? Caqti_type.int) @@ "SELECT 1 FROM jobs WHERE id = ?")
+
 let mark_webhook_processing_req =
   Caqti_request.Infix.(
     (Caqti_type.int64 ->? Caqti_type.int64)
@@ -2687,6 +2762,11 @@ let lock_webhook_event_by_id_tx tx ~id =
 let set_webhook_job_id tx ~id ~job_id =
   Camavel_db.Query.exec ~name:"facture.set_webhook_job_id" tx
     set_webhook_job_id_req (job_id, id)
+
+let job_exists tx ~job_id =
+  Option.is_some
+    (Camavel_db.Query.find_opt ~name:"facture.job_exists" tx job_exists_req
+       job_id)
 
 let mark_webhook_processing tx ~id =
   Option.is_some
@@ -2847,13 +2927,11 @@ let count_prunable_webhook_events pool ~cutoff =
 
 let prune_webhook_events_tx tx ~cutoff =
   if is_pg_tx tx then
-    Camavel_db.Query.collect_list ~name:"facture.prune_webhook_events" tx
+    Camavel_db.Query.count_rows ~name:"facture.prune_webhook_events" tx
       prune_webhooks_pg_req cutoff
-    |> List.length
   else
-    Camavel_db.Query.collect_list ~name:"facture.prune_webhook_events" tx
+    Camavel_db.Query.count_rows ~name:"facture.prune_webhook_events" tx
       prune_webhooks_sqlite_req (rfc3339 cutoff)
-    |> List.length
 
 let count_prunable_expired_checkouts pool ~cutoff =
   Int64.to_int
@@ -2866,13 +2944,11 @@ let count_prunable_expired_checkouts pool ~cutoff =
 
 let prune_expired_checkouts_tx tx ~cutoff =
   if is_pg_tx tx then
-    Camavel_db.Query.collect_list ~name:"facture.prune_expired_checkouts" tx
+    Camavel_db.Query.count_rows ~name:"facture.prune_expired_checkouts" tx
       prune_checkouts_pg_req cutoff
-    |> List.length
   else
-    Camavel_db.Query.collect_list ~name:"facture.prune_expired_checkouts" tx
+    Camavel_db.Query.count_rows ~name:"facture.prune_expired_checkouts" tx
       prune_checkouts_sqlite_req (rfc3339 cutoff)
-    |> List.length
 
 let ensure_registered () =
   let module_path = "packages/camavel_facture/store.ml" in
@@ -3011,6 +3087,11 @@ let ensure_registered () =
   reg `Sqlite_only "Camavel_facture.Store.lock_webhook_by_id_sqlite"
     lock_webhook_by_id_sqlite_req;
   reg `Both "Camavel_facture.Store.set_webhook_job_id" set_webhook_job_id_req;
+  reg `Both "Camavel_facture.Store.job_exists" job_exists_req;
+  reg `Postgres_only "Camavel_facture.Store.list_lapsed_open_checkouts_pg"
+    list_lapsed_open_checkouts_pg_req;
+  reg `Sqlite_only "Camavel_facture.Store.list_lapsed_open_checkouts_sqlite"
+    list_lapsed_open_checkouts_sqlite_req;
   reg `Both "Camavel_facture.Store.mark_webhook_processing"
     mark_webhook_processing_req;
   reg `Postgres_only "Camavel_facture.Store.mark_webhook_processed_pg"

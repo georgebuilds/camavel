@@ -29,9 +29,16 @@ let rec rm_rf path =
       Unix.rmdir path)
     else Unix.unlink path
 
+(* Unix socket paths are limited to about 100 bytes, and the macOS temporary
+   directory uses most of them. Dune's Linux sandbox allows only its own
+   temporary directory, which is short. *)
+let short_temp_dir () =
+  let dir = Filename.get_temp_dir_name () in
+  if String.length dir > 40 then "/tmp" else dir
+
 let with_temp_dir prefix fn =
   let dir =
-    Filename.concat "/tmp"
+    Filename.concat (short_temp_dir ())
       (Printf.sprintf "%s_%d_%06x" prefix (Unix.getpid ())
          (Random.bits () land 0xFFFFFF))
   in
@@ -65,6 +72,27 @@ let with_env key value fn =
       | None -> ( try Unix.unsetenv key with _ -> ()))
     fn
 
+(* Runs [fn log] with stderr redirected; [log ()] returns what was printed. *)
+let with_captured_stderr path fn =
+  flush stderr;
+  let saved = Unix.dup ~cloexec:true Unix.stderr in
+  let fd =
+    Unix.openfile path
+      [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_APPEND; Unix.O_CLOEXEC ]
+      0o600
+  in
+  Unix.dup2 ~cloexec:false fd Unix.stderr;
+  Unix.close fd;
+  Fun.protect
+    ~finally:(fun () ->
+      flush stderr;
+      Unix.dup2 ~cloexec:false saved Unix.stderr;
+      Unix.close saved)
+    (fun () ->
+      fn (fun () ->
+          flush stderr;
+          In_channel.with_open_bin path In_channel.input_all))
+
 let free_port () =
   let sock = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
   Fun.protect
@@ -77,6 +105,7 @@ let free_port () =
 
 let worker_script =
   "#!/bin/sh\n\
+   echo \"${CAMAVEL_VITE_ORIGIN:-unset}\" > \"$(dirname \"$0\")/vite_origin\"\n\
    printf 'READY\\n' >&4\n\
    exec python3 -c '\n\
    import socket\n\
@@ -157,6 +186,9 @@ let http_get ~client ?headers url =
 
 let test_supervisor_hot_reload_and_build_failure () =
   with_temp_dir "camavel_dev_run" (fun app_root ->
+      with_env "CAMAVEL_VITE_ORIGIN" None @@ fun () ->
+      with_captured_stderr (Filename.concat app_root "stderr.log")
+      @@ fun stderr_log ->
       with_env "CAMAVEL_RPC_BACKEND" (Some "csexp-fallback") @@ fun () ->
       with_env "DUNE_RPC" None @@ fun () ->
       let dune_root = app_root in
@@ -233,6 +265,16 @@ let test_supervisor_hot_reload_and_build_failure () =
       in
       Alcotest.(check int) "proxied status" 200 resp.status;
       Alcotest.(check string) "proxied body" "proxied" resp.body;
+      (* F-052: this project does not have Vite installed. *)
+      Alcotest.(check bool)
+        "missing Vite is reported" true
+        (contains_sub (stderr_log ()) "Run npm install");
+      Alcotest.(check string)
+        "the worker is not pointed at a Vite server that is not running" "unset"
+        (In_channel.with_open_bin
+           (Filename.concat (Filename.dirname worker_exe) "vite_origin")
+           In_channel.input_all
+        |> String.trim);
       Alcotest.(check bool)
         "stale worker socket removed" false
         (Sys.file_exists stale_worker);
@@ -330,8 +372,14 @@ let test_supervisor_hot_reload_and_build_failure () =
       ignore fail_ref;
       ignore server)
 
-let run_worker_crash_case ~label ~script_opt ~expected_exit =
+let run_worker_crash_case ~vite_script ~label ~script_opt ~expected_exit =
   with_temp_dir ("camavel_dev_crash_" ^ label) (fun app_root ->
+      with_captured_stderr (Filename.concat app_root "stderr.log")
+      @@ fun stderr_log ->
+      Option.iter
+        (write_file ~perm:0o755
+           (Filename.concat app_root "node_modules/.bin/vite"))
+        vite_script;
       with_env "CAMAVEL_RPC_BACKEND" (Some "csexp-fallback") @@ fun () ->
       with_env "DUNE_RPC" None @@ fun () ->
       let dune_root = app_root in
@@ -358,7 +406,7 @@ let run_worker_crash_case ~label ~script_opt ~expected_exit =
           drain_timeout_s = 0.3;
           ready_timeout_s = 1.0;
           swap_park_timeout_s = 1.0;
-          vite_enabled = false;
+          vite_enabled = Option.is_some vite_script;
           vite_port = free_port ();
           json_events = false;
         }
@@ -423,12 +471,16 @@ let run_worker_crash_case ~label ~script_opt ~expected_exit =
           Alcotest.(check string)
             "worker crash exit status" expected_exit status
       | None -> Alcotest.fail "worker crash JSON missing exitStatus");
+      if Option.is_some vite_script then
+        wait_until ~clock ~timeout_s:5.0 ~label:"Vite exit warning" (fun () ->
+            if contains_sub (stderr_log ()) "Vite stopped" then Some ()
+            else None);
       ignore fail_ref;
       ignore server)
 
 let test_supervisor_spawn_error () =
-  run_worker_crash_case ~label:"spawn" ~script_opt:None
-    ~expected_exit:"spawn_error"
+  run_worker_crash_case ~vite_script:(Some "#!/bin/sh\nexit 1\n") ~label:"spawn"
+    ~script_opt:None ~expected_exit:"spawn_error"
 
 let test_supervisor_invalid_direct_host () =
   with_temp_dir "camavel_dev_bad_host" (fun app_root ->

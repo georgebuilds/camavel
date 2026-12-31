@@ -209,6 +209,60 @@ let writer_sink_ops = Eio.Flow.Pi.sink (module Writer_sink)
 let make_writer_sink write_str : Eio.Flow.sink_ty Eio.Resource.t =
   Eio.Resource.T ({ Writer_sink.write_str }, writer_sink_ops)
 
+exception Write_stalled
+
+(* Fails when the peer does not accept any bytes for [timeout_s]. Raising from
+   the writer fiber of [Buf_write.with_flow] cancels the whole connection, so
+   this also covers upgraded WebSocket sessions and event streams. *)
+module Timed_sink = struct
+  type t = {
+    sink : Eio.Flow.sink_ty Eio.Resource.t;
+    clock : float Eio.Time.clock_ty Eio.Resource.t;
+    timeout_s : float;
+    max_batch : int option;
+  }
+
+  let limit_batch max bufs =
+    let rec take left = function
+      | [] -> []
+      | _ when left <= 0 -> []
+      | b :: rest ->
+          let n = Cstruct.length b in
+          if n >= left then [ Cstruct.sub b 0 left ]
+          else b :: take (left - n) rest
+    in
+    take max bufs
+
+  let single_write t bufs =
+    let bufs =
+      match t.max_batch with None -> bufs | Some max -> limit_batch max bufs
+    in
+    match
+      Eio.Time.with_timeout t.clock t.timeout_s (fun () ->
+          Ok (Eio.Flow.single_write t.sink bufs))
+    with
+    | Ok n -> n
+    | Error `Timeout -> raise Write_stalled
+
+  let copy t ~src = Eio.Flow.Pi.simple_copy ~single_write t ~src
+end
+
+let timed_sink_ops = Eio.Flow.Pi.sink (module Timed_sink)
+
+(* A TLS flow writes a complete batch before it returns, so a batch is limited
+   to one record there. Otherwise a slow client that is still reading a large
+   response would look stalled. *)
+let make_timed_sink ~clock ~timeout_s ~is_secure flow :
+    Eio.Flow.sink_ty Eio.Resource.t =
+  Eio.Resource.T
+    ( {
+        Timed_sink.sink = (flow :> Eio.Flow.sink_ty Eio.Resource.t);
+        clock;
+        timeout_s;
+        max_batch = (if is_secure then Some 16_384 else None);
+      },
+      timed_sink_ops )
+
 let has_unsafe_wire_chars s =
   let len = String.length s in
   let rec loop i =
@@ -274,6 +328,8 @@ let wait_client_eof input =
     | exception Eio.Io (Eio.Net.E (Connection_reset _), _) -> ()
   in
   loop ()
+
+let max_unflushed_body_bytes = 65_536
 
 let write_response ~output ?input ?stop ?(unbuffered_stream = false)
     ?(head = false) ~keep_alive (resp : Response.t) =
@@ -348,8 +404,16 @@ let write_response ~output ?input ?stop ?(unbuffered_stream = false)
                   (fun () -> Eio.Promise.await stop_p)
             | None, None -> write sink)
           else
+            (* Wait for the client regularly. Otherwise the whole body collects
+               in memory when it is produced faster than the client reads. *)
+            let unflushed = ref 0 in
             let sink =
-              make_writer_sink (fun chunk -> Resp_io.write_body writer chunk)
+              make_writer_sink (fun chunk ->
+                  Resp_io.write_body writer chunk;
+                  unflushed := !unflushed + String.length chunk;
+                  if !unflushed >= max_unflushed_body_bytes then (
+                    Eio.Buf_write.flush output;
+                    unflushed := 0))
             in
             write sink)
     cohttp_resp output;
@@ -410,7 +474,10 @@ let serve_socket ~sw:_ ~clock ~(config : Config.t) ~socket ~stop
                 flow
             in
             try
-              Eio.Buf_write.with_flow flow @@ fun output ->
+              Eio.Buf_write.with_flow
+                (make_timed_sink ~clock
+                   ~timeout_s:config.idle_keepalive_timeout_s ~is_secure flow)
+              @@ fun output ->
               let rec loop ~is_first =
                 let proceed =
                   if is_first then true

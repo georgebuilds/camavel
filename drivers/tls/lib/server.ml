@@ -61,17 +61,12 @@ let serve ~sw ~env ~http_config ~tls_config ~bind ?redirect_http_port
       let net = (env#net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t) in
       let clock = (env#clock : float Eio.Time.clock_ty Eio.Resource.t) in
       let host, https_port = bind_host_and_port bind in
-      let allowed_hosts =
-        match tls_config.sni_certs with
-        | [] -> None
-        | xs -> Some (List.map fst xs)
-      in
       (match redirect_http_port with
       | None -> ()
       | Some http_port ->
           let redirect_handler =
-            Http_redirect.make_handler ?canonical_host:redirect_canonical_host
-              ?allowed_hosts ~https_port ()
+            Http_redirect.for_server reloader
+              ?canonical_host:redirect_canonical_host ~https_port ()
           in
           Eio.Fiber.fork ~sw:srv_sw (fun () ->
               Camavel_http.Server.serve ~sw:srv_sw ~env ~config:http_config

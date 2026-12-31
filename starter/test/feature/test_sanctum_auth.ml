@@ -160,6 +160,20 @@ let run_authentication_matrix _dialect pool =
   (* A live token authenticates as its owner over a real handler. *)
   let with_token = Client.get client ~headers:(bearer issued) "/api/posts" in
   Client.assert_status 200 with_token;
+  let module Store = Sanctum.Store in
+  let events kind =
+    Store.list_events_for_token pool ~token_id:issued.token.id ~limit:10
+    |> List.filter (fun (ev : Store.event) -> ev.event = kind)
+    |> List.length
+  in
+  Client.assert_status 200
+    (Client.get client ~headers:(bearer issued) "/api/posts");
+  Alcotest.(check int) "single first use" 1 (events Store.First_used);
+  Alcotest.(check bool)
+    "last used recorded" true
+    (Option.is_some
+       (Option.get (Store.find_by_lookup_id pool issued.token.lookup_id))
+         .last_used_at);
   Alcotest.(check int)
     "no Set-Cookie on a bearer response" 0
     (List.length (set_cookie_headers with_token));
@@ -219,6 +233,9 @@ let run_authentication_matrix _dialect pool =
        wrong_hash issued.token.lookup_id);
   let wrong_secret = Client.get client ~headers:(bearer issued) "/api/posts" in
   assert_invalid "wrong secret" wrong_secret;
+  Alcotest.(check int)
+    "wrong secret event" 1
+    (events Store.Refused_wrong_secret);
   (* Restore the hash so the rest of the test can use the token. *)
   exec_sql pool
     (Printf.sprintf
@@ -267,6 +284,11 @@ let run_authentication_matrix _dialect pool =
       Camavel_shared.Route.Method.PATCH post_path ~body:"{}"
   in
   Client.assert_status 403 forbidden;
+  Alcotest.(check bool)
+    "refused ability recorded" true
+    (Store.list_events_for_token pool ~token_id:read_only.token.id ~limit:10
+    |> List.exists (fun (ev : Store.event) -> ev.event = Store.Refused_ability)
+    );
   Alcotest.(check string)
     "ability refusal error" "insufficient_scope"
     (json_string (body_json forbidden) "error");
@@ -538,7 +560,7 @@ let run_password_reset dialect pool =
       ~inertia_assets:
         (Camavel_inertia.Vite.test_stub ~asset_version:"test-v1" ())
       ~password_cost:Auth_harness.fast_password_cost
-      ~notify_password_reset:(fun ~user_id:_ ~email:_ ~reset_url:url ->
+      ~notify_password_reset:(fun ~tx:_ ~user_id:_ ~email:_ ~reset_url:url ->
         reset_url := Some url)
       env
   in

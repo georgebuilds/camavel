@@ -650,6 +650,88 @@ module Checkout = struct
             Ok (`Complete (payment_status, pi_opt))
         | _ -> Ok `Unavailable)
 
+  let mark_session_expired service (cs : Store.checkout_session) =
+    ignore
+      (Camavel_db.Tx.transaction service.pool (fun tx ->
+           Store.mark_checkout_status tx ~id:cs.id ~status:Store.Expired
+             ~now:(now_ptime service.clock) ();
+           Ok ()))
+
+  (* [ttl_s] is only a local limit, so Stripe keeps a session payable for longer.
+     This expires the session at Stripe and records what Stripe reports. *)
+  let close_session_at_stripe service (cs : Store.checkout_session) stripe_id =
+    let path =
+      "/v1/checkout/sessions/"
+      ^ Uri.pct_encode (Ids.Checkout_session_id.to_string stripe_id)
+    in
+    let closed () =
+      mark_session_expired service cs;
+      Ok `Closed
+    in
+    match
+      Client.post_form service.client
+        ~idempotency_key:
+          (* A new key each time: Stripe replays a stored failure for a
+             repeated key, and expiring a session twice is harmless. *)
+          (Ids.Idempotency_key.of_string_exn
+             ("checkout-expire:"
+             ^ Camavel.Uuid_v7.generate_string ~clock:service.clock ()))
+        (path ^ "/expire") []
+    with
+    | Ok _ -> closed ()
+    | Error err when Client.is_retryable_error err -> Error err
+    | Error _ -> (
+        (* Stripe refuses to expire a session that is not open. *)
+        match Client.get service.client path with
+        | Error (Client.Http_error { status = 404; _ }) -> closed ()
+        | Error err -> Error err
+        | Ok json -> (
+            match json_string "status" json with
+            | Some "expired" -> closed ()
+            | Some "complete" ->
+                Ok
+                  (`Complete
+                     (Option.bind (json_string_or_id "subscription" json)
+                        (fun s ->
+                          Result.to_option (Ids.Subscription_id.of_string s))))
+            | _ ->
+                Error
+                  (Client.Decode_error
+                     "Stripe Checkout Session could not be expired")))
+
+  (* Closes the customer's earlier sessions before a replacement is created, so
+     only one of them can be paid. *)
+  let close_lapsed_sessions service ~customer_id ~mode ?subscription_name
+      ?idempotency_key () =
+    let rec loop = function
+      | [] -> Ok ()
+      | (cs : Store.checkout_session) :: rest -> (
+          match cs.stripe_session_id with
+          | None -> loop rest
+          | Some _ when Some cs.idempotency_key = idempotency_key -> loop rest
+          | Some stripe_id -> (
+              match close_session_at_stripe service cs stripe_id with
+              | Error err -> Error (Stripe_api err)
+              | Ok `Closed -> loop rest
+              | Ok (`Complete sub_id) ->
+                  let synced =
+                    match sub_id with
+                    | None -> false
+                    | Some id ->
+                        Option.is_some
+                          (Store.find_subscription_by_stripe_id service.pool id)
+                  in
+                  if mode = Store.Subscription && not synced then
+                    Error
+                      (Invalid_input
+                         "Existing checkout session is already complete; \
+                          awaiting webhook reconciliation")
+                  else loop rest))
+    in
+    loop
+      (Store.list_lapsed_open_checkouts service.pool ~customer_id ~mode
+         ?subscription_name ~now:(now_ptime service.clock) ())
+
   let start_common service ~owner ?customer_email ~mode ?subscription_name
       ~items ?expected_amount ?trial_days ?tax_policy
       ?(automatic_tax = Disabled) ?(tax_id_collection = Disabled)
@@ -705,7 +787,12 @@ module Checkout = struct
                       ~customer_update_name ~payment_method_configuration
                       ~client_reference_id ~success_url ~cancel_url
                   in
+                  let lapsed_step =
+                    close_lapsed_sessions service ~customer_id:customer.id ~mode
+                      ?subscription_name ?idempotency_key ()
+                  in
                   let reservation_step =
+                    Result.bind lapsed_step @@ fun () ->
                     Camavel_db.Tx.transaction service.pool (fun tx ->
                         (* Serialize concurrent checkout creation per customer *)
                         ignore
@@ -1063,18 +1150,67 @@ module Checkout = struct
           match cs.status with
           | Store.Complete -> Confirmed cs
           | Store.Expired | Store.Failed -> Expired cs
-          | Store.Reserved | Store.Open ->
+          | Store.Reserved | Store.Open -> (
               let now = now_ptime service.clock in
-              if Ptime.compare now cs.expires_at >= 0 then Expired cs
-              else Pending_webhook cs)
+              if Ptime.compare now cs.expires_at < 0 then Pending_webhook cs
+              else
+                match
+                  Option.map
+                    (close_session_at_stripe service cs)
+                    cs.stripe_session_id
+                with
+                | None | Some (Ok `Closed) -> Expired cs
+                (* Paid, or not known yet: the webhook settles it. *)
+                | Some (Ok (`Complete _) | Error _) -> Pending_webhook cs))
 end
 
 (* === Canonical Pull Reconciliation === *)
 
+(* Resolve meter IDs before acquiring customer locks. A meter that Stripe will
+   not return, for example because a restricted key cannot read meters, is
+   skipped, and [Store.upsert_subscription] keeps the name it already has. A
+   temporary failure is reported so that the sync is retried, except
+   [after_write], when Stripe has already applied the change. *)
+let resolve_meters ?(after_write = false) service ~many response =
+  Result.bind response (fun json ->
+      let subscriptions = if many then json_list "data" json else [ json ] in
+      let ids =
+        List.concat_map
+          (fun sub ->
+            match json_member "items" sub with
+            | None -> []
+            | Some items ->
+                List.filter_map
+                  (fun item ->
+                    Option.bind (json_member "price" item) (fun price ->
+                        Option.bind
+                          (json_member "recurring" price)
+                          (json_string_or_id "meter")))
+                  (json_list "data" items))
+          subscriptions
+        |> List.sort_uniq String.compare
+      in
+      let rec fetch acc = function
+        | [] -> Ok (json, acc)
+        | id :: rest -> (
+            match
+              Client.get service.client
+                ("/v1/billing/meters/" ^ Uri.pct_encode id)
+            with
+            | Error err when Client.is_retryable_error err ->
+                if after_write then Ok (json, acc) else Error err
+            | Error _ -> fetch acc rest
+            | Ok meter -> (
+                match json_string "event_name" meter with
+                | Some name when name <> "" -> fetch ((id, name) :: acc) rest
+                | _ -> fetch acc rest))
+      in
+      fetch [] ids)
+
 module Reconcile = struct
   type outcome = Processed | Ignored | Failed of string
 
-  let parse_items_from_subscription ~clock json =
+  let parse_items_from_subscription ~meters ~clock json =
     let items_data =
       match json_member "items" json with
       | Some items_obj -> json_list "data" items_obj
@@ -1111,7 +1247,8 @@ module Reconcile = struct
           let meter_event_name =
             Option.bind price_obj (fun po ->
                 Option.bind (json_member "recurring" po) (fun rec_obj ->
-                    json_string "meter" rec_obj))
+                    Option.bind (json_string_or_id "meter" rec_obj) (fun id ->
+                        List.assoc_opt id meters)))
           in
           let quantity =
             if billing_scheme = Subscription.Metered then None
@@ -1149,7 +1286,7 @@ module Reconcile = struct
     in
     loop [] None None items_data
 
-  let sync_subscription_json service tx ~customer_id json =
+  let sync_subscription_json service ~fetched_at ~meters tx ~customer_id json =
     let expected_livemode = Config.livemode (config service) in
     let obj_livemode =
       Option.value ~default:expected_livemode (json_bool "livemode" json)
@@ -1164,7 +1301,9 @@ module Reconcile = struct
               Result.to_option (Money.Currency.of_string s)) )
       with
       | Some stripe_subscription_id, Some stripe_status, Some currency -> (
-          match parse_items_from_subscription ~clock:service.clock json with
+          match
+            parse_items_from_subscription ~meters ~clock:service.clock json
+          with
           | Error code -> Error code
           | Ok (items, item_period_start, item_period_end) -> (
               let raw_sub_name =
@@ -1264,7 +1403,7 @@ module Reconcile = struct
                       ?primary_price_id ?quantity ~currency ?trial_ends_at
                       ?current_period_start ?current_period_end
                       ~cancel_at_period_end ?ends_at ?canceled_at
-                      ?latest_invoice_id ~items ~now ()
+                      ?latest_invoice_id ~items ~now:fetched_at ()
                   in
                   let sync_hook_res =
                     match service.hooks.on_subscription_synced with
@@ -1391,6 +1530,7 @@ module Reconcile = struct
                     | _ -> []
                   in
                   (* Fetch subscription snapshot BEFORE opening DB tx when mode=subscription *)
+                  let fetched_at = now_ptime service.clock in
                   let fetched_sub_res =
                     match stripe_sub_id with
                     | Some sid when String.equal mode_str "subscription" -> (
@@ -1404,6 +1544,7 @@ module Reconcile = struct
                             ("/v1/subscriptions/"
                             ^ Uri.pct_encode (Ids.Subscription_id.to_string sid)
                             )
+                          |> resolve_meters service ~many:false
                         with
                         | Ok sub_json -> Ok (Some sub_json)
                         | Error err ->
@@ -1523,11 +1664,12 @@ module Reconcile = struct
                                     in
                                     let sub_res =
                                       match (fetched_sub_json, cust_opt) with
-                                      | Some sub_json, Some cust
+                                      | Some (sub_json, meters), Some cust
                                         when Option.is_none cust.anonymized_at
                                         -> (
                                           match
-                                            sync_subscription_json service tx
+                                            sync_subscription_json service
+                                              ~fetched_at ~meters tx
                                               ~customer_id:cust.id sub_json
                                           with
                                           | Ok _ -> Ok ()
@@ -1634,6 +1776,7 @@ module Reconcile = struct
         match Ids.Subscription_id.of_string obj_id with
         | Error _ -> Ok (Failed "invalid_subscription_id")
         | Ok _ -> (
+            let fetched_at = now_ptime service.clock in
             match
               Client.get service.client
                 ~query:
@@ -1642,12 +1785,13 @@ module Reconcile = struct
                     ("expand[]", "latest_invoice");
                   ]
                 ("/v1/subscriptions/" ^ Uri.pct_encode obj_id)
+              |> resolve_meters service ~many:false
             with
             | Error api_err ->
                 Error
                   ( failure_code_of_api_error api_err,
                     Client.api_error_to_string api_err )
-            | Ok json -> (
+            | Ok (json, meters) -> (
                 let expected_livemode = Config.livemode (config service) in
                 let obj_livemode =
                   Option.value ~default:expected_livemode
@@ -1676,8 +1820,8 @@ module Reconcile = struct
                             Ok Ignored
                         | Some cust -> (
                             match
-                              sync_subscription_json service tx
-                                ~customer_id:cust.id json
+                              sync_subscription_json service ~fetched_at ~meters
+                                tx ~customer_id:cust.id json
                             with
                             | Ok _ ->
                                 Store.mark_webhook_processed tx ~id:evt.id ~now;
@@ -2197,6 +2341,7 @@ module Reconcile = struct
           if cust_livemode <> expected_livemode then
             Error (Decode_failed "livemode_mismatch")
           else
+            let fetched_at = now_ptime service.clock in
             match
               Client.get service.client
                 ~query:
@@ -2208,9 +2353,10 @@ module Reconcile = struct
                     ("expand[]", "data.latest_invoice");
                   ]
                 "/v1/subscriptions"
+              |> resolve_meters service ~many:true
             with
             | Error err -> Error (Stripe_api err)
-            | Ok subs_list_json -> (
+            | Ok (subs_list_json, meters) -> (
                 match
                   Client.get service.client
                     ~query:
@@ -2293,7 +2439,8 @@ module Reconcile = struct
                                                  "subscription_customer_mismatch")
                                           else
                                             match
-                                              sync_subscription_json service tx
+                                              sync_subscription_json service
+                                                ~fetched_at ~meters tx
                                                 ~customer_id:locked.id sub_json
                                             with
                                             | Ok sub ->
@@ -2524,7 +2671,8 @@ module Subscriptions = struct
              "Cannot mutate a subscription in incomplete_expired status")
     | _ -> Ok ()
 
-  let persist_subscription_response service ~(cust : Store.customer) json =
+  let persist_subscription_response service ~fetched_at ~meters
+      ~(cust : Store.customer) json =
     let expected_livemode = Config.livemode (config service) in
     let obj_livemode =
       Option.value ~default:expected_livemode (json_bool "livemode" json)
@@ -2553,8 +2701,8 @@ module Subscriptions = struct
                 Error Customer_anonymized
             | Some locked -> (
                 match
-                  Reconcile.sync_subscription_json service tx
-                    ~customer_id:locked.id json
+                  Reconcile.sync_subscription_json service ~fetched_at ~meters
+                    tx ~customer_id:locked.id json
                 with
                 | Ok sub -> Ok sub
                 | Error msg -> Error (Stripe_api (Client.Decode_error msg))))
@@ -2675,12 +2823,16 @@ module Subscriptions = struct
     match load_owned_subscription service ~owner ~subscription_id with
     | Error e -> Error e
     | Ok (cust, _sub) -> (
+        let fetched_at = now_ptime service.clock in
         match
           Client.get service.client ~query:expand_fields
             (subscription_path subscription_id)
+          |> resolve_meters service ~many:false
         with
         | Error err -> Error (Stripe_api err)
-        | Ok json -> persist_subscription_response service ~cust json)
+        | Ok (json, meters) ->
+            persist_subscription_response service ~fetched_at ~meters ~cust json
+        )
 
   let mutate_items service ~owner ~subscription_id ~mutations
       ?(proration_behavior = Create_prorations)
@@ -2719,13 +2871,17 @@ module Subscriptions = struct
                         ~scope:"sub_mutate"
                         ~parts:[ Ids.Subscription_id.to_string subscription_id ]
                 in
+                let fetched_at = now_ptime service.clock in
                 match
                   Client.post_form service.client ~idempotency_key:idem
                     (subscription_path subscription_id)
                     fields
+                  |> resolve_meters ~after_write:true service ~many:false
                 with
                 | Error err -> Error (Stripe_api err)
-                | Ok json -> persist_subscription_response service ~cust json)))
+                | Ok (json, meters) ->
+                    persist_subscription_response service ~fetched_at ~meters
+                      ~cust json)))
 
   let resolve_target_item ~(sub : Subscription.t) ?item_id ?price () =
     match item_id with
@@ -2893,13 +3049,17 @@ module Subscriptions = struct
                     ~parts:[ Ids.Subscription_id.to_string subscription_id ]
             in
             let fields = ("cancel_at_period_end", "true") :: expand_fields in
+            let fetched_at = now_ptime service.clock in
             match
               Client.post_form service.client ~idempotency_key:idem
                 (subscription_path subscription_id)
                 fields
+              |> resolve_meters ~after_write:true service ~many:false
             with
             | Error err -> Error (Stripe_api err)
-            | Ok json -> persist_subscription_response service ~cust json))
+            | Ok (json, meters) ->
+                persist_subscription_response service ~fetched_at ~meters ~cust
+                  json))
 
   let cancel_at service ~owner ~subscription_id ~at ?idempotency_key () =
     let now = now_ptime service.clock in
@@ -2928,13 +3088,17 @@ module Subscriptions = struct
                 ("cancel_at", Int64.to_string (ptime_to_unix_s at))
                 :: expand_fields
               in
+              let fetched_at = now_ptime service.clock in
               match
                 Client.post_form service.client ~idempotency_key:idem
                   (subscription_path subscription_id)
                   fields
+                |> resolve_meters ~after_write:true service ~many:false
               with
               | Error err -> Error (Stripe_api err)
-              | Ok json -> persist_subscription_response service ~cust json))
+              | Ok (json, meters) ->
+                  persist_subscription_response service ~fetched_at ~meters
+                    ~cust json))
 
   let cancel_now service ~owner ~subscription_id ?(invoice_now = false)
       ?(prorate = false) () =
@@ -2949,12 +3113,16 @@ module Subscriptions = struct
               @ (if prorate then [ ("prorate", "true") ] else [])
               @ expand_fields
             in
+            let fetched_at = now_ptime service.clock in
             match
               Client.delete service.client ~query
                 (subscription_path subscription_id)
+              |> resolve_meters ~after_write:true service ~many:false
             with
             | Error err -> Error (Stripe_api err)
-            | Ok json -> persist_subscription_response service ~cust json))
+            | Ok (json, meters) ->
+                persist_subscription_response service ~fetched_at ~meters ~cust
+                  json))
 
   let resume service ~owner ~subscription_id ?idempotency_key () =
     match load_owned_subscription service ~owner ~subscription_id with
@@ -3004,13 +3172,17 @@ module Subscriptions = struct
                   else ("cancel_at_period_end", "false")
                 in
                 let fields = cancel_clear_field :: expand_fields in
+                let fetched_at = now_ptime service.clock in
                 match
                   Client.post_form service.client ~idempotency_key:idem
                     (subscription_path subscription_id)
                     fields
+                  |> resolve_meters ~after_write:true service ~many:false
                 with
                 | Error err -> Error (Stripe_api err)
-                | Ok json -> persist_subscription_response service ~cust json))
+                | Ok (json, meters) ->
+                    persist_subscription_response service ~fetched_at ~meters
+                      ~cust json))
 
   let end_trial_now service ~owner ~subscription_id
       ?(proration_behavior = Create_prorations)
@@ -3038,13 +3210,17 @@ module Subscriptions = struct
               ]
               @ expand_fields
             in
+            let fetched_at = now_ptime service.clock in
             match
               Client.post_form service.client ~idempotency_key:idem
                 (subscription_path subscription_id)
                 fields
+              |> resolve_meters ~after_write:true service ~many:false
             with
             | Error err -> Error (Stripe_api err)
-            | Ok json -> persist_subscription_response service ~cust json))
+            | Ok (json, meters) ->
+                persist_subscription_response service ~fetched_at ~meters ~cust
+                  json))
 end
 
 (* === Hosted Stripe Billing Portal === *)
@@ -4139,6 +4315,10 @@ module Webhook = struct
         | _ -> Error "missing event_id")
     | _ -> Error "expected JSON object"
 
+  (* Ten quick attempts, then about one an hour. With jitter this covers a Stripe
+     outage of roughly 26 hours. *)
+  let reconcile_max_attempts = 44
+
   let job_spec service =
     let queue =
       match Config.execution_mode (config service) with
@@ -4146,10 +4326,10 @@ module Webhook = struct
       | Config.Inline_in_request -> Config.default_webhook_queue
     in
     Camavel_db.Jobs.make_spec ~name:job_name ~queue ~payload_version:1
-      ~max_attempts:5 ~lease_s:60.0
+      ~max_attempts:reconcile_max_attempts ~lease_s:60.0
       ~backoff:
         (Camavel_db.Jobs.Exponential
-           { base_s = 5.0; max_s = 300.0; jitter = true })
+           { base_s = 5.0; max_s = 3_600.0; jitter = true })
       ~contract:payload_contract ~encode_json:encode_job_payload
       ~decode_json:decode_job_payload
       ~handler:(fun _pool payload ->
@@ -4272,6 +4452,14 @@ module Webhook = struct
                   let spec = job_spec service in
                   let record_res =
                     Camavel_db.Tx.transaction service.pool (fun tx ->
+                        let enqueue (evt : Store.webhook_event) =
+                          let job_id =
+                            Camavel_db.Jobs.enqueue tx spec
+                              { event_id = evt.stripe_event_id }
+                          in
+                          Store.set_webhook_job_id tx ~id:evt.id ~job_id;
+                          Ok (`Queued (evt, job_id))
+                        in
                         match
                           Store.record_webhook_event tx
                             ~stripe_event_id:env.stripe_event_id
@@ -4289,16 +4477,31 @@ module Webhook = struct
                                      (Reconcile.is_terminal_webhook_status
                                         existing.status) ->
                                 Ok (`Inline existing)
+                            | Config.Jobs_queue _
+                              when not
+                                     (Reconcile.is_terminal_webhook_status
+                                        existing.status) -> (
+                                (* Lock the event so that two redeliveries do
+                                   not both enqueue a job. *)
+                                match
+                                  Store.lock_webhook_event_by_id_tx tx
+                                    ~id:existing.id
+                                with
+                                | Some locked
+                                  when (not
+                                          (Reconcile.is_terminal_webhook_status
+                                             locked.status))
+                                       && not
+                                            (Option.fold ~none:false
+                                               ~some:(fun job_id ->
+                                                 Store.job_exists tx ~job_id)
+                                               locked.job_id) ->
+                                    enqueue locked
+                                | _ -> Ok (`Duplicate existing))
                             | _ -> Ok (`Duplicate existing))
                         | `Recorded evt -> (
                             match exec_mode with
-                            | Config.Jobs_queue _ ->
-                                let job_id =
-                                  Camavel_db.Jobs.enqueue tx spec
-                                    { event_id = evt.stripe_event_id }
-                                in
-                                Store.set_webhook_job_id tx ~id:evt.id ~job_id;
-                                Ok (`Queued (evt, job_id))
+                            | Config.Jobs_queue _ -> enqueue evt
                             | Config.Inline_in_request -> Ok (`Inline evt)))
                   in
                   match record_res with

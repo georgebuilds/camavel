@@ -160,7 +160,15 @@ let run_htmx_and_api _dialect pool =
   Client.assert_html_contains "id=\"auth-form-panel\"" r_fp;
   Client.assert_html_contains "password reset link" r_fp;
 
-  let _rcpt, mail_msg = List.hd (Camavel.Mail.Fake.sent fake_mail) in
+  Alcotest.(check bool)
+    "reset mail waits for a worker" true
+    (Starter_test_support.Queued_mail.run env > 0);
+  let _rcpt, mail_msg =
+    List.find
+      (fun (_, (msg : Camavel.Mail.message)) ->
+        String.ends_with ~suffix:"Reset your password" msg.subject)
+      (Camavel.Mail.Fake.sent fake_mail)
+  in
   let raw_token =
     Result.get_ok (Auth_harness.extract_reset_token_from_mail mail_msg)
   in

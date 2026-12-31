@@ -636,6 +636,23 @@ let check_production_drivers_and_probes ~allow_chaos_probes src =
   let chaos_enabled =
     parse_bool_flag src ~key:"CAMAVEL_ENABLE_CHAOS_PROBES" ~default:false
   in
+  let driver_note =
+    let named =
+      List.filter_map
+        (fun (key, value) ->
+          match value with
+          | Some name when name <> "local" -> Some (key ^ "=" ^ name)
+          | _ -> None)
+        [ ("MAIL_DRIVER", mail_driver); ("STORAGE_DRIVER", storage_driver) ]
+    in
+    if named = [] then ""
+    else
+      Printf.sprintf
+        " This check does not confirm that the application installs the driver \
+         named by %s. An application without a mail transport refuses to start \
+         in production."
+        (String.concat " and " named)
+  in
   if session_driver = Some "memory" || session_driver = Some "in_memory" then
     {
       id;
@@ -707,15 +724,21 @@ let check_production_drivers_and_probes ~allow_chaos_probes src =
         Some
           "Configure S3_BUCKET, AWS_ACCESS_KEY_ID, and AWS_SECRET_ACCESS_KEY.";
     }
-  else if mail_driver = Some "capture" && allow_mail_capture then
+  else if allow_mail_capture then
     {
       id;
-      key = "MAIL_DRIVER";
+      key =
+        (if mail_driver = Some "capture" then "MAIL_DRIVER"
+         else "CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION");
       status = Warn;
       code = "mail_capture_allowed_in_production";
       message =
-        "MAIL_DRIVER=capture is active under \
-         CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION=true.";
+        (if mail_driver = Some "capture" then
+           "MAIL_DRIVER=capture is active under \
+            CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION=true."
+         else
+           "CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION=true lets the application \
+            start without a mail transport and capture mail on disk.");
       remediation =
         Some "Configure SMTP or HTTP mail delivery before public launch.";
     }
@@ -744,8 +767,8 @@ let check_production_drivers_and_probes ~allow_chaos_probes src =
               status = Pass;
               code = "production_drivers_ok";
               message =
-                "Production session, mail, SSR transport, and chaos-probe \
-                 guards verified.";
+                "Production session, SSR transport, and chaos-probe settings \
+                 verified." ^ driver_note;
               remediation = None;
             })
     | None ->
@@ -754,7 +777,9 @@ let check_production_drivers_and_probes ~allow_chaos_probes src =
           key = "SESSION_DRIVER";
           status = Pass;
           code = "production_drivers_ok";
-          message = "Production session, mail, and chaos-probe guards verified.";
+          message =
+            "Production session and chaos-probe settings verified."
+            ^ driver_note;
           remediation = None;
         }
 

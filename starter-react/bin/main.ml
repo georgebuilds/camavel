@@ -277,6 +277,8 @@ let run_smoke () =
         (Camavel.Application.app_name Starter_app.Kernel.app)
         Starter_app.Kernel.canary_summary)
 
+let make_mail = Starter_app.Mail.Mail_transport.make
+
 let run_server () =
   Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
   let dotenv_path = default_dotenv_path () in
@@ -337,7 +339,11 @@ let run_server () =
       Camavel.Shutdown.with_graceful_shutdown ~sw ~clock ~handle_signals:true
         ~drain_timeout_s:cfg.shutdown_drain_s (fun shutdown ->
           let stop_p = Camavel.Shutdown.stop_promise shutdown in
-          Camavel.Env.with_live ~sw ~stdenv ~config:cfg ~shutdown (fun env ->
+          let mail =
+            Camavel.Env.build_mail ~make_mail ~net:stdenv#net ~clock cfg
+          in
+          Camavel.Env.with_live ~sw ~stdenv ~config:cfg ~shutdown ?mail
+            (fun env ->
               Fun.protect
                 ~finally:(fun () ->
                   Eio.Cancel.protect (fun () ->
@@ -360,68 +366,12 @@ let run_server () =
                                    err) );
                           ]
                         "Failed to sweep stale upload temp files");
-                  let job_registry = Starter_app.Jobs.Job_registry.build env in
                   if
                     Camavel.Config.App_env.equal cfg.app_env
                       Camavel.Config.App_env.Development
                   then
                     Eio.Fiber.fork ~sw (fun () ->
-                        let worker_id =
-                          Printf.sprintf "dev-%d" (Unix.getpid ())
-                        in
-                        let rec loop () =
-                          if Eio.Promise.is_resolved stop_p then ()
-                          else
-                            let had_work =
-                              try
-                                match
-                                  Camavel_db.Jobs.claim_next env.db ~worker_id
-                                    ~queues:[ "default"; "mail" ] ~lease_s:30.0
-                                with
-                                | None -> false
-                                | Some rec_ ->
-                                    (match
-                                       Camavel.Telemetry.worker_around_handler
-                                         env.telemetry rec_ (fun () ->
-                                           Camavel_db.Jobs.run_record env.db
-                                             job_registry rec_)
-                                     with
-                                    | Ok () -> ()
-                                    | Error err_msg ->
-                                        Camavel.Telemetry.Log.warn
-                                          ~component:"jobs.dev_worker"
-                                          ~event:"job.failed"
-                                          ~fields:
-                                            [
-                                              ( "jobId",
-                                                `Intlit
-                                                  (Int64.to_string rec_.id) );
-                                              ("jobName", `String rec_.job_name);
-                                              ("error", `String err_msg);
-                                            ]
-                                          "Dev queue worker job failed");
-                                    true
-                              with
-                              | Eio.Cancel.Cancelled _ as exn -> raise exn
-                              | exn ->
-                                  Camavel.Telemetry.Log.warn
-                                    ~component:"jobs.dev_worker"
-                                    ~event:"worker.error"
-                                    ~fields:
-                                      [
-                                        ( "error",
-                                          `String (Printexc.to_string exn) );
-                                      ]
-                                    "Dev queue worker error";
-                                  false
-                            in
-                            if not had_work then
-                              Eio.Fiber.first
-                                (fun () -> Eio.Promise.await stop_p)
-                                (fun () -> Eio.Time.sleep env.clock 0.5);
-                            loop ()
-                        in
-                        loop ());
+                        Starter_app.Jobs.Dev_worker.run env ~stop:stop_p);
                   let inertia_assets =
                     match
                       Camavel_inertia.Vite.resolve
@@ -496,7 +446,7 @@ let () =
   then
     exit
       (Camavel.Worker_cli.run_from_argv ~argv:Sys.argv
-         ~build_registry:Starter_app.Jobs.Job_registry.build ())
+         ~build_registry:Starter_app.Jobs.Job_registry.build ~make_mail ())
   else if
     Array.length Sys.argv >= 2
     && String.equal Sys.argv.(1) "--camavel-schedule-list"
@@ -510,13 +460,17 @@ let () =
   then
     exit
       (Camavel.Schedule_cli.run_tick_from_argv ~argv:Sys.argv
-         ~build_registry:Starter_app.Console.Schedule_kernel.build ())
+         ~build_registry:Starter_app.Console.Schedule_kernel.build ~make_mail ())
   else if
     Array.length Sys.argv >= 2
     && String.equal Sys.argv.(1) "--camavel-schedule-work"
   then
     exit
       (Camavel.Schedule_cli.run_work_from_argv ~argv:Sys.argv
-         ~build_registry:Starter_app.Console.Schedule_kernel.build ())
+         ~build_registry:Starter_app.Console.Schedule_kernel.build ~make_mail ())
   else if Array.mem "--smoke" Sys.argv then run_smoke ()
-  else run_server ()
+  else
+    try run_server ()
+    with Camavel.Env.Mail_transport_required message ->
+      prerr_endline message;
+      exit 3

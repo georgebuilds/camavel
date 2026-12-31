@@ -27,6 +27,8 @@ type t = {
   dbs : (int, (string, stored) Hashtbl.t) Hashtbl.t;
   scripts : (string, string) Hashtbl.t;
   subs : (int, sub_conn) Hashtbl.t;
+  clients : (int, unit -> unit) Hashtbl.t;
+  ignore_ping : bool;
   next_sub_id : int Atomic.t;
   stop_u : unit Eio.Promise.u;
   stop_once : bool Atomic.t;
@@ -249,6 +251,7 @@ let handle_client t sock =
                   loop ())
                 else (
                   (match (cmd, args) with
+                  | "PING", [] when t.ignore_ping -> ()
                   | "PING", [] -> send_val (Resp3.Simple_string "PONG")
                   | "PING", [ msg ] -> send_val (Resp3.Bulk_string msg)
                   | "SLEEP", [ ms_s ] -> (
@@ -619,7 +622,7 @@ let close t =
   if Atomic.compare_and_set t.stop_once false true then
     Eio.Promise.resolve t.stop_u ()
 
-let start ~sw ~net ~clock ?password () =
+let start ~sw ~net ~clock ?password ?(ignore_ping = false) () =
   let listen_sock =
     Eio.Net.listen net ~sw ~backlog:64 ~reuse_addr:true
       (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
@@ -639,6 +642,8 @@ let start ~sw ~net ~clock ?password () =
       dbs = Hashtbl.create 4;
       scripts = Hashtbl.create 16;
       subs = Hashtbl.create 16;
+      clients = Hashtbl.create 16;
+      ignore_ping;
       next_sub_id = Atomic.make 0;
       stop_u;
       stop_once = Atomic.make false;
@@ -649,7 +654,12 @@ let start ~sw ~net ~clock ?password () =
       Eio.Net.run_server ~max_connections:128 ~stop:stop_p
         ~on_error:(fun _ -> ())
         listen_sock
-        (fun sock _addr -> handle_client t sock);
+        (fun sock _addr ->
+          let id = Atomic.fetch_and_add t.next_sub_id 1 in
+          Hashtbl.replace t.clients id (fun () -> Eio.Flow.shutdown sock `All);
+          Fun.protect
+            ~finally:(fun () -> Hashtbl.remove t.clients id)
+            (fun () -> handle_client t sock));
       `Stop_daemon);
   t
 
@@ -676,6 +686,10 @@ let all_string_values t =
 
 let clear_scripts t =
   Stdlib.Mutex.protect t.mu (fun () -> Hashtbl.clear t.scripts)
+
+let drop_clients t =
+  Hashtbl.fold (fun _ drop acc -> drop :: acc) t.clients []
+  |> List.iter (fun drop -> try drop () with _ -> ())
 
 let drop_subscribers t =
   let conns =

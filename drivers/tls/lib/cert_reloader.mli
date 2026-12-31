@@ -22,6 +22,9 @@ val create :
 val current : t -> Tls.Config.server
 (** Lock-free [Atomic.get] read used on every accepted TLS connection. *)
 
+val supports_host : t -> string -> bool
+(** Matches DNS names against the active default and SNI leaf certificates. *)
+
 val generation : t -> int
 val current_fingerprints : t -> (string * string) list
 

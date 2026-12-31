@@ -107,7 +107,8 @@ let resend t ~session ~client_ip =
         Throttle.check_many t.env.Env.db
           ~app_key:t.env.Env.config.Config.app_key ~now
           [
-            (t.throttle_policy.per_ip, client_ip);
+            ( t.throttle_policy.per_ip,
+              Camavel_http.Trusted_proxy.throttle_key client_ip );
             ( t.throttle_policy.per_account,
               User_id.to_string principal.Session.Principal.user_id );
           ]
@@ -122,22 +123,23 @@ let mark_pg_req =
     ~name:"Camavel.Auth.Email_verification.mark_email_verified_pg"
     ~module_path:"packages/camavel/auth_email_verification.ml"
     Caqti_request.Infix.(
-      (Caqti_type.(t2 string string) ->? Caqti_type.string)
+      (Caqti_type.(t3 string string (option string)) ->? Caqti_type.string)
       @@ "UPDATE users SET email_verified_at = COALESCE(email_verified_at, \
-          ?::text::timestamptz) WHERE id = ?::text::uuid RETURNING \
-          to_char(email_verified_at AT TIME ZONE 'UTC', \
-          'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')")
+          ?::text::timestamptz) WHERE id = ?::text::uuid AND email = \
+          COALESCE(?::text,email) RETURNING to_char(email_verified_at AT TIME \
+          ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')")
 
 let mark_sqlite_req =
   Camavel_db.Query_registry.register ~dialects:`Sqlite_only
     ~name:"Camavel.Auth.Email_verification.mark_email_verified_sqlite"
     ~module_path:"packages/camavel/auth_email_verification.ml"
     Caqti_request.Infix.(
-      (Caqti_type.(t2 string string) ->? Caqti_type.string)
+      (Caqti_type.(t3 string string (option string)) ->? Caqti_type.string)
       @@ "UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) \
-          WHERE id = ? RETURNING email_verified_at")
+          WHERE id = ? AND email = COALESCE(?,email) RETURNING \
+          email_verified_at")
 
-let mark_email_verified_tx tx ~now ~user_id =
+let mark_verified tx ~email ~now ~user_id =
   let req =
     match Camavel_db.Tx.dialect tx with
     | Camavel_db.Dialect.Postgres -> mark_pg_req
@@ -145,10 +147,13 @@ let mark_email_verified_tx tx ~now ~user_id =
   in
   match
     Camavel_db.Query.find_opt ~name:"email_verification.mark" tx req
-      (rfc3339 now, User_id.to_string user_id)
+      (rfc3339 now, User_id.to_string user_id, email)
   with
   | Some timestamp -> Ok timestamp
   | None -> Error `Account_not_found
+
+let mark_email_verified_tx tx ~now ~user_id =
+  mark_verified tx ~email:None ~now ~user_id
 
 let singleton_query_param name req =
   let values =
@@ -187,8 +192,8 @@ let verify t ~session req =
                   else
                     let tx_result =
                       Camavel_db.Tx.transaction t.env.Env.db (fun tx ->
-                          mark_email_verified_tx tx ~now:(now_ptime t.env)
-                            ~user_id)
+                          mark_verified tx ~email:(Some email)
+                            ~now:(now_ptime t.env) ~user_id)
                     in
                     match tx_result with
                     | Error `Account_not_found -> Error `Account_not_found

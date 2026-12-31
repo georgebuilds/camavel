@@ -303,6 +303,7 @@ let inspect_entry () : Subcommand_registry.entry =
               | `List xs -> `List (List.map scrub_json xs)
               | other -> other
             in
+            let data = scrub_json data in
             let redact_json_str s =
               try
                 Yojson.Safe.from_string s |> scrub_json |> Yojson.Safe.to_string

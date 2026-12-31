@@ -71,6 +71,20 @@ let effective_conninfo (cfg : config) =
     Uri.remove_query_param cfg.uri "application_name" |> fun u ->
     Uri.add_query_param' u ("application_name", app_name)
   in
+  let uri =
+    List.fold_left
+      (fun uri (key, value) ->
+        match Uri.get_query_param uri key with
+        | Some _ -> uri
+        | None -> Uri.add_query_param' uri (key, value))
+      uri
+      [
+        ("connect_timeout", "5");
+        ("keepalives_idle", "30");
+        ("keepalives_interval", "10");
+        ("keepalives_count", "3");
+      ]
+  in
   Pool.Admin.pg_conninfo_of_uri uri
 
 let matches_queue queues payload =
@@ -145,18 +159,24 @@ let run ~clock ~stop ~on_wakeup ~on_ready ~(config : config) =
   in
   let run_session () =
     let conninfo = effective_conninfo config in
-    let conn = new Postgresql.connection ~conninfo () in
+    let conn =
+      Eio_unix.run_in_systhread (fun () ->
+          new Postgresql.connection ~conninfo ())
+    in
     Fun.protect
       ~finally:(fun () ->
         Eio.Cancel.protect (fun () ->
             Atomic.set connected false;
-            try conn#finish with _ -> ()))
+            try Eio_unix.run_in_systhread (fun () -> conn#finish) with _ -> ()))
       (fun () ->
         if conn#status <> Postgresql.Ok then
           failwith
             ("PostgreSQL listener connect failed: "
             ^ String.trim conn#error_message);
-        let listen_res = conn#exec ("LISTEN " ^ config.channel) in
+        let listen_res =
+          Eio_unix.run_in_systhread (fun () ->
+              conn#exec ("LISTEN " ^ config.channel))
+        in
         if listen_res#status <> Postgresql.Command_ok then
           failwith ("PostgreSQL LISTEN failed: " ^ String.trim listen_res#error);
         let was_connected = Atomic.exchange ever_connected true in
@@ -174,7 +194,7 @@ let run ~clock ~stop ~on_wakeup ~on_ready ~(config : config) =
             match wait_for_readable_or_stop fd with
             | `Stop -> ()
             | `Readable ->
-                conn#consume_input;
+                Eio_unix.run_in_systhread (fun () -> conn#consume_input);
                 let matched = drain_notifies ~conn ~queues:config.queues in
                 if conn#status <> Postgresql.Ok then
                   failwith "PostgreSQL listener connection status became Bad";
@@ -188,7 +208,9 @@ let run ~clock ~stop ~on_wakeup ~on_ready ~(config : config) =
                      sent a FATAL/EOF (e.g. pg_terminate_backend). Probe via a
                      lightweight SELECT 1 to force immediate EOF detection,
                      draining any notifications buffered during the probe. *)
-                  let ping = conn#exec "SELECT 1" in
+                  let ping =
+                    Eio_unix.run_in_systhread (fun () -> conn#exec "SELECT 1")
+                  in
                   if
                     conn#status <> Postgresql.Ok
                     || ping#status <> Postgresql.Tuples_ok
@@ -202,12 +224,14 @@ let run ~clock ~stop ~on_wakeup ~on_ready ~(config : config) =
                     on_wakeup ());
                   session_loop ()
             | `Health_tick ->
-                conn#consume_input;
+                Eio_unix.run_in_systhread (fun () -> conn#consume_input);
                 let matched = drain_notifies ~conn ~queues:config.queues in
                 if matched > 0 then (
                   ignore (Atomic.fetch_and_add listen_wakeups matched);
                   on_wakeup ());
-                let ping = conn#exec "SELECT 1" in
+                let ping =
+                  Eio_unix.run_in_systhread (fun () -> conn#exec "SELECT 1")
+                in
                 if
                   conn#status <> Postgresql.Ok
                   || ping#status <> Postgresql.Tuples_ok

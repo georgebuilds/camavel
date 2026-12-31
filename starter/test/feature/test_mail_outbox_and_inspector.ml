@@ -360,6 +360,28 @@ let test_dev_inspector_nonprod () =
     "non-loopback client_addr allowed when allow_remote_dev=true" 200
     remote_allowed_resp.status;
 
+  (* F-063: a proxy on this machine forwards other people's requests. *)
+  List.iter
+    (fun (name, value) ->
+      let forwarded_req =
+        Camavel_http.Request.make_test ~sw ~client_addr:"127.0.0.1"
+          ~headers:[ (name, value) ]
+          Camavel_shared.Route.Method.GET "/_dev/mail"
+      in
+      Alcotest.(check int)
+        (name ^ " is refused by default")
+        403 (direct_default forwarded_req).status;
+      Alcotest.(check int)
+        (name ^ " is allowed with allow_remote_dev")
+        200 (direct_allow_remote forwarded_req).status)
+    [
+      ("Forwarded", "for=203.0.113.42");
+      ("X-Forwarded-For", "203.0.113.42");
+      ("X-Forwarded-Host", "tunnel.example.test");
+      ("X-Forwarded-Proto", "https");
+      ("X-Real-IP", "203.0.113.42");
+    ];
+
   (* POST /_dev/mail/clear without _method=DELETE returns 405 *)
   let r_bad_clear =
     Client.post_form client "/_dev/mail/clear" [ ("other", "1") ]
@@ -515,7 +537,7 @@ let test_dev_inspector_prod_404 () =
 
   let prod_env =
     make_env ~sw ~stdenv ~clock ~pool ~app_env:Camavel.Config.App_env.Production
-      ~mail_capture_dir:capture_dir ()
+      ~mail_capture_dir:capture_dir ~mail:capture_drv ()
   in
   let check_404_no_store label (resp : Client.test_response) =
     Client.assert_status 404 resp;
@@ -928,6 +950,9 @@ let test_mail_assertions_journey _dialect pool =
       (`Assoc [ ("email", `String "ada@example.com") ])
   in
   Client.assert_status 302 r_fp;
+  Alcotest.(check int)
+    "reset mail is queued" 1
+    (Starter_test_support.Queued_mail.run env);
 
   (* 3. Inspect via Camavel_test.Mail_assertions *)
   Mail_assert.assert_sent_count 3 fake_h;
@@ -1253,6 +1278,29 @@ let run_outbox_claim_reclaim _dialect pool =
   in
   let t0 = 1_700_000_000.0 in
 
+  let busy_id, _ = enqueue 100 in
+  Alcotest.(check bool)
+    "active claim" true
+    (claim ~now_s:(Unix.gettimeofday ()) ~stale_after_s:60.0 busy_id);
+  let registry = Camavel_db.Jobs.Registry.create () in
+  Mail.Outbox.register registry ~config ~mail:fake ~claim_stale_after_s:60.0
+    mailable;
+  let clock = Camavel_db.Pool.Internal.clock pool in
+  let cfg =
+    Camavel_db.Worker.default_config ~once:true ~queues:[ mailable.queue ]
+      (Camavel_db.Pool.dialect pool)
+  in
+  Eio.Switch.run (fun sw ->
+      ignore (Camavel_db.Worker.run ~sw ~clock ~pool ~registry ~config:cfg ()));
+  let attempts =
+    Camavel_db.Query.On_pool.find pool
+      Caqti_request.Infix.(
+        (Caqti_type.int64 ->! Caqti_type.int)
+        @@ "SELECT attempts FROM jobs WHERE id = ?")
+      (Mail.Job_id.to_int64 busy_id)
+  in
+  Alcotest.(check int) "live marker does not consume retry budget" 0 attempts;
+  Mail_assert.assert_sent_count 0 fake_h;
   (* A live claim is not stolen before the configured timeout. *)
   let live_jid, _ = enqueue 101 in
   Alcotest.(check bool)

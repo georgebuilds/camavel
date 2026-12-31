@@ -272,7 +272,11 @@ let test_memory_lru_and_sql_shared () =
       (dialect_name ^ " forget removes")
       None (sql_edge.get ~key:"r");
     sql_edge.put ~key:"flush" ~ttl_s:60.0 "v";
+    let other = Cache.Sql.make ~clock:clock_res ~prefix:"Edge" env1.db in
+    other.put ~key:"flush" ~ttl_s:60.0 "keep";
     sql_edge.flush ();
+    Alcotest.(check (option string))
+      "case distinct prefix" (Some "keep") (other.get ~key:"flush");
     Alcotest.(check (option string))
       (dialect_name ^ " flush clears")
       None
@@ -370,6 +374,34 @@ let test_typed_contract_and_schema_drift () =
       let clock_res = (mock_clock :> float Eio.Time.clock_ty Eio.Resource.t) in
       let l1 = Cache.in_memory ~clock:clock_res ~max_entries:64 () in
       let l2 = Cache.in_memory ~clock:clock_res ~max_entries:64 () in
+      l2.put ~key:"n" ~ttl_s:10. "5";
+      let expired = l2.increment ~key:"n" ~by:3L ~ttl_s:0. in
+      let expired_value = l2.get ~key:"n" in
+      l2.put ~key:"n" ~ttl_s:10. "5";
+      let read, signal = Eio.Promise.create () in
+      let release, finish = Eio.Promise.create () in
+      let lagged =
+        {
+          l2 with
+          get =
+            (fun ~key ->
+              let v = l2.get ~key in
+              if not (Eio.Promise.is_resolved read) then (
+                Eio.Promise.resolve signal ();
+                Eio.Promise.await release);
+              v);
+        }
+      in
+      let raced = Cache.Tiered.make ~l1 ~l2:lagged ~l1_max_ttl_s:5. in
+      Eio.Fiber.both
+        (fun () -> ignore (raced.get ~key:"n"))
+        (fun () ->
+          Eio.Promise.await read;
+          ignore (raced.increment ~key:"n" ~by:1L ~ttl_s:10.);
+          Eio.Promise.resolve finish ());
+      Alcotest.(check (triple int64 (option string) (option string)))
+        "counter expiry and late read" (3L, None, Some "6")
+        (expired, expired_value, raced.get ~key:"n");
       let tiered = Cache.Tiered.make ~l1 ~l2 ~l1_max_ttl_s:5.0 in
       Alcotest.(check bool)
         "tiered over in_memory L2 inherits Process_local" true

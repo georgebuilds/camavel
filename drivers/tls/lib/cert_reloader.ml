@@ -31,6 +31,24 @@ let create ?(now = Ptime_clock.now) ?on_reload ?on_reload_error config =
         }
 
 let current t = (Atomic.get t.active).bundle.tls_server
+
+let supports_host t name =
+  match Result.bind (Domain_name.of_string name) Domain_name.host with
+  | Error _ -> false
+  | Ok host ->
+      let chains =
+        match (Tls.Config.of_server (current t)).own_certificates with
+        | `None -> []
+        | `Single chain -> [ chain ]
+        | `Multiple chains -> chains
+        | `Multiple_default (chain, rest) -> chain :: rest
+      in
+      List.exists
+        (function
+          | leaf :: _, _ -> X509.Certificate.supports_hostname leaf host
+          | _ -> false)
+        chains
+
 let generation t = (Atomic.get t.active).generation
 let current_fingerprints t = (Atomic.get t.active).bundle.leaf_fingerprints
 

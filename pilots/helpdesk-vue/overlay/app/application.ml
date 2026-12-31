@@ -131,39 +131,31 @@ let route_meta : Camavel_shared.Route.Meta.t list =
       Http_lib.Router.scope Routes.Api.bindings;
     ]
 
-let reset_req_counter = Atomic.make 1
-
-let default_notify_password_reset (env : Camavel.Env.t) ~user_id ~email
+let default_notify_password_reset (env : Camavel.Env.t) ~tx ~user_id ~email
     ~reset_url =
-  let uri = Uri.of_string reset_url in
-  let token_opt = Uri.get_query_param uri "token" in
-  match token_opt with
-  | Some reset_token_plain -> (
-      let expires_in_minutes =
-        Result.get_ok (Helpdesk_shared.Ids.Int32_count.of_int 60)
-      in
-      let request_id =
-        Printf.sprintf "req_%d_%d" (Unix.getpid ())
-          (Atomic.fetch_and_add reset_req_counter 1)
-      in
-      let payload : Mail.Password_reset_mail.payload =
-        {
-          user_id;
-          recipient_email = email;
-          reset_token_plain;
-          expires_in_minutes;
-          request_id;
-        }
-      in
-      match
-        Camavel.Mail.send_now ~config:env.config env.mail
+  let result =
+    match Uri.get_query_param (Uri.of_string reset_url) "token" with
+    | None -> Error "the reset URL has no token"
+    | Some reset_token_plain ->
+        let payload : Mail.Password_reset_mail.payload =
+          {
+            user_id;
+            recipient_email = email;
+            reset_token_plain;
+            expires_in_minutes =
+              Result.get_ok (Helpdesk_shared.Ids.Int32_count.of_int 60);
+            request_id = Camavel.Uuid_v7.generate_string ~clock:env.clock ();
+          }
+        in
+        Camavel.Mail.queue_checked ~app_key:env.config.app_key tx
           Mail.Password_reset_mail.mailable payload
-      with
-      | Ok _ -> ()
-      | Error err ->
-          Printf.eprintf "[camavel] password reset mail delivery failed: %s\n%!"
-            (Format.asprintf "%a" Camavel.Mail.pp_error err))
-  | None -> ()
+        |> Result.map_error Camavel.Mail.error_to_string
+  in
+  match result with
+  | Ok (_ : Camavel.Mail.Job_id.t) -> ()
+  | Error reason ->
+      Printf.eprintf "[camavel] password reset mail was not queued: %s\n%!"
+        reason
 
 let raw_canary_summary_from_env () =
   let app_key_raw = Option.value (Sys.getenv_opt "APP_KEY") ~default:"unset" in
@@ -287,6 +279,9 @@ let make_handler ?inertia_assets ?entry_key ?(react_refresh = false)
           ~session ~policy ?form_token req
       with
       | Ok () -> next req
+      | Error `Missing_token when Routes.Web.verifies_multipart_csrf req ->
+          (* The upload handler verifies the multipart field after authorization. *)
+          next req
       | Error err -> Http_lib.Csrf.error_response req err
   in
   let api_csrf_mw next req =

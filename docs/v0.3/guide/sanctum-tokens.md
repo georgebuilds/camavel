@@ -125,7 +125,7 @@ let authenticate ~pool ~app_key ~clock ~principal_of_user_id =
     ~principal_of_user_id ()
 ```
 
-On matched token-enabled routes, the starter checks a client address's bearer failure budget before looking up a token. It uses the address resolved by trusted-proxy middleware and the existing SQL-backed `auth_rate_buckets` table. Twenty failed authentications in a five-minute window exhaust the budget. Further bearer attempts from that address receive JSON `429 rate_limited` with `Retry-After` until the window expires. Successful authentication leaves the failure count in place, and cookie-only requests bypass this budget. Attempts already admitted when the bucket fills can finish. Applications using this middleware need the auth throttle table and must mount it after trusted-proxy resolution.
+On matched token-enabled routes, the starter checks a client address's bearer failure budget before looking up a token. It uses the address resolved by trusted-proxy middleware and the existing SQL-backed `auth_rate_buckets` table. Twenty failed authentications in a five-minute window exhaust the budget. Further bearer attempts from that address receive JSON `429 rate_limited` with `Retry-After` until the window expires. Successful authentication leaves the failure count in place, and cookie-only requests bypass this budget. Attempts already admitted when the bucket fills can finish. Applications using this middleware need the auth throttle table and must mount it after trusted-proxy resolution. Refused attempts with a known token are recorded in `personal_access_token_events`. The plain `Camavel_sanctum.Middleware.authenticate` does not limit those writes, so use `authenticate_with_failure_limit` on public routes. If an audit or last-use write fails, the request continues.
 
 Second, API CSRF skips a request that carries a credential, because a bearer header cannot be attached by a forged form and a cross-origin script request with a custom header needs a preflight Camavel does not answer:
 
@@ -203,7 +203,7 @@ The helper uses the same `Token`, `Store.insert`, and migration as production co
 Two tables are added by the package's own migration source, in a PostgreSQL and a SQLite variant:
 
 - `personal_access_tokens` stores the owner, a public 12-character `lookup_id`, the SHA-256 `token_hash`, the ability array, the origin, the creation and expiry times, the last-used time, and the revocation state. `ON DELETE CASCADE` removes a user's tokens.
-- `personal_access_token_events` stores creation, first use, revocation, rotation, and refusal events. Events outlive pruned token rows and keep their `lookup_id`, so an operator can reconstruct a token's history from the database alone.
+- `personal_access_token_events` stores creation, first use, revocation, rotation, and refusal events. Events outlive pruned token rows and keep their `lookup_id`, so an operator can reconstruct a token's history from the database alone. The middleware records first use once, refreshes last use at most once per minute, and records refused attempts for known tokens. Unknown handles and malformed credentials produce no token event.
 
 A password reset in the full starter revokes all of the account’s unrevoked Sanctum tokens with reason `password_reset` and records one `revoked` audit event per changed token. The password update, browser session revocation, token revocations, and audit events commit together.
 

@@ -599,6 +599,19 @@ let job_spec ~(config : Config.t) ~(mail : Mail_mailable.t)
                     else
                       match find_by_job_id pool row.job_id with
                       | Some fresh when fresh.status = Sent -> Ok false
+                      | Some fresh
+                        when match
+                               Option.bind fresh.driver claim_marker_timestamp
+                             with
+                             | None -> false
+                             | Some claimed_at ->
+                                 let delay_s =
+                                   Float.max 0.01
+                                     (claimed_at +. claim_stale_after_s
+                                    -. Unix.gettimeofday ())
+                                 in
+                                 Camavel_db.Jobs.defer_current ~delay_s ->
+                          Ok false
                       | _ ->
                           Error
                             "Mail delivery is already claimed by another worker"

@@ -48,6 +48,17 @@ val hit :
     [attempts <= rule.max_attempts] or
     [Error (`Rate_limited { scope; retry_after_s })] when exceeded. *)
 
+val reserve_login :
+  Camavel_db.Pool.t ->
+  app_key:Secret.t ->
+  now:Ptime.t ->
+  account_scope:string ->
+  (rule * string) list ->
+  (unit -> unit, [ `Rate_limited of rate_limited ]) result
+(** Reserve all login buckets atomically. Invoke the returned callback once
+    after successful verification to clear the account bucket and refund the
+    other reservations. *)
+
 val check_many :
   Camavel_db.Pool.t ->
   app_key:Secret.t ->

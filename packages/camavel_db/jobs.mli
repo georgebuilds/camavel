@@ -112,6 +112,18 @@ val validate_queue_name : string -> unit
 (** Validates [queue] against [^[a-z0-9][a-z0-9_-]{0,63}$]; raises
     [Invalid_argument] otherwise. *)
 
+val defer_current : delay_s:float -> bool
+(** Request a delayed retry without consuming an attempt. Return [Ok ()] from
+    the handler if this returns [true]. Returns [false] outside a worker or
+    [run_record]. *)
+
+val with_deferral : (unit -> 'a) -> 'a * float option
+(** Worker context for [defer_current]. *)
+
+val defer : Pool.t -> job_id:int64 -> worker_id:string -> delay_s:float -> bool
+(** Release the owned lease, delay availability and refund the attempt
+    atomically. *)
+
 val current_job_id : unit -> int64 option
 val with_job_id : int64 -> (unit -> 'a) -> 'a
 

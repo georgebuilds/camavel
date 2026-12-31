@@ -14,7 +14,8 @@ val make_handler :
   ?password_cost:Camavel.Auth.Password.cost ->
   ?throttle_policy:Camavel.Auth.Throttle.policy ->
   ?notify_password_reset:
-    (user_id:Starter_shared.Ids.User_id.t ->
+    (tx:Camavel_db.Tx.t ->
+    user_id:Starter_shared.Ids.User_id.t ->
     email:string ->
     reset_url:string ->
     unit) ->

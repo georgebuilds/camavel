@@ -40,7 +40,7 @@ Decode Redis settings applicatively from environment variables or parse a `redis
 | `REDIS_CONNECT_TIMEOUT_MS` | `5000` | Socket connect and RESP3 `HELLO 3` timeout in milliseconds |
 | `REDIS_COMMAND_TIMEOUT_MS` | `5000` | Per-command read/write timeout in milliseconds |
 
-For `rediss://` connections, pass a `?tls_upgrader` callback backed by `tls-eio` when constructing `Redis_client.create`. If a `rediss://` URI is provided without `?tls_upgrader`, the driver fails closed instead of falling back to plaintext TCP.
+For `rediss://` connections, install `camavel_driver_tls` and pass the result of `Camavel_driver_tls.tls_upgrader ()` as `~tls_upgrader` to `Redis_client.create`. It verifies the certificate chain against the operating system's trust store, or the bundle in `SSL_CERT_FILE`, and checks that the certificate covers the host name. If a `rediss://` URI is provided without `?tls_upgrader`, the driver fails closed instead of falling back to plaintext TCP.
 
 ```ocaml
 open Camavel_driver_redis
@@ -85,10 +85,9 @@ let wire_redis_backends ~sw ~net ~clock (cfg : Redis_config.t) =
       in
 
       (* 2. Session store storing only SHA-256 cookie token digests *)
-      let session_store =
-        Redis_session_store.create ~prefix:cfg.key_prefix client
-        |> Redis_session_store.to_store
-      in
+      let sessions = Redis_session_store.create ~prefix:cfg.key_prefix client in
+      let session_store = Redis_session_store.to_store sessions in
+      let on_password_reset = Redis_session_store.on_password_reset sessions in
 
       (* 3. Atomic Lua EVALSHA sliding-window rate limiter *)
       let rate_limit_store =
@@ -105,8 +104,10 @@ let wire_redis_backends ~sw ~net ~clock (cfg : Redis_config.t) =
       (* 5. Worker wakeup hook for low-latency job polling on SQLite or PostgreSQL *)
       let wakeup_hook = Redis_wakeup.worker_hook ~net ~clock ~config:cfg () in
 
-      Ok (tiered_cache, session_store, rate_limit_store, broker_res, wakeup_hook)
+      Ok (tiered_cache, session_store, on_password_reset, rate_limit_store, broker_res, wakeup_hook)
 ```
+
+Pass the returned hook to `Camavel.Auth.create ~env ~repo ~on_password_reset ()`. Existing Redis applications must wire this explicitly. The default reset transaction deletes SQL sessions only. If you already have a reset hook, call both with the same transaction and user ID. The Redis hook raises on failure so the password change rolls back. Redis deletions cannot be undone if SQL later rolls back.
 
 Core driver seams remain directly usable in the default workspace without the overlay:
 
@@ -123,6 +124,7 @@ let build_tiered_cache ~clock ~(l2 : Camavel.Cache.t) =
 
 - **Cache locality and single-flight:** `Redis_cache.to_cache` registers `Camavel.Cache.Shared_multi_instance`, supports atomic Lua `INCRBY` + `PEXPIRE`, coalesces concurrent misses per process in `remember`, and flushes only keys matching its prefix via `SCAN` + `UNLINK` instead of `FLUSHDB`.
 - **Sessions:** `Redis_session_store` never stores raw cookie tokens in Redis. Every key is keyed by `Session.sha256_token`, retired token hashes are removed atomically on fixation rotation, idle/absolute/`remember_me` TTL policies match the SQL store, and `Redis_session_store.revoke_user_sessions` revokes every session belonging to a user across all nodes.
+- **Session outages:** A read that finds a closed pooled connection is retried once on a new connection, so a Redis restart does not sign users out. When Redis still cannot be read, the session middleware answers `503` with `Retry-After: 5` and leaves the session cookie unchanged. A custom session driver gets the same behavior by raising `Camavel_http.Session_store.Unavailable`.
 - **Rate limits:** `Redis_rate_limit` executes a single-RTT atomic sorted-set sliding-window Lua script via `EVALSHA` with automatic `NOSCRIPT` fallback to `EVAL` and deterministic `Retry-After` calculations.
 - **Broker reconnect and worker wakeups:** `Redis_broker` maintains a dedicated RESP3 subscriber connection that reconnects with exponential backoff and re-subscribes active channels automatically. `Redis_wakeup.worker_hook` forwards Redis `PUBLISH` wakeups into `Camavel_db.Worker.run ~wakeup_hook`, keeping the SQL table as the durable source of truth.
 

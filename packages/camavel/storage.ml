@@ -206,18 +206,27 @@ let check_no_symlinks confined_root valid_key =
   in
   walk confined_root segments
 
-let write_meta confined_root (meta : object_meta) =
+let generation (stat : Eio.File.Stat.t) =
+  Printf.sprintf "%Ld:%Ld" stat.dev stat.ino
+
+let meta_json id (meta : object_meta) =
+  `Assoc
+    [
+      ("generation", `String id);
+      ("key", `String meta.key);
+      ("sizeBytes", `String (Int64.to_string meta.size_bytes));
+      ("contentType", `String meta.content_type);
+      ("sha256Hex", `String meta.sha256_hex);
+      ("updatedAtSeconds", `Float meta.updated_at_s);
+    ]
+
+let write_meta confined_root (meta : object_meta) ~id ~previous =
   let meta_dir = Eio.Path.(confined_root / ".camavel_meta") in
-  Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 meta_dir;
   let json =
-    `Assoc
-      [
-        ("key", `String meta.key);
-        ("sizeBytes", `String (Int64.to_string meta.size_bytes));
-        ("contentType", `String meta.content_type);
-        ("sha256Hex", `String meta.sha256_hex);
-        ("updatedAtSeconds", `Float meta.updated_at_s);
-      ]
+    match (previous, meta_json id meta) with
+    | Some (old_id, old), `Assoc fields ->
+        `Assoc (("previous", meta_json old_id old) :: fields)
+    | _, json -> json
   in
   let final_meta = meta_path_for confined_root meta.key in
   let tmp_meta =
@@ -235,50 +244,64 @@ let write_meta confined_root (meta : object_meta) =
       Eio.Path.rename tmp_meta final_meta;
       renamed := true)
 
-let read_meta_opt confined_root key =
+let meta_of_json key = function
+  | `Assoc kvs -> (
+      let str k =
+        match List.assoc_opt k kvs with Some (`String s) -> Some s | _ -> None
+      in
+      let flt k =
+        match List.assoc_opt k kvs with
+        | Some (`Float f) -> Some f
+        | Some (`Int n) -> Some (float_of_int n)
+        | _ -> None
+      in
+      match
+        ( str "key",
+          Option.bind (str "sizeBytes") Int64.of_string_opt,
+          str "contentType",
+          str "sha256Hex",
+          flt "updatedAtSeconds" )
+      with
+      | ( Some k,
+          Some size_bytes,
+          Some content_type,
+          Some sha256_hex,
+          Some updated_at_s )
+        when k = key ->
+          Some { key = k; size_bytes; content_type; sha256_hex; updated_at_s }
+      | _ -> None)
+  | _ -> None
+
+(* The current metadata entry, then the one it replaced. *)
+let meta_entries confined_root key =
   let path = meta_path_for confined_root key in
   match Eio.Path.kind ~follow:false path with
   | `Regular_file -> (
       try
-        match Yojson.Safe.from_string (Eio.Path.load path) with
-        | `Assoc kvs -> (
-            let str k =
-              match List.assoc_opt k kvs with
-              | Some (`String s) -> Some s
-              | _ -> None
-            in
-            let flt k =
-              match List.assoc_opt k kvs with
-              | Some (`Float f) -> Some f
-              | Some (`Int n) -> Some (float_of_int n)
-              | _ -> None
-            in
-            match
-              ( str "key",
-                str "sizeBytes" |> Option.map Int64.of_string_opt |> Option.join,
-                str "contentType",
-                str "sha256Hex",
-                flt "updatedAtSeconds" )
-            with
-            | ( Some k,
-                Some size_bytes,
-                Some content_type,
-                Some sha256_hex,
-                Some updated_at_s ) ->
-                Some
-                  {
-                    key = k;
-                    size_bytes;
-                    content_type;
-                    sha256_hex;
-                    updated_at_s;
-                  }
-            | _ -> None)
-        | _ -> None
+        let rec entries = function
+          | `Assoc fields as json ->
+              json
+              :: Option.fold ~none:[] ~some:entries
+                   (List.assoc_opt "previous" fields)
+          | _ -> []
+        in
+        entries (Yojson.Safe.from_string (Eio.Path.load path))
       with
       | Eio.Cancel.Cancelled _ as exn -> raise exn
-      | _ -> None)
-  | _ -> None
+      | _ -> [])
+  | _ -> []
+
+let read_meta_opt confined_root key id =
+  let matches = function
+    | `Assoc fields -> (
+        match List.assoc_opt "generation" fields with
+        | None -> true
+        | Some g -> g = `String id)
+    | _ -> false
+  in
+  Option.bind
+    (List.find_opt matches (meta_entries confined_root key))
+    (meta_of_json key)
 
 let compute_fallback_meta ~clock ~key target =
   let sha_ctx = ref (Digestif.SHA256.init ()) in
@@ -305,11 +328,14 @@ let compute_fallback_meta ~clock ~key target =
     updated_at_s = Eio.Time.now clock;
   }
 
-let read_all_nofollow target =
-  let buf = Buffer.create 4096 in
-  Eio.Path.with_open_in ~follow:false target (fun flow ->
-      Eio.Flow.copy flow (Eio.Flow.buffer_sink buf));
-  Buffer.contents buf
+(* Copying or restoring a storage directory changes every file's generation.
+   The content hash then identifies the metadata that belongs to the file. *)
+let recover_meta ~clock confined_root ~key target =
+  let computed = compute_fallback_meta ~clock ~key target in
+  meta_entries confined_root key
+  |> List.filter_map (meta_of_json key)
+  |> List.find_opt (fun m -> String.equal m.sha256_hex computed.sha256_hex)
+  |> Option.value ~default:computed
 
 let with_local_subtree ~fs ~root fn =
   let root_path, _tmp_dir = ensure_local_dirs ~fs ~root in
@@ -326,6 +352,46 @@ let ensure_parent_dirs target =
   match Eio.Path.split target with
   | Some (dir, _) -> Eio.Path.mkdirs ~exists_ok:true ~perm:0o750 dir
   | None -> ()
+
+(* POSIX record locks coordinate processes. Fibers in one process share
+   the lock owner, so also serialize them before opening the lock file. *)
+let publication_locks = Array.init 64 (fun _ -> Eio.Mutex.create ())
+
+let with_publication_lock root key fn =
+  let n = Hashtbl.hash key mod Array.length publication_locks in
+  let dir = Eio.Path.(root / ".camavel_meta") in
+  Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 dir;
+  let path = Eio.Path.(dir / Printf.sprintf ".lock-%d" n) in
+  Eio.Mutex.use_rw ~protect:true publication_locks.(n) (fun () ->
+      Eio.Path.with_open_out ~follow:false ~create:(`Or_truncate 0o600) path
+        (fun file ->
+          Option.iter
+            (fun fd ->
+              Eio_unix.Fd.use_exn "storage publication" fd (fun raw ->
+                  Eio_unix.run_in_systhread (fun () ->
+                      Unix.lockf raw Unix.F_LOCK 0)))
+            (Eio_unix.Resource.fd_opt file);
+          fn ()))
+
+let publish ~clock root src target (meta : object_meta) =
+  with_publication_lock root meta.key (fun () ->
+      let previous =
+        match Eio.Path.kind ~follow:false target with
+        | `Regular_file ->
+            let old_id = generation (Eio.Path.stat ~follow:false target) in
+            let old =
+              match read_meta_opt root meta.key old_id with
+              | Some old -> old
+              | None -> recover_meta ~clock root ~key:meta.key target
+            in
+            Some (old_id, old)
+        | _ -> None
+      in
+      let id = generation (Eio.Path.stat ~follow:false src) in
+      (* The payload rename commits the matching metadata generation. *)
+      write_meta root meta ~id ~previous;
+      ensure_parent_dirs target;
+      Eio.Path.rename src target)
 
 module Local = struct
   let make ~fs ~clock ~root =
@@ -391,17 +457,7 @@ module Local = struct
                                 updated_at_s = Eio.Time.now clock;
                               }
                             in
-                            write_meta confined_root meta;
-                            (try
-                               ensure_parent_dirs target;
-                               Eio.Path.rename tmp_path target
-                             with exn ->
-                               Eio.Cancel.protect (fun () ->
-                                   try
-                                     Eio.Path.unlink ~missing_ok:true
-                                       (meta_path_for confined_root valid_key)
-                                   with _ -> ());
-                               raise exn);
+                            publish ~clock confined_root tmp_path target meta;
                             Ok meta))
           with
           | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -410,44 +466,6 @@ module Local = struct
     let put ~key ~content_type data =
       let src = Eio.Flow.string_source data in
       put_stream ~key ~content_type (src :> Eio.Flow.source_ty Eio.Resource.t)
-    in
-    let get ~key =
-      match validate_key key with
-      | Error (`Invalid_key k) -> Error (`Invalid_key k)
-      | Ok valid_key -> (
-          try
-            with_existing_local_subtree ~fs ~root
-              ~on_missing:(fun () -> Error (`Not_found valid_key))
-              (fun confined_root ->
-                match check_no_symlinks confined_root valid_key with
-                | Error _ as err -> err
-                | Ok () -> (
-                    let target = Eio.Path.(confined_root / valid_key) in
-                    match Eio.Path.kind ~follow:false target with
-                    | `Regular_file ->
-                        let data = read_all_nofollow target in
-                        let meta =
-                          match read_meta_opt confined_root valid_key with
-                          | Some m -> m
-                          | None ->
-                              {
-                                key = valid_key;
-                                size_bytes = Int64.of_int (String.length data);
-                                content_type = "application/octet-stream";
-                                sha256_hex =
-                                  Digestif.SHA256.(digest_string data |> to_hex);
-                                updated_at_s = Eio.Time.now clock;
-                              }
-                        in
-                        Ok (data, meta)
-                    | `Symbolic_link ->
-                        Error
-                          (`Io_error
-                             ("Symlink rejected in storage path: " ^ valid_key))
-                    | _ -> Error (`Not_found valid_key)))
-          with
-          | Eio.Cancel.Cancelled _ as exn -> raise exn
-          | exn -> Error (`Io_error (Printexc.to_string exn)))
     in
     let with_stream :
         'a.
@@ -468,20 +486,37 @@ module Local = struct
                     let target = Eio.Path.(confined_root / valid_key) in
                     match Eio.Path.kind ~follow:false target with
                     | `Regular_file ->
-                        let meta =
-                          match read_meta_opt confined_root valid_key with
-                          | Some m -> m
-                          | None ->
-                              compute_fallback_meta ~clock ~key:valid_key target
+                        let rec snapshot () =
+                          match
+                            Eio.Path.with_open_in ~follow:false target
+                              (fun flow ->
+                                let id = generation (Eio.File.stat flow) in
+                                let meta =
+                                  match
+                                    read_meta_opt confined_root valid_key id
+                                  with
+                                  | Some m -> Some m
+                                  | None ->
+                                      let fallback =
+                                        recover_meta ~clock confined_root
+                                          ~key:valid_key target
+                                      in
+                                      if
+                                        generation
+                                          (Eio.Path.stat ~follow:false target)
+                                        = id
+                                      then Some fallback
+                                      else None
+                                in
+                                Option.map
+                                  (fn
+                                     (flow :> Eio.Flow.source_ty Eio.Resource.t))
+                                  meta)
+                          with
+                          | Some result -> Ok result
+                          | None -> snapshot ()
                         in
-                        let result =
-                          Eio.Path.with_open_in ~follow:false target
-                            (fun flow ->
-                              fn
-                                (flow :> Eio.Flow.source_ty Eio.Resource.t)
-                                meta)
-                        in
-                        Ok result
+                        snapshot ()
                     | `Symbolic_link ->
                         Error
                           (`Io_error
@@ -490,6 +525,12 @@ module Local = struct
           with
           | Eio.Cancel.Cancelled _ as exn -> raise exn
           | exn -> Error (`Io_error (Printexc.to_string exn)))
+    in
+    let get ~key =
+      with_stream ~key (fun flow meta ->
+          let buf = Buffer.create 4096 in
+          Eio.Flow.copy flow (Eio.Flow.buffer_sink buf);
+          (Buffer.contents buf, meta))
     in
     let exists ~key =
       match validate_key key with
@@ -527,9 +568,10 @@ module Local = struct
                 | Error _ as err -> err
                 | Ok () ->
                     let target = Eio.Path.(confined_root / valid_key) in
-                    Eio.Path.unlink ~missing_ok:true target;
-                    Eio.Path.unlink ~missing_ok:true
-                      (meta_path_for confined_root valid_key);
+                    with_publication_lock confined_root valid_key (fun () ->
+                        Eio.Path.unlink ~missing_ok:true target;
+                        Eio.Path.unlink ~missing_ok:true
+                          (meta_path_for confined_root valid_key));
                     Ok ())
           with
           | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -719,18 +761,8 @@ let store_staged svc ?namespace (staged : Camavel_http.Multipart.staged_file) =
                           updated_at_s = Eio.Time.now clock;
                         }
                       in
-                      write_meta confined_root meta;
-                      (try
-                         ensure_parent_dirs target;
-                         Eio.Path.rename src target;
-                         staged.mark_promoted ()
-                       with exn ->
-                         Eio.Cancel.protect (fun () ->
-                             try
-                               Eio.Path.unlink ~missing_ok:true
-                                 (meta_path_for confined_root valid_key)
-                             with _ -> ());
-                         raise exn);
+                      publish ~clock confined_root src target meta;
+                      staged.mark_promoted ();
                       Ok (key, meta))
             with
             | Eio.Cancel.Cancelled _ as exn ->

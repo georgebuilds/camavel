@@ -13,6 +13,7 @@ type t = {
   poison_slot : bool ref;
   mutable state : state;
   mutable next_savepoint : int;
+  mutable statement_error : (string option * Caqti_error.t) option;
 }
 
 type isolation = [ `Read_committed | `Repeatable_read | `Serializable ]
@@ -95,6 +96,8 @@ let run_call ?(emit_observer = true) (tx : t) ~op ?name
       v
   | Error err ->
       tx.state <- Open_idle;
+      if dialect = Dialect.Postgres && Option.is_none tx.statement_error then
+        tx.statement_error <- Some (name, (err :> Caqti_error.t));
       emit ~outcome:(Observer.Failed (Caqti_error.show err));
       Error.raise_caqti ?query_name:name err
   | exception (Eio.Cancel.Cancelled _ as exn) ->
@@ -171,6 +174,7 @@ let transaction ?isolation ?sqlite_mode (pool : Pool.t)
           poison_slot;
           state = Open_idle;
           next_savepoint = 0;
+          statement_error = None;
         }
       in
       Fun.protect
@@ -196,6 +200,19 @@ let transaction ?isolation ?sqlite_mode (pool : Pool.t)
           | Ok v -> (
               match tx.state with
               | Open_idle -> (
+                  (match tx.statement_error with
+                  | None -> ()
+                  | Some (name, err) -> (
+                      (* Client decoding failures leave the transaction usable.
+                         A failed server transaction refuses a savepoint. *)
+                      match
+                        Pool.Internal.exec_oneshot conn
+                          "SAVEPOINT camavel_commit_check"
+                      with
+                      | Ok () -> ()
+                      | Error _ ->
+                          rollback_tx_protected tx;
+                          Error.raise_caqti ?query_name:name err));
                   tx.state <- Committing;
                   match Pool.Internal.exec_oneshot conn "COMMIT" with
                   | Ok () ->
@@ -236,6 +253,7 @@ let transaction ?isolation ?sqlite_mode (pool : Pool.t)
                   raise (Error.Tx_closed { tx_id; op = "COMMIT" }))))
 
 let savepoint (tx : t) (f : t -> ('a, 'e) result) : ('a, 'e) result =
+  let previous_error = tx.statement_error in
   tx.next_savepoint <- tx.next_savepoint + 1;
   let sp = Printf.sprintf "sp_%d" tx.next_savepoint in
   run_call ~emit_observer:false tx ~op:("SAVEPOINT " ^ sp) ~name:"SAVEPOINT"
@@ -268,7 +286,9 @@ let savepoint (tx : t) (f : t -> ('a, 'e) result) : ('a, 'e) result =
                 | _ -> false
               with _ -> false
             in
-            if ok then tx.state <- Open_idle
+            if ok then (
+              tx.statement_error <- previous_error;
+              tx.state <- Open_idle)
             else (
               tx.state <- Poisoned "savepoint_rollback_failed";
               tx.poison_slot := true)

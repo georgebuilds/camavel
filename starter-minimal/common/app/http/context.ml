@@ -3,6 +3,7 @@ type t = {
   inertia : Camavel_inertia.Config.t;
   auth : Camavel.Auth.t;
   notify_password_reset :
+    tx:Camavel_db.Tx.t ->
     user_id:Starter_shared.Ids.User_id.t ->
     email:string ->
     reset_url:string ->

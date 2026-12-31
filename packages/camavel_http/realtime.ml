@@ -515,7 +515,7 @@ let websocket ~hub ?(initial_channels = []) ~principal req =
                                         (fun () ->
                                           Hashtbl.replace subs channel sub);
                                       Hub.Internal.incr_sub hub;
-                                      Bounded_queue.push queue
+                                      send_raw
                                         (ws_text_frame
                                            (ws_json_ack ~typ:"subscribed"
                                               ~channel));
@@ -542,7 +542,7 @@ let websocket ~hub ?(initial_channels = []) ~principal req =
                                                           true))
                                                   in
                                                   if keep then
-                                                    Bounded_queue.push queue
+                                                    send_raw
                                                       (ws_text_frame
                                                          (ws_json_event ev)))
                                                 evs

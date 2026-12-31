@@ -8,13 +8,22 @@ Tests that camavel new emits (generate_opam_files true), bounded framework SemVe
   $ camavel new ./vue-bounds-app --db sqlite --json > /dev/null
   $ camavel new ./melange-bounds-app --melange --db sqlite --json > /dev/null
 
+  $ camavel new ./react-bounds-app --react --db sqlite --json > /dev/null
+  $ camavel new ./minimal-bounds-app --minimal --db sqlite --json > /dev/null
+
   $ python3 - <<'PY'
   > from pathlib import Path
-  > for app, is_melange in [("vue-bounds-app", False), ("melange-bounds-app", True)]:
+  > for app, is_melange in [("minimal-bounds-app", False), ("react-bounds-app", False), ("vue-bounds-app", False), ("melange-bounds-app", True)]:
   >     root = Path(app)
   >     dp = (root / "dune-project").read_text(encoding="utf-8")
   >     opam = (root / f"{app}.opam").read_text(encoding="utf-8")
   >     assert "(generate_opam_files true)" in dp, f"{app}: missing generate_opam_files"
+  >     for addon in ["camavel_sanctum", "camavel_facture"]:
+  >         if app == "minimal-bounds-app":
+  >             assert addon not in dp and addon not in opam
+  >         else:
+  >             assert f"({addon} (and (>= 0.3.0) (< 0.4.0)))" in dp, (app, addon)
+  >             assert f'"{addon}" {{>= "0.3.0" & < "0.4.0"}}' in opam, (app, addon)
   >     for pkg in [
   >         "camavel",
   >         "camavel_shared",

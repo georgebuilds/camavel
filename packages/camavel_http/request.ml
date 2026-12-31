@@ -99,7 +99,9 @@ let with_mounted_path ~prefix ~path t =
 let query t = t.query
 
 let query_param t name =
-  match List.assoc_opt name t.query with Some (v :: _) -> Some v | _ -> None
+  match List.assoc_opt name t.query with
+  | Some (_ :: _ as parts) -> Some (String.concat "," parts)
+  | _ -> None
 
 let headers t = t.headers
 let header t name = Headers.get t.headers name

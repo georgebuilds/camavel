@@ -44,5 +44,12 @@ val update_password_hash :
   password_hash:string ->
   unit
 
+val rehash :
+  Camavel_db.Tx.t ->
+  user_id:Starter_shared.Ids.User_id.t ->
+  expected:string ->
+  password_hash:Camavel.Auth.Password.encoded_hash ->
+  unit
+
 val auth_repository : Camavel.Auth.repository
 val ensure_registered : unit -> unit

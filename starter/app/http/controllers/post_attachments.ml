@@ -283,72 +283,95 @@ let handle_store ~surface (ctx : Context.t) principal post_id req =
               | Error err ->
                   bad_multipart_response ~surface ctx ~principal ~post req err
               | Ok parsed -> (
-                  match Requests.Upload_attachment.validate parsed with
-                  | Error errs ->
+                  let csrf =
+                    match surface with
+                    | Web | Api -> Ok ()
+                    | Html_htmx ->
+                        let form_token =
+                          List.assoc_opt Http.Csrf.form_field_name parsed.fields
+                        in
+                        Http.Csrf.verify ~session:(Context.session_exn req)
+                          ~allowed_origins:ctx.env.config.allowed_origins
+                          ?form_token req
+                  in
+                  match csrf with
+                  | Error err ->
                       Http.Multipart.cleanup_all parsed;
-                      validation_error_response ~surface ctx ~principal ~post
-                        req errs
-                  | Ok validated -> (
-                      match
-                        Camavel.Storage.store_staged ctx.env.storage
-                          ~namespace:"attachments" validated.file
-                      with
-                      | Error (`Quota_exceeded limit) ->
+                      Http.Csrf.error_response req err
+                  | Ok () -> (
+                      match Requests.Upload_attachment.validate parsed with
+                      | Error errs ->
                           Http.Multipart.cleanup_all parsed;
-                          payload_too_large_response ~surface ctx ~principal
-                            ~post req
-                            (Http.Multipart.File_too_large
-                               { field_name = "file"; max_file_bytes = limit })
-                      | Error _ ->
-                          Http.Multipart.cleanup_all parsed;
-                          Http.Response.text Http.Status.internal_server_error
-                            "Failed to store uploaded file"
-                      | Ok (storage_key, _meta) -> (
+                          validation_error_response ~surface ctx ~principal
+                            ~post req errs
+                      | Ok validated -> (
                           match
-                            persist_promoted_attachment ~env:ctx.env ~principal
-                              ~active_team:ctx.default_team_slug ~post_id
-                              ~storage_key ~validated ()
+                            Camavel.Storage.store_staged ctx.env.storage
+                              ~namespace:"attachments" validated.file
                           with
-                          | Error `Not_found -> not_found_response ~surface
-                          | Error (`Forbidden err) ->
-                              Camavel.Gate.to_response req err
-                          | Error (`Validation errs) ->
-                              validation_error_response ~surface ctx ~principal
-                                ~post req errs
-                          | Ok created -> (
-                              match surface with
-                              | Api ->
-                                  let dto = Models.Attachments.to_dto created in
-                                  Http.Response.json Http.Status.created
-                                    (Http.Contract_yojson.encode
-                                       Posts_contract.attachment_dto dto)
-                              | Web ->
-                                  let session = Context.session_exn req in
-                                  Http.Session.put_flash_message session
-                                    ~level:`Success "Attachment uploaded.";
-                                  Http.Response.redirect
-                                    ~status:Http.Status.see_other
-                                    (Route.url Web_paths.posts_edit post_id)
-                                  |> Http.Response.add_vary "X-Inertia"
-                              | Html_htmx ->
-                                  let session = Context.session_exn req in
-                                  if Html.is_htmx_fragment req then
-                                    let vm =
-                                      attachments_vm_for_post ctx ~principal
-                                        ~session
-                                        ~flash_success:"Attachment uploaded."
-                                        post
-                                    in
-                                    Http.Response.html Http.Status.ok
-                                      (Views.Posts_html
-                                       .render_attachments_partial vm)
-                                  else (
-                                    Http.Session.put_flash_message session
-                                      ~level:`Success "Attachment uploaded.";
-                                    Http.Response.redirect
-                                      ~status:Http.Status.see_other
-                                      (Route.url Web_paths.html_posts_edit
-                                         post_id)))))))))
+                          | Error (`Quota_exceeded limit) ->
+                              Http.Multipart.cleanup_all parsed;
+                              payload_too_large_response ~surface ctx ~principal
+                                ~post req
+                                (Http.Multipart.File_too_large
+                                   {
+                                     field_name = "file";
+                                     max_file_bytes = limit;
+                                   })
+                          | Error _ ->
+                              Http.Multipart.cleanup_all parsed;
+                              Http.Response.text
+                                Http.Status.internal_server_error
+                                "Failed to store uploaded file"
+                          | Ok (storage_key, _meta) -> (
+                              match
+                                persist_promoted_attachment ~env:ctx.env
+                                  ~principal ~active_team:ctx.default_team_slug
+                                  ~post_id ~storage_key ~validated ()
+                              with
+                              | Error `Not_found -> not_found_response ~surface
+                              | Error (`Forbidden err) ->
+                                  Camavel.Gate.to_response req err
+                              | Error (`Validation errs) ->
+                                  validation_error_response ~surface ctx
+                                    ~principal ~post req errs
+                              | Ok created -> (
+                                  match surface with
+                                  | Api ->
+                                      let dto =
+                                        Models.Attachments.to_dto created
+                                      in
+                                      Http.Response.json Http.Status.created
+                                        (Http.Contract_yojson.encode
+                                           Posts_contract.attachment_dto dto)
+                                  | Web ->
+                                      let session = Context.session_exn req in
+                                      Http.Session.put_flash_message session
+                                        ~level:`Success "Attachment uploaded.";
+                                      Http.Response.redirect
+                                        ~status:Http.Status.see_other
+                                        (Route.url Web_paths.posts_edit post_id)
+                                      |> Http.Response.add_vary "X-Inertia"
+                                  | Html_htmx ->
+                                      let session = Context.session_exn req in
+                                      if Html.is_htmx_fragment req then
+                                        let vm =
+                                          attachments_vm_for_post ctx ~principal
+                                            ~session
+                                            ~flash_success:
+                                              "Attachment uploaded."
+                                            post
+                                        in
+                                        Http.Response.html Http.Status.ok
+                                          (Views.Posts_html
+                                           .render_attachments_partial vm)
+                                      else (
+                                        Http.Session.put_flash_message session
+                                          ~level:`Success "Attachment uploaded.";
+                                        Http.Response.redirect
+                                          ~status:Http.Status.see_other
+                                          (Route.url Web_paths.html_posts_edit
+                                             post_id))))))))))
 
 let store_web ctx principal post_id req =
   handle_store ~surface:Web ctx principal post_id req

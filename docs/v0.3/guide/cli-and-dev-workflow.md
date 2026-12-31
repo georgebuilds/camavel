@@ -48,6 +48,10 @@ Inside `camavel_cli`, `Dev_supervisor` coordinates the entire reload loop:
 4. Hands off a fresh Unix domain socket (`CAMAVEL_LISTEN_FD`) and readiness pipe (`CAMAVEL_READY_FD`) to each worker generation, waiting for `READY\n` before atomically flipping traffic and draining the previous worker.
 5. Serves an auto-reloading HTML or JSON `500` compile-error overlay (backed by `/_dev/events` SSE) whenever a build error occurs, recovering automatically as soon as you save a valid file.
 
+When Vite is not installed or stops, `camavel dev` prints a warning, emits a `vite_unavailable` or `vite_exited` event with `--json-events`, and keeps the backend running. Run `npm install` in a new project before you start it. Use `--no-vite` when you do not need the frontend.
+
+`camavel new --force` writes the template into an existing directory and keeps an existing `.env` file unchanged. New `.env` files are readable by their owner only.
+
 ## Interactive REPL (`camavel tinker`)
 
 Launch an interactive `dune utop` session preloaded with your application library and `Camavel.Dev` helpers:
@@ -98,9 +102,15 @@ camavel queue:retry 7 --json
 camavel queue:retry --all --queue mail --json
 ```
 
+A one-shot worker reports a database claim or completion failure as an error. Long-running workers log the failure and continue polling. If completion failed, the job remains eligible for recovery after its lease expires. Each claim has a distinct owner in `jobs.leased_by`. Worker events still report the configured worker ID. Custom workers using `Jobs.claim_next` directly should supply a unique owner per claim and reuse it for renewal and finalization.
+
 When `SIGTERM` or `SIGINT` arrives, `camavel queue:work` forwards the signal to the application worker process, stops claiming new jobs immediately, waits up to `--drain-timeout-s` for active handlers to complete, and releases leases cleanly with decremented `attempts` if a slow handler exceeds the drain budget.
 
 ## Task scheduler (`camavel schedule:*`)
+
+A task waiting for capacity gets its full overlap lease at dispatch. The scheduler renews the lease while the task runs. Lease errors count as failures, and a competing claim counts as an overlap skip.
+
+`schedule:work` starts each minute's tasks on time, even when a task from an earlier minute is still running. All ticks share the `--max-concurrency` limit. A task registered with `Without_overlapping` is reported as `skipped_overlapping` while an earlier run is still running or waiting. A task that allows overlaps can run several times at once, so make sure that it is safe to do so.
 
 Inspect, evaluate, or continuously run cron-scheduled inline tasks and recurring background jobs with compare-and-set overlap leases (`scheduler_leases`) and PostgreSQL advisory-lock fast paths:
 

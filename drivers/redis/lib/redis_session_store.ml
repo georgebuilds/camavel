@@ -77,7 +77,11 @@ let load_or_create t ~clock ~cookie_value =
         Camavel_http.Session_store.Driver.fresh_at ~now_s
       in
       match Redis_client.get t.client key with
-      | Error _ | Ok None -> Camavel_http.Session_store.Driver.fresh_at ~now_s
+      | Error err ->
+          raise
+            (Camavel_http.Session_store.Unavailable
+               (Redis_client.error_to_string err))
+      | Ok None -> Camavel_http.Session_store.Driver.fresh_at ~now_s
       | Ok (Some raw_json) -> (
           match Yojson.Safe.from_string raw_json with
           | exception Yojson.Json_error _ -> drop_and_fresh ()
@@ -186,12 +190,15 @@ let persist t ~clock sess =
             in
             let px_ms = Int64.mul (Int64.of_int rem_s) 1000L in
             match
-              Redis_client.set t.client ~px_ms (sess_key t current_hash)
+              Redis_client.set t.client ~px_ms
+                ~xx:(Camavel_http.Session.loaded_from_store sess && retired = [])
+                (sess_key t current_hash)
                 (Yojson.Safe.to_string envelope)
             with
             | Error err ->
                 Error (`Store_error (Redis_client.error_to_string err))
-            | Ok _ ->
+            | Ok false -> Ok ""
+            | Ok true ->
                 (match principal with
                 | None -> ()
                 | Some p ->
@@ -249,3 +256,8 @@ let revoke_user_sessions ?except_token_hash t ~user_id =
       Error
         (Redis_client.Protocol
            (Resp3.Protocol_error "Unexpected SMEMBERS reply"))
+
+let on_password_reset t (_tx : Camavel_db.Tx.t) ~user_id =
+  match revoke_user_sessions t ~user_id with
+  | Ok _ -> ()
+  | Error _ -> failwith "Redis session revocation failed during password reset"

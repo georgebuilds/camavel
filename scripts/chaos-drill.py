@@ -302,7 +302,8 @@ x-app-common: &app-common
     SECURE_COOKIES: "true"
     TRUSTED_PROXIES: "{subnet}"
     CAMAVEL_ALLOW_LOCAL_HTTPS: "true"
-    MAIL_DRIVER: smtp
+    MAIL_DRIVER: capture
+    CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION: "true"
     PUBLIC_DIR: /srv/camavel/public
     STORAGE_LOCAL_ROOT: /srv/camavel/storage/app
     MAIL_CAPTURE_DIR: /srv/camavel/storage/mail-capture
@@ -571,7 +572,8 @@ x-app-common: &app-common
     TRUSTED_PROXIES: "127.0.0.1/32"
     CAMAVEL_ALLOW_LOCAL_HTTPS: "true"
     CAMAVEL_ENABLE_CHAOS_PROBES: "true"
-    MAIL_DRIVER: smtp
+    MAIL_DRIVER: capture
+    CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION: "true"
     PUBLIC_DIR: /srv/camavel/public
     STORAGE_LOCAL_ROOT: /srv/camavel/storage/app
     MAIL_CAPTURE_DIR: /srv/camavel/storage/mail-capture
@@ -1071,7 +1073,8 @@ x-app-common: &app-common
     TRUSTED_PROXIES: "{subnet}"
     CAMAVEL_ALLOW_LOCAL_HTTPS: "true"
     CAMAVEL_ENABLE_CHAOS_PROBES: "true"
-    MAIL_DRIVER: smtp
+    MAIL_DRIVER: capture
+    CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION: "true"
     PUBLIC_DIR: /srv/camavel/public
     STORAGE_LOCAL_ROOT: /srv/camavel/storage/app
     MAIL_CAPTURE_DIR: /srv/camavel/storage/mail-capture

@@ -491,6 +491,25 @@ let write_file path contents =
     ~finally:(fun () -> close_out_noerr oc)
     (fun () -> output_string oc contents)
 
+(** Creates [path] with mode [0600]. Returns [false] and leaves the file alone
+    when it already exists. *)
+let create_private_file path contents =
+  mkdir_p 0o755 (Filename.dirname path);
+  match
+    Unix.openfile path
+      [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_EXCL; Unix.O_CLOEXEC ]
+      0o600
+  with
+  | exception Unix.Unix_error (Unix.EEXIST, _, _) -> false
+  | fd ->
+      let oc = Unix.out_channel_of_descr fd in
+      Fun.protect
+        ~finally:(fun () -> close_out_noerr oc)
+        (fun () ->
+          output_string oc contents;
+          close_out oc);
+      true
+
 let rng_initialized = Atomic.make false
 
 let generate_app_key_hex () =
@@ -626,7 +645,16 @@ let rewrite_entry ~pkg_slug ~snake ~pascal ~vendored ~melange ~react ~rel_path
     in
     c
 
-let render_dune_project ~pkg_slug ~melange ~react =
+let starter_addons ~minimal =
+  if minimal then [] else [ "camavel_sanctum"; "camavel_facture" ]
+
+let render_dune_project ~pkg_slug ~melange ~react ~minimal =
+  let addons =
+    starter_addons ~minimal
+    |> List.map (fun name ->
+        Printf.sprintf "  (%s (and (>= 0.3.0) (< 0.4.0)))\n" name)
+    |> String.concat ""
+  in
   if melange then
     Printf.sprintf
       "(lang dune 3.25)\n\
@@ -669,9 +697,9 @@ let render_dune_project ~pkg_slug ~melange ~react =
       \  (reason-react (and (>= 0.17.0) (< 0.18.0)))\n\
       \  (reason-react-ppx (and (>= 0.17.0) (< 0.18.0)))\n\
       \  (mlx (and (>= 0.12) (< 1.0)))\n\
-      \  (camavel_test (and :with-test (>= 0.3.0) (< 0.4.0)))\n\
+       %s  (camavel_test (and :with-test (>= 0.3.0) (< 0.4.0)))\n\
       \  (odoc (and :with-doc (>= 2.4.0) (< 4.0.0)))))\n"
-      pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug
+      pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug addons
   else if react then
     Printf.sprintf
       "(lang dune 3.25)\n\n\
@@ -700,9 +728,9 @@ let render_dune_project ~pkg_slug ~melange ~react =
       \  (camavel_http (and (>= 0.3.0) (< 0.4.0)))\n\
       \  (camavel_html (and (>= 0.3.0) (< 0.4.0)))\n\
       \  (camavel_inertia (and (>= 0.3.0) (< 0.4.0)))\n\
-      \  (camavel_test (and :with-test (>= 0.3.0) (< 0.4.0)))\n\
+       %s  (camavel_test (and :with-test (>= 0.3.0) (< 0.4.0)))\n\
       \  (odoc (and :with-doc (>= 2.4.0) (< 4.0.0)))))\n"
-      pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug
+      pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug addons
   else
     Printf.sprintf
       "(lang dune 3.25)\n\
@@ -732,11 +760,17 @@ let render_dune_project ~pkg_slug ~melange ~react =
       \  (camavel_http (and (>= 0.3.0) (< 0.4.0)))\n\
       \  (camavel_html (and (>= 0.3.0) (< 0.4.0)))\n\
       \  (camavel_inertia (and (>= 0.3.0) (< 0.4.0)))\n\
-      \  (camavel_test (and :with-test (>= 0.3.0) (< 0.4.0)))\n\
+       %s  (camavel_test (and :with-test (>= 0.3.0) (< 0.4.0)))\n\
       \  (odoc (and :with-doc (>= 2.4.0) (< 4.0.0)))))\n"
-      pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug
+      pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug addons
 
-let render_opam_file ~pkg_slug ~melange ~react =
+let render_opam_file ~pkg_slug ~melange ~react ~minimal =
+  let addons =
+    starter_addons ~minimal
+    |> List.map (fun name ->
+        Printf.sprintf "  %S {>= \"0.3.0\" & < \"0.4.0\"}\n" name)
+    |> String.concat ""
+  in
   let synopsis, description, extra_deps =
     if melange then
       ( "Camavel Melange + reason-react web application",
@@ -796,7 +830,8 @@ let render_opam_file ~pkg_slug ~melange ~react =
      ]\n\
      dev-repo: \"git+https://github.com/example/%s.git\"\n\
      x-maintenance-intent: [\"(latest)\"]\n"
-    synopsis description pkg_slug pkg_slug pkg_slug pkg_slug extra_deps pkg_slug
+    synopsis description pkg_slug pkg_slug pkg_slug pkg_slug
+    (extra_deps ^ addons) pkg_slug
 
 let render_root_dune ~vendored =
   let dirs_line =
@@ -1146,11 +1181,11 @@ let run_new (opts : options) =
                          write_minimal rel_path contents)
                        overlay);
                   record_and_write "dune-project"
-                    (render_dune_project ~pkg_slug ~melange:opts.melange
-                       ~react:opts.react);
+                    (render_dune_project ~pkg_slug ~minimal:opts.minimal
+                       ~melange:opts.melange ~react:opts.react);
                   record_and_write (pkg_slug ^ ".opam")
-                    (render_opam_file ~pkg_slug ~melange:opts.melange
-                       ~react:opts.react);
+                    (render_opam_file ~pkg_slug ~minimal:opts.minimal
+                       ~melange:opts.melange ~react:opts.react);
                   record_and_write "dune" (render_root_dune ~vendored);
                   record_and_write ".gitignore" (render_root_gitignore ());
                   record_and_write "storage/.gitignore"
@@ -1159,9 +1194,13 @@ let run_new (opts : options) =
                   record_and_write ".env.example"
                     (render_env ~pkg_slug ~db:opts.db ~minimal:opts.minimal
                        ~app_key:"replace-with-64-hex-bytes");
-                  record_and_write ".env"
-                    (render_env ~pkg_slug ~db:opts.db ~minimal:opts.minimal
-                       ~app_key);
+                  let env_created =
+                    create_private_file
+                      (Filename.concat target_dir ".env")
+                      (render_env ~pkg_slug ~db:opts.db ~minimal:opts.minimal
+                         ~app_key)
+                  in
+                  if env_created then created := ".env" :: !created;
                   let created_files = List.sort String.compare !created in
                   (* Normalize formatting after renaming Starter_* -> <Pascal>_* so
                      `dune build @fmt` succeeds immediately with zero diff. *)
@@ -1243,19 +1282,12 @@ let run_new (opts : options) =
                       with _ -> ())
                     dune_files;
                   let next_steps =
-                    if opts.melange || opts.react then
-                      [
-                        Printf.sprintf "cd %s" target_dir;
-                        "npm install";
-                        "camavel migrate";
-                        "camavel dev";
-                      ]
-                    else
-                      [
-                        Printf.sprintf "cd %s" target_dir;
-                        "camavel migrate";
-                        "camavel dev";
-                      ]
+                    [
+                      Printf.sprintf "cd %s" target_dir;
+                      "npm install";
+                      "camavel migrate";
+                      "camavel dev";
+                    ]
                   in
                   let frontend_str =
                     if opts.melange then "melange-react"
@@ -1284,6 +1316,7 @@ let run_new (opts : options) =
                           ( "createdFiles",
                             `List (List.map (fun s -> `String s) created_files)
                           );
+                          ("envPreserved", `Bool (not env_created));
                           ( "nextSteps",
                             `List (List.map (fun s -> `String s) next_steps) );
                         ])
@@ -1296,8 +1329,10 @@ let run_new (opts : options) =
                          files)."
                         pkg_slug frontend_str (db_to_string opts.db) target_dir
                         (List.length created_files);
-                      "Next steps:";
                     ]
+                    @ (if env_created then []
+                       else [ "Kept the existing .env file unchanged." ])
+                    @ [ "Next steps:" ]
                     @ List.map (fun s -> "  " ^ s) next_steps
                   in
                   (Exit_code.Ok, envelope, human)))

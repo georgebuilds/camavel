@@ -24,6 +24,11 @@ val authenticate :
     without a database query when the token does not parse, and never falls back
     to a presented cookie.
 
+    Refused attempts with a known token are recorded in the database. This
+    middleware does not limit how often, so prefer
+    {!val:Camavel_sanctum.Middleware.authenticate_with_failure_limit} on public
+    routes.
+
     [principal_of_user_id] resolves the owner's current email and verification
     state, so an application can reuse its account repository instead of the
     package guessing a users table shape. [prefix] defaults to

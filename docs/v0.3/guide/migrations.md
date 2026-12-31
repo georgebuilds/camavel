@@ -57,6 +57,30 @@ camavel migrate --resolve-failed-nontx 20261206120000 --mark-applied
 camavel migrate --resolve-failed-nontx 20261206120000 --delete-record
 ```
 
+## Rebuilding a table on SQLite
+
+SQLite cannot change a column's type or constraints in place, so a migration has to create a new table, copy the rows, drop the old table, and rename the new one. Foreign keys are on while migrations run. Dropping a table that other tables reference therefore deletes its rows first, and every `ON DELETE CASCADE` or `ON DELETE SET NULL` applies: **the child rows are deleted or changed, and the migration still succeeds.** Turning foreign keys off inside the file does not help, because SQLite ignores that pragma inside a transaction.
+
+Start the file with the rebuild directive instead:
+
+```sql
+-- camavel: sqlite-rebuild=true
+CREATE TABLE users_new (
+  id INTEGER PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE
+);
+INSERT INTO users_new (id, email) SELECT id, email FROM users;
+DROP TABLE users;
+ALTER TABLE users_new RENAME TO users;
+```
+
+The runner turns foreign keys off before the transaction, runs `PRAGMA foreign_key_check` before the commit, and turns foreign keys on again afterwards. If any row references a missing parent, the migration rolls back and the error names the affected tables. The check covers the whole database, so violations that existed before the migration also stop it.
+
+- Recreate the table's indexes and triggers in the same file, because dropping the table removes them.
+- The directive needs a transaction, so it cannot be combined with `transaction=false`.
+- It does not have an effect on PostgreSQL. Put the rebuild in the `.sqlite.sql` companion and use `ALTER TABLE` in the PostgreSQL file.
+- Do not add the directive to a migration that has already been applied, because that changes its checksum.
+
 ## CLI workflow
 
 ```bash

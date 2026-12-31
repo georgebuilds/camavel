@@ -88,6 +88,34 @@ let update_password_hash_sqlite_req =
       (Caqti_type.(t2 string string) ->. Caqti_type.unit)
       @@ "UPDATE users SET password_hash = ? WHERE id = ?")
 
+let rehash_pg_req =
+  Camavel_db.Query_registry.register ~dialects:`Postgres_only
+    ~name:"Starter_app.Models.Accounts.rehash_pg"
+    ~module_path:"starter/app/models/accounts.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t3 string string string) ->. Caqti_type.unit)
+      @@ "UPDATE users SET password_hash = ? WHERE id = ?::text::uuid AND \
+          password_hash = ?")
+
+let rehash_sqlite_req =
+  Camavel_db.Query_registry.register ~dialects:`Sqlite_only
+    ~name:"Starter_app.Models.Accounts.rehash_sqlite"
+    ~module_path:"starter/app/models/accounts.ml"
+    Caqti_request.Infix.(
+      (Caqti_type.(t3 string string string) ->. Caqti_type.unit)
+      @@ "UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?")
+
+let rehash tx ~user_id ~expected ~password_hash =
+  let req =
+    match Camavel_db.Tx.dialect tx with
+    | Camavel_db.Dialect.Postgres -> rehash_pg_req
+    | Camavel_db.Dialect.Sqlite -> rehash_sqlite_req
+  in
+  Camavel_db.Query.exec ~name:"accounts.rehash" tx req
+    ( Camavel.Auth.Password.to_phc_string password_hash,
+      Starter_shared.Ids.User_id.to_string user_id,
+      expected )
+
 let find_by_email pool email =
   let req =
     match Camavel_db.Pool.dialect pool with

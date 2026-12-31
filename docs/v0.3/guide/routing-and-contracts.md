@@ -34,6 +34,10 @@ When binding routes in `app/routes/web.ml` or `app/routes/api.ml`, you must call
 
 Passing an `Auth.authenticated` route to `Router.public` does not compile, eliminating runtime `authenticated_exn` helper calls and accidental public exposure of protected endpoints.
 
+### `HEAD` requests
+
+A `HEAD` request uses the matching `HEAD` route if there is one, and the matching `GET` route otherwise. The server sends the headers of the `GET` response without its body. The handler, its middleware, and its access rules run as they do for `GET`, and `Request.meth` returns `HEAD`. A `405` response for a path with a `GET` route lists `HEAD` in the `Allow` header.
+
 ## Reified contracts (`Camavel_shared.Contract`)
 
 DTOs and Inertia page props are described as runtime values of type `'a Camavel_shared.Contract.t`. From one contract value, Camavel derives:

@@ -186,6 +186,20 @@ let test_smtp_starttls_and_implicit_tls () =
   let clock = Eio.Stdenv.clock stdenv in
   let pw_raw = "smtp-secret-pass-42" in
   let pw = secret_exn pw_raw in
+  Smtp_mock_server.with_server ~sw ~net ~fault:Stall_quit () (fun mock ->
+      let cfg =
+        Result.get_ok
+          (Smtp_driver.Config.make ~host:"127.0.0.1"
+             ~port:(Smtp_mock_server.port mock)
+             ~tls_mode:Smtp_driver.Cleartext_local_only ~command_timeout_s:0.3
+             ())
+      in
+      let mail =
+        Smtp_driver.to_mail (Smtp_driver.make ~config:cfg ~net ~clock ())
+      in
+      Alcotest.(check bool)
+        "accepted DATA survives stalled QUIT" true
+        (Result.is_ok (mail.send sample_message)));
   (* 1. Starttls_required flow *)
   Smtp_mock_server.with_server ~sw ~net ~implicit_tls:false
     ~expected_auth:("mailuser", pw_raw) () (fun mock ->
@@ -475,6 +489,55 @@ let test_smtp_security_and_error_guards () =
             (contains_sub ~sub:"421" msg)
       | _ -> Alcotest.fail "Expected Transport_failed on 421")
 
+(* The mock relay listens on IPv4 only. Where localhost also resolves to ::1,
+   the first connection is refused and the next address has to be tried. *)
+let test_smtp_tries_every_address () =
+  Eio_main.run @@ fun stdenv ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net stdenv in
+  let clock = Eio.Stdenv.clock stdenv in
+  Smtp_mock_server.with_server ~sw ~net () (fun mock ->
+      let config =
+        Result.get_ok
+          (Smtp_driver.Config.make ~host:"localhost"
+             ~port:(Smtp_mock_server.port mock)
+             ~tls_mode:Smtp_driver.Cleartext_local_only ())
+      in
+      match
+        Smtp_driver.send
+          (Smtp_driver.make ~config ~net ~clock ())
+          sample_message
+      with
+      | Ok _ -> ()
+      | Error error -> Alcotest.fail (Camavel.Mail.error_to_string error))
+
+let test_smtp_leaves_unresponsive_address () =
+  Eio_main.run @@ fun stdenv ->
+  let clock = Eio.Stdenv.clock stdenv in
+  let net = Eio_mock.Net.make "net" in
+  let addr = `Tcp (Eio.Net.Ipaddr.V4.loopback, 25) in
+  Eio_mock.Net.on_getaddrinfo net [ `Return [ addr; addr ] ];
+  let second = ref false in
+  Eio_mock.Net.on_connect net
+    [
+      `Run Eio.Fiber.await_cancel;
+      `Run
+        (fun () ->
+          second := true;
+          failwith "second address reached");
+    ];
+  let config =
+    Result.get_ok
+      (Smtp_driver.Config.make ~host:"relay.test" ~port:25
+         ~tls_mode:Smtp_driver.Cleartext_local_only ~command_timeout_s:0.6 ())
+  in
+  (match
+     Smtp_driver.send (Smtp_driver.make ~config ~net ~clock ()) sample_message
+   with
+  | Ok _ -> Alcotest.fail "the mock relay does not accept mail"
+  | Error _ -> ());
+  Alcotest.(check bool) "the next address is tried in time" true !second
+
 (* ---- 4. Http_transactional_mail ---- *)
 
 let test_http_mail_resend_and_postmark () =
@@ -635,6 +698,10 @@ let () =
             "Missing STARTTLS, CVE-2011-0411 injection, cleartext auth guard, \
              CRLF guard, 535/550/421 mapping"
             `Quick test_smtp_security_and_error_guards;
+          Alcotest.test_case "every resolved relay address is tried" `Quick
+            test_smtp_tries_every_address;
+          Alcotest.test_case "an unresponsive address is left in time" `Quick
+            test_smtp_leaves_unresponsive_address;
         ] );
       ( "Http_transactional_mail",
         [

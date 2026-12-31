@@ -1062,11 +1062,67 @@ let test_direct_tls_is_secure_hsts_and_cookies () =
         true (has_secure c))
     cookies
 
+let test_head_falls_back_to_get () =
+  let module Route = Camavel_shared.Route in
+  let route meth path name =
+    Route.make ~name ~group:Route.Group.Web ~access:Route.Auth.Public ~meth
+      (Route.Path.s path)
+  in
+  let public r body =
+    Http.Router.public r (fun () () _ -> Http.Response.text Http.Status.ok body)
+  in
+  let handler =
+    Http.Router.dispatch ~env:()
+      ~load_principal:(fun _ -> None)
+      ~on_unauthenticated:(fun _ _ ->
+        Http.Response.empty Http.Status.unauthorized)
+      ~on_unverified:(fun _ _ -> Http.Response.empty Http.Status.forbidden)
+      [
+        public (route Route.Method.GET "page" "page") "get";
+        public (route Route.Method.GET "both" "both.get") "get";
+        public (route Route.Method.HEAD "both" "both.head") "head";
+        public (route Route.Method.POST "form" "form") "post";
+        Http.Router.mount ~prefix:"/" (fun _ ->
+            Http.Response.text Http.Status.not_found "mount");
+      ]
+  in
+  let send meth target = handler (Http.Request.make ~meth ~target ()) in
+  let check name (status, body) resp =
+    Alcotest.(check int) name status (Http.Response.status resp);
+    match resp.Http.Response.body with
+    | Http.Body.String b -> Alcotest.(check string) name body b
+    | _ -> Alcotest.fail name
+  in
+  check "HEAD uses the GET route" (200, "get") (send HEAD "/page");
+  check "an explicit HEAD route wins" (200, "head") (send HEAD "/both");
+  check "other paths still reach the mount" (404, "mount") (send HEAD "/none");
+  let no_mount =
+    Http.Router.dispatch ~env:()
+      ~load_principal:(fun _ -> None)
+      ~on_unauthenticated:(fun _ _ ->
+        Http.Response.empty Http.Status.unauthorized)
+      ~on_unverified:(fun _ _ -> Http.Response.empty Http.Status.forbidden)
+      [
+        public (route Route.Method.GET "page" "page") "get";
+        public (route Route.Method.POST "form" "form") "post";
+      ]
+  in
+  let allow meth target =
+    let r = no_mount (Http.Request.make ~meth ~target ()) in
+    (Http.Response.status r, Http.Response.header r "Allow")
+  in
+  Alcotest.(check (pair int (option string)))
+    "Allow lists HEAD with GET" (405, Some "GET, HEAD") (allow POST "/page");
+  Alcotest.(check (pair int (option string)))
+    "HEAD on a POST route" (405, Some "POST") (allow HEAD "/form")
+
 let () =
   Alcotest.run "test_trusted_proxy_and_security"
     [
       ( "Trusted_proxy_cidr",
         [
+          Alcotest.test_case "HEAD falls back to the GET route" `Quick
+            test_head_falls_back_to_get;
           Alcotest.test_case "CIDR parsing, normalization, dual-stack peers"
             `Quick test_cidr_parsing_and_normalization;
           Alcotest.test_case "QCheck2 500 IPv4/IPv6/mapped-v6 CIDR cases" `Quick

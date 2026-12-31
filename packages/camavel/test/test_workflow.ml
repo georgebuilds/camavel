@@ -83,6 +83,26 @@ let count_runs_req =
   Caqti_request.Infix.(Caqti_type.unit ->! Caqti_type.int64)
     ~oneshot:true "SELECT COUNT(*) FROM workflow_runs"
 
+let enqueue_tick tx run_id =
+  Jobs.enqueue tx
+    (Jobs.make_spec ~name:"camavel.workflow.tick" ~queue:"default"
+       ~contract:Camavel_shared.Contract.string
+       ~encode_json:(fun id -> `Assoc [ ("runId", `String id) ])
+       ~decode_json:(fun _ -> Error "enqueue only")
+       ~handler:(fun _ _ -> Ok ())
+       ())
+    run_id
+
+let tick_state_req =
+  Caqti_request.Infix.(Caqti_type.string ->! Caqti_type.(t2 int int))
+    ~oneshot:true
+    "SELECT CASE WHEN available_at > created_at THEN 1 ELSE 0 END, attempts \
+     FROM jobs WHERE CAST(payload AS TEXT) LIKE ?"
+
+let delete_tick_req =
+  Caqti_request.Infix.(Caqti_type.string ->. Caqti_type.unit)
+    ~oneshot:true "DELETE FROM jobs WHERE CAST(payload AS TEXT) LIKE ?"
+
 let run_worker_until ~sw ~clock ~pool ~jobs_registry ~predicate ~timeout_s =
   let stop, wake_stop = Eio.Promise.create () in
   let cfg =
@@ -253,6 +273,110 @@ let run_suite ~label ~sw ~clock pool =
     ~on_event:(fun ev -> events_seen := ev :: !events_seen)
     ();
 
+  let cancel_before_park =
+    Wf.define ~name:("park_cancel." ^ label) ~version:1 ~input:Wf.Codec.unit
+      ~output:Wf.Codec.unit
+      ~run:(fun ctx () ->
+        ignore
+          (Result.get_ok
+             (Tx.transaction pool (fun tx ->
+                  Wf.cancel tx ~run_id:(Wf.Context.run_id ctx) ())));
+        Wf.Step.sleep ctx ~name:"later" ~duration_s:300.)
+      ()
+  in
+  Wf.Registry.register wf_reg cancel_before_park;
+  let start spec key =
+    Result.get_ok
+      (Tx.transaction pool (fun tx ->
+           match Result.get_ok (Wf.start tx spec ~idempotency_key:key ()) with
+           | Wf.Started r | Wf.Already_started r -> Ok r.id))
+  in
+  let cancel_id = start cancel_before_park "cancel-park" in
+  let once () =
+    let config =
+      Worker.default_config ~once:true ~queues:[ "default" ]
+        (Camavel_db.Pool.dialect pool)
+    in
+    Worker.run ~sw ~clock ~pool ~registry:jobs_reg ~config ()
+  in
+  ignore (once ());
+  ignore (once ());
+  Alcotest.(check string)
+    "cancellation survives parking" "cancelled"
+    (Ws.run_status_to_string
+       (Option.get (Ws.find_run pool ~id:cancel_id)).status);
+  let early_id = start sleep_wf "early" in
+  Result.get_ok
+    (Tx.transaction pool (fun tx ->
+         let now = Ptime_clock.now () in
+         let wake_at =
+           Option.get (Ptime.add_span now (Ptime.Span.of_int_s 300))
+         in
+         Ws.mark_run_sleeping_tx tx ~run_id:early_id ~step_key:"nap" ~wake_at
+           ~now;
+         Ok ()));
+  Alcotest.(check int) "early tick postponed" 1 (once ()).retried;
+  let active_id = start sleep_wf "concurrent" in
+  (if Camavel_db.Pool.dialect pool = Camavel_db.Dialect.Postgres then
+     let signalled = Atomic.make false in
+     Eio.Switch.run (fun signal_sw ->
+         let go, start_signal = Eio.Promise.create () in
+         Eio.Fiber.fork ~sw:signal_sw (fun () ->
+             Eio.Promise.await go;
+             ignore
+               (Result.get_ok
+                  (Tx.transaction pool (fun signalling_tx ->
+                       Wf.signal signalling_tx ~run_id:active_id
+                         ~event_name:"go" ~codec:Wf.Codec.unit ())));
+             Atomic.set signalled true);
+         Result.get_ok
+           (Tx.transaction pool (fun tx ->
+                ignore (Ws.find_run_tx tx ~id:active_id);
+                Eio.Promise.resolve start_signal ();
+                Eio.Time.sleep clock 0.05;
+                Alcotest.(check bool)
+                  "signal waits for run transition" false (Atomic.get signalled);
+                Ok ()))));
+  (* The second tick comes from another request, so its payload carries other
+     trace metadata. *)
+  let duplicate =
+    Caqti_request.Infix.(
+      (Caqti_type.string ->. Caqti_type.unit)
+      @@
+      match Camavel_db.Pool.dialect pool with
+      | Postgres ->
+          "INSERT INTO jobs (queue, job_name, payload, payload_version, \
+           max_attempts) SELECT queue, job_name, ?::text::jsonb, \
+           payload_version, max_attempts FROM jobs ORDER BY id DESC LIMIT 1"
+      | Sqlite ->
+          "INSERT INTO jobs (queue, job_name, payload, payload_version, \
+           max_attempts) SELECT queue, job_name, ?, payload_version, \
+           max_attempts FROM jobs ORDER BY id DESC LIMIT 1")
+  in
+  `Assoc [ ("runId", `String active_id) ]
+  |> Camavel_db.Trace_context.embed_in_job_payload
+       (Some
+          {
+            correlation_id = "another-request";
+            trace_id = "0af7651916cd43dd8448eb211c80319c";
+            span_id = "b7ad6b7169203331";
+            parent_span_id = None;
+            sampled = true;
+          })
+  |> Yojson.Safe.to_string
+  |> Camavel_db.Query.On_pool.exec pool duplicate;
+  let claim worker_id =
+    Jobs.claim_next pool ~queues:[ "default" ] ~worker_id ~lease_s:30.
+  in
+  let first = Option.get (claim "first") in
+  Alcotest.(check bool)
+    "only one live tick per run" true
+    (Option.is_none (claim "second"));
+  ignore (Jobs.complete pool ~job_id:first.id ~worker_id:"first");
+  ignore
+    (Result.get_ok
+       (Tx.transaction pool (fun tx -> Wf.cancel tx ~run_id:active_id ())));
+  ignore (once ());
   (* Execute simple_wf *)
   run_worker_until ~sw ~clock ~pool ~jobs_registry:jobs_reg ~timeout_s:5.0
     ~predicate:(fun () ->
@@ -751,6 +875,121 @@ let run_suite ~label ~sw ~clock pool =
        (fun (st : Ws.step_record) ->
          st.step_key = "first" && st.status = Ws.Step_compensation_failed)
        steps);
+
+  let start_run wf key =
+    Result.get_ok
+      (Tx.transaction pool (fun tx ->
+           match Result.get_ok (Wf.start tx wf ~idempotency_key:key ()) with
+           | Wf.Started r | Wf.Already_started r -> Ok r.id))
+  in
+  let run_until id status =
+    run_worker_until ~sw ~clock ~pool ~jobs_registry:jobs_reg ~timeout_s:5.0
+      ~predicate:(fun () ->
+        match Ws.find_run pool ~id with
+        | Some r -> r.status = status
+        | None -> false);
+    Option.get (Ws.find_run pool ~id)
+  in
+  let unit_step = Wf.Codec.unit in
+
+  (* 7d-i. An exception in the body fails the run at once. *)
+  let body_runs = ref 0 in
+  let undone = ref 0 in
+  let body_error_wf ~compensated =
+    Wf.define
+      ~name:
+        (Printf.sprintf "bodyerror%s.%s"
+           (if compensated then "comp" else "")
+           label)
+      ~version:1 ~input:Wf.Codec.unit ~output:Wf.Codec.unit
+      ~run:(fun ctx () ->
+        incr body_runs;
+        if compensated then
+          Wf.Step.run ctx ~name:"reserve" ~codec:unit_step
+            ~compensate:(fun () ->
+              incr undone;
+              Ok ())
+            (fun () -> Ok ());
+        failwith "body exploded")
+      ()
+  in
+  let plain = body_error_wf ~compensated:false in
+  let compensated = body_error_wf ~compensated:true in
+  Wf.Registry.register wf_reg plain;
+  Wf.Registry.register wf_reg compensated;
+  let r = run_until (start_run plain "body-1") Ws.Failed in
+  Alcotest.(check int) "body error is not retried" 1 !body_runs;
+  Alcotest.(check bool)
+    "body error is recorded" true
+    (String.ends_with ~suffix:{|Failure("body exploded")|}
+       (Option.get r.last_error));
+  ignore (run_until (start_run compensated "body-2") Ws.Compensated);
+  Alcotest.(check int) "completed step undone once" 1 !undone;
+
+  (* 7d-ii. Retrying a failed rollback finishes it instead of going forward. *)
+  let forward_runs = ref 0 in
+  let second_undone = ref 0 in
+  let first_can_undo = ref false in
+  let rollback_wf =
+    Wf.define ~name:("rollback." ^ label) ~version:1 ~input:Wf.Codec.unit
+      ~output:Wf.Codec.unit ~compensation_retry:Wf.Retry.once
+      ~run:(fun ctx () ->
+        Wf.Step.run ctx ~name:"first" ~codec:unit_step
+          ~compensate:(fun () ->
+            if !first_can_undo then Ok () else Error "undo unavailable")
+          (fun () -> Ok ());
+        Wf.Step.run ctx ~name:"second" ~codec:unit_step
+          ~compensate:(fun () ->
+            incr second_undone;
+            Ok ())
+          (fun () -> Ok ());
+        Wf.Step.run ctx ~name:"third" ~codec:unit_step ~retry:Wf.Retry.once
+          (fun () ->
+            incr forward_runs;
+            Error "terminal"))
+      ()
+  in
+  Wf.Registry.register wf_reg rollback_wf;
+  let rollback_id = start_run rollback_wf "rollback-1" in
+  ignore (run_until rollback_id Ws.Failed);
+  first_can_undo := true;
+  Result.get_ok
+    (Tx.transaction pool (fun tx ->
+         match
+           Ws.reset_failed_for_retry_tx tx ~run_id:rollback_id
+             ~now:(Ptime_clock.now ())
+         with
+         | `Ready run ->
+             Alcotest.(check string)
+               "retry resumes the rollback" "compensating"
+               (Ws.run_status_to_string run.status);
+             ignore (enqueue_tick tx rollback_id);
+             Ok ()
+         | `Not_failed _ | `Not_found -> Alcotest.fail "run is not retryable"));
+  ignore (run_until rollback_id Ws.Compensated);
+  Alcotest.(check int) "second step undone once" 1 !second_undone;
+  Alcotest.(check int) "forward work is not repeated" 1 !forward_runs;
+
+  (* 7d-iii. A worker without the run's version leaves its retry budget. *)
+  let newer_wf =
+    Wf.define ~name:("newer." ^ label) ~version:2 ~input:Wf.Codec.unit
+      ~output:Wf.Codec.unit
+      ~run:(fun _ () -> ())
+      ()
+  in
+  let newer_id = start_run newer_wf "newer-1" in
+  let tick_state () =
+    Camavel_db.Query.On_pool.find pool tick_state_req ("%" ^ newer_id ^ "%")
+  in
+  run_worker_until ~sw ~clock ~pool ~jobs_registry:jobs_reg ~timeout_s:5.0
+    ~predicate:(fun () -> fst (tick_state ()) = 1);
+  Alcotest.(check int)
+    "unknown version does not consume attempts" 0
+    (snd (tick_state ()));
+  Alcotest.(check string)
+    "unknown version leaves the run pending" "pending"
+    (Ws.run_status_to_string (Option.get (Ws.find_run pool ~id:newer_id)).status);
+  Camavel_db.Query.On_pool.exec pool delete_tick_req ("%" ^ newer_id ^ "%");
 
   (* 7e. Context exposes run identity, correlation, time, and cancellation. *)
   let ctx_wf =

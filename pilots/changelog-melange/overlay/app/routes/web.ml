@@ -77,3 +77,9 @@ let default_rate_limits ~proxies =
 
 let dev_entries ~config ~fs ?load_session () =
   Camavel.Mail.Dev_inspector.router_entries ~config ~fs ?load_session ()
+
+let verifies_multipart_csrf req =
+  Camavel_http.Request.meth req = POST
+  && Option.is_some
+       (Camavel_shared.Route.match_path W.html_post_attachments_store
+          (Camavel_http.Request.path req))

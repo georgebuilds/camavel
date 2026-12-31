@@ -26,6 +26,8 @@ Authentication in Camavel enforces five load-bearing invariants by default:
 - `Password.verify_user_or_dummy` executes a real `Executor_pool` Argon2id verification against `dummy_hash` when `stored_hash` is `None`, returning `false` with matching latency.
 - `Password.needs_rehash` is a pure check returning `true` when an encoded hash uses weaker cost parameters or a non-Argon2id format, enabling `Camavel.Auth.login` to transparently rehash legacy passwords on sign-in.
 - Optional `?legacy_verifier:(pool:Eio.Executor_pool.t -> encoded:string -> string -> bool)` on `Camavel.Auth.create` lets applications migrating from legacy stacks (such as Laravel `$2y$` bcrypt hashes) verify existing non-Argon2id hashes off-loop on `env.executor_pool` without adding legacy C libraries to core `camavel`. When `legacy_verifier` returns `true`, `Camavel.Auth.login` immediately rehashes the plaintext password to OWASP Argon2id via `Password.rehash_verified` and persists it through `repo.update_password_hash`; when it returns `false`, a dummy Argon2id verification still runs to preserve anti-enumeration timing parity.
+
+The full starter pipes the result of `Auth.create` through `Camavel.Auth.with_password_rehash Models.Accounts.rehash`. This callback updates the hash only when the account still has the hash verified at login. For custom repositories, use the same hook with an atomic conditional update matching both the user ID and `expected`. Without the hook, the existing `update_password_hash` callback cannot distinguish an automatic upgrade from an explicit reset.
 - On Linux, `camavel.argon2_preload` prevents `ld --as-needed` from dropping `libargon2` symbols in both native and bytecode builds.
 
 ```ocaml check
@@ -63,7 +65,7 @@ With `SESSION_DRIVER=database` and `SESSION_DRIVER=cookie`, `Session_store.ttl_p
 - Standard sessions: `idle_ttl_s = 7_200` (2 hours) capped by `absolute_ttl_s = 86_400` (24 hours).
 - `remember_me` sessions: `remember_idle_ttl_s = 2_592_000` (30 days) capped by `remember_absolute_ttl_s = 2_592_000` (30 days).
 
-On every privilege transition, `Camavel.Auth` calls `Session.regenerate ~rotate_csrf:true session` (or `Session.invalidate session` on sign-out). When `Session_store.Middleware.wrap` persists the response, it drains `Session.drain_retired_token_hashes session` and deletes all retired `sessions.id` rows inside `Camavel_db.Tx.transaction` before upserting the newly issued digest.
+On every privilege transition, `Camavel.Auth` calls `Session.regenerate ~rotate_csrf:true session` (or `Session.invalidate session` on sign-out). When `Session_store.Middleware.wrap` persists the response, it drains `Session.drain_retired_token_hashes session` and deletes all retired `sessions.id` rows inside `Camavel_db.Tx.transaction` before upserting the newly issued digest. Refreshes only update existing entries, so a response finishing after logout cannot recreate the removed entry. For Redis, [wire the password reset hook](./redis-and-valkey.md#wiring-cache-sessions-rate-limiting-and-realtime) to revoke sessions outside SQL.
 
 ## Password resets and anti-enumeration
 
@@ -73,6 +75,7 @@ On every privilege transition, `Camavel.Auth` calls `Session.regenerate ~rotate_
 - `Camavel.Auth.request_password_reset` runs a constant-shape dummy digest step when an email address is unknown and returns `Ok None` so the controller displays an identical confirmation message without revealing whether the account exists.
 - `Reset_token.verify_and_consume_tx` runs an explicit `Eqaf.equal` digest check and executes an atomic conditional `UPDATE password_reset_tokens SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND expires_at > ?`.
 - `Camavel.Auth.reset_password` hashes the replacement password on `env.executor_pool` before opening the database transaction, then atomically consumes the token, updates `users.password_hash`, calls `Session_store.revoke_user_sessions_tx` to sign out all other devices, runs the optional reset hook, and rotates the caller's session and CSRF secret.
+- `Camavel.Auth.request_password_reset ~on_issued` runs `on_issued` inside the transaction that stores the token. Queue the reset message there with `Camavel.Mail.queue_checked` instead of sending it from the request handler. The starter does this, so a [running queue worker](/v0.3/guide/mail-and-capture#send-mail-in-production) is required to deliver reset messages in production.
 
 ## Credential checks without a session
 
@@ -118,6 +121,8 @@ let consume_verification
 ## Persistent auth throttling (`429`)
 
 `Camavel.Auth.Throttle` persists fixed-window counters in `auth_rate_buckets` so rate limits hold across restarts and worker processes. Raw client IP addresses and probed email addresses are never stored in plaintext: `Throttle.derive_bucket_key` hashes each normalized subject with HMAC-SHA256 using a dedicated subkey derived from `APP_KEY` (`context = "camavel.auth.throttle.v1"`).
+
+Per-IP limits count an IPv6 client by its `/64` network, because one client normally controls every address in it. IPv4 addresses are counted individually. The HTTP rate limiter (`Rate_limit.Key_by.ip`) and the API token failure limit use the same rule, and `Camavel_http.Trusted_proxy.throttle_key` applies it in your own limiters.
 
 Default `Throttle.default_policy` limits:
 

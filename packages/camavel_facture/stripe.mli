@@ -268,7 +268,14 @@ module Checkout : sig
     (started_session, error) result
   (** Reserves a [billing_checkout_sessions] row inside [Camavel_db.Tx.t] before
       calling [POST /v1/checkout/sessions] with the persisted [Idempotency-Key],
-      omitting deprecated [payment_method_types]. *)
+      omitting deprecated [payment_method_types].
+
+      [ttl_s] limits a session locally and can be shorter than the minimum that
+      Stripe accepts. Before a replacement is created, sessions of the same
+      customer, mode and subscription name that passed this limit are expired at
+      Stripe. The call returns an error when Stripe cannot confirm that, or when
+      such a subscription checkout was already paid and its webhook has not
+      arrived. *)
 
   val start_payment :
     service ->
@@ -298,7 +305,9 @@ module Checkout : sig
     session_id:Ids.Checkout_session_id.t ->
     return_status
   (** Checks local checkout state when the browser returns from Stripe Checkout
-      before or after webhook settlement. *)
+      before or after webhook settlement. When the local limit of an open
+      session has passed, the session is expired at Stripe first. A session that
+      Stripe reports as paid returns [Pending_webhook]. *)
 end
 
 (** {1 Multi-item subscription mutations and lifecycle} *)
@@ -895,7 +904,8 @@ module Webhook : sig
 
   val job_spec : service -> reconcile_job_payload Camavel_db.Jobs.spec
   (** Durable [Camavel_db.Jobs] specification running on the configured billing
-      queue (default ["billing"]). *)
+      queue (default ["billing"]). A failed Stripe call is retried for about 26
+      hours, at most one hour apart. *)
 
   val register_jobs : service -> Camavel_db.Jobs.Registry.t -> unit
   (** Registers {!job_spec} on [registry] for [Camavel_db.Worker]. *)
@@ -905,7 +915,10 @@ module Webhook : sig
       window, 256 KiB cap), parses only non-PII envelope fields, enforces
       [livemode] parity, deduplicates into [billing_webhook_events], and either
       enqueues a transactional [Camavel_db.Jobs] job (default) or executes
-      inline when [Inline_in_request] is configured. *)
+      inline when [Inline_in_request] is configured.
+
+      When Stripe delivers an event again and the event is not settled, a new
+      job is enqueued unless its job is still queued or running. *)
 
   val route :
     service:service ->

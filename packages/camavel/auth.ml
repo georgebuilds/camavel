@@ -91,6 +91,12 @@ type t = {
   resolve_client_ip : Camavel_http.Request.t -> string;
   legacy_verifier :
     (pool:Eio.Executor_pool.t -> encoded:string -> string -> bool) option;
+  rehash :
+    Camavel_db.Tx.t ->
+    user_id:Camavel_shared.Id.User_id.t ->
+    expected:string ->
+    password_hash:Password.encoded_hash ->
+    unit;
   on_password_reset :
     (Camavel_db.Tx.t -> user_id:Camavel_shared.Id.User_id.t -> unit) option;
 }
@@ -112,9 +118,13 @@ let create ~env ~repo ?(password_cost = Password.owasp_production)
     reset_ttl_s;
     resolve_client_ip;
     legacy_verifier;
+    rehash =
+      (fun tx ~user_id ~expected:_ ~password_hash ->
+        repo.update_password_hash tx ~user_id ~password_hash);
     on_password_reset;
   }
 
+let with_password_rehash rehash t = { t with rehash }
 let client_ip t req = t.resolve_client_ip req
 
 let now_ptime (env : Env.t) =
@@ -186,12 +196,14 @@ let hash_password_exn t plaintext =
       failwith
         (Format.asprintf "Camavel.Auth: Argon2id error: %a" Password.pp_error e)
 
+let throttle_ip = Camavel_http.Trusted_proxy.throttle_key
+
 let register t ~session ~client_ip ~new_user_id ~email ~password
     ~password_confirmation =
   let now = now_ptime t.env in
   match
     Throttle.hit t.env.db ~app_key:t.env.config.app_key ~now
-      ~rule:t.throttle_policy.register_per_ip ~subject:client_ip
+      ~rule:t.throttle_policy.register_per_ip ~subject:(throttle_ip client_ip)
   with
   | Error (`Rate_limited rl) -> Error (`Rate_limited rl)
   | Ok _ -> (
@@ -273,7 +285,7 @@ let authenticate t ~client_ip ~email ~password =
   | Error errs -> Error (`Validation errs)
   | Ok (norm_email, pwd) -> (
       let now = now_ptime t.env in
-      let acct_ip_subject = client_ip ^ "|" ^ norm_email in
+      let acct_ip_subject = throttle_ip client_ip ^ "|" ^ norm_email in
       let global_acct_rule : Throttle.rule =
         {
           scope = "login:acct_global";
@@ -284,17 +296,17 @@ let authenticate t ~client_ip ~email ~password =
       in
       let login_rules =
         [
-          (t.throttle_policy.login_per_ip, client_ip);
+          (t.throttle_policy.login_per_ip, throttle_ip client_ip);
           (t.throttle_policy.login_per_account, acct_ip_subject);
           (global_acct_rule, norm_email);
         ]
       in
       match
-        Throttle.peek_many t.env.db ~app_key:t.env.config.app_key ~now
-          login_rules
+        Throttle.reserve_login t.env.db ~app_key:t.env.config.app_key ~now
+          ~account_scope:t.throttle_policy.login_per_account.scope login_rules
       with
       | Error (`Rate_limited rl) -> Error (`Rate_limited rl)
-      | Ok () -> (
+      | Ok refund -> (
           let acct_opt = t.repo.find_by_email t.env.db norm_email in
           let stored_hash = Option.map (fun a -> a.password_hash) acct_opt in
           let matched = verify_account_or_dummy t ~stored_hash pwd in
@@ -311,19 +323,14 @@ let authenticate t ~client_ip ~email ~password =
                  | Ok upgraded ->
                      ignore
                        (Camavel_db.Tx.transaction t.env.db (fun tx ->
-                            t.repo.update_password_hash tx ~user_id:acct.user_id
+                            t.rehash tx ~user_id:acct.user_id
+                              ~expected:acct.password_hash
                               ~password_hash:upgraded;
                             Ok ()))
                  | Error _ -> ());
-              Throttle.clear_bucket t.env.db ~app_key:t.env.config.app_key
-                ~scope:t.throttle_policy.login_per_account.scope
-                ~subject:acct_ip_subject;
+              refund ();
               Ok acct
-          | _ ->
-              ignore
-                (Throttle.check_many t.env.db ~app_key:t.env.config.app_key ~now
-                   login_rules);
-              Error `Invalid_credentials))
+          | _ -> Error `Invalid_credentials))
 
 let login t ~session ~client_ip ~email ~password ~remember_me =
   match authenticate t ~client_ip ~email ~password with
@@ -337,7 +344,7 @@ let login t ~session ~client_ip ~email ~password ~remember_me =
 
 let logout _t ~session = Camavel_http.Session.invalidate session
 
-let request_password_reset t ~client_ip ~email =
+let request_password_reset ?on_issued t ~client_ip ~email =
   match validate_email_field email with
   | Error errs -> Error (`Validation errs)
   | Ok norm_email -> (
@@ -345,7 +352,7 @@ let request_password_reset t ~client_ip ~email =
       match
         Throttle.check_many t.env.db ~app_key:t.env.config.app_key ~now
           [
-            (t.throttle_policy.reset_request_per_ip, client_ip);
+            (t.throttle_policy.reset_request_per_ip, throttle_ip client_ip);
             (t.throttle_policy.reset_request_per_account, norm_email);
           ]
       with
@@ -362,9 +369,12 @@ let request_password_reset t ~client_ip ~email =
           | Some acct -> (
               match
                 Camavel_db.Tx.transaction t.env.db (fun tx ->
-                    Ok
-                      (Reset_token.issue_tx tx ~now ~ttl_s:t.reset_ttl_s
-                         ~user_id:acct.user_id ()))
+                    let issued =
+                      Reset_token.issue_tx tx ~now ~ttl_s:t.reset_ttl_s
+                        ~user_id:acct.user_id ()
+                    in
+                    Option.iter (fun hook -> hook tx issued) on_issued;
+                    Ok issued)
               with
               | Ok issued -> Ok (Some issued)
               | Error () -> Ok None)))
@@ -374,7 +384,8 @@ let reset_password t ~session ~client_ip ~raw_token ~password
   let now = now_ptime t.env in
   match
     Throttle.hit t.env.db ~app_key:t.env.config.app_key ~now
-      ~rule:t.throttle_policy.reset_consume_per_ip ~subject:client_ip
+      ~rule:t.throttle_policy.reset_consume_per_ip
+      ~subject:(throttle_ip client_ip)
   with
   | Error (`Rate_limited rl) -> Error (`Rate_limited rl)
   | Ok _ -> (

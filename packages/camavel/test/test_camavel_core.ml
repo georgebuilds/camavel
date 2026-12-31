@@ -492,6 +492,50 @@ let test_validation_qcheck_500 () =
 
 (* ---- Services_and_env suite ---- *)
 
+let test_production_requires_mail_transport () =
+  Camavel_test.Db_harness.skip_unless_sqlite_returning ();
+  let flag = "CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION" in
+  let config =
+    {
+      (Camavel.Config.make_test ()) with
+      app_env = Camavel.Config.App_env.Production;
+    }
+  in
+  let driver_name ?mail () =
+    Eio_main.run @@ fun stdenv ->
+    Eio.Switch.run @@ fun sw ->
+    Camavel.Env.with_live ~sw ~stdenv ~config ?mail (fun env ->
+        env.mail.driver_name)
+  in
+  let relay =
+    Camavel.Mail.Driver.make ~driver_name:"relay" ~send:(fun _ ->
+        Error `Empty_recipients)
+  in
+  Fun.protect
+    ~finally:(fun () -> Unix.putenv flag "")
+    (fun () ->
+      Unix.putenv flag "false";
+      (match driver_name () with
+      | _ -> Alcotest.fail "production started without a mail transport"
+      | exception Camavel.Env.Mail_transport_required message ->
+          List.iter
+            (fun fragment ->
+              Alcotest.(check bool)
+                ("message names " ^ fragment)
+                true
+                (contains_substring ~sub:fragment message))
+            [
+              "opam install camavel_driver_smtp camavel_driver_tls";
+              "app/mail/mail_transport.ml";
+              "CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION=true";
+            ]);
+      Alcotest.(check string)
+        "an installed transport starts" "relay"
+        (driver_name ~mail:relay ());
+      Unix.putenv flag "true";
+      Alcotest.(check string)
+        "explicit capture starts" "capture" (driver_name ()))
+
 let test_services_and_live_env () =
   Camavel_test.Db_harness.skip_unless_sqlite_returning ();
   Eio_main.run @@ fun stdenv ->
@@ -1033,6 +1077,44 @@ let test_storage_local_and_fake () =
         && meta.content_type = "text/plain"
         && String.length meta.sha256_hex = 64
     | Error _ -> false);
+  let key = "docs/shared" in
+  let peer = Camavel.Storage.Local.make ~fs:tmp_dir ~clock ~root:"store" in
+  let write store body =
+    ignore
+      (Result.get_ok
+         (store.Camavel.Storage.put ~key ~content_type:("text/" ^ body) body))
+  in
+  write local "first";
+  let consistent = ref true in
+  Eio.Fiber.both
+    (fun () ->
+      for i = 1 to 60 do
+        write peer (string_of_int i)
+      done)
+    (fun () ->
+      for _ = 1 to 90 do
+        let body, meta =
+          Result.get_ok
+            (local.with_stream ~key (fun src meta ->
+                 let b = Buffer.create 16 in
+                 Eio.Flow.copy src (Eio.Flow.buffer_sink b);
+                 (Buffer.contents b, meta)))
+        in
+        if
+          meta.content_type <> "text/" ^ body
+          || meta.sha256_hex <> Digestif.SHA256.(digest_string body |> to_hex)
+        then consistent := false
+      done);
+  Alcotest.(check bool)
+    "stream metadata always matches the opened file" true !consistent;
+  ignore (local.delete ~key);
+  (* A copied or restored file has a new inode and modification time. *)
+  let copy = Eio.Path.(tmp_dir / "store" / "docs" / "copy") in
+  Eio.Path.save ~create:(`Exclusive 0o600) copy "hello";
+  Eio.Path.rename copy Eio.Path.(tmp_dir / "store" / "docs" / "a.txt");
+  Alcotest.(check string)
+    "a restored file keeps its content type" "text/plain"
+    (snd (Result.get_ok (local.get ~key:"docs/a.txt"))).content_type;
   (match local.exists ~key:"docs/a.txt" with
   | Ok true -> ()
   | _ -> Alcotest.fail "local exists true expected");
@@ -1978,6 +2060,9 @@ let () =
         ] );
       ( "Services_and_env",
         [
+          Alcotest.test_case
+            "production requires a mail transport or explicit capture" `Quick
+            test_production_requires_mail_transport;
           Alcotest.test_case
             "Env.with_live, mail, storage, cache, executor_pool" `Quick
             test_services_and_live_env;

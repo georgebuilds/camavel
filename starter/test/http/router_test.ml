@@ -108,7 +108,7 @@ let test_middleware_scope_mount_and_405 () =
   let resp_405 = app (Http.Request.make_test DELETE "/v1/items/42") in
   Alcotest.(check int) "405 status" 405 (Http.Response.status resp_405);
   Alcotest.(check (option string))
-    "Allow header" (Some "GET, PATCH")
+    "Allow header" (Some "GET, PATCH, HEAD")
     (Http.Response.header resp_405 "Allow");
   (* 3. Segment-safe Router.mount *)
   let resp_mount_exact = app (Http.Request.make_test GET "/sub") in

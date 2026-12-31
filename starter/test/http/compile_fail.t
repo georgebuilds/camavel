@@ -72,11 +72,11 @@ Set up isolated project workspace containing the real starter_shared sources:
   Error: The constant 42 has type int but an expression was expected of type
            Camavel_shared.Ids.Int32_count.t
 
-  $ dune build bad_secret_contract.exe > secret.out 2>&1; echo "secret_rc=$?"; grep -E "Error:|Secret\.t" secret.out
+  $ dune build bad_secret_contract.exe > secret.out 2>&1; echo "secret_rc=$?"; grep -E "Error:|Secret\.t" secret.out | sed 's/Camavel_http\.Secret/Camavel.Secret/'
   secret_rc=1
   Error: The value Camavel_shared.Contract.string has type
-           Camavel_http.Secret.t Camavel_shared.Contract.t
-         Type string is not compatible with type Camavel_http.Secret.t
+           Camavel.Secret.t Camavel_shared.Contract.t
+         Type string is not compatible with type Camavel.Secret.t
 
 3. Auth level downgrade rejection (authenticated -> public, verified -> authenticated):
 

@@ -1,6 +1,6 @@
 # Activity Log
 
-## 2026-12-31
+## 2026-12-30
 
 - Prepared v0.3.2 with the mail, queue, session, billing, and driver fixes from #80. Applications can retain the 0.3 dependency range.
 

@@ -569,16 +569,36 @@ let read_body_capped ~url ~status ~max_bytes (source : Cohttp_eio.Body.t) =
   in
   loop 0
 
-let merge_request_headers (d : defaults) ~headers ~secret_headers ~bearer_token
-    ~basic_auth =
-  let h = d.default_headers in
-  let h =
-    List.fold_left
-      (fun acc (k, s) -> Headers.set acc k (Secret.expose_for_crypto s))
-      h d.secret_headers
+let same_origin a b =
+  let origin uri =
+    let scheme = Option.map String.lowercase_ascii (Uri.scheme uri) in
+    let port =
+      match (Uri.port uri, scheme) with
+      | (Some _ as p), _ -> p
+      | None, Some "https" -> Some 443
+      | None, _ -> Some 80
+    in
+    (scheme, Option.map String.lowercase_ascii (Uri.host uri), port)
+  in
+  origin a = origin b
+
+let credential_header_names =
+  [ "Authorization"; "Proxy-Authorization"; "Cookie" ]
+
+let merge_request_headers (d : defaults) ~uri ~headers ~secret_headers
+    ~bearer_token ~basic_auth =
+  let send_default_credentials =
+    match d.base_url with None -> true | Some base -> same_origin base uri
   in
   let h =
-    apply_auth_headers ~bearer_token:d.bearer_token ~basic_auth:d.basic_auth h
+    if send_default_credentials then
+      let h =
+        List.fold_left
+          (fun acc (k, s) -> Headers.set acc k (Secret.expose_for_crypto s))
+          d.default_headers d.secret_headers
+      in
+      apply_auth_headers ~bearer_token:d.bearer_token ~basic_auth:d.basic_auth h
+    else List.fold_left Headers.remove d.default_headers credential_header_names
   in
   let h = List.fold_left (fun acc (k, v) -> Headers.set acc k v) h headers in
   let h =
@@ -763,12 +783,13 @@ let request t ?(headers = []) ?(secret_headers = []) ?bearer_token ?basic_auth
     collect_secret_literals ~extra:(def_extras @ req_extras)
       (def_secrets @ req_secrets)
   in
-  let merged_headers =
-    merge_request_headers d ~headers ~secret_headers ~bearer_token ~basic_auth
-  in
   match resolve_target ~base_url:d.base_url ~literals target with
   | Error _ as err -> err
   | Ok (uri, scheme) -> (
+      let merged_headers =
+        merge_request_headers d ~uri ~headers ~secret_headers ~bearer_token
+          ~basic_auth
+      in
       let full_url = Uri.to_string uri in
       let safe_url = scrub_url_string ~literals full_url in
       match t.transport with

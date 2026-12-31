@@ -392,6 +392,53 @@ let test_https_fail_closed_and_url_validation () =
       "http://example.com/has space";
     ]
 
+let test_default_credentials_stay_on_base_origin () =
+  let secret s = Result.get_ok (Secret.of_nonempty_token s) in
+  let headers_for ?base_url ?bearer_token url =
+    let fake =
+      Client.Fake.make ?base_url
+        ~default_headers:
+          [ ("Accept", "application/json"); ("Cookie", "default-cookie") ]
+        ~secret_headers:[ ("X-Api-Key", secret "default-key") ]
+        ~bearer_token:(secret "default-token") ()
+    in
+    Client.Fake.stub fake (fun _ ->
+        Client.Fake.Respond (Client.Fake.response "ok"));
+    ignore
+      (Result.get_ok (Client.get (Client.Fake.client fake) ?bearer_token url));
+    (List.hd (Client.Fake.recorded fake)).headers
+  in
+  let check name ~sent url base_url =
+    let h = headers_for ?base_url url in
+    let expect v = if sent then Some v else None in
+    let get = Http.Headers.get h in
+    Alcotest.(check (option string))
+      (name ^ ": bearer")
+      (expect "Bearer default-token")
+      (get "Authorization");
+    Alcotest.(check (option string))
+      (name ^ ": secret header") (expect "default-key") (get "X-Api-Key");
+    Alcotest.(check (option string))
+      (name ^ ": cookie") (expect "default-cookie") (get "Cookie");
+    Alcotest.(check (option string))
+      (name ^ ": ordinary default")
+      (Some "application/json") (get "Accept")
+  in
+  let base = Some "https://api.example.test/v1" in
+  check "relative" ~sent:true "/items" base;
+  check "same origin" ~sent:true "https://API.example.test:443/items" base;
+  check "other host" ~sent:false "https://other.example.test/items" base;
+  check "other scheme" ~sent:false "http://api.example.test/items" base;
+  check "other port" ~sent:false "https://api.example.test:8443/items" base;
+  check "without a base URL" ~sent:true "https://other.example.test/" None;
+  let explicit =
+    headers_for ?base_url:base ~bearer_token:(secret "explicit")
+      "https://other.example.test/items"
+  in
+  Alcotest.(check (option string))
+    "explicit credentials are sent" (Some "Bearer explicit")
+    (Http.Headers.get explicit "Authorization")
+
 let test_secret_redaction_exhaustive () =
   let raw_bearer = "sk_live_99aabbccdd_secret+slash/eq=" in
   let raw_basic = "pw_super_secret_42" in
@@ -641,6 +688,8 @@ let () =
         ] );
       ( "redaction_and_fake",
         [
+          Alcotest.test_case "default credentials stay on the base origin"
+            `Quick test_default_credentials_stay_on_base_origin;
           Alcotest.test_case
             "exhaustive Secret.t, Basic, URL password, and query redaction"
             `Quick test_secret_redaction_exhaustive;

@@ -1,6 +1,7 @@
 (** In-process Eio OAuth2 / OIDC mock provider server supporting PKCE S256
-    validation, RS256/ES256/EdDSA signing, live JWKS kid rotation, OIDC
-    discovery, and GitHub /user + /user/emails endpoints. *)
+    validation, RS256/ES256/ES384/EdDSA signing, live JWKS kid rotation, OIDC
+    discovery, an [/authorize] page for browsers, and GitHub /user +
+    /user/emails endpoints. *)
 
 type key_bundle = {
   rsa_kid : string;
@@ -8,12 +9,25 @@ type key_bundle = {
   ec_kid : string;
   ec_priv : Mirage_crypto_ec.P256.Dsa.priv;
   ec_pub : Mirage_crypto_ec.P256.Dsa.pub;
+  p384_kid : string;
+  p384_priv : Mirage_crypto_ec.P384.Dsa.priv;
+  p384_pub : Mirage_crypto_ec.P384.Dsa.pub;
   ed_kid : string;
   ed_priv : Mirage_crypto_ec.Ed25519.priv;
   ed_pub : Mirage_crypto_ec.Ed25519.pub;
 }
 
 val generate_keys : ?suffix:string -> unit -> key_bundle
+val b64url : string -> string
+
+val p384_jwk :
+  ?alg:string option ->
+  ?crv:string ->
+  kid:string ->
+  Mirage_crypto_ec.P384.Dsa.pub ->
+  Yojson.Safe.t
+
+val jwks_of_bundle : key_bundle -> Yojson.Safe.t list
 val jwks_json_of_keys : key_bundle list -> Yojson.Safe.t
 
 val sign_rs256 :
@@ -21,6 +35,16 @@ val sign_rs256 :
 
 val sign_es256 :
   key:Mirage_crypto_ec.P256.Dsa.priv -> kid:string -> Yojson.Safe.t -> string
+
+val sign_es384 :
+  ?alg:string ->
+  ?encode:(string * string -> string) ->
+  key:Mirage_crypto_ec.P384.Dsa.priv ->
+  kid:string ->
+  Yojson.Safe.t ->
+  string
+(** [alg] and [encode] override the header name and the [r || s] signature
+    encoding, to build tokens that must be refused. *)
 
 val sign_eddsa :
   key:Mirage_crypto_ec.Ed25519.priv -> kid:string -> Yojson.Safe.t -> string
@@ -50,7 +74,7 @@ val register_auth_code :
   sub:string ->
   email:string ->
   email_verified:bool ->
-  ?alg:[ `RS256 | `ES256 | `EdDSA ] ->
+  ?alg:[ `RS256 | `ES256 | `ES384 | `EdDSA ] ->
   unit ->
   unit
 

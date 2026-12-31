@@ -1,10 +1,10 @@
 (** Pure-OCaml JWKS parser and OIDC ID-token signature and claim verifier
-    supporting [RS256], [ES256], and [EdDSA] while unconditionally rejecting
-    [alg: "none"] and symmetric HMAC confusion attacks. *)
+    supporting [RS256], [ES256], [ES384], and [EdDSA] while unconditionally
+    rejecting [alg: "none"] and symmetric HMAC confusion attacks. *)
 
 (** {1 Types and operations} *)
 
-type alg = RS256 | ES256 | EdDSA
+type alg = RS256 | ES256 | ES384 | EdDSA
 
 type jwk = {
   kid : string option;
@@ -12,6 +12,7 @@ type jwk = {
   key :
     [ `Rsa of Mirage_crypto_pk.Rsa.pub
     | `P256 of Mirage_crypto_ec.P256.Dsa.pub
+    | `P384 of Mirage_crypto_ec.P384.Dsa.pub
     | `Ed25519 of Mirage_crypto_ec.Ed25519.pub ];
 }
 
@@ -45,7 +46,11 @@ type verify_error =
   | Missing_claim of string
 
 val pp_verify_error : Format.formatter -> verify_error -> unit
+
 val parse_jwks_json : Yojson.Safe.t -> (jwks, string) result
+(** Reads the supported signing keys of a JWKS. Skips keys with another [use],
+    an unsupported [alg] or curve, and P-384 keys that are malformed or declare
+    an [alg] other than [ES384]. *)
 
 val verify_id_token :
   jwks:jwks ->
@@ -56,8 +61,17 @@ val verify_id_token :
   ?clock_skew_s:float ->
   string ->
   (verified_claims, verify_error) result
-(** Enforces [RS256 | ES256 | EdDSA] allowlist (unconditionally rejecting
-    ["none"] and ["HS256"/"HS384"/"HS512"]), verifies cryptographic signature
-    matching JWK key type, checks [iss], [aud] (+ [azp] for multi-audience),
-    [exp]/[nbf]/[iat] within [clock_skew_s] (default [60.0]), and validates
-    [nonce] via [Eqaf.equal]. *)
+(** Enforces [RS256 | ES256 | ES384 | EdDSA] allowlist (unconditionally
+    rejecting ["none"] and ["HS256"/"HS384"/"HS512"]), verifies cryptographic
+    signature matching JWK key type, checks [iss], [aud] (+ [azp] for
+    multi-audience), [exp]/[nbf]/[iat] within [clock_skew_s] (default [60.0]),
+    and validates [nonce] via [Eqaf.equal]. *)
+
+(** {1 Test seams}
+
+    Not part of the stable public API. *)
+module For_tests : sig
+  val verify_signature :
+    alg:alg -> signing_input:string -> signature:string -> jwk -> bool
+  (** Checks a raw signature against one key, for published test vectors. *)
+end

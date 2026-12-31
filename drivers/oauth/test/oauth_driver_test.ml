@@ -86,6 +86,11 @@ let test_pkce_and_jwks () =
   let ed_tok =
     Oauth_mock_server.sign_eddsa ~key:kb2.ed_priv ~kid:kb2.ed_kid base_claims
   in
+  let es384_tok =
+    Oauth_mock_server.sign_es384 ~key:kb1.p384_priv ~kid:kb1.p384_kid
+      base_claims
+  in
+  check_valid "ES384" es384_tok;
   check_valid "RS256" rs_tok;
   check_valid "ES256" es_tok;
   check_valid "EdDSA rotated kid" ed_tok;
@@ -255,6 +260,214 @@ let test_pkce_and_jwks () =
   | _ -> Alcotest.fail "expected Azp_mismatch"
 
 (* ------------------------------------------------------------------ *)
+(* Suite: Es384                                                        *)
+(* ------------------------------------------------------------------ *)
+
+let hex_decode h =
+  String.init
+    (String.length h / 2)
+    (fun i -> Char.chr (int_of_string ("0x" ^ String.sub h (2 * i) 2)))
+
+let parse_keys keys =
+  match Jwk_verify.parse_jwks_json (`Assoc [ ("keys", `List keys) ]) with
+  | Ok jwks -> jwks
+  | Error msg -> Alcotest.fail ("JWKS refused: " ^ msg)
+
+let test_es384_published_vectors () =
+  let open Yojson.Safe.Util in
+  let file = Yojson.Safe.from_file "es384_wycheproof.json" in
+  let checked = ref 0 in
+  List.iter
+    (fun group ->
+      let key =
+        match
+          parse_keys
+            [
+              `Assoc
+                [
+                  ("kty", `String "EC");
+                  ("crv", `String "P-384");
+                  ("alg", `String "ES384");
+                  ("x", member "x" group);
+                  ("y", member "y" group);
+                ];
+            ]
+        with
+        | [ key ] -> key
+        | _ -> Alcotest.fail "expected one P-384 key"
+      in
+      List.iter
+        (fun case ->
+          match case with
+          | `List [ `Int id; `String msg; `String signature; `String result ] ->
+              incr checked;
+              Alcotest.(check bool)
+                (Printf.sprintf "Wycheproof tcId %d" id)
+                (result = "valid")
+                (Jwk_verify.For_tests.verify_signature ~alg:Jwk_verify.ES384
+                   ~signing_input:(hex_decode msg)
+                   ~signature:(hex_decode signature) key)
+          | _ -> Alcotest.fail "malformed vector file")
+        (group |> member "tests" |> to_list))
+    (file |> member "groups" |> to_list);
+  Alcotest.(check int)
+    "all vectors checked"
+    (file |> member "numberOfTests" |> to_int)
+    !checked
+
+(* SEQUENCE { INTEGER r, INTEGER s }, the X.509 form that JWS does not use. *)
+let der_signature (r, s) =
+  let integer v =
+    let v = "\x00" ^ v in
+    Printf.sprintf "\x02%c%s" (Char.chr (String.length v)) v
+  in
+  let body = integer r ^ integer s in
+  Printf.sprintf "\x30%c%s" (Char.chr (String.length body)) body
+
+let test_es384_rejections () =
+  let kb = Oauth_mock_server.generate_keys () in
+  let now_s = 1_700_000_000.0 in
+  let claims =
+    `Assoc
+      [
+        ("iss", `String "https://idp.camavel.test");
+        ("sub", `String "sub-384");
+        ("aud", `String "client-abc");
+        ("exp", `Float (now_s +. 600.0));
+        ("nonce", `String "nonce-xyz");
+      ]
+  in
+  let verify jwks tok =
+    Jwk_verify.verify_id_token ~jwks ~expected_issuer:"https://idp.camavel.test"
+      ~expected_audience:"client-abc" ~expected_nonce:"nonce-xyz" ~now_s tok
+  in
+  let expect label expected jwks tok =
+    let show = function
+      | Ok (_ : Jwk_verify.verified_claims) -> "accepted"
+      | Error e -> Format.asprintf "%a" Jwk_verify.pp_verify_error e
+    in
+    Alcotest.(check string) label (show expected) (show (verify jwks tok))
+  in
+  let invalid = Error Jwk_verify.Invalid_signature in
+  let unknown kid = Error (Jwk_verify.Unknown_kid (Some kid)) in
+  let p384_jwk = Oauth_mock_server.p384_jwk in
+  let key = kb.p384_priv and kid = kb.p384_kid in
+  let sign = Oauth_mock_server.sign_es384 ~key ~kid in
+  let tok = sign claims in
+  let p384 = parse_keys [ p384_jwk ~kid kb.p384_pub ] in
+  let untyped = parse_keys [ p384_jwk ~alg:None ~kid kb.p384_pub ] in
+  (match (verify p384 tok, verify untyped tok) with
+  | Ok a, Ok b ->
+      Alcotest.(check (list string))
+        "accepted with and without JWK alg" [ "sub-384"; "sub-384" ]
+        [ a.sub; b.sub ]
+  | _ -> Alcotest.fail "valid ES384 token refused");
+
+  (* Signature encoding *)
+  let encoded label encode =
+    expect label invalid p384
+      (Oauth_mock_server.sign_es384 ~encode ~key ~kid claims)
+  in
+  encoded "DER signature" der_signature;
+  encoded "truncated signature" (fun (r, s) -> r ^ String.sub s 0 47);
+  encoded "trailing byte" (fun (r, s) -> r ^ s ^ "\x00");
+  encoded "swapped r and s" (fun (r, s) -> s ^ r);
+  encoded "zero signature" (fun _ -> String.make 96 '\x00');
+  encoded "P-256 sized signature" (fun (r, s) ->
+      String.sub r 0 32 ^ String.sub s 0 32);
+
+  (* Wrong key or changed content *)
+  let other_key, other_pub = Mirage_crypto_ec.P384.Dsa.generate () in
+  expect "another P-384 key with the same kid" invalid p384
+    (Oauth_mock_server.sign_es384 ~key:other_key ~kid claims);
+  expect "published key replaced" invalid
+    (parse_keys [ p384_jwk ~kid other_pub ])
+    tok;
+  (match String.split_on_char '.' tok with
+  | [ h; _; s ] ->
+      let changed =
+        Oauth_mock_server.b64url {|{"iss":"https://idp.camavel.test"}|}
+      in
+      expect "changed payload" invalid p384
+        (String.concat "." [ h; changed; s ])
+  | _ -> Alcotest.fail "expected three JWT parts");
+  expect "unknown kid" (unknown "missing") p384
+    (Oauth_mock_server.sign_es384 ~key ~kid:"missing" claims);
+
+  (* Algorithm and curve must match in both directions. *)
+  let mock = parse_keys (Oauth_mock_server.jwks_of_bundle kb) in
+  List.iter
+    (fun jwks ->
+      List.iter
+        (fun alg ->
+          expect
+            (alg ^ " header, P-384 key")
+            invalid jwks
+            (Oauth_mock_server.sign_es384 ~alg ~key ~kid claims))
+        [ "ES256"; "RS256"; "EdDSA" ])
+    [ mock; untyped ];
+  List.iter
+    (fun (label, kid) ->
+      expect
+        ("ES384 header, " ^ label ^ " key")
+        invalid mock
+        (Oauth_mock_server.sign_es384 ~key ~kid claims))
+    [ ("P-256", kb.ec_kid); ("RSA", kb.rsa_kid); ("Ed25519", kb.ed_kid) ];
+  List.iter
+    (fun alg ->
+      expect
+        (alg ^ " with a P-384 key")
+        (Error (Jwk_verify.Forbidden_algorithm alg)) p384
+        (Oauth_mock_server.sign_unsigned_alg ~alg ~kid claims))
+    [ "none"; "HS256"; "HS384"; "ES512"; "es384" ];
+
+  (* A declared JWK algorithm binds the key even when the key type fits. *)
+  let rsa_jwk = List.hd (Oauth_mock_server.jwks_of_bundle kb) in
+  let rsa_as_es256 =
+    match rsa_jwk with
+    | `Assoc fields ->
+        `Assoc (("alg", `String "ES256") :: List.remove_assoc "alg" fields)
+    | other -> other
+  in
+  expect "RS256 token, RSA key declared as ES256" invalid
+    (parse_keys [ rsa_as_es256 ])
+    (Oauth_mock_server.sign_rs256 ~key:kb.rsa_priv ~kid:kb.rsa_kid claims);
+
+  (* Unusable P-384 entries are skipped and leave the other keys available. *)
+  let with_field name value = function
+    | `Assoc fields -> `Assoc ((name, value) :: List.remove_assoc name fields)
+    | other -> other
+  in
+  let good = p384_jwk ~kid kb.p384_pub in
+  List.iter
+    (fun (label, bad) ->
+      let jwks = parse_keys [ bad; rsa_jwk ] in
+      Alcotest.(check int) (label ^ ": key skipped") 1 (List.length jwks);
+      expect (label ^ ": token refused") (unknown kid) jwks tok;
+      match
+        verify jwks
+          (Oauth_mock_server.sign_rs256 ~key:kb.rsa_priv ~kid:kb.rsa_kid claims)
+      with
+      | Ok _ -> ()
+      | Error _ -> Alcotest.fail (label ^ ": the RSA key must stay usable"))
+    [
+      ("declared ES256", p384_jwk ~alg:(Some "ES256") ~kid kb.p384_pub);
+      ("declared ES512", p384_jwk ~alg:(Some "ES512") ~kid kb.p384_pub);
+      ("P-256 curve name", p384_jwk ~crv:"P-256" ~kid kb.p384_pub);
+      ("P-521 curve name", p384_jwk ~crv:"P-521" ~kid kb.p384_pub);
+      ( "point not on the curve",
+        with_field "y"
+          (`String (Oauth_mock_server.b64url (String.make 48 '\x01')))
+          good );
+      ( "coordinate too long",
+        with_field "x"
+          (`String (Oauth_mock_server.b64url (String.make 49 '\x01')))
+          good );
+      ("invalid base64url", with_field "x" (`String "***") good);
+      ("missing y", with_field "y" `Null good);
+    ]
+
+(* ------------------------------------------------------------------ *)
 (* Suite 2: Provider_flows_and_csrf                                    *)
 (* ------------------------------------------------------------------ *)
 
@@ -375,6 +588,30 @@ let test_provider_flows_and_csrf () =
   | Error err ->
       Alcotest.fail
         (Format.asprintf "JWKS rotation failed: %a" Oauth_client.pp_error err));
+
+  (* An ES384 provider signs in through the same discovery and callback path. *)
+  let red384 = Oauth_client.begin_authorization oidc_client ~session () in
+  let loc384 =
+    Uri.of_string (Option.get (Camavel_http.Response.header red384 "Location"))
+  in
+  Oauth_mock_server.register_auth_code mock ~code:"oidc_code_384"
+    ~code_challenge:(extract_query_param loc384 "code_challenge")
+    ~nonce:(extract_query_param loc384 "nonce")
+    ~sub:"oidc-user-384" ~email:"es384@camavel.test" ~email_verified:true
+    ~alg:`ES384 ();
+  let cb384 =
+    Camavel_http.Request.make ~meth:GET
+      ~target:
+        (Printf.sprintf "/auth/callback?code=oidc_code_384&state=%s"
+           (Uri.pct_encode (extract_query_param loc384 "state")))
+      ()
+  in
+  (match Oauth_client.complete_callback oidc_client ~session cb384 with
+  | Ok (p, _, _) ->
+      Alcotest.(check string) "ES384 sub" "oidc-user-384" p.provider_user_id
+  | Error err ->
+      Alcotest.fail
+        (Format.asprintf "ES384 flow failed: %a" Oauth_client.pp_error err));
 
   (* CSRF state mismatch rejected *)
   let _ = Oauth_client.begin_authorization oidc_client ~session () in
@@ -799,6 +1036,13 @@ let () =
             "RFC 7636 PKCE S256, RS256/ES256/EdDSA JWKS, and JWT confusion \
              rejections"
             `Quick test_pkce_and_jwks;
+        ] );
+      ( "Es384",
+        [
+          Alcotest.test_case "Wycheproof P-384 and SHA-384 vectors" `Quick
+            test_es384_published_vectors;
+          Alcotest.test_case "Curve, encoding, algorithm, and key ID mismatches"
+            `Quick test_es384_rejections;
         ] );
       ( "Provider_flows_and_csrf",
         [

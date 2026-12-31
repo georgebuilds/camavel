@@ -6,6 +6,14 @@ Camavel follows pre-1.0 Semantic Versioning across all eighteen opam packages, w
 
 ## [Unreleased]
 
+### Upgrade
+
+- **OAuth driver types:** `Jwk_verify.alg` has a new `ES384` constructor and `Jwk_verify.jwk` keys can be `` `P384 ``. Code that matches either type exhaustively needs a new case. Applications that only call `Oauth_client` do not change.
+
+### Added
+
+- `camavel_driver_oauth` verifies `ES384` ID tokens with P-384 keys, so sign-in keeps working when a provider moves away from P-256. The accepted algorithms are now `RS256`, `ES256`, `ES384`, and `EdDSA`.
+
 ## [0.3.2] - 2026-12-30
 
 ### Upgrade

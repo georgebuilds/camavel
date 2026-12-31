@@ -62,6 +62,7 @@ python3 scripts/verify-opam-release.py --out-dir /tmp/camavel-opam-dryrun --lint
 python3 scripts/audit-licenses.py --mode minimum --package camavel_cli --dune-dir . --json
 OCAMLPATH="$PWD/_build/install/default/lib" dune build --profile ci --workspace "$PWD/dune-workspace.s3" --root drivers/s3 @all @install @runtest @check @fmt
 OCAMLPATH="$PWD/_build/install/default/lib" dune build --profile ci --workspace "$PWD/dune-workspace.drivers" --root drivers @all @install @runtest @check @fmt
+node scripts/oauth-browser-smoke.mjs  # after the drivers build; needs Playwright on NODE_PATH
 python3 scripts/audit-licenses.py --mode drivers-overlay --package camavel_driver_s3,camavel_driver_smtp --dune-dir drivers --json
 ODOC_WARN_ERROR=true dune build @install @doc
 OCAMLPATH="$PWD/_build/install/default/lib" ODOC_WARN_ERROR=true dune build --workspace "$PWD/dune-workspace.drivers" --root drivers @doc

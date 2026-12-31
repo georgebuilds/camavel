@@ -14,6 +14,8 @@ The application dependency range `>= 0.3.0` and `< 0.4.0` covers this release. F
 - **Password reset mail:** newly generated applications queue reset messages, so production needs a worker on the `mail` queue. The generated Compose file runs one. Existing applications can make the same change.
 - **HTTP client credentials:** a client with a `base_url` sends its default credentials only to that origin. Pass credentials explicitly when you call another host.
 - **Password-hash upgrades:** applications with their own user repository, including generated ones, should add `Camavel.Auth.with_password_rehash` with an update that applies only while the stored hash equals the verified one.
+- **Stripe meters:** a restricted Stripe key needs read access to billing meters for metered subscriptions.
+- **Existing Compose files** need the mail settings in their `environment` block.
 - **Full applications** must declare `camavel_sanctum` and `camavel_facture` in `dune-project`.
 
 ### Added
@@ -37,12 +39,12 @@ The application dependency range `>= 0.3.0` and `< 0.4.0` covers this release. F
 
 ### Fixed
 
-- Sessions: a request that is still running no longer restores a session that was revoked. A Redis restart does not sign users out, and an outage returns `503`.
+- Sessions: a request that is still running no longer restores a session that was revoked or clears the cookie of a newer one. A Redis restart does not sign users out, and an outage returns `503`.
 - Authentication: concurrent sign-in attempts count toward the limits before the password check. Verification links apply to the current email address only. Database URLs with unusual passwords are redacted.
 - Queue and workflows: claim failures are reported, every claim has its own lease owner, and signals that arrive while a workflow parks are delivered.
-- Scheduler: leases are renewed while a task runs, lease failures count as failures, and IANA daylight-saving rules apply to future dates.
+- Scheduler: leases are renewed while a task runs, one failed renewal does not stop the task, lease failures count as failures, and IANA daylight-saving rules apply to future dates.
 - Mail: an accepted SMTP message is not sent again when the relay closes slowly, a busy delivery does not consume retry attempts, and the SMTP driver tries every address of the relay.
-- Cache and storage: flushes affect only their own namespace, counters stay exact, and replaced files keep matching metadata.
+- Cache and storage: flushes affect only their own namespace, counters stay exact, and replaced, copied, or restored files keep matching metadata.
 - Database: a PostgreSQL transaction that the server aborted is reported as failed instead of committed. The migration splitter keeps trigger and atomic routine bodies together.
 - HTTP: commas in query values are kept, empty optional uploads are skipped, large WebSocket frames are streamed, and page numbers beyond the largest offset return an empty page.
 - Drivers: S3 downloads are verified and read with separate deadlines, silent Redis subscriptions reconnect, and TLS redirects accept only names on the loaded certificates.

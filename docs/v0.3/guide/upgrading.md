@@ -65,22 +65,23 @@ The dependency range `(and (>= 0.3.0) (< 0.4.0))` stays the same, and the public
 
 **Required before you deploy to production**
 
-1. **Install a mail transport.** The web server, queue worker, and scheduler now refuse to start in production without one, because mail was previously written to disk and recorded as sent. Follow [Send mail in production](/v0.3/guide/mail-and-capture#send-mail-in-production), including the paragraph about applications generated before this release. To keep capturing mail in staging, set `CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION=true`.
+1. **Install a mail transport.** The web server, queue worker, and scheduler now refuse to start in production without one, because mail was previously written to disk and recorded as sent. Follow [Send mail in production](/v0.3/guide/mail-and-capture#send-mail-in-production), including the part about applications generated before this release, which lists the lines to add to `compose.prod.yaml`. To keep capturing mail in staging, set `CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION=true`.
 2. **Declare the add-ons.** Full (not `--minimal`) applications link `camavel_sanctum` and `camavel_facture`. Add both to the `depends` in `dune-project`, so that a clean installation finds them.
+3. **Let the Stripe key read meters.** This applies only to restricted keys and metered subscriptions. Earlier releases stored the meter ID as `meter_event_name`; subscription syncs now store the event name, which they read from Stripe. Without the permission, syncs continue but the event name stays empty.
 
 **Recommended for generated applications**
 
-3. **Queue password reset mail.** Move the reset message out of the request handler: pass `~on_issued` to `Camavel.Auth.request_password_reset` and call `Camavel.Mail.queue_checked ~app_key tx` there. Compare `request_password_reset` in `app/http/controllers/auth.ml` and `default_notify_password_reset` in `app/application.ml` with a newly generated application. After this change, reset messages are delivered only while a worker processes the `mail` queue. The generated `compose.prod.yaml` already runs one.
-4. **Make automatic password-hash upgrades conditional.** This applies to every application with its own user repository, including generated ones. Pipe the result of `Camavel.Auth.create` through `Camavel.Auth.with_password_rehash`, and give it a function that updates the hash only while the stored hash still equals `expected`:
+4. **Queue password reset mail.** Move the reset message out of the request handler: pass `~on_issued` to `Camavel.Auth.request_password_reset` and call `Camavel.Mail.queue_checked ~app_key tx` there. Compare `request_password_reset` in `app/http/controllers/auth.ml` and `default_notify_password_reset` in `app/application.ml` with a newly generated application. After this change, reset messages are delivered only while a worker processes the `mail` queue. The generated `compose.prod.yaml` already runs one. In development, run `camavel queue:work --queue default,mail`, because only newly generated applications process jobs in the web process (`app/jobs/dev_worker.ml`).
+5. **Make automatic password-hash upgrades conditional.** This applies to every application with its own user repository, including generated ones. Pipe the result of `Camavel.Auth.create` through `Camavel.Auth.with_password_rehash`, and give it a function that updates the hash only while the stored hash still equals `expected`:
 
    ```sql
    UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?
    ```
 
    The third parameter is `expected`. A newly generated application has this function as `Accounts.rehash` in `app/models/accounts.ml`. Without the change, automatic upgrades keep using `repository.update_password_hash`, as before.
-5. **Send existing subscribers to plan management.** In `app/http/controllers/billing.ml`, check `Camavel_facture.Store.list_subscriptions_for_owner` before you start a subscription checkout, and redirect an owner who already has a subscription to `/settings/billing`.
-6. **Connect password resets to Redis sessions.** Applications that keep sessions in Redis must pass `Redis_session_store.on_password_reset` to `Camavel.Auth.create`. See [Redis and Valkey](/v0.3/guide/redis-and-valkey).
-7. **Attachment forms without JavaScript.** Compare `app/routes/web.ml` and `app/http/controllers/post_attachments.ml` with a newly generated application to accept plain HTML uploads.
+6. **Send existing subscribers to plan management.** In `app/http/controllers/billing.ml`, check `Camavel_facture.Store.list_subscriptions_for_owner` before you start a subscription checkout, and redirect an owner who already has a subscription to `/settings/billing`.
+7. **Connect password resets to Redis sessions.** Applications that keep sessions in Redis must pass `Redis_session_store.on_password_reset` to `Camavel.Auth.create`. See [Redis and Valkey](/v0.3/guide/redis-and-valkey).
+8. **Attachment forms without JavaScript.** Compare `app/routes/web.ml` and `app/http/controllers/post_attachments.ml` with a newly generated application to accept plain HTML uploads.
 
 **Behavior changes to check**
 
@@ -93,6 +94,7 @@ The dependency range `(and (>= 0.3.0) (< 0.4.0))` stays the same, and the public
 - **Redis sessions:** Requests receive `503` during a Redis outage instead of a new, signed-out session.
 - **Realtime:** The in-memory broker discards the replay history of the least recently used channels without subscribers above 1,024.
 - **Stripe checkout:** Starting a checkout can return an error when Stripe cannot confirm that an earlier session has expired. Show it as a temporary failure.
+- **TLS redirects:** Without a canonical host, the plain HTTP listener redirects only to names on the loaded certificates. Other hosts, including requests to an IP address, receive `400`.
 - **Mail inspector:** `/_dev/mail` refuses requests that arrive through a proxy or tunnel unless you pass `~allow_remote_dev:true`.
 
 ## 2. Refreshing switch lockfiles while preserving six-way parity

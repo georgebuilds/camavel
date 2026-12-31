@@ -2641,7 +2641,7 @@
         {
           "module": "Camavel_facture.Testing.Fake_stripe",
           "mliPath": "packages/camavel_facture/testing/fake_stripe.mli",
-          "normalizedSha256": "10a72bff87e35bc52cecc7aa0c9282427f76c4c6c9e846306ddfa772347a096a",
+          "normalizedSha256": "3169835fd8aea6e3ec3bcf00a0af5a12caf49d188d6a1531a8b02184e8c66925",
           "declarations": [
             "type t",
             "val create : clock:float Eio.Time.clock_ty Eio.Resource.t -> ?livemode:bool -> ?secret_key:Camavel.Secret.t -> ?webhook_secret:Camavel.Secret.t -> unit -> t",
@@ -2667,6 +2667,7 @@
             "val tax_ids_for_customer : t -> customer_id:Camavel_facture.Ids.Customer_id.t -> Yojson.Safe.t list",
             "val invoice_json : id:Camavel_facture.Ids.Invoice_id.t -> customer_id:Camavel_facture.Ids.Customer_id.t -> ?subscription_id:Camavel_facture.Ids.Subscription_id.t -> ?payment_intent_id:Camavel_facture.Ids.Payment_intent_id.t -> ?livemode:bool -> ?number:string -> status:string -> ?currency:string -> ?subtotal_minor:int64 -> ?tax_minor:int64 -> ?total_minor:int64 -> ?amount_due_minor:int64 -> ?amount_paid_minor:int64 -> ?hosted_invoice_url:string -> ?invoice_pdf:string -> ?receipt_url:string -> ?period_start_s:int64 -> ?period_end_s:int64 -> ?due_date_s:int64 -> ?paid_at_s:int64 -> ?created_s:int64 -> unit -> Yojson.Safe.t",
             "val set_checkout_json : t -> id:Camavel_facture.Ids.Checkout_session_id.t -> Yojson.Safe.t -> unit",
+            "val remove_meter : t -> id:string -> unit",
             "val set_meter : t -> id:string -> event_name:string -> unit",
             "val set_subscription_json : t -> id:Camavel_facture.Ids.Subscription_id.t -> Yojson.Safe.t -> unit",
             "val set_customer_json : t -> id:Camavel_facture.Ids.Customer_id.t -> Yojson.Safe.t -> unit",

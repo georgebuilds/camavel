@@ -190,11 +190,25 @@ let make ~net ~clock (config : Camavel.Config.t) : Camavel.Mail.t option =
 
 The connection is refused when the relay's certificate is not trusted by the operating system or does not cover `SMTP_HOST`. For a relay with a private certificate authority, set `SSL_CERT_FILE` to its CA bundle.
 
-**Queued mail needs a running worker.** Password reset messages are written to the outbox in the same transaction as the reset token, so the request does not wait for the relay. Without a worker on the `mail` queue, reset messages stay in the `jobs` table and users do not receive them. The generated `compose.prod.yaml` starts one with `queue:work --queue default,mail`. If you deploy without Compose, run that command under your process manager. In development, the web process delivers queued jobs itself.
+**Queued mail needs a running worker.** Password reset messages are written to the outbox in the same transaction as the reset token, so the request does not wait for the relay. Without a worker on the `mail` queue, reset messages stay in the `jobs` table and users do not receive them. The generated `compose.prod.yaml` starts one with `queue:work --queue default,mail`. If you deploy without Compose, run that command under your process manager. In development, the web process of a newly generated application delivers queued jobs itself. In an older application, run `camavel queue:work --queue default,mail` next to `camavel dev`.
 
 **Staging without a relay.** Set `CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION=true` to start without a transport. Messages are then written to `MAIL_CAPTURE_DIR` and are not delivered. They can contain password reset links, so do not use this setting where real users sign in.
 
 **Applications generated before this release** do not have `app/mail/mail_transport.ml`. Pass the driver as `~mail` to `Camavel.Env.with_live`, and pass a `~make_mail` function to `Camavel.Worker_cli.run_from_argv`, `Camavel.Schedule_cli.run_tick_from_argv`, and `Camavel.Schedule_cli.run_work_from_argv` in `bin/main.ml`.
+
+Their `compose.prod.yaml` also does not pass the mail settings to the containers. Add these lines to the shared `environment` block, or the containers do not see the values from your `.env` file:
+
+```yaml
+CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION: ${CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION:-false}
+SMTP_HOST: ${SMTP_HOST:-}
+SMTP_PORT: ${SMTP_PORT:-}
+SMTP_TLS_MODE: ${SMTP_TLS_MODE:-}
+SMTP_EHLO_DOMAIN: ${SMTP_EHLO_DOMAIN:-}
+SMTP_USERNAME: ${SMTP_USERNAME:-}
+SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+MAIL_HTTP_PROVIDER: ${MAIL_HTTP_PROVIDER:-}
+MAIL_HTTP_API_TOKEN: ${MAIL_HTTP_API_TOKEN:-}
+```
 
 ## Optional SMTP and HTTPS production mail drivers (`camavel_driver_smtp`)
 

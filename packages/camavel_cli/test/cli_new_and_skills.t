@@ -19,8 +19,8 @@ Tests for camavel new scaffolding, package-only --framework-path vendoring, bund
 
 A new .env is private to its owner, --force keeps an existing one byte for byte, and the next steps install the frontend packages:
 
-  $ stat -c %a acme-blog/.env
-  600
+  $ ls -l acme-blog/.env | cut -c1-10
+  -rw-------
   $ cp acme-blog/.env before.env && echo 'MY_SECRET=keep' | tee -a acme-blog/.env >> before.env
   $ camavel new ./acme-blog --force | grep -v '^Created'
   Kept the existing .env file unchanged.

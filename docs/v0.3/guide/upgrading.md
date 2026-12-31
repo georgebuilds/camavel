@@ -59,34 +59,57 @@ opam exec -- dune runtest
 camavel doctor --json
 ```
 
-### Upgrading a `0.3.0` or `0.3.1` application to a later `0.3.x` release
+### Upgrading a `0.3.0` or `0.3.1` application to `0.3.2`
 
 The dependency range `(and (>= 0.3.0) (< 0.4.0))` stays the same, and the public API is compatible. Applications own their generated code, so some fixes need the manual changes below.
 
+Start with the packages. Update the list to match the Camavel packages that your application uses:
+
+```bash
+opam update
+opam upgrade camavel camavel_cli camavel_test camavel_sanctum camavel_facture
+```
+
 **Required before you deploy to production**
 
-1. **Install a mail transport.** The web server, queue worker, and scheduler now refuse to start in production without one, because mail was previously written to disk and recorded as sent. Follow [Send mail in production](/v0.3/guide/mail-and-capture#send-mail-in-production), including the part about applications generated before this release, which lists the lines to add to `compose.prod.yaml`. To keep capturing mail in staging, set `CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION=true`.
+1. **Install a mail transport.** The web server, queue worker, and scheduler now refuse to start in production without one, because mail was previously written to disk and recorded as sent. Follow [Send mail in production](/v0.3/guide/mail-and-capture#send-mail-in-production), including [Applications generated before `0.3.2`](/v0.3/guide/mail-and-capture#applications-generated-before-0-3-2), which lists the changes to `bin/main.ml` and `compose.prod.yaml`. To keep capturing mail in staging, set `CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION=true`.
 2. **Declare the add-ons.** Full (not `--minimal`) applications link `camavel_sanctum` and `camavel_facture`. Add both to the `depends` in `dune-project`, so that a clean installation finds them.
 3. **Let the Stripe key read meters.** This applies only to restricted keys and metered subscriptions. Earlier releases stored the meter ID as `meter_event_name`; subscription syncs now store the event name, which they read from Stripe. Without the permission, syncs continue but the event name stays empty.
 
 **Recommended for generated applications**
 
-4. **Queue password reset mail.** Move the reset message out of the request handler: pass `~on_issued` to `Camavel.Auth.request_password_reset` and call `Camavel.Mail.queue_checked ~app_key tx` there. Compare `request_password_reset` in `app/http/controllers/auth.ml` and `default_notify_password_reset` in `app/application.ml` with a newly generated application. After this change, reset messages are delivered only while a worker processes the `mail` queue. The generated `compose.prod.yaml` already runs one. In development, run `camavel queue:work --queue default,mail`, because only newly generated applications process jobs in the web process (`app/jobs/dev_worker.ml`).
+These steps ask you to compare files. Generate a reference application with the same name, the same frontend flag, and the new CLI, outside your project:
+
+```bash
+mkdir ../reference
+camavel new ../reference/my-app --db sqlite
+diff -ru app ../reference/my-app/app
+```
+
+4. **Queue password reset mail.** Move the reset message out of the request handler: pass `~on_issued` to `Camavel.Auth.request_password_reset` and call `Camavel.Mail.queue_checked ~app_key tx` there. Compare `request_password_reset` in `app/http/controllers/auth.ml`, `default_notify_password_reset` in `app/application.ml`, and the type of `notify_password_reset` in `app/http/context.ml` with the reference application. After this change, reset messages are delivered only while a worker processes the `mail` queue. The generated `compose.prod.yaml` already runs one. In development, the web process of a Vue or React application already processes queued jobs. For a Melange application, run `camavel queue:work --queue default,mail` next to `camavel dev`.
 5. **Make automatic password-hash upgrades conditional.** This applies to every application with its own user repository, including generated ones. Pipe the result of `Camavel.Auth.create` through `Camavel.Auth.with_password_rehash`, and give it a function that updates the hash only while the stored hash still equals `expected`:
 
    ```sql
    UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?
    ```
 
-   The third parameter is `expected`. A newly generated application has this function as `Accounts.rehash` in `app/models/accounts.ml`. Without the change, automatic upgrades keep using `repository.update_password_hash`, as before.
+   The third parameter is `expected`. The reference application has this function as `Accounts.rehash` in `app/models/accounts.ml`. Without the change, automatic upgrades keep using `repository.update_password_hash`, as before.
 6. **Send existing subscribers to plan management.** In `app/http/controllers/billing.ml`, check `Camavel_facture.Store.list_subscriptions_for_owner` before you start a subscription checkout, and redirect an owner who already has a subscription to `/settings/billing`.
 7. **Connect password resets to Redis sessions.** Applications that keep sessions in Redis must pass `Redis_session_store.on_password_reset` to `Camavel.Auth.create`. See [Redis and Valkey](/v0.3/guide/redis-and-valkey).
-8. **Attachment forms without JavaScript.** Compare `app/routes/web.ml` and `app/http/controllers/post_attachments.ml` with a newly generated application to accept plain HTML uploads.
+8. **Attachment forms without JavaScript.** Compare `app/routes/web.ml` and `app/http/controllers/post_attachments.ml` with the reference application to accept plain HTML uploads.
+
+9. **Build Vue applications without Melange.** `dune build` in a Vue application generated by an earlier CLI fails with `Library "melange" not found` unless Melange is installed. Add `(enabled_if %{lib-available:melange})` to the `melange.emit` stanzas in `shared/dune` and `test/melange_canary/dune`. The compile-fail tests still need Melange, so also add this line to the `depends` in `dune-project`:
+
+   ```dune
+   (melange (and :with-test (>= 7.0.1-55) (< 7.1.0)))
+   ```
+
+10. **Update the generated tests.** Some tests in `test/` check behavior that changed in this release: the owner name of a job claim, the token audit events, the `Allow` header, and starting in production without a mail transport. After steps 4 to 8, take the changed files from `test/` in the reference application.
 
 **Behavior changes to check**
 
 - **HTTP client credentials:** `Camavel_http.Client` with a `base_url` sends its default credentials only to that origin. If you call another host with the same client, pass the credentials on that request.
-- **`HEAD` requests** without a `HEAD` route now run the `GET` route. `Allow` headers list `HEAD`. A generated `test/http/router_test.ml` that expects `"GET, PATCH"` must expect `"GET, PATCH, HEAD"`.
+- **`HEAD` requests** without a `HEAD` route now run the `GET` route. `Allow` headers list `HEAD`.
 - **Rate limits** count IPv6 clients by `/64` network, so clients in one network share a budget.
 - **Stalled connections:** The server closes a connection when the client accepts no data for `IDLE_KEEPALIVE_TIMEOUT_SECONDS` (30 seconds by default).
 - **Scheduler:** Tasks from different minutes can run at the same time, within `--max-concurrency`. Use `Without_overlapping` for tasks that must not overlap themselves.
@@ -181,6 +204,8 @@ npm run build
 dune build @melange
 npm run build
 ```
+
+`camavel db:check` needs a migrated PostgreSQL database. When `DATABASE_URL` in `.env` names a SQLite file, pass `--database-url postgresql://...`.
 
 If `camavel contract:generate --check --json` exits `4`, regenerate the TypeScript declarations with `camavel contract:generate --json`, re-run `npm run typecheck`, and review the diff before committing.
 

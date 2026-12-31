@@ -1015,7 +1015,9 @@ let compile_snippet ~env ~include_args ~mel_env ~tsx_env ~tmp_dir ~idx
       match tsx_env with
       | Some te -> compile_tsx_snippet ~env ~tsx_env:te ~tmp_dir ~idx snip
       | None -> None)
-  | Mlx -> compile_mlx_snippet ~env ~mel_env ~tmp_dir ~idx snip
+  | Mlx ->
+      Option.bind mel_env (fun mel_env ->
+          compile_mlx_snippet ~env ~mel_env ~tmp_dir ~idx snip)
   | Ocaml -> (
       let ml_path =
         Filename.concat tmp_dir (Printf.sprintf "snippet_%d.ml" idx)
@@ -1231,8 +1233,17 @@ let run_skills_check ?root_override ?(include_docs = false) ?docs_dir
             }
             :: !all_findings);
       let all_snippets = skill_snippets_list @ doc_snippets_list in
+      (* Vue and React applications do not install the Melange toolchain. *)
+      let checks_mlx =
+        match ctx.layout with
+        | Project_context.Monorepo_starter -> true
+        | Project_context.Standalone_app ->
+            Sys.file_exists (Filename.concat ctx.dune_root "frontend/dune")
+      in
       let mlx_snippets_count =
-        List.length (List.filter (fun s -> s.lang = Mlx) all_snippets)
+        if checks_mlx then
+          List.length (List.filter (fun s -> s.lang = Mlx) all_snippets)
+        else 0
       in
       let tsx_env = resolve_tsx_env ctx in
       let tsx_snippets_count =
@@ -1244,8 +1255,8 @@ let run_skills_check ?root_override ?(include_docs = false) ?docs_dir
       let include_dirs = resolve_include_dirs ~env ctx in
       let include_args = List.concat_map (fun d -> [ "-I"; d ]) include_dirs in
       let mel_env =
-        if mlx_snippets_count > 0 then resolve_melange_env ~env ctx
-        else { melange_include_args = []; ppx_args = [] }
+        if mlx_snippets_count > 0 then Some (resolve_melange_env ~env ctx)
+        else None
       in
       let tmp_dir =
         Filename.concat

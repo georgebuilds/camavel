@@ -6,6 +6,7 @@
 (melange.emit
  (target melange_starter_shared)
  (alias melange)
+ (enabled_if %{lib-available:melange})
  (modules)
  (libraries starter_shared)
  (module_systems esm))

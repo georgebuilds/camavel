@@ -68,13 +68,16 @@ dune exec camavel -- doctor
 
 ## Scaffold a new application (zero Docker)
 
-Install the `camavel` binary into your active opam switch (or invoke it via `dune exec camavel --`) and scaffold a SQLite-backed project (defaults to Inertia v3 + Vue 3 + TypeScript):
+Install the `camavel` binary into your active opam switch and scaffold a SQLite-backed project (defaults to Inertia v3 + Vue 3 + TypeScript):
 
 ```bash
-dune build @install && dune install
+opam install camavel_cli
 camavel new ./my-app --db sqlite
 cd my-app
+opam install . --deps-only --with-test
 ```
+
+The last command installs the packages that the application and its tests need, including Melange for the default Vue starter. From a checkout of the Camavel repository, `dune build @install && dune install` replaces the first command.
 
 To scaffold a TypeScript React (`.tsx`) Inertia v3 frontend instead of Vue 3 (without requiring Melange or `mlx`), pass `--react`:
 
@@ -120,7 +123,7 @@ camavel new ./my-app --db postgres
 
 ## Apply migrations and verify the schema
 
-The generated application includes eight ordered SQL migrations (`0001` through `0008`) plus matching `.sqlite.sql` companions:
+The generated application includes nine ordered SQL migrations (`0001` through `0009`) plus matching `.sqlite.sql` companions:
 
 ```bash
 camavel migrate

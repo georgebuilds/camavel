@@ -1831,6 +1831,15 @@ let test_skills_tsx_and_mlx_compilation () =
           Unix.putenv "CAMAVEL_FAKE_TSC_FAIL" "";
           Unix.putenv "CAMAVEL_FAKE_MELC_FAIL" "")
         (fun () ->
+          let _, env_no_melange, _ =
+            Camavel_cli.Cmd_skills.run_skills_check ~root_override:tmp
+              ~json:true ()
+          in
+          Alcotest.(check int)
+            "mlx snippets are skipped without a Melange frontend" 0
+            (json_int env_no_melange.data "mlxSnippetsChecked");
+          Unix.mkdir (Filename.concat tmp "frontend") 0o755;
+          write_cli_file (Filename.concat tmp "frontend/dune") "";
           let code, env, lines =
             Camavel_cli.Cmd_skills.run_skills_check ~root_override:tmp
               ~json:true ()

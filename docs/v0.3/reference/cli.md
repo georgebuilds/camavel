@@ -54,11 +54,11 @@ When a command fails, `ok` is `false` and `errors` contains structured `{ "code"
 | `camavel tinker` | Open `dune utop` preloaded with `Dev.with_env` and `Dev.with_tx`, or evaluate an expression | `--eval <expr>`, `--root <dir>`, `--json` |
 | `camavel skills:check` | Compile-check `.agents/skills/*/SKILL.md` OCaml, `mlx`, and `tsx` snippets and optional `docs/` `ocaml check`, `ocaml check compile-fail`, `mlx check`, and `tsx check` snippets | `--root <dir>`, `--include-docs`, `--docs-dir <dir>`, `--min-doc-snippets <n>`, `--min-doc-compile-fail <n>`, `--json` |
 
-### Database and migrations (`0001..0008`)
+### Database and migrations (`0001..0009`)
 
 | Command | Synopsis | Key flags |
 | --- | --- | --- |
-| `camavel migrate` | Apply pending SQL migrations (`0001..0008` in the starter) or resolve `failed_nontx` state | `--database-url <uri>`, `--migrations-dir <dir>`, `--lock-timeout-ms <ms>`, `--schema <name>`, `--resolve-failed-nontx <ver>`, `--mark-applied`, `--delete-record`, `--json` |
+| `camavel migrate` | Apply pending SQL migrations (`0001..0009` in the starter) or resolve `failed_nontx` state | `--database-url <uri>`, `--migrations-dir <dir>`, `--lock-timeout-ms <ms>`, `--schema <name>`, `--resolve-failed-nontx <ver>`, `--mark-applied`, `--delete-record`, `--json` |
 | `camavel migrate:status` | List applied, pending, checksum-mismatched, and `failed_nontx` migrations | `--database-url <uri>`, `--migrations-dir <dir>`, `--lock-timeout-ms <ms>`, `--schema <name>`, `--json` |
 | `camavel migrate:pretend` | Preview SQL statements without executing them | `--dialect postgres\|sqlite`, `--migrations-dir <dir>`, `--only-pending`, `--database-url <uri>`, `--schema <name>`, `--json` |
 | `camavel migrate:check-drift` | Compare live SQLite 3 or PostgreSQL 16 catalog against a fresh migration replay | `--database-url <uri>`, `--migrations-dir <dir>`, `--postgres-parity-url <uri>`, `--skip-dialect-parity`, `--lock-timeout-ms <ms>`, `--schema <name>`, `--json` |

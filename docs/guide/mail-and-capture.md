@@ -159,7 +159,7 @@ To send through an SMTP relay with verified TLS:
 
 3. Replace `app/mail/mail_transport.ml`. The web server, the worker, and the scheduler all use this function:
 
-```ocaml check
+```ocaml
 let make ~net ~clock (config : Camavel.Config.t) : Camavel.Mail.t option =
   let module Smtp = Camavel_driver_smtp.Smtp_driver in
   if

@@ -24,8 +24,8 @@ val to_store : t -> Camavel_http.Session.Store.t
     enforces idle/absolute/[remember_me] TTLs, and tracks
     [<prefix>:user_sess:<uid>].
 
-    [load_or_create] raises {!Camavel_http.Session_store.Unavailable} when Redis
-    cannot be read. {!Camavel_http.Session_store.Middleware.wrap} then answers
+    [load_or_create] raises [Camavel_http.Session_store.Unavailable] when Redis
+    cannot be read. [Camavel_http.Session_store.Middleware.wrap] then answers
     with [503] and keeps the session cookie. *)
 
 val revoke_user_sessions :

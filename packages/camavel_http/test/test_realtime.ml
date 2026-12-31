@@ -14,7 +14,8 @@ let alice =
   test_principal ~verified_at:"2026-12-07T00:00:00Z"
     "11111111-1111-4111-8111-111111111111" "alice@camavel.test"
 
-let with_test_server ~sw ~net ~clock handler f =
+let with_test_server ?(idle_keepalive_timeout_s = 2.0) ~sw ~net ~clock handler f
+    =
   let listen_sock =
     Eio.Net.listen net ~sw ~backlog:32 ~reuse_addr:true
       (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
@@ -35,7 +36,7 @@ let with_test_server ~sw ~net ~clock handler f =
     {
       Server.Config.default with
       shutdown_drain_s = 1.0;
-      idle_keepalive_timeout_s = 2.0;
+      idle_keepalive_timeout_s;
     }
   in
   Eio.Switch.run (fun srv_sw ->
@@ -1051,6 +1052,110 @@ let test_channel_event_and_broker_units () =
   | Error "no" -> ()
   | _ -> Alcotest.fail "custom broker subscribe error not propagated"
 
+let test_broker_bounds_idle_history () =
+  Eio_main.run @@ fun _ ->
+  Eio.Switch.run @@ fun sw ->
+  let broker = Realtime.Broker.in_memory () in
+  let publish channel id =
+    Result.get_ok
+      (broker.publish ~channel
+         ~event:
+           {
+             Realtime.id;
+             channel;
+             event_name = "e";
+             data_json = `Null;
+             published_at_s = 0.0;
+           })
+  in
+  let history channel =
+    List.length
+      (Result.get_ok (broker.replay_since ~channel ~last_event_id:"1" ~limit:9))
+  in
+  let fill channel =
+    publish channel "1";
+    publish channel "2"
+  in
+  ignore
+    (Result.get_ok
+       (broker.subscribe ~sw ~channel:"live" ~on_event:(fun _ -> ())));
+  fill "live";
+  fill "oldest";
+  fill "refreshed";
+  for i = 1 to 1_022 do
+    fill (Printf.sprintf "c%d" i)
+  done;
+  Alcotest.(check int) "1,024 idle channels keep history" 1 (history "oldest");
+  (* That read used "oldest", so "refreshed" is now the least recent. *)
+  fill "one-more";
+  Alcotest.(check int)
+    "least recently used is discarded" 0 (history "refreshed");
+  Alcotest.(check int) "recently read is kept" 1 (history "oldest");
+  Alcotest.(check int) "channel with a subscriber is kept" 1 (history "live")
+
+(* A peer that stops reading must not hold its connection. *)
+let test_stalled_writes_release_connections () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net env in
+  let clock = Eio.Stdenv.clock env in
+  let hub =
+    Realtime.Hub.create
+      ~config:{ Realtime.Hub.default_config with max_queue_depth = 1_000 }
+      ~authorizer:(fun ~principal:_ ~channel:_ ~request:_ -> `Allow)
+      ()
+  in
+  let big_active = ref 0 in
+  let handler req =
+    match Request.path req with
+    | "/big" ->
+        Response.stream Status.ok (fun sink ->
+            incr big_active;
+            Fun.protect
+              ~finally:(fun () -> decr big_active)
+              (fun () ->
+                let chunk = String.make 65_536 'x' in
+                while true do
+                  Eio.Flow.copy_string chunk sink
+                done))
+    | "/sse" -> Realtime.sse ~hub ~channel:"posts:1" ~principal:alice req
+    | _ ->
+        Realtime.websocket ~hub ~initial_channels:[ "posts:1" ] ~principal:alice
+          req
+  in
+  with_test_server ~idle_keepalive_timeout_s:0.3 ~sw ~net ~clock handler
+    (fun ~port ~trigger_stop:_ ->
+      Eio.Switch.run @@ fun c_sw ->
+      let get path =
+        let sock =
+          Eio.Net.connect ~sw:c_sw net (`Tcp (Eio.Net.Ipaddr.V4.loopback, port))
+        in
+        Eio.Flow.copy_string
+          (Printf.sprintf "GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n" path)
+          sock
+      in
+      let expect what pred =
+        Alcotest.(check bool) what true (wait_until ~clock ~timeout_s:5.0 pred)
+      in
+      get "/big";
+      expect "large response started" (fun () -> !big_active = 1);
+      expect "stalled large response ends" (fun () -> !big_active = 0);
+      get "/sse";
+      let _ = ws_connect_handshake ~sw:c_sw ~net ~port () in
+      let stats () = Realtime.Hub.stats hub in
+      expect "both subscribed" (fun () -> (stats ()).active_subscriptions = 2);
+      let payload = `String (String.make 100_000 'x') in
+      for _ = 1 to 200 do
+        ignore
+          (Realtime.Hub.publish_raw hub ~clock ~channel:"posts:1"
+             ~event_name:"e" payload)
+      done;
+      expect "stalled streams are released" (fun () ->
+          let s = stats () in
+          s.active_sse_connections = 0
+          && s.active_ws_connections = 0
+          && s.active_subscriptions = 0))
+
 let test_realtime_handshake_and_sse_errors () =
   let hub =
     Realtime.Hub.create
@@ -1537,6 +1642,10 @@ let () =
             test_publish_raw_rejects_invalid_event_name;
           Alcotest.test_case "channel, event, and broker units" `Quick
             test_channel_event_and_broker_units;
+          Alcotest.test_case "broker bounds idle history" `Quick
+            test_broker_bounds_idle_history;
+          Alcotest.test_case "stalled writes release connections" `Quick
+            test_stalled_writes_release_connections;
           Alcotest.test_case "handshake and SSE error responses" `Quick
             test_realtime_handshake_and_sse_errors;
           Alcotest.test_case "WebSocket frame validation errors" `Quick

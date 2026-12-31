@@ -42,7 +42,12 @@ end
 type channel_state = {
   subscribers : (int, Realtime_channel.event -> unit) Hashtbl.t;
   replay : Realtime_channel.event Queue.t;
+  mutable idle_since : int option;
 }
+
+module Int_map = Map.Make (Int)
+
+let max_idle_channels = 1_024
 
 let in_memory ?(replay_buffer_size = 64) () =
   if replay_buffer_size < 0 then
@@ -51,11 +56,45 @@ let in_memory ?(replay_buffer_size = 64) () =
   let mu = Stdlib.Mutex.create () in
   let channels : (string, channel_state) Hashtbl.t = Hashtbl.create 32 in
   let next_sub_id = Atomic.make 0 in
+  (* Channels without subscribers, ordered by their last use. *)
+  let idle = ref Int_map.empty in
+  let idle_count = ref 0 in
+  let use_seq = ref 0 in
+  let leave_idle st =
+    match st.idle_since with
+    | None -> ()
+    | Some seq ->
+        idle := Int_map.remove seq !idle;
+        decr idle_count;
+        st.idle_since <- None
+  in
+  (* Records a use of [ch]. Call it with [mu] held after every change. *)
+  let settle ch st =
+    leave_idle st;
+    if Hashtbl.length st.subscribers = 0 then
+      if Queue.is_empty st.replay then Hashtbl.remove channels ch
+      else (
+        incr use_seq;
+        st.idle_since <- Some !use_seq;
+        idle := Int_map.add !use_seq ch !idle;
+        incr idle_count;
+        if !idle_count > max_idle_channels then (
+          let seq, oldest = Int_map.min_binding !idle in
+          idle := Int_map.remove seq !idle;
+          decr idle_count;
+          Hashtbl.remove channels oldest))
+  in
   let get_or_create_channel ch =
     match Hashtbl.find_opt channels ch with
     | Some st -> st
     | None ->
-        let st = { subscribers = Hashtbl.create 8; replay = Queue.create () } in
+        let st =
+          {
+            subscribers = Hashtbl.create 8;
+            replay = Queue.create ();
+            idle_since = None;
+          }
+        in
         Hashtbl.replace channels ch st;
         st
   in
@@ -68,6 +107,7 @@ let in_memory ?(replay_buffer_size = 64) () =
             while Queue.length st.replay > replay_buffer_size do
               ignore (Queue.take st.replay)
             done);
+          settle channel st;
           Hashtbl.fold (fun _ cb acc -> cb :: acc) st.subscribers [])
     in
     List.iter
@@ -82,8 +122,7 @@ let in_memory ?(replay_buffer_size = 64) () =
         | None -> ()
         | Some st ->
             Hashtbl.remove st.subscribers sub_id;
-            if Hashtbl.length st.subscribers = 0 && Queue.length st.replay = 0
-            then Hashtbl.remove channels channel)
+            settle channel st)
   in
   let subscribe ~sw ~channel ~on_event =
     let sub_id = Atomic.fetch_and_add next_sub_id 1 in
@@ -94,7 +133,8 @@ let in_memory ?(replay_buffer_size = 64) () =
     in
     Stdlib.Mutex.protect mu (fun () ->
         let st = get_or_create_channel channel in
-        Hashtbl.replace st.subscribers sub_id on_event);
+        Hashtbl.replace st.subscribers sub_id on_event;
+        settle channel st);
     Eio.Switch.on_release sw cancel;
     Ok { cancel }
   in
@@ -107,6 +147,7 @@ let in_memory ?(replay_buffer_size = 64) () =
             match Hashtbl.find_opt channels channel with
             | None -> []
             | Some st ->
+                settle channel st;
                 Queue.fold (fun acc ev -> ev :: acc) [] st.replay |> List.rev)
       in
       let rec after_id = function

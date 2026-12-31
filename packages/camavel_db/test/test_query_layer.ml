@@ -269,6 +269,14 @@ let test_55_record_offset_and_keyset_pagination dialect pool =
   in
   walk_offset 1;
   Alcotest.(check int) "offset total visited = 55" 55 (List.length !offset_seen);
+  let beyond =
+    Camavel_db.Query.Page.paginate_offset ~name:"walk.beyond" pool
+      ~select_columns ~from_table:"posts" ~row_type ~decode:Option.some ~scope
+      ~page:max_int ~per_page:12
+  in
+  Alcotest.(check int) "huge page is empty" 0 (List.length beyond.items);
+  Alcotest.(check int) "huge page keeps the total" 55 beyond.total_count;
+  Alcotest.(check bool) "huge page is last" false beyond.has_next;
   let unique_offset = List.sort_uniq String.compare !offset_seen in
   Alcotest.(check int) "offset 0 duplicates" 55 (List.length unique_offset);
 

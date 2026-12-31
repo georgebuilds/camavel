@@ -51,6 +51,8 @@ let credential_of_token token (row : Store.token) principal =
 let refusal_key : (unit -> unit) Camavel_http.Request.Attr.key =
   Camavel_http.Request.Attr.create_key ~name:"camavel.sanctum.refusal" ()
 
+(* Bookkeeping must not change the answer to the request, so a failed write is
+   ignored. *)
 let record pool (row : Store.token) at kind =
   let window_s = 60 in
   let recent =
@@ -60,19 +62,24 @@ let record pool (row : Store.token) at kind =
       row.last_used_at
   in
   if kind <> Store.First_used || not recent then
-    Result.get_ok
-      (Camavel_db.Tx.transaction pool (fun tx ->
-           let log =
-             kind <> Store.First_used
-             || Store.touch_last_used tx ~now:at ~window_s ~id:row.id ()
-                && Option.is_none row.last_used_at
-           in
-           if log then
-             ignore
-               (Store.insert_event tx ~token_id:row.id ~user_id:row.user_id
-                  ~lookup_id:row.lookup_id ~event:kind ~actor:"bearer"
-                  ~occurred_at:at ());
-           Ok ()))
+    try
+      ignore
+        (Camavel_db.Tx.transaction pool (fun tx ->
+             let log =
+               kind <> Store.First_used
+               || Store.touch_last_used tx ~now:at ~window_s ~id:row.id ()
+                  && Option.is_none row.last_used_at
+             in
+             if log then
+               ignore
+                 (Store.insert_event tx ~token_id:row.id ~user_id:row.user_id
+                    ~lookup_id:row.lookup_id ~event:kind ~actor:"bearer"
+                    ~occurred_at:at ());
+             Ok ())
+          : (unit, _) result)
+    with
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
+    | _ -> ()
 
 let resolve_credential ~pool ~prefix ~find_token ~principal_of_user_id ~now raw
     =

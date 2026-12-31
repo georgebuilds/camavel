@@ -244,62 +244,64 @@ let write_meta confined_root (meta : object_meta) ~id ~previous =
       Eio.Path.rename tmp_meta final_meta;
       renamed := true)
 
-let read_meta_opt confined_root key id =
+let meta_of_json key = function
+  | `Assoc kvs -> (
+      let str k =
+        match List.assoc_opt k kvs with Some (`String s) -> Some s | _ -> None
+      in
+      let flt k =
+        match List.assoc_opt k kvs with
+        | Some (`Float f) -> Some f
+        | Some (`Int n) -> Some (float_of_int n)
+        | _ -> None
+      in
+      match
+        ( str "key",
+          Option.bind (str "sizeBytes") Int64.of_string_opt,
+          str "contentType",
+          str "sha256Hex",
+          flt "updatedAtSeconds" )
+      with
+      | ( Some k,
+          Some size_bytes,
+          Some content_type,
+          Some sha256_hex,
+          Some updated_at_s )
+        when k = key ->
+          Some { key = k; size_bytes; content_type; sha256_hex; updated_at_s }
+      | _ -> None)
+  | _ -> None
+
+(* The current metadata entry, then the one it replaced. *)
+let meta_entries confined_root key =
   let path = meta_path_for confined_root key in
   match Eio.Path.kind ~follow:false path with
   | `Regular_file -> (
       try
-        let rec matching = function
-          | `Assoc fields as json -> (
-              match List.assoc_opt "generation" fields with
-              | None -> json
-              | Some (`String g) when g = id -> json
-              | _ -> (
-                  match List.assoc_opt "previous" fields with
-                  | Some old -> matching old
-                  | None -> `Null))
-          | _ -> `Null
+        let rec entries = function
+          | `Assoc fields as json ->
+              json
+              :: Option.fold ~none:[] ~some:entries
+                   (List.assoc_opt "previous" fields)
+          | _ -> []
         in
-        match matching (Yojson.Safe.from_string (Eio.Path.load path)) with
-        | `Assoc kvs -> (
-            let str k =
-              match List.assoc_opt k kvs with
-              | Some (`String s) -> Some s
-              | _ -> None
-            in
-            let flt k =
-              match List.assoc_opt k kvs with
-              | Some (`Float f) -> Some f
-              | Some (`Int n) -> Some (float_of_int n)
-              | _ -> None
-            in
-            match
-              ( str "key",
-                str "sizeBytes" |> Option.map Int64.of_string_opt |> Option.join,
-                str "contentType",
-                str "sha256Hex",
-                flt "updatedAtSeconds" )
-            with
-            | ( Some k,
-                Some size_bytes,
-                Some content_type,
-                Some sha256_hex,
-                Some updated_at_s )
-              when k = key ->
-                Some
-                  {
-                    key = k;
-                    size_bytes;
-                    content_type;
-                    sha256_hex;
-                    updated_at_s;
-                  }
-            | _ -> None)
-        | _ -> None
+        entries (Yojson.Safe.from_string (Eio.Path.load path))
       with
       | Eio.Cancel.Cancelled _ as exn -> raise exn
-      | _ -> None)
-  | _ -> None
+      | _ -> [])
+  | _ -> []
+
+let read_meta_opt confined_root key id =
+  let matches = function
+    | `Assoc fields -> (
+        match List.assoc_opt "generation" fields with
+        | None -> true
+        | Some g -> g = `String id)
+    | _ -> false
+  in
+  Option.bind
+    (List.find_opt matches (meta_entries confined_root key))
+    (meta_of_json key)
 
 let compute_fallback_meta ~clock ~key target =
   let sha_ctx = ref (Digestif.SHA256.init ()) in
@@ -325,6 +327,15 @@ let compute_fallback_meta ~clock ~key target =
     sha256_hex = Digestif.SHA256.(get !sha_ctx |> to_hex);
     updated_at_s = Eio.Time.now clock;
   }
+
+(* Copying or restoring a storage directory changes every file's generation.
+   The content hash then identifies the metadata that belongs to the file. *)
+let recover_meta ~clock confined_root ~key target =
+  let computed = compute_fallback_meta ~clock ~key target in
+  meta_entries confined_root key
+  |> List.filter_map (meta_of_json key)
+  |> List.find_opt (fun m -> String.equal m.sha256_hex computed.sha256_hex)
+  |> Option.value ~default:computed
 
 let with_local_subtree ~fs ~root fn =
   let root_path, _tmp_dir = ensure_local_dirs ~fs ~root in
@@ -362,15 +373,18 @@ let with_publication_lock root key fn =
             (Eio_unix.Resource.fd_opt file);
           fn ()))
 
-let publish root src target (meta : object_meta) =
+let publish ~clock root src target (meta : object_meta) =
   with_publication_lock root meta.key (fun () ->
       let previous =
         match Eio.Path.kind ~follow:false target with
         | `Regular_file ->
             let old_id = generation (Eio.Path.stat ~follow:false target) in
-            Option.map
-              (fun old -> (old_id, old))
-              (read_meta_opt root meta.key old_id)
+            let old =
+              match read_meta_opt root meta.key old_id with
+              | Some old -> old
+              | None -> recover_meta ~clock root ~key:meta.key target
+            in
+            Some (old_id, old)
         | _ -> None
       in
       let id = generation (Eio.Path.stat ~follow:false src) in
@@ -443,7 +457,7 @@ module Local = struct
                                 updated_at_s = Eio.Time.now clock;
                               }
                             in
-                            publish confined_root tmp_path target meta;
+                            publish ~clock confined_root tmp_path target meta;
                             Ok meta))
           with
           | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -484,7 +498,7 @@ module Local = struct
                                   | Some m -> Some m
                                   | None ->
                                       let fallback =
-                                        compute_fallback_meta ~clock
+                                        recover_meta ~clock confined_root
                                           ~key:valid_key target
                                       in
                                       if
@@ -747,7 +761,7 @@ let store_staged svc ?namespace (staged : Camavel_http.Multipart.staged_file) =
                           updated_at_s = Eio.Time.now clock;
                         }
                       in
-                      publish confined_root src target meta;
+                      publish ~clock confined_root src target meta;
                       staged.mark_promoted ();
                       Ok (key, meta))
             with

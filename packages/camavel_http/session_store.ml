@@ -621,9 +621,13 @@ module Middleware = struct
           | Error _ ->
               Response.text Status.internal_server_error
                 "Failed to persist session"
+          | Ok "" when not omit ->
+              (* The row is gone. Another request may have already given this
+                 browser a newer session, so leave its cookies alone. *)
+              resp
           | Ok cookie_val ->
               let session_cookie =
-                if omit || String.length cookie_val = 0 then
+                if omit then
                   Session.clear_cookie_header ~cookie_name:store.cookie_name
                     ~secure:is_secure
                 else

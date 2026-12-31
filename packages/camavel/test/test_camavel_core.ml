@@ -1108,6 +1108,13 @@ let test_storage_local_and_fake () =
   Alcotest.(check bool)
     "stream metadata always matches the opened file" true !consistent;
   ignore (local.delete ~key);
+  (* A copied or restored file has a new inode and modification time. *)
+  let copy = Eio.Path.(tmp_dir / "store" / "docs" / "copy") in
+  Eio.Path.save ~create:(`Exclusive 0o600) copy "hello";
+  Eio.Path.rename copy Eio.Path.(tmp_dir / "store" / "docs" / "a.txt");
+  Alcotest.(check string)
+    "a restored file keeps its content type" "text/plain"
+    (snd (Result.get_ok (local.get ~key:"docs/a.txt"))).content_type;
   (match local.exists ~key:"docs/a.txt" with
   | Ok true -> ()
   | _ -> Alcotest.fail "local exists true expected");

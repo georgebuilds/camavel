@@ -676,7 +676,7 @@ let run_skip_persist _dialect pool =
   let cookie = Result.get_ok (store.persist ~clock session) in
   let before = list_session_rows pool in
   let activity_before = session_activity () in
-  let run ?(skip = false) () =
+  let run ?(skip = false) ?(during = ignore) () =
     let req =
       Http.Request.make_test
         ~headers:[ ("Cookie", "camavel_session=" ^ cookie) ]
@@ -684,7 +684,9 @@ let run_skip_persist _dialect pool =
     in
     Store.Middleware.wrap ~store ~clock ~secure_cookies:false
       ~skip_persist:(fun _ -> skip)
-      (fun _req -> Http.Response.text Http.Status.ok "ok")
+      (fun _req ->
+        during ();
+        Http.Response.text Http.Status.ok "ok")
       req
   in
   Eio_mock.Clock.set_time mock_clock (t0 +. 60.0);
@@ -707,7 +709,20 @@ let run_skip_persist _dialect pool =
        (parse_cookie_from_response ~name:"camavel_session" persisted));
   Alcotest.(check bool)
     "without skip_persist last_active_at changes" true
-    (activity_before <> session_activity ())
+    (activity_before <> session_activity ());
+  Eio_mock.Clock.set_time mock_clock (t0 +. 180.0);
+  let late =
+    run
+      ~during:(fun () -> ignore (Store.revoke_user_sessions pool ~user_id:uid))
+      ()
+  in
+  Alcotest.(check int)
+    "a request that outlives its session leaves the cookies alone" 0
+    (List.length
+       (Http.Headers.get_all (Http.Response.headers late) "Set-Cookie"));
+  Alcotest.(check int)
+    "the revoked session is not stored again" 0
+    (List.length (list_session_rows pool))
 
 let () =
   Alcotest.run "test_session_store_db"

@@ -38,6 +38,7 @@ The application dependency range `>= 0.3.0` and `< 0.4.0` covers this release. F
 - Facture expires a lapsed checkout session at Stripe before it creates a replacement, retries webhook synchronization for about 26 hours, and recovers unsettled events when Stripe delivers them again. The starter sends existing subscribers to plan management.
 - `/_dev/mail` refuses forwarded requests unless remote development access is enabled.
 - Generated Vue applications build without Melange. Their manifest declares it for the tests, which still need it.
+- `camavel skills:check` compiles Melange examples only in Melange applications.
 - `camavel new --force` keeps an existing `.env`, new `.env` files have mode `0600`, and the Vue next steps include `npm install`. `camavel dev` warns when Vite is missing or stops.
 
 ### Fixed

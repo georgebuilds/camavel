@@ -132,7 +132,7 @@ Starter projects ship six concise coding-agent skill manuals under `.agents/skil
 camavel skills:check --json
 ```
 
-`skills:check` validates frontmatter, line budgets, editorial rules, and compiles every fenced `ocaml` (and `ocaml compile-fail`) snippet against `_build/default/` using `ocamlc.opt -stop-after typing`. Pass `--include-docs` to check `docs/` alongside the bundled skills.
+`skills:check` validates frontmatter, line budgets, editorial rules, and compiles every fenced `ocaml` (and `ocaml compile-fail`) snippet against `_build/default/` using `ocamlc.opt -stop-after typing`. It compiles `mlx` snippets only in Melange applications and `tsx` snippets only in React applications. Pass `--include-docs` to check `docs/` alongside the bundled skills.
 
 ## Documentation builds, `odoc` sync, version snapshots, and multi-surface snippet CI
 

@@ -39,6 +39,7 @@ The application dependency range `>= 0.3.0` and `< 0.4.0` covers this release. F
 - `/_dev/mail` refuses forwarded requests unless remote development access is enabled.
 - Generated Vue applications build without Melange. Their manifest declares it for the tests, which still need it.
 - `camavel skills:check` compiles Melange examples only in Melange applications.
+- The compile-fail tests in generated React applications accept both names of the secret type, so they pass against installed packages.
 - `camavel new --force` keeps an existing `.env`, new `.env` files have mode `0600`, and the Vue next steps include `npm install`. `camavel dev` warns when Vite is missing or stops.
 
 ### Fixed

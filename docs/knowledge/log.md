@@ -3,9 +3,6 @@
 ## 2026-12-30
 
 - Prepared v0.3.2 with the mail, queue, session, billing, and driver fixes from #80. Applications can retain the 0.3 dependency range.
-
-## 2026-12-30
-
 - Added [Production mail delivery](mail-delivery.md): production processes require a mail transport, and password reset messages are queued.
 - Updated [Task scheduling](task-scheduling.md) for concurrent ticks and [Camavel Facture billing add-on](camavel-facture.md) for checkout replacement and webhook recovery.
 

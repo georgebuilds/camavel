@@ -428,8 +428,10 @@ let run_single_task (env : Env.t) ~owner_id ~evaluated_at ~slot_utc ~lease_now
     let duration_ms = (Unix.gettimeofday () -. t0) *. 1000.0 in
     { task_name = task.name; slot_utc; status; duration_ms }
 
-let run_due (env : Env.t) reg ?owner_id ?now ?(max_concurrency = 8)
-    ?on_task_outcome () =
+(* [in_flight] holds the [Without_overlapping] tasks that are running or waiting
+   for [sem], so later ticks skip them instead of queueing behind them. *)
+let run_tick (env : Env.t) reg ~sem ~in_flight ?owner_id ?now ?on_task_outcome
+    () =
   let evaluated_at =
     match now with Some pt -> pt | None -> ptime_of_clock env.clock
   in
@@ -442,40 +444,46 @@ let run_due (env : Env.t) reg ?owner_id ?now ?(max_concurrency = 8)
   let owner_id =
     match owner_id with Some id -> id | None -> generate_owner_id ()
   in
-  let max_concurrency = max 1 max_concurrency in
   let tasks = Registry.list reg in
   let count = List.length tasks in
   let slots : task_outcome option array = Array.make count None in
-  let sem = Eio.Semaphore.make max_concurrency in
   Eio.Switch.run (fun sw ->
+      let record idx outcome =
+        slots.(idx) <- Some outcome;
+        Option.iter (fun cb -> cb outcome) on_task_outcome
+      in
+      let skip idx (task : Task.t) status =
+        record idx
+          { task_name = task.name; slot_utc; status; duration_ms = 0.0 }
+      in
       List.iteri
         (fun idx (task : Task.t) ->
           let tz =
             Option.value ~default:env.config.schedule_timezone task.timezone
           in
-          if not (Cron.is_due task.schedule ~tz ~now:evaluated_at) then (
-            let outcome =
-              {
-                task_name = task.name;
-                slot_utc;
-                status = Skipped_not_due;
-                duration_ms = 0.0;
-              }
-            in
-            slots.(idx) <- Some outcome;
-            Option.iter (fun cb -> cb outcome) on_task_outcome)
-          else
+          let exclusive =
+            match task.overlap with
+            | Allow_overlap -> false
+            | Without_overlapping _ -> true
+          in
+          if not (Cron.is_due task.schedule ~tz ~now:evaluated_at) then
+            skip idx task Skipped_not_due
+          else if exclusive && Hashtbl.mem in_flight task.name then
+            skip idx task Skipped_overlapping
+          else (
+            if exclusive then Hashtbl.replace in_flight task.name ();
             Eio.Fiber.fork ~sw (fun () ->
-                Eio.Semaphore.acquire sem;
                 Fun.protect
-                  ~finally:(fun () -> Eio.Semaphore.release sem)
+                  ~finally:(fun () ->
+                    if exclusive then Hashtbl.remove in_flight task.name)
                   (fun () ->
-                    let outcome =
-                      run_single_task env ~owner_id ~evaluated_at ~slot_utc
-                        ~lease_now task
-                    in
-                    slots.(idx) <- Some outcome;
-                    Option.iter (fun cb -> cb outcome) on_task_outcome)))
+                    Eio.Semaphore.acquire sem;
+                    Fun.protect
+                      ~finally:(fun () -> Eio.Semaphore.release sem)
+                      (fun () ->
+                        record idx
+                          (run_single_task env ~owner_id ~evaluated_at ~slot_utc
+                             ~lease_now task))))))
         tasks);
   let outcomes = Array.to_list slots |> List.filter_map (fun x -> x) in
   let due_count = ref 0 in
@@ -513,6 +521,11 @@ let run_due (env : Env.t) reg ?owner_id ?now ?(max_concurrency = 8)
     failed_count = !failed_count;
     outcomes;
   }
+
+let run_due env reg ?owner_id ?now ?(max_concurrency = 8) ?on_task_outcome () =
+  let sem = Eio.Semaphore.make (max 1 max_concurrency) in
+  run_tick env reg ~sem ~in_flight:(Hashtbl.create 16) ?owner_id ?now
+    ?on_task_outcome ()
 
 let outcome_to_yojson (o : task_outcome) : Yojson.Safe.t =
   let status_s, job_id, error =
@@ -555,52 +568,20 @@ let tick_report_to_yojson (r : tick_report) : Yojson.Safe.t =
 
 exception Drain_timeout_abort
 
-let work ~sw:_ ~shutdown ?owner_id ?(poll_interval_s = 1.0) ?max_concurrency
-    ?on_tick ?on_task_outcome (env : Env.t) reg =
+let work ~sw:_ ~shutdown ?owner_id ?(poll_interval_s = 1.0)
+    ?(max_concurrency = 8) ?on_tick ?on_task_outcome (env : Env.t) reg =
   let owner_id =
     match owner_id with Some id -> id | None -> generate_owner_id ()
   in
   let poll_interval_s = Float.max 0.01 poll_interval_s in
+  (* Ticks run concurrently, so a long task does not delay the other tasks. All
+     ticks share one task limit. *)
+  let sem = Eio.Semaphore.make (max 1 max_concurrency) in
+  let in_flight = Hashtbl.create 16 in
+  let running_ticks = ref 0 in
+  let tick_finished = Eio.Condition.create () in
   let last_slot : Ptime.t option ref = ref None in
-  let run_tick_with_drain now =
-    let done_p, done_r = Eio.Promise.create () in
-    try
-      Eio.Switch.run (fun tick_sw ->
-          Eio.Fiber.fork ~sw:tick_sw (fun () ->
-              Fun.protect
-                ~finally:(fun () ->
-                  if not (Eio.Promise.is_resolved done_p) then
-                    Eio.Promise.resolve done_r ())
-                (fun () ->
-                  let report =
-                    run_due env reg ~owner_id ~now ?max_concurrency
-                      ?on_task_outcome ()
-                  in
-                  Option.iter (fun cb -> cb report) on_tick));
-          let woke =
-            Eio.Fiber.first
-              (fun () ->
-                Eio.Promise.await done_p;
-                `Done)
-              (fun () ->
-                Eio.Promise.await (Shutdown.stop_promise shutdown);
-                `Shutdown)
-          in
-          match woke with
-          | `Done -> ()
-          | `Shutdown -> (
-              if not (Eio.Promise.is_resolved done_p) then
-                match
-                  Eio.Time.with_timeout env.clock
-                    (Shutdown.drain_timeout_s shutdown) (fun () ->
-                      Eio.Promise.await done_p;
-                      Ok ())
-                with
-                | Ok () -> ()
-                | Error `Timeout -> Eio.Switch.fail tick_sw Drain_timeout_abort))
-    with Drain_timeout_abort -> ()
-  in
-  let rec loop () =
+  let rec loop tick_sw =
     if Shutdown.is_draining shutdown then ()
     else
       let now = ptime_of_clock env.clock in
@@ -612,12 +593,37 @@ let work ~sw:_ ~shutdown ?owner_id ?(poll_interval_s = 1.0) ?max_concurrency
       in
       if should_run then (
         last_slot := Some cur_slot;
-        run_tick_with_drain now);
+        incr running_ticks;
+        Eio.Fiber.fork ~sw:tick_sw (fun () ->
+            Fun.protect
+              ~finally:(fun () ->
+                decr running_ticks;
+                Eio.Condition.broadcast tick_finished)
+              (fun () ->
+                let report =
+                  run_tick env reg ~sem ~in_flight ~owner_id ~now
+                    ?on_task_outcome ()
+                in
+                Option.iter (fun cb -> cb report) on_tick)));
       if Shutdown.is_draining shutdown then ()
       else (
         Eio.Fiber.first
           (fun () -> Eio.Promise.await (Shutdown.stop_promise shutdown))
           (fun () -> Eio.Time.sleep env.clock poll_interval_s);
-        loop ())
+        loop tick_sw)
   in
-  loop ()
+  try
+    Eio.Switch.run (fun tick_sw ->
+        loop tick_sw;
+        let rec await_ticks () =
+          if !running_ticks > 0 then (
+            Eio.Condition.await_no_mutex tick_finished;
+            await_ticks ())
+        in
+        match
+          Eio.Time.with_timeout env.clock (Shutdown.drain_timeout_s shutdown)
+            (fun () -> Ok (await_ticks ()))
+        with
+        | Ok () -> ()
+        | Error `Timeout -> Eio.Switch.fail tick_sw Drain_timeout_abort)
+  with Drain_timeout_abort -> ()

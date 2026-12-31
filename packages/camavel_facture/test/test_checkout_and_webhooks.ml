@@ -90,6 +90,15 @@ let migrations_dir =
   write "0001_create_billing_tables.sqlite.sql" Store.Migration.sqlite_sql;
   dir
 
+let make_moving_clock () =
+  let c = Eio_mock.Clock.make () in
+  let now = ref 1_800_000_000.0 in
+  Eio_mock.Clock.set_time c !now;
+  ( (c :> float Eio.Time.clock_ty Eio.Resource.t),
+    fun seconds ->
+      now := !now +. seconds;
+      Eio_mock.Clock.set_time c !now )
+
 let make_clock () =
   let c = Eio_mock.Clock.make () in
   Eio_mock.Clock.set_time c 1_800_000_000.0;
@@ -447,6 +456,136 @@ let test_checkout_reservation_idempotency_and_jobs_queue _dialect pool =
   Alcotest.(check bool)
     "status remains Open until webhook reconciles" true
     (awaiting_wh.status = Store.Open)
+
+let expired_ids fake =
+  List.filter_map
+    (fun (r : Camavel_http.Client.recorded_request) ->
+      let path = Uri.path (Uri.of_string r.url) in
+      if String.ends_with ~suffix:"/expire" path then
+        Some (List.nth (String.split_on_char '/' path) 4)
+      else None)
+    (Fake_stripe.recorded_requests fake)
+
+let test_lapsed_checkout_is_expired_at_stripe _dialect pool =
+  let clock, advance = make_moving_clock () in
+  seed_user pool;
+  let fake = Fake_stripe.create ~clock ~livemode:false () in
+  let service =
+    Stripe.create_for_test ~pool ~clock ~client:(Fake_stripe.client fake)
+      ~secret_key:(Fake_stripe.secret_key fake)
+      ~webhook_secret:(Fake_stripe.webhook_secret fake)
+      ~execution_mode:Stripe.Config.Inline_in_request ()
+  in
+  let start ?(price = "price_team_monthly") () =
+    Stripe.Checkout.start_subscription service ~owner:user_owner
+      ~items:
+        [
+          Stripe.Checkout.Price
+            { price = Ids.Price_id.of_string_exn price; quantity = Some 1 };
+        ]
+      ~ttl_s:60 ~success_url:"https://app.example.test/ok"
+      ~cancel_url:"https://app.example.test/cancel" ()
+  in
+  let id (s : Stripe.Checkout.started_session) =
+    Ids.Checkout_session_id.to_string s.stripe_id
+  in
+  let first = Result.get_ok (start ()) in
+  advance 61.0;
+  (* Stripe is unavailable: do not create a second payable session. *)
+  Fake_stripe.fail_next_checkout_expire fake
+    (Camavel_http.Client.Fake.Fail
+       (Camavel_http.Client.Timeout { url = "x"; timeout_s = 1.0 }));
+  (match start () with
+  | Error (Stripe.Checkout.Stripe_api _) -> ()
+  | _ -> Alcotest.fail "expected the outage to stop a replacement");
+  Fake_stripe.clear_recorded fake;
+  (* Another plan of the same subscription also replaces it. *)
+  let second = Result.get_ok (start ~price:"price_team_annual" ()) in
+  Alcotest.(check (list string))
+    "old session expired"
+    [ id first ]
+    (expired_ids fake);
+  Alcotest.(check bool)
+    "local row expired" true
+    ((Option.get (Store.find_checkout_by_stripe_id pool first.stripe_id)).status
+   = Store.Expired);
+  let returned (s : Stripe.Checkout.started_session) =
+    match
+      Stripe.Checkout.reconcile_return service ~owner:user_owner
+        ~session_id:s.stripe_id
+    with
+    | Stripe.Checkout.Confirmed _ -> "confirmed"
+    | Pending_webhook _ -> "pending"
+    | Expired _ -> "expired"
+    | Not_found | Owner_mismatch -> "other"
+  in
+  (* The customer paid after the local limit, before the webhook. *)
+  advance 61.0;
+  Fake_stripe.set_checkout_json fake ~id:second.stripe_id
+    (`Assoc
+       [
+         ("id", `String (id second));
+         ("status", `String "complete");
+         ("subscription", `String "sub_not_synced");
+       ]);
+  Alcotest.(check string) "paid session is pending" "pending" (returned second);
+  (match start () with
+  | Error (Stripe.Checkout.Invalid_input _) -> ()
+  | _ -> Alcotest.fail "expected a paid checkout to stop a replacement");
+  Alcotest.(check bool)
+    "row stays open for the webhook" true
+    ((Option.get (Store.find_checkout_by_stripe_id pool second.stripe_id))
+       .status = Store.Open)
+
+let test_redelivery_requeues_unsettled_event _dialect pool =
+  let clock = make_clock () in
+  seed_user pool;
+  let fake = Fake_stripe.create ~clock ~livemode:false () in
+  let service =
+    Stripe.create_for_test ~pool ~clock ~client:(Fake_stripe.client fake)
+      ~secret_key:(Fake_stripe.secret_key fake)
+      ~webhook_secret:(Fake_stripe.webhook_secret fake)
+      ~execution_mode:(Stripe.Config.Jobs_queue { queue = "billing" })
+      ()
+  in
+  let spec = Stripe.Webhook.job_spec service in
+  let window ~rng =
+    List.init (spec.max_attempts - 1) (fun i ->
+        Camavel_db.Jobs.compute_backoff_s ~rng spec.backoff ~attempt:(i + 1))
+    |> List.fold_left ( +. ) 0.0
+  in
+  Alcotest.(check bool)
+    "retries cover 24 hours on average" true
+    (window ~rng:(fun half -> half /. 2.0) >= 86_400.0);
+  let count sql =
+    Camavel_db.Query.On_pool.find ~name:"test.count" pool
+      Caqti_request.Infix.((Caqti_type.unit ->! Caqti_type.int) sql)
+      ()
+  in
+  let jobs () = count "SELECT COUNT(*) FROM jobs" in
+  let deliver () =
+    ignore
+      (Fake_stripe.deliver_event fake ~service
+         ~event_id:(Ids.Event_id.of_string_exn "evt_redelivered")
+         ~event_type:"unhandled.event" ~object_id:"obj_1" ())
+  in
+  deliver ();
+  deliver ();
+  Alcotest.(check int) "a queued event is not queued twice" 1 (jobs ());
+  let exec sql =
+    Camavel_db.Query.On_pool.exec ~name:"test.exec" pool
+      Caqti_request.Infix.((Caqti_type.unit ->. Caqti_type.unit) sql)
+      ()
+  in
+  (* The job used all its attempts. *)
+  exec "DELETE FROM jobs";
+  exec "UPDATE billing_webhook_events SET status = 'failed'";
+  deliver ();
+  Alcotest.(check int) "redelivery queues a failed event" 1 (jobs ());
+  let summary = run_billing_worker_once ~clock ~pool ~service in
+  Alcotest.(check int) "the event is settled" 1 summary.succeeded;
+  deliver ();
+  Alcotest.(check int) "a settled event is not queued" 0 (jobs ())
 
 let test_invoice_and_active_customer_webhooks _dialect pool =
   let clock = make_clock () in
@@ -1062,6 +1201,14 @@ let () =
   Mirage_crypto_rng_unix.use_default ();
   Alcotest.run "camavel_facture_checkout_and_webhooks"
     [
+      ( "checkout_expiry",
+        Db_harness.dual_dialect_cases ~migrations_dir
+          "lapsed checkout is expired at Stripe"
+          test_lapsed_checkout_is_expired_at_stripe );
+      ( "webhook_redelivery",
+        Db_harness.dual_dialect_cases ~migrations_dir
+          "redelivery queues an unsettled event"
+          test_redelivery_requeues_unsettled_event );
       ( "checkout_and_jobs",
         Db_harness.dual_dialect_cases ~migrations_dir
           "checkout reservation idempotency, fingerprint reuse, explicit key, \

@@ -1887,6 +1887,26 @@ let find_active_checkout_for_customer_sqlite_req =
        request_fingerprint = ?) AND status IN ('reserved', 'open') AND \
        expires_at > ? ORDER BY created_at DESC LIMIT 1")
 
+let list_lapsed_open_checkouts_pg_req =
+  Caqti_request.Infix.(
+    Caqti_type.(t2 (t4 string string (option string) (option string)) ptime)
+    ->* cs_row_pg
+    @@ "SELECT " ^ cs_cols_pg
+    ^ " FROM billing_checkout_sessions WHERE customer_id = ?::text::uuid AND \
+       mode = ? AND (?::text IS NULL OR subscription_name = ?) AND status = \
+       'open' AND stripe_session_id IS NOT NULL AND expires_at <= \
+       ?::timestamptz ORDER BY created_at DESC")
+
+let list_lapsed_open_checkouts_sqlite_req =
+  Caqti_request.Infix.(
+    Caqti_type.(t2 (t4 string string (option string) (option string)) string)
+    ->* cs_row_sqlite
+    @@ "SELECT " ^ cs_cols_sqlite
+    ^ " FROM billing_checkout_sessions WHERE customer_id = ? AND mode = ? AND \
+       (? IS NULL OR subscription_name = ?) AND status = 'open' AND \
+       stripe_session_id IS NOT NULL AND expires_at <= ? ORDER BY created_at \
+       DESC")
+
 let find_latest_open_checkout_pg_req =
   Caqti_request.Infix.(
     (Caqti_type.(t2 string ptime) ->? cs_row_pg)
@@ -2043,6 +2063,25 @@ let find_active_checkout_for_customer_tx tx ~customer_id ~mode
       ( (customer_id, mode_s, subscription_name, subscription_name),
         (request_fingerprint, request_fingerprint, rfc3339 now) )
     |> fun opt -> Option.bind opt checkout_of_row_sqlite
+
+let list_lapsed_open_checkouts pool ~customer_id ~mode ?subscription_name ~now
+    () =
+  let key =
+    ( customer_id,
+      checkout_mode_to_string mode,
+      subscription_name,
+      subscription_name )
+  in
+  let name = "facture.list_lapsed_open_checkouts" in
+  if is_pg_pool pool then
+    Camavel_db.Query.On_pool.collect_list ~name pool
+      list_lapsed_open_checkouts_pg_req (key, now)
+    |> List.filter_map checkout_of_row_pg
+  else
+    Camavel_db.Query.On_pool.collect_list ~name pool
+      list_lapsed_open_checkouts_sqlite_req
+      (key, rfc3339 now)
+    |> List.filter_map checkout_of_row_sqlite
 
 let find_latest_open_checkout_for_customer pool ~customer_id ~now =
   if is_pg_pool pool then
@@ -2564,6 +2603,10 @@ let set_webhook_job_id_req =
     (Caqti_type.(t2 int64 int64) ->. Caqti_type.unit)
     @@ "UPDATE billing_webhook_events SET job_id = ? WHERE id = ?")
 
+let job_exists_req =
+  Caqti_request.Infix.(
+    (Caqti_type.int64 ->? Caqti_type.int) @@ "SELECT 1 FROM jobs WHERE id = ?")
+
 let mark_webhook_processing_req =
   Caqti_request.Infix.(
     (Caqti_type.int64 ->? Caqti_type.int64)
@@ -2689,6 +2732,11 @@ let lock_webhook_event_by_id_tx tx ~id =
 let set_webhook_job_id tx ~id ~job_id =
   Camavel_db.Query.exec ~name:"facture.set_webhook_job_id" tx
     set_webhook_job_id_req (job_id, id)
+
+let job_exists tx ~job_id =
+  Option.is_some
+    (Camavel_db.Query.find_opt ~name:"facture.job_exists" tx job_exists_req
+       job_id)
 
 let mark_webhook_processing tx ~id =
   Option.is_some
@@ -3009,6 +3057,11 @@ let ensure_registered () =
   reg `Sqlite_only "Camavel_facture.Store.lock_webhook_by_id_sqlite"
     lock_webhook_by_id_sqlite_req;
   reg `Both "Camavel_facture.Store.set_webhook_job_id" set_webhook_job_id_req;
+  reg `Both "Camavel_facture.Store.job_exists" job_exists_req;
+  reg `Postgres_only "Camavel_facture.Store.list_lapsed_open_checkouts_pg"
+    list_lapsed_open_checkouts_pg_req;
+  reg `Sqlite_only "Camavel_facture.Store.list_lapsed_open_checkouts_sqlite"
+    list_lapsed_open_checkouts_sqlite_req;
   reg `Both "Camavel_facture.Store.mark_webhook_processing"
     mark_webhook_processing_req;
   reg `Postgres_only "Camavel_facture.Store.mark_webhook_processed_pg"

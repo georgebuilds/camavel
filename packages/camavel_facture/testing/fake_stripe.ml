@@ -33,6 +33,7 @@ type t = {
   meter_events_rev : Yojson.Safe.t list ref;
   portal_sessions_rev : Yojson.Safe.t list ref;
   next_checkout_failure : Camavel_http.Client.Fake.stub_outcome option ref;
+  next_expire_failure : Camavel_http.Client.Fake.stub_outcome option ref;
   next_get_failure : Camavel_http.Client.Fake.stub_outcome option ref;
   next_sub_update_failure : Camavel_http.Client.Fake.stub_outcome option ref;
   next_sub_delete_failure : Camavel_http.Client.Fake.stub_outcome option ref;
@@ -485,6 +486,29 @@ let handle_request t (req : Camavel_http.Client.recorded_request) =
                 if line_items_parsed <> [] then
                   Hashtbl.replace t.checkout_items csid line_items_parsed;
                 cache_store (Camavel_http.Client.Fake.json_response json)))
+  | Camavel_http.Method.POST, p
+    when String.starts_with ~prefix:"/v1/checkout/sessions/" p
+         && String.ends_with ~suffix:"/expire" p -> (
+      let id = String.sub p 22 (String.length p - 22 - 7) in
+      match (!(t.next_expire_failure), Hashtbl.find_opt t.checkouts id) with
+      | Some outcome, _ ->
+          t.next_expire_failure := None;
+          outcome
+      | None, None -> respond_not_found ("No such checkout.session: " ^ id)
+      | None, Some (`Assoc fields)
+        when List.assoc_opt "status" fields = Some (`String "open") ->
+          let json =
+            `Assoc fields
+            |> json_assoc_replace "status" (`String "expired")
+            |> json_assoc_replace "url" `Null
+          in
+          Hashtbl.replace t.checkouts id json;
+          Camavel_http.Client.Fake.Respond
+            (Camavel_http.Client.Fake.json_response json)
+      | None, Some _ ->
+          respond_invalid_request ~code:"checkout_session_not_open"
+            "Only Checkout Sessions with a status in [\"open\"] can be expired."
+      )
   | Camavel_http.Method.POST, "/v1/billing_portal/sessions" -> (
       match !(t.next_portal_failure) with
       | Some outcome ->
@@ -1281,6 +1305,7 @@ let create ~clock ?(livemode = false) ?secret_key ?webhook_secret () =
       meter_events_rev = ref [];
       portal_sessions_rev = ref [];
       next_checkout_failure = ref None;
+      next_expire_failure = ref None;
       next_get_failure = ref None;
       next_sub_update_failure = ref None;
       next_sub_delete_failure = ref None;
@@ -1300,6 +1325,7 @@ let webhook_secret t = t.webhook_secret
 let livemode t = t.livemode
 let recorded_requests t = Camavel_http.Client.Fake.recorded t.fake
 let clear_recorded t = Camavel_http.Client.Fake.clear_recorded t.fake
+let fail_next_checkout_expire t outcome = t.next_expire_failure := Some outcome
 
 let fail_next_checkout_create t outcome =
   t.next_checkout_failure := Some outcome

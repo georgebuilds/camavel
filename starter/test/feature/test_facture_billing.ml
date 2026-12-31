@@ -257,6 +257,24 @@ let test_all_six_billing_states_and_actions _dialect pool =
   (* 3. State TRIALING (14-day trial from Team Plan) *)
   let p_trial = get_inertia_billing client () in
   Alcotest.(check string) "state 3: trialing" "trialing" (state_kind p_trial);
+  (* A stale page cannot start a second subscription *)
+  Fake_stripe.clear_recorded fake;
+  let r_stale =
+    Client.post_json client ~headers:inertia_headers
+      "/settings/billing/checkout"
+      (`Assoc
+         [
+           ("price_id", `String "price_team_monthly");
+           ("return_path", `String "/posts");
+         ])
+  in
+  Alcotest.(check int) "existing subscriber is redirected" 302 r_stale.status;
+  Alcotest.(check (option string))
+    "to plan management" (Some "/settings/billing")
+    (header_opt r_stale.headers "Location");
+  Alcotest.(check int)
+    "without a Stripe call" 0
+    (List.length (Fake_stripe.recorded_requests fake));
   let sub_id_s =
     Yojson.Safe.Util.(
       member "subscription" p_trial

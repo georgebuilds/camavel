@@ -44,7 +44,7 @@ Add `camavel_facture` to your server library's `(libraries ...)` stanza in `dune
 Camavel Facture owns six additive, dual-dialect tables (`billing_customers`, `billing_subscriptions`, `billing_subscription_items`, `billing_checkout_sessions`, `billing_invoices`, and PII-minimized `billing_webhook_events` without raw webhook JSON storage). Default starter migrations stay untouched for non-billing applications.
 
 1. Apply the embedded dual-dialect migration pair via `Camavel_facture.Store.Migration.{postgres_sql, sqlite_sql, source}`.
-2. Call `Camavel_facture.Store.ensure_registered ()` explicitly at startup in applications that have applied the billing migration. Query registration is strictly opt-in (zero queries are registered at module load time; 83 dual-dialect queries register after `ensure_registered ()`) so non-billing apps continue to pass `camavel db:check`.
+2. Call `Camavel_facture.Store.ensure_registered ()` explicitly at startup in applications that have applied the billing migration. Query registration is strictly opt-in (zero queries are registered at module load time; 86 dual-dialect queries register after `ensure_registered ()`) so non-billing apps continue to pass `camavel db:check`.
 3. Decode configuration with `Camavel_facture.Config_check.config_of_source`, construct the `Stripe.service` with your injected `Camavel_http.Client.t`, and register the webhook reconciliation job with `Camavel_db.Jobs.Registry`.
 
 ```ocaml check

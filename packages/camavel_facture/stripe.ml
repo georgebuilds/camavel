@@ -650,6 +650,88 @@ module Checkout = struct
             Ok (`Complete (payment_status, pi_opt))
         | _ -> Ok `Unavailable)
 
+  let mark_session_expired service (cs : Store.checkout_session) =
+    ignore
+      (Camavel_db.Tx.transaction service.pool (fun tx ->
+           Store.mark_checkout_status tx ~id:cs.id ~status:Store.Expired
+             ~now:(now_ptime service.clock) ();
+           Ok ()))
+
+  (* [ttl_s] is only a local limit, so Stripe keeps a session payable for longer.
+     This expires the session at Stripe and records what Stripe reports. *)
+  let close_session_at_stripe service (cs : Store.checkout_session) stripe_id =
+    let path =
+      "/v1/checkout/sessions/"
+      ^ Uri.pct_encode (Ids.Checkout_session_id.to_string stripe_id)
+    in
+    let closed () =
+      mark_session_expired service cs;
+      Ok `Closed
+    in
+    match
+      Client.post_form service.client
+        ~idempotency_key:
+          (* A new key each time: Stripe replays a stored failure for a
+             repeated key, and expiring a session twice is harmless. *)
+          (Ids.Idempotency_key.of_string_exn
+             ("checkout-expire:"
+             ^ Camavel.Uuid_v7.generate_string ~clock:service.clock ()))
+        (path ^ "/expire") []
+    with
+    | Ok _ -> closed ()
+    | Error err when Client.is_retryable_error err -> Error err
+    | Error _ -> (
+        (* Stripe refuses to expire a session that is not open. *)
+        match Client.get service.client path with
+        | Error (Client.Http_error { status = 404; _ }) -> closed ()
+        | Error err -> Error err
+        | Ok json -> (
+            match json_string "status" json with
+            | Some "expired" -> closed ()
+            | Some "complete" ->
+                Ok
+                  (`Complete
+                     (Option.bind (json_string_or_id "subscription" json)
+                        (fun s ->
+                          Result.to_option (Ids.Subscription_id.of_string s))))
+            | _ ->
+                Error
+                  (Client.Decode_error
+                     "Stripe Checkout Session could not be expired")))
+
+  (* Closes the customer's earlier sessions before a replacement is created, so
+     only one of them can be paid. *)
+  let close_lapsed_sessions service ~customer_id ~mode ?subscription_name
+      ?idempotency_key () =
+    let rec loop = function
+      | [] -> Ok ()
+      | (cs : Store.checkout_session) :: rest -> (
+          match cs.stripe_session_id with
+          | None -> loop rest
+          | Some _ when Some cs.idempotency_key = idempotency_key -> loop rest
+          | Some stripe_id -> (
+              match close_session_at_stripe service cs stripe_id with
+              | Error err -> Error (Stripe_api err)
+              | Ok `Closed -> loop rest
+              | Ok (`Complete sub_id) ->
+                  let synced =
+                    match sub_id with
+                    | None -> false
+                    | Some id ->
+                        Option.is_some
+                          (Store.find_subscription_by_stripe_id service.pool id)
+                  in
+                  if mode = Store.Subscription && not synced then
+                    Error
+                      (Invalid_input
+                         "Existing checkout session is already complete; \
+                          awaiting webhook reconciliation")
+                  else loop rest))
+    in
+    loop
+      (Store.list_lapsed_open_checkouts service.pool ~customer_id ~mode
+         ?subscription_name ~now:(now_ptime service.clock) ())
+
   let start_common service ~owner ?customer_email ~mode ?subscription_name
       ~items ?expected_amount ?trial_days ?tax_policy
       ?(automatic_tax = Disabled) ?(tax_id_collection = Disabled)
@@ -705,7 +787,12 @@ module Checkout = struct
                       ~customer_update_name ~payment_method_configuration
                       ~client_reference_id ~success_url ~cancel_url
                   in
+                  let lapsed_step =
+                    close_lapsed_sessions service ~customer_id:customer.id ~mode
+                      ?subscription_name ?idempotency_key ()
+                  in
                   let reservation_step =
+                    Result.bind lapsed_step @@ fun () ->
                     Camavel_db.Tx.transaction service.pool (fun tx ->
                         (* Serialize concurrent checkout creation per customer *)
                         ignore
@@ -1063,10 +1150,18 @@ module Checkout = struct
           match cs.status with
           | Store.Complete -> Confirmed cs
           | Store.Expired | Store.Failed -> Expired cs
-          | Store.Reserved | Store.Open ->
+          | Store.Reserved | Store.Open -> (
               let now = now_ptime service.clock in
-              if Ptime.compare now cs.expires_at >= 0 then Expired cs
-              else Pending_webhook cs)
+              if Ptime.compare now cs.expires_at < 0 then Pending_webhook cs
+              else
+                match
+                  Option.map
+                    (close_session_at_stripe service cs)
+                    cs.stripe_session_id
+                with
+                | None | Some (Ok `Closed) -> Expired cs
+                (* Paid, or not known yet: the webhook settles it. *)
+                | Some (Ok (`Complete _) | Error _) -> Pending_webhook cs))
 end
 
 (* === Canonical Pull Reconciliation === *)
@@ -4216,6 +4311,10 @@ module Webhook = struct
         | _ -> Error "missing event_id")
     | _ -> Error "expected JSON object"
 
+  (* Ten quick attempts, then about one an hour. With jitter this covers a Stripe
+     outage of roughly 26 hours. *)
+  let reconcile_max_attempts = 44
+
   let job_spec service =
     let queue =
       match Config.execution_mode (config service) with
@@ -4223,10 +4322,10 @@ module Webhook = struct
       | Config.Inline_in_request -> Config.default_webhook_queue
     in
     Camavel_db.Jobs.make_spec ~name:job_name ~queue ~payload_version:1
-      ~max_attempts:5 ~lease_s:60.0
+      ~max_attempts:reconcile_max_attempts ~lease_s:60.0
       ~backoff:
         (Camavel_db.Jobs.Exponential
-           { base_s = 5.0; max_s = 300.0; jitter = true })
+           { base_s = 5.0; max_s = 3_600.0; jitter = true })
       ~contract:payload_contract ~encode_json:encode_job_payload
       ~decode_json:decode_job_payload
       ~handler:(fun _pool payload ->
@@ -4349,6 +4448,14 @@ module Webhook = struct
                   let spec = job_spec service in
                   let record_res =
                     Camavel_db.Tx.transaction service.pool (fun tx ->
+                        let enqueue (evt : Store.webhook_event) =
+                          let job_id =
+                            Camavel_db.Jobs.enqueue tx spec
+                              { event_id = evt.stripe_event_id }
+                          in
+                          Store.set_webhook_job_id tx ~id:evt.id ~job_id;
+                          Ok (`Queued (evt, job_id))
+                        in
                         match
                           Store.record_webhook_event tx
                             ~stripe_event_id:env.stripe_event_id
@@ -4366,16 +4473,31 @@ module Webhook = struct
                                      (Reconcile.is_terminal_webhook_status
                                         existing.status) ->
                                 Ok (`Inline existing)
+                            | Config.Jobs_queue _
+                              when not
+                                     (Reconcile.is_terminal_webhook_status
+                                        existing.status) -> (
+                                (* Lock the event so that two redeliveries do
+                                   not both enqueue a job. *)
+                                match
+                                  Store.lock_webhook_event_by_id_tx tx
+                                    ~id:existing.id
+                                with
+                                | Some locked
+                                  when (not
+                                          (Reconcile.is_terminal_webhook_status
+                                             locked.status))
+                                       && not
+                                            (Option.fold ~none:false
+                                               ~some:(fun job_id ->
+                                                 Store.job_exists tx ~job_id)
+                                               locked.job_id) ->
+                                    enqueue locked
+                                | _ -> Ok (`Duplicate existing))
                             | _ -> Ok (`Duplicate existing))
                         | `Recorded evt -> (
                             match exec_mode with
-                            | Config.Jobs_queue _ ->
-                                let job_id =
-                                  Camavel_db.Jobs.enqueue tx spec
-                                    { event_id = evt.stripe_event_id }
-                                in
-                                Store.set_webhook_job_id tx ~id:evt.id ~job_id;
-                                Ok (`Queued (evt, job_id))
+                            | Config.Jobs_queue _ -> enqueue evt
                             | Config.Inline_in_request -> Ok (`Inline evt)))
                   in
                   match record_res with

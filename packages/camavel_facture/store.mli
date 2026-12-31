@@ -304,6 +304,18 @@ val reserve_checkout :
   unit ->
   checkout_session
 
+val list_lapsed_open_checkouts :
+  Camavel_db.Pool.t ->
+  customer_id:string ->
+  mode:checkout_mode ->
+  ?subscription_name:string ->
+  now:Ptime.t ->
+  unit ->
+  checkout_session list
+(** Lists checkouts that are still [Open] although their local [expires_at] has
+    passed. Stripe can accept a payment for them until they are expired there.
+*)
+
 val find_active_checkout_for_customer_tx :
   Camavel_db.Tx.t ->
   customer_id:string ->
@@ -435,6 +447,10 @@ val lock_webhook_event_by_id_tx :
     reconciliation or double-fire transactional hooks. *)
 
 val set_webhook_job_id : Camavel_db.Tx.t -> id:int64 -> job_id:int64 -> unit
+
+val job_exists : Camavel_db.Tx.t -> job_id:int64 -> bool
+(** [true] while the job is queued or running. Completed and failed jobs are not
+    in the [jobs] table. *)
 
 val mark_webhook_processing : Camavel_db.Tx.t -> id:int64 -> bool
 (** Atomically marks the row [Processing] and increments [attempts] only when

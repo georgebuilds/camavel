@@ -26,6 +26,9 @@ val now : t -> Ptime.t
 val recorded_requests : t -> Camavel_http.Client.recorded_request list
 val clear_recorded : t -> unit
 
+val fail_next_checkout_expire :
+  t -> Camavel_http.Client.Fake.stub_outcome -> unit
+
 val fail_next_checkout_create :
   t -> Camavel_http.Client.Fake.stub_outcome -> unit
 (** Injects a one-shot failure (timeout, HTTP error, or exception) for the next

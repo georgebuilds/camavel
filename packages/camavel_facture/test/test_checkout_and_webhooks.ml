@@ -1043,6 +1043,21 @@ let test_gdpr_long_org_and_basil_subscription _dialect pool =
   Alcotest.(check (option string))
     "Stripe meter event name" (Some "basil_calls")
     (List.hd synced.items).meter_event_name;
+  (* Stripe refuses the meter, as it does for a key that cannot read meters. *)
+  Fake_stripe.remove_meter fake ~id:"mtr_basil";
+  let r_refused =
+    Fake_stripe.deliver_event fake ~service
+      ~event_type:"customer.subscription.updated" ~object_id:"sub_basil_1"
+      ~customer_id:user_cust_2.stripe_customer_id ()
+  in
+  Alcotest.(check int)
+    "sync continues without the meter" 200
+    (Camavel_http.Response.status r_refused);
+  Alcotest.(check (option string))
+    "stored meter event name is kept" (Some "basil_calls")
+    (List.hd
+       (Option.get (Store.find_subscription_by_stripe_id pool sub_basil)).items)
+      .meter_event_name;
   Alcotest.(check bool)
     "current_period_end resolved from items.data" true
     (Option.is_some synced.current_period_end);

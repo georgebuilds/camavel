@@ -1166,8 +1166,12 @@ end
 
 (* === Canonical Pull Reconciliation === *)
 
-(* Resolve meter IDs before acquiring customer locks. *)
-let resolve_meters service ~many response =
+(* Resolve meter IDs before acquiring customer locks. A meter that Stripe will
+   not return, for example because a restricted key cannot read meters, is
+   skipped, and [Store.upsert_subscription] keeps the name it already has. A
+   temporary failure is reported so that the sync is retried, except
+   [after_write], when Stripe has already applied the change. *)
+let resolve_meters ?(after_write = false) service ~many response =
   Result.bind response (fun json ->
       let subscriptions = if many then json_list "data" json else [ json ] in
       let ids =
@@ -1193,13 +1197,13 @@ let resolve_meters service ~many response =
               Client.get service.client
                 ("/v1/billing/meters/" ^ Uri.pct_encode id)
             with
-            | Error _ as e -> e
+            | Error err when Client.is_retryable_error err ->
+                if after_write then Ok (json, acc) else Error err
+            | Error _ -> fetch acc rest
             | Ok meter -> (
                 match json_string "event_name" meter with
                 | Some name when name <> "" -> fetch ((id, name) :: acc) rest
-                | _ ->
-                    Error (Client.Decode_error "Stripe meter has no event name")
-                ))
+                | _ -> fetch acc rest))
       in
       fetch [] ids)
 
@@ -2872,7 +2876,7 @@ module Subscriptions = struct
                   Client.post_form service.client ~idempotency_key:idem
                     (subscription_path subscription_id)
                     fields
-                  |> resolve_meters service ~many:false
+                  |> resolve_meters ~after_write:true service ~many:false
                 with
                 | Error err -> Error (Stripe_api err)
                 | Ok (json, meters) ->
@@ -3050,7 +3054,7 @@ module Subscriptions = struct
               Client.post_form service.client ~idempotency_key:idem
                 (subscription_path subscription_id)
                 fields
-              |> resolve_meters service ~many:false
+              |> resolve_meters ~after_write:true service ~many:false
             with
             | Error err -> Error (Stripe_api err)
             | Ok (json, meters) ->
@@ -3089,7 +3093,7 @@ module Subscriptions = struct
                 Client.post_form service.client ~idempotency_key:idem
                   (subscription_path subscription_id)
                   fields
-                |> resolve_meters service ~many:false
+                |> resolve_meters ~after_write:true service ~many:false
               with
               | Error err -> Error (Stripe_api err)
               | Ok (json, meters) ->
@@ -3113,7 +3117,7 @@ module Subscriptions = struct
             match
               Client.delete service.client ~query
                 (subscription_path subscription_id)
-              |> resolve_meters service ~many:false
+              |> resolve_meters ~after_write:true service ~many:false
             with
             | Error err -> Error (Stripe_api err)
             | Ok (json, meters) ->
@@ -3173,7 +3177,7 @@ module Subscriptions = struct
                   Client.post_form service.client ~idempotency_key:idem
                     (subscription_path subscription_id)
                     fields
-                  |> resolve_meters service ~many:false
+                  |> resolve_meters ~after_write:true service ~many:false
                 with
                 | Error err -> Error (Stripe_api err)
                 | Ok (json, meters) ->
@@ -3211,7 +3215,7 @@ module Subscriptions = struct
               Client.post_form service.client ~idempotency_key:idem
                 (subscription_path subscription_id)
                 fields
-              |> resolve_meters service ~many:false
+              |> resolve_meters ~after_write:true service ~many:false
             with
             | Error err -> Error (Stripe_api err)
             | Ok (json, meters) ->

@@ -1448,6 +1448,35 @@ let list_items_tx tx ~subscription_id =
       list_sub_items_sqlite_req subscription_id
     |> List.filter_map item_of_row_sqlite
 
+(* A metered item can arrive without its event name when Stripe did not return
+   the meter. Keep the name stored for the same price. Releases up to 0.3.1
+   stored the meter ID there, which is not an event name. *)
+let keep_meter_names tx ~subscription_id items =
+  let unnamed (it : subscription_item_input) =
+    it.billing_scheme = Subscription.Metered
+    && Option.is_none it.meter_event_name
+  in
+  if not (List.exists unnamed items) then items
+  else
+    let stored = list_items_tx tx ~subscription_id in
+    List.map
+      (fun (it : subscription_item_input) ->
+        if not (unnamed it) then it
+        else
+          let meter_event_name =
+            List.find_map
+              (fun (old : Subscription.item) ->
+                match old.meter_event_name with
+                | Some name
+                  when Ids.Price_id.equal old.stripe_price_id it.stripe_price_id
+                       && not (String.starts_with ~prefix:"mtr_" name) ->
+                    Some name
+                | _ -> None)
+              stored
+          in
+          { it with meter_event_name })
+      items
+
 let list_items_pool pool ~subscription_id =
   if is_pg_pool pool then
     Camavel_db.Query.On_pool.collect_list ~name:"facture.list_sub_items" pool
@@ -1549,6 +1578,7 @@ let upsert_subscription tx ~id ~customer_id ~subscription_name
           failwith
             "Camavel_facture.Store.upsert_subscription: invalid stored row")
   | Some stored_sub ->
+      let items = keep_meter_names tx ~subscription_id:stored_sub.id items in
       (if is_pg_tx tx then (
          Camavel_db.Query.exec ~name:"facture.delete_sub_items" tx
            delete_sub_items_pg_req stored_sub.id;

@@ -1360,6 +1360,7 @@ let set_checkout_json t ~id json =
   Hashtbl.replace t.checkouts (Ids.Checkout_session_id.to_string id) json
 
 let set_meter t ~id ~event_name = Hashtbl.replace t.meter_names id event_name
+let remove_meter t ~id = Hashtbl.remove t.meter_names id
 
 let set_subscription_json t ~id json =
   Hashtbl.replace t.subscriptions (Ids.Subscription_id.to_string id) json

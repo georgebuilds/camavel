@@ -358,8 +358,7 @@ let read_command t args =
   | Error _ as err -> err
   | Ok (origin, conn) -> (
       match (command_on t conn args, origin) with
-      | ( Error (Connect_failed _ | Protocol Resp3.Unexpected_eof),
-          `Reused ) ->
+      | Error (Connect_failed _ | Protocol Resp3.Unexpected_eof), `Reused ->
           drop_idle t;
           command t args
       | result, _ -> result)

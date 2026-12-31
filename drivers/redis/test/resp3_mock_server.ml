@@ -656,8 +656,7 @@ let start ~sw ~net ~clock ?password ?(ignore_ping = false) () =
         listen_sock
         (fun sock _addr ->
           let id = Atomic.fetch_and_add t.next_sub_id 1 in
-          Hashtbl.replace t.clients id (fun () ->
-              Eio.Flow.shutdown sock `All);
+          Hashtbl.replace t.clients id (fun () -> Eio.Flow.shutdown sock `All);
           Fun.protect
             ~finally:(fun () -> Hashtbl.remove t.clients id)
             (fun () -> handle_client t sock));

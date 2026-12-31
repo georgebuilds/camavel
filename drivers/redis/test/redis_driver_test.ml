@@ -513,13 +513,10 @@ let test_cache_and_sessions () =
   in
   Alcotest.(check int) "session is readable" 200 (fst (visit ()));
   Resp3_mock_server.drop_clients mock;
-  Alcotest.(check int)
-    "a stale connection is retried" 200
-    (fst (visit ()));
+  Alcotest.(check int) "a stale connection is retried" 200 (fst (visit ()));
   Redis_client.close client;
   Alcotest.(check (pair int bool))
-    "an outage returns 503 and keeps the cookie" (503, false)
-    (visit ());
+    "an outage returns 503 and keeps the cookie" (503, false) (visit ());
   Alcotest.(check bool)
     "failed deletion propagates" true
     (try

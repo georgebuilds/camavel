@@ -48,6 +48,9 @@ Tests that camavel new emits (generate_opam_files true), bounded framework SemVe
   >         assert '"mlx" {>= "0.12" & < "1.0"}' in opam
   >     else:
   >         assert "camavel_inertia_melange" not in dp
+  >         is_vue = app != "react-bounds-app"
+  >         assert ('(melange (and :with-test (>= 7.0.1-55) (< 7.1.0)))' in dp) == is_vue, app
+  >         assert ('"melange" {with-test & >= "7.0.1-55" & < "7.1.0"}' in opam) == is_vue, app
   > print("bounds_checked_ok")
   > PY
   bounds_checked_ok

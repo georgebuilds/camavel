@@ -761,6 +761,7 @@ let render_dune_project ~pkg_slug ~melange ~react ~minimal =
       \  (camavel_html (and (>= 0.3.0) (< 0.4.0)))\n\
       \  (camavel_inertia (and (>= 0.3.0) (< 0.4.0)))\n\
        %s  (camavel_test (and :with-test (>= 0.3.0) (< 0.4.0)))\n\
+      \  (melange (and :with-test (>= 7.0.1-55) (< 7.1.0)))\n\
       \  (odoc (and :with-doc (>= 2.4.0) (< 4.0.0)))))\n"
       pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug pkg_slug addons
 
@@ -770,6 +771,11 @@ let render_opam_file ~pkg_slug ~melange ~react ~minimal =
     |> List.map (fun name ->
         Printf.sprintf "  %S {>= \"0.3.0\" & < \"0.4.0\"}\n" name)
     |> String.concat ""
+  in
+  (* Vue apps compile the shared library to JavaScript only in tests. *)
+  let test_deps =
+    if melange || react then ""
+    else "  \"melange\" {with-test & >= \"7.0.1-55\" & < \"7.1.0\"}\n"
   in
   let synopsis, description, extra_deps =
     if melange then
@@ -812,7 +818,7 @@ let render_opam_file ~pkg_slug ~melange ~react ~minimal =
     \  \"camavel_html\" {>= \"0.3.0\" & < \"0.4.0\"}\n\
     \  \"camavel_inertia\" {>= \"0.3.0\" & < \"0.4.0\"}\n\
      %s  \"camavel_test\" {with-test & >= \"0.3.0\" & < \"0.4.0\"}\n\
-    \  \"odoc\" {with-doc & >= \"2.4.0\" & < \"4.0.0\"}\n\
+     %s  \"odoc\" {with-doc & >= \"2.4.0\" & < \"4.0.0\"}\n\
      ]\n\
      build: [\n\
     \  [\"dune\" \"subst\"] {dev}\n\
@@ -831,7 +837,7 @@ let render_opam_file ~pkg_slug ~melange ~react ~minimal =
      dev-repo: \"git+https://github.com/example/%s.git\"\n\
      x-maintenance-intent: [\"(latest)\"]\n"
     synopsis description pkg_slug pkg_slug pkg_slug pkg_slug
-    (extra_deps ^ addons) pkg_slug
+    (extra_deps ^ addons) test_deps pkg_slug
 
 let render_root_dune ~vendored =
   let dirs_line =

@@ -75,6 +75,7 @@ On every privilege transition, `Camavel.Auth` calls `Session.regenerate ~rotate_
 - `Camavel.Auth.request_password_reset` runs a constant-shape dummy digest step when an email address is unknown and returns `Ok None` so the controller displays an identical confirmation message without revealing whether the account exists.
 - `Reset_token.verify_and_consume_tx` runs an explicit `Eqaf.equal` digest check and executes an atomic conditional `UPDATE password_reset_tokens SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND expires_at > ?`.
 - `Camavel.Auth.reset_password` hashes the replacement password on `env.executor_pool` before opening the database transaction, then atomically consumes the token, updates `users.password_hash`, calls `Session_store.revoke_user_sessions_tx` to sign out all other devices, runs the optional reset hook, and rotates the caller's session and CSRF secret.
+- `Camavel.Auth.request_password_reset ~on_issued` runs `on_issued` inside the transaction that stores the token. Queue the reset message there with `Camavel.Mail.queue_checked` instead of sending it from the request handler. The starter does this, so a [running queue worker](/v0.3/guide/mail-and-capture#send-mail-in-production) is required to deliver reset messages in production.
 
 ## Credential checks without a session
 
@@ -120,6 +121,8 @@ let consume_verification
 ## Persistent auth throttling (`429`)
 
 `Camavel.Auth.Throttle` persists fixed-window counters in `auth_rate_buckets` so rate limits hold across restarts and worker processes. Raw client IP addresses and probed email addresses are never stored in plaintext: `Throttle.derive_bucket_key` hashes each normalized subject with HMAC-SHA256 using a dedicated subkey derived from `APP_KEY` (`context = "camavel.auth.throttle.v1"`).
+
+Per-IP limits count an IPv6 client by its `/64` network, because one client normally controls every address in it. IPv4 addresses are counted individually. The HTTP rate limiter (`Rate_limit.Key_by.ip`) and the API token failure limit use the same rule, and `Camavel_http.Trusted_proxy.throttle_key` applies it in your own limiters.
 
 Default `Throttle.default_policy` limits:
 

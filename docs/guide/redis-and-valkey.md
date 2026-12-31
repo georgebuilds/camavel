@@ -40,7 +40,7 @@ Decode Redis settings applicatively from environment variables or parse a `redis
 | `REDIS_CONNECT_TIMEOUT_MS` | `5000` | Socket connect and RESP3 `HELLO 3` timeout in milliseconds |
 | `REDIS_COMMAND_TIMEOUT_MS` | `5000` | Per-command read/write timeout in milliseconds |
 
-For `rediss://` connections, pass a `?tls_upgrader` callback backed by `tls-eio` when constructing `Redis_client.create`. If a `rediss://` URI is provided without `?tls_upgrader`, the driver fails closed instead of falling back to plaintext TCP.
+For `rediss://` connections, install `camavel_driver_tls` and pass the result of `Camavel_driver_tls.tls_upgrader ()` as `~tls_upgrader` to `Redis_client.create`. It verifies the certificate chain against the operating system's trust store, or the bundle in `SSL_CERT_FILE`, and checks that the certificate covers the host name. If a `rediss://` URI is provided without `?tls_upgrader`, the driver fails closed instead of falling back to plaintext TCP.
 
 ```ocaml
 open Camavel_driver_redis
@@ -124,6 +124,7 @@ let build_tiered_cache ~clock ~(l2 : Camavel.Cache.t) =
 
 - **Cache locality and single-flight:** `Redis_cache.to_cache` registers `Camavel.Cache.Shared_multi_instance`, supports atomic Lua `INCRBY` + `PEXPIRE`, coalesces concurrent misses per process in `remember`, and flushes only keys matching its prefix via `SCAN` + `UNLINK` instead of `FLUSHDB`.
 - **Sessions:** `Redis_session_store` never stores raw cookie tokens in Redis. Every key is keyed by `Session.sha256_token`, retired token hashes are removed atomically on fixation rotation, idle/absolute/`remember_me` TTL policies match the SQL store, and `Redis_session_store.revoke_user_sessions` revokes every session belonging to a user across all nodes.
+- **Session outages:** A read that finds a closed pooled connection is retried once on a new connection, so a Redis restart does not sign users out. When Redis still cannot be read, the session middleware answers `503` with `Retry-After: 5` and leaves the session cookie unchanged. A custom session driver gets the same behavior by raising `Camavel_http.Session_store.Unavailable`.
 - **Rate limits:** `Redis_rate_limit` executes a single-RTT atomic sorted-set sliding-window Lua script via `EVALSHA` with automatic `NOSCRIPT` fallback to `EVAL` and deterministic `Retry-After` calculations.
 - **Broker reconnect and worker wakeups:** `Redis_broker` maintains a dedicated RESP3 subscriber connection that reconnects with exponential backoff and re-subscribes active channels automatically. `Redis_wakeup.worker_hook` forwards Redis `PUBLISH` wakeups into `Camavel_db.Worker.run ~wakeup_hook`, keeping the SQL table as the durable source of truth.
 

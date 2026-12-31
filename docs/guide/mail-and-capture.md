@@ -138,6 +138,64 @@ let enqueue_and_assert_reset_mail
   (job_id, sent)
 ```
 
+## Send mail in production
+
+With `APP_ENV=production`, the web server, the queue worker, and the scheduler refuse to start until the application installs a mail transport. Without one, mail would be written to disk and recorded as sent. `MAIL_DRIVER=smtp` does not install a driver by itself. The worker and the scheduler exit with status `3` and the error code `mail_transport_required`.
+
+To send through an SMTP relay with verified TLS:
+
+1. Install the SMTP and TLS drivers:
+
+   ```bash
+   opam install camavel_driver_smtp camavel_driver_tls
+   ```
+
+2. Add `camavel_driver_smtp` and `camavel_driver_tls` to the `libraries` in `app/dune`, and to the `depends` of your package in `dune-project`:
+
+   ```dune
+   (camavel_driver_smtp (and (>= 0.3.0) (< 0.4.0)))
+   (camavel_driver_tls (and (>= 0.3.0) (< 0.4.0)))
+   ```
+
+3. Replace `app/mail/mail_transport.ml`. The web server, the worker, and the scheduler all use this function:
+
+```ocaml check
+let make ~net ~clock (config : Camavel.Config.t) : Camavel.Mail.t option =
+  let module Smtp = Camavel_driver_smtp.Smtp_driver in
+  if
+    not
+      (Camavel.Config.App_env.equal config.app_env
+         Camavel.Config.App_env.Production)
+  then None
+  else
+    let smtp_config =
+      match Smtp.Config.decode (Camavel.Config.Source.of_process ()) with
+      | Ok smtp_config -> smtp_config
+      | Error error -> failwith (Camavel.Config.Boot_error.to_human_string error)
+    in
+    let tls_upgrader =
+      match Camavel_driver_tls.tls_upgrader () with
+      | Ok tls_upgrader -> tls_upgrader
+      | Error error ->
+          failwith (Camavel_driver_tls.Client_tls.error_to_string error)
+    in
+    Some
+      (Smtp.to_mail
+         (Smtp.make ~config:smtp_config ~net ~clock ~tls_upgrader ()))
+```
+
+4. Run `dune build @install --auto-promote`, then `dune build`. The first command updates `<app>.opam` from `dune-project` and exits with status `1` when it changes the file. Commit that file, because the production Dockerfile installs the drivers from it.
+5. Set `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD`, and `MAIL_FROM_ADDRESS` in the production environment. The other settings are in the [configuration reference](/reference/configuration). `SMTP_TLS_MODE` defaults to `starttls` on port 587; use `implicit_tls` for port 465.
+6. Run a queue worker that processes the `mail` queue.
+
+The connection is refused when the relay's certificate is not trusted by the operating system or does not cover `SMTP_HOST`. For a relay with a private certificate authority, set `SSL_CERT_FILE` to its CA bundle.
+
+**Queued mail needs a running worker.** Password reset messages are written to the outbox in the same transaction as the reset token, so the request does not wait for the relay. Without a worker on the `mail` queue, reset messages stay in the `jobs` table and users do not receive them. The generated `compose.prod.yaml` starts one with `queue:work --queue default,mail`. If you deploy without Compose, run that command under your process manager. In development, the web process delivers queued jobs itself.
+
+**Staging without a relay.** Set `CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION=true` to start without a transport. Messages are then written to `MAIL_CAPTURE_DIR` and are not delivered. They can contain password reset links, so do not use this setting where real users sign in.
+
+**Applications generated before this release** do not have `app/mail/mail_transport.ml`. Pass the driver as `~mail` to `Camavel.Env.with_live`, and pass a `~make_mail` function to `Camavel.Worker_cli.run_from_argv`, `Camavel.Schedule_cli.run_tick_from_argv`, and `Camavel.Schedule_cli.run_work_from_argv` in `bin/main.ml`.
+
 ## Optional SMTP and HTTPS production mail drivers (`camavel_driver_smtp`)
 
 Production deployments replace `Camavel.Mail.Capture_driver` by opting into the isolated `camavel_driver_smtp` package under `drivers/smtp/` (built via `dune-workspace.drivers`). Every external transport wraps its `send` closure through `Camavel.Mail.Driver.make`, which runs `Camavel.Mail.validate_message` before any network I/O begins:

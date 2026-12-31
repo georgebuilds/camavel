@@ -40,7 +40,7 @@ description: "Complete reference of Camavel core and starter environment variabl
 | `MAIL_FROM_NAME` | No | `APP_NAME` | Trimmed sender display name (`<= 255` bytes, rejects CR/LF and control bytes at boot). In `Config.fingerprint`. |
 | `REQUEST_DEADLINE_SECONDS` | No | `30.0` | Positive finite float (per-request timeout returning `408`). In `Config.fingerprint`. |
 | `HEADER_READ_TIMEOUT_SECONDS` | No | `5.0` | Positive finite float (slowloris protection). In `Config.fingerprint`. |
-| `IDLE_KEEPALIVE_TIMEOUT_SECONDS` | No | `30.0` | Positive finite float (keep-alive idle timeout). In `Config.fingerprint`. |
+| `IDLE_KEEPALIVE_TIMEOUT_SECONDS` | No | `30.0` | Positive finite float. Closes idle keep-alive connections and connections whose client stops accepting response data. In `Config.fingerprint`. |
 | `MAX_BODY_BYTES` | No | `1048576` (1 MiB) | Positive integer (default streaming body cap returning `413`; routes such as attachment uploads configure explicit per-route limits via `Router` and `Multipart.limits`). In `Config.fingerprint`. |
 | `SHUTDOWN_DRAIN_SECONDS` | No | `5.0` | Positive finite float (`SIGTERM` graceful drain window). In `Config.fingerprint`. |
 | `EXECUTOR_POOL_DOMAINS` | No | `max 1 (min 4 (cores - 1))` | Integer between `1` and `64` worker domains for CPU-bound Argon2id hashing. In `Config.fingerprint`. |
@@ -74,7 +74,7 @@ These variables exist only in the default reference publishing scaffold. `camave
 - `CAMAVEL_READINESS_DRAIN_SECONDS`: Alias for `SHUTDOWN_READINESS_GRACE_SECONDS` used in production container environments (`1.5` in `compose.prod.yaml`).
 - `CAMAVEL_ALLOW_LOCAL_HTTPS`: Set to `true` only during local Caddy TLS staging so `camavel config:check --env production` permits `https://localhost`.
 - `CAMAVEL_DIRECT_HTTP_EDGE`: Set to `true` only when serving production HTTP directly without a reverse proxy so `camavel config:check --env production` permits an empty `TRUSTED_PROXIES`.
-- `CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION`: Set to `true` only in isolated staging to permit `MAIL_DRIVER=capture` with a warning during `camavel config:check --env production`.
+- `CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION`: Set to `true` only in isolated staging. The web server, worker, and scheduler then start in production without a mail transport and write mail to `MAIL_CAPTURE_DIR` instead of delivering it. `camavel config:check --env production` reports a warning. See [Send mail in production](/guide/mail-and-capture#send-mail-in-production).
 - `CAMAVEL_ENABLE_CHAOS_PROBES`: Strictly opt-in (`false` by default). Enables `/_chaos/*` endpoints and `camavel.chaos_lease_probe` solely for automated chaos drills; `camavel config:check --env production` rejects it unless `--allow-chaos-probes` is passed.
 - `CAMAVEL_LISTEN_FD` and `CAMAVEL_READY_FD`: Set internally by `camavel dev` when handing off an inherited listening socket and readiness pipe to bytecode workers.
 - `TEST_DATABASE_URL`: Optional PostgreSQL 16 URI used by `Camavel_test.Db_harness` during `dune runtest`.

@@ -6,6 +6,48 @@ Camavel follows pre-1.0 Semantic Versioning across all eighteen opam packages, w
 
 ## [Unreleased]
 
+### Upgrade
+
+The application dependency range `>= 0.3.0` and `< 0.4.0` covers this release. Follow the [0.3.x upgrade steps](docs/guide/upgrading.md#upgrading-a-0-3-0-or-0-3-1-application-to-a-later-0-3-x-release). In particular:
+
+- **Production mail:** the web server, queue worker, and scheduler refuse to start in production without a mail transport. Install a driver, or set `CAMAVEL_ALLOW_MAIL_CAPTURE_IN_PRODUCTION=true` in staging. Previously mail was written to disk and recorded as sent.
+- **Password reset mail:** newly generated applications queue reset messages, so production needs a worker on the `mail` queue. The generated Compose file runs one. Existing applications can make the same change.
+- **HTTP client credentials:** a client with a `base_url` sends its default credentials only to that origin. Pass credentials explicitly when you call another host.
+- **Password-hash upgrades:** applications with their own user repository, including generated ones, should add `Camavel.Auth.with_password_rehash` with an update that applies only while the stored hash equals the verified one.
+- **Full applications** must declare `camavel_sanctum` and `camavel_facture` in `dune-project`.
+
+### Added
+
+- `Camavel_driver_tls.tls_upgrader` and `Client_tls.upgrader` provide verified TLS for the SMTP and Redis drivers.
+- `app/mail/mail_transport.ml` in generated applications supplies one mail transport to the web server, the worker, and the scheduler. `Worker_cli` and `Schedule_cli` accept `?make_mail`.
+- `-- camavel: sqlite-rebuild=true` rebuilds a referenced SQLite table without changing the rows that reference it, and checks all foreign keys before it commits.
+- `Auth.request_password_reset ?on_issued`, `Auth.with_password_rehash`, `Auth.Throttle.reserve_login`, `Trusted_proxy.throttle_key`, `Session_store.Unavailable`, `Jobs.defer_current`, `Redis_session_store.on_password_reset`, and `Http_redirect.for_server`.
+
+### Changed
+
+- `HEAD` requests use the `GET` route when a path does not have a `HEAD` route, and `Allow` lists `HEAD`.
+- Rate limits count IPv6 clients by `/64` network.
+- The scheduler starts each minute's tasks on time while earlier tasks still run, within one shared concurrency limit.
+- The server closes connections whose client accepts no data for the idle keep-alive timeout, and streamed bodies wait for the client instead of collecting in memory.
+- The in-memory realtime broker keeps replay history for at most 1,024 channels without subscribers.
+- An exception in a workflow body fails and compensates the run immediately. Workers without the run's version postpone it. `workflow:retry` finishes an unfinished rollback.
+- Facture expires a lapsed checkout session at Stripe before it creates a replacement, retries webhook synchronization for about 26 hours, and recovers unsettled events when Stripe delivers them again. The starter sends existing subscribers to plan management.
+- `/_dev/mail` refuses forwarded requests unless remote development access is enabled.
+- `camavel new --force` keeps an existing `.env`, new `.env` files have mode `0600`, and the Vue next steps include `npm install`. `camavel dev` warns when Vite is missing or stops.
+
+### Fixed
+
+- Sessions: a request that is still running no longer restores a session that was revoked. A Redis restart does not sign users out, and an outage returns `503`.
+- Authentication: concurrent sign-in attempts count toward the limits before the password check. Verification links apply to the current email address only. Database URLs with unusual passwords are redacted.
+- Queue and workflows: claim failures are reported, every claim has its own lease owner, and signals that arrive while a workflow parks are delivered.
+- Scheduler: leases are renewed while a task runs, lease failures count as failures, and IANA daylight-saving rules apply to future dates.
+- Mail: an accepted SMTP message is not sent again when the relay closes slowly, a busy delivery does not consume retry attempts, and the SMTP driver tries every address of the relay.
+- Cache and storage: flushes affect only their own namespace, counters stay exact, and replaced files keep matching metadata.
+- Database: a PostgreSQL transaction that the server aborted is reported as failed instead of committed. The migration splitter keeps trigger and atomic routine bodies together.
+- HTTP: commas in query values are kept, empty optional uploads are skipped, large WebSocket frames are streamed, and page numbers beyond the largest offset return an empty page.
+- Drivers: S3 downloads are verified and read with separate deadlines, silent Redis subscriptions reconnect, and TLS redirects accept only names on the loaded certificates.
+- Sanctum and Facture: first token use and refused known tokens are recorded, pruning uses constant memory, newer Stripe subscriptions are not overwritten by older data, and billing meters resolve by event name.
+
 ## [0.3.1] - 2026-12-27
 
 ### Upgrade

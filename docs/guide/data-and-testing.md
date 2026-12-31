@@ -36,7 +36,7 @@ let try_reserve_slug (pool : Camavel_db.Pool.t) (slug : string) =
 
 ## Scopes, pagination, and N+1-free batch loading
 
-`Camavel_db.Query` provides composable query scopes (`Scope.all`), offset and keyset `Page.t` helpers, `find_or_fail`, and `Batch_loader` to load related records in one batched query instead of per-row loops:
+`Camavel_db.Query` provides composable query scopes (`Scope.all`), offset and keyset `Page.t` helpers, `find_or_fail`, and `Batch_loader` to load related records in one batched query instead of per-row loops. A page number beyond the largest offset that the database can represent returns an empty page:
 
 ```ocaml check
 let list_published_with_authors (pool : Camavel_db.Pool.t)

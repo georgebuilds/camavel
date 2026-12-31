@@ -85,8 +85,8 @@ let broadcast_comment ~hub ~clock ~post_id body =
 
 - **Headers:** `Content-Type: text/event-stream; charset=utf-8`, `Cache-Control: no-cache, no-transform`, and `X-Accel-Buffering: no`.
 - **Authorization:** Denied channels return HTTP `403 Forbidden` before opening a stream.
-- **Resume:** Incoming `Last-Event-ID` headers replay buffered events after that ID in order (either from the broker replay buffer or a custom `?on_replay` callback).
-- **Liveness and drain:** Periodic `: keepalive\n\n` comments keep proxies open, and `Realtime.Hub.shutdown` (or `Server` `SIGTERM` drain) exits active streams cleanly and unsubscribes every listener.
+- **Resume:** Incoming `Last-Event-ID` headers replay buffered events after that ID in order (either from the broker replay buffer or a custom `?on_replay` callback). The in-memory broker keeps history for at most 1,024 channels without subscribers and discards the least recently used ones first. Use the Redis broker or `?on_replay` when clients must be able to resume after a long absence.
+- **Liveness and drain:** Periodic `: keepalive\n\n` comments keep proxies open, and `Realtime.Hub.shutdown` (or `Server` `SIGTERM` drain) exits active streams cleanly and unsubscribes every listener. A stream or WebSocket whose client accepts no data for `IDLE_KEEPALIVE_TIMEOUT_SECONDS` is closed.
 
 ### RFC 6455 WebSockets
 

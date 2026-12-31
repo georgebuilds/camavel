@@ -93,6 +93,9 @@ When a worker receives `SIGKILL` mid-step, the underlying `camavel.workflow.tick
 1. Steps already committed to `workflow_steps` return their persisted `'a` value directly from `Step.run` without re-running the side-effect closure, while still re-binding their `~compensate` closure in memory.
 2. The interrupted step resumes from its uncommitted point and advances to completion.
 3. If a step exhausts its `Workflow.Retry.t` budget or `Workflow.cancel` is requested, the engine transitions the run into `compensating` and executes every completed step's `~compensate` handler in strict reverse completion order (`sequence_no DESC`), persisting `compensated_at` per step so a crash mid-compensation resumes without duplicating finished compensations.
+4. An exception in the workflow body outside a step also fails the run immediately and compensates its completed steps. Errors from the workflow tables themselves, such as a lost database connection, retry the tick instead.
+5. A worker that does not have the run's workflow version postpones the tick by 30 seconds, for up to a day, so that a worker with that version can take it during a rolling deployment.
+6. `camavel workflow:retry` continues a failed run from its last completed step. If the run failed after its rollback had started, the retry finishes the rollback and does not run forward again.
 
 ## Atomic start, signals, cancellation, and worker registration
 

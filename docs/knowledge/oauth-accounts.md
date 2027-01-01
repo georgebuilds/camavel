@@ -26,3 +26,10 @@ A subject is a case-sensitive string, and OpenID Connect Core section 5.3.2 requ
 - The same name and source can be used again, for example with another client ID, because the subjects then come from one issuer.
 - Configurations with `allow_insecure_http_for_tests` are left out of the comparison. Test suites start local providers on new ports under one name.
 - The database schema did not change. A changed issuer behind an existing name, and two processes with one database, are therefore not detected. The section "Give each provider its own name" of the social login guide lists all such cases.
+
+## Accounts stored by earlier releases
+
+Camavel cannot correct these rows, because the table does not show which ones are wrong. The upgrade page has the steps.
+
+- Rows under a name that two providers shared, or that a different provider used, can belong to the other provider. A new provider with that name would open them for its own user with the same subject. They must be moved before the name is used again.
+- A subject stored without its outer whitespace can be the exact subject of another user. That user reaches the account until the row is corrected.

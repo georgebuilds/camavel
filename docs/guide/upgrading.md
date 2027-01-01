@@ -150,6 +150,10 @@ UPDATE oauth_identities SET provider = 'acme' WHERE provider = 'google';
 
 - If two providers used the same name, their accounts are mixed, and the table does not show which provider a row came from. Give one of them a new name. Then compare each `provider_user_id` with the users in both providers, and change `provider` only for the rows that belong to the renamed one. If a subject exists at both providers, two people could have used one account. Review that account before you keep the link.
 
+::: danger Move the accounts before you start the application with the new name
+Accounts stay under the old name until you change `provider`. If `google` was the name of another provider and you then configure the real Google, a Google user whose ID equals a stored one signs in to the account of another person. The same applies to each name that you give to a different provider. Stop social sign-in, change the rows, and then start the application with the new names.
+:::
+
 #### Keys with the same key ID
 
 **Who is affected:** applications that use `camavel_driver_oauth` with a provider that publishes more than four usable keys of one type with the same `kid`. We do not know of such a provider.
@@ -167,7 +171,11 @@ UPDATE oauth_identities SET provider = 'acme' WHERE provider = 'google';
 
 **What you see:** earlier releases stored the ID without the outer whitespace, and now the exact value is used. An affected user gets a new, empty account, or an error that asks them to sign in first because the email address exists. The log has a warning for each such sign-in. It names the provider and does not contain the ID. If the two `sub` values are different, or the ID token cannot be read, sign-in fails with `Userinfo_failed`. Tests that use a made-up `id_token` need one with a matching `sub`.
 
-**How to find an affected account:** after the upgrade, this query lists the new identities together with the earlier account. It is for PostgreSQL:
+::: danger An account with a shortened ID can open for another person
+The stored ID can be the exact ID of a different user of the provider. For example, an account stored as `4711` for the user ` 4711` opens for the user `4711`. Earlier releases had the same problem, and the upgrade does not correct the stored rows. If your provider has IDs with outer whitespace, get the exact IDs from its user list, and correct the accounts while the application is stopped, before you start `0.4.0`.
+:::
+
+**How to find an affected account:** the stored rows do not show that an ID was shortened, so the user list of the provider is the only way before the upgrade. After the upgrade, this query lists the new identities together with the earlier account. It is for PostgreSQL:
 
 ```sql
 SELECT fresh.provider, fresh.user_id AS new_user, earlier.user_id AS earlier_user
@@ -180,7 +188,7 @@ WHERE fresh.provider_user_id <> trim(fresh.provider_user_id, E' \t\n\f\r');
 
 For SQLite, replace `E' \t\n\f\r'` with `' ' || char(9, 10, 12, 13)`. If an application uses `camavel_socialite`, use its own table. An identity without an earlier account does not need a correction.
 
-A user whose sign-in was refused is not in the result. The earlier rows alone do not show who is affected either, because the whitespace is missing there. When the log has a warning, look for IDs with outer whitespace in the user list of the provider, and compare them with the stored ones.
+A user whose sign-in was refused is not in the result. When the log has a warning, look for IDs with outer whitespace in the user list of the provider, and compare them with the stored ones.
 
 **How to correct it:**
 
@@ -196,6 +204,8 @@ UPDATE oauth_identities SET provider_user_id = ' 4711'
 WHERE provider = 'acme' AND provider_user_id = '4711';
 COMMIT;
 ```
+
+If you go back to an earlier release, it looks for the shortened ID again and does not find a corrected row.
 
 ## 2. Refreshing switch lockfiles while preserving six-way parity
 

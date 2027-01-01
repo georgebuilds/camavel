@@ -1,7 +1,7 @@
 ---
 type: "architecture"
 title: "Production image and starter toolchain"
-description: "Debian 13 release images, PostgreSQL major upgrades, and the Vite starter toolchain."
+description: "Debian 13 release images, PostgreSQL major upgrades, the Vite starter toolchain, and opam-repository checks."
 tags: [deployment, docker, postgres, frontend]
 ---
 
@@ -16,3 +16,5 @@ The production Compose database remains PostgreSQL 16. CI tests PostgreSQL 16 an
 New starter frontends use Vite 8 and Node.js 22.12.0 or later. Vue keeps stable TypeScript 6 for `vue-tsc` because Volar's published peer dependency requires TypeScript below 7. The Melange opam package requires OCaml below 5.6. React and Melange import the plugin's Fast Refresh preamble from their Vite entries so it can run under Camavel's default CSP. Generated app smoke tests cover Vite's asset manifest, auth forms, and live updates.
 
 The full starter links Sanctum and Facture for all three frontends. Keep both dependencies in the generated Dune and opam manifests with the same bounds as Camavel. Minimal scaffolds remove those links and dependencies. Installing the CLI alone does not install either add-on.
+
+opam-repository builds each package with its oldest allowed dependencies, and runs macOS tests in a sandbox that denies IP sockets. The `lower-bounds` job in `ci.yml` solves the core packages and the drivers separately, because the bounds of one set can hide a bound that is too low in the other. Each package can still get slightly newer versions than it would alone. The macOS job runs the HTTP, Inertia, and driver tests again under the same network rules. Tests that need loopback sockets use `Loopback_case.test_case`, which skips them only when binding fails with `EPERM`. When code starts to use a newer dependency API, raise the bound in `dune-project` in the same change.

@@ -1006,28 +1006,28 @@ let () =
         ] );
       ( "Streaming_put_get",
         [
-          Alcotest.test_case
+          Loopback_case.test_case
             "16 MiB fixed-length streaming PUT/GET, RSS < 8 MiB, 0 scratch \
              files, quota overflow"
             `Quick test_streaming_16mib_put_get_and_quota;
-          Alcotest.test_case
+          Loopback_case.test_case
             "put_stream returns Error Io_error when scratch_dir mkdirs fails"
             `Quick test_put_stream_mkdirs_returns_io_error;
-          Alcotest.test_case
+          Loopback_case.test_case
             "Safe_reader_flow and read_bounded_body EOF transitions on \
              keep-alive sockets"
             `Quick test_safe_reader_flow_and_bounded_body_eof;
         ] );
       ( "Head_delete_errors",
         [
-          Alcotest.test_case
+          Loopback_case.test_case
             "HEAD, exists, idempotent DELETE, store_staged, S3_xml, 404/403 \
              error mapping"
             `Quick test_head_delete_staged_and_errors;
         ] );
       ( "Presigned_urls",
         [
-          Alcotest.test_case
+          Loopback_case.test_case
             "TTL bounds, signed Content-Type PUT, live GET/PUT, tamper & \
              mock-clock expiry 403"
             `Quick test_presigned_urls_live_and_expiry;

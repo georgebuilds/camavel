@@ -330,11 +330,11 @@ let () =
     [
       ( "Two_phase_graceful_drain",
         [
-          Alcotest.test_case
+          Loopback_case.test_case
             "readiness_grace_s + Connection: close + zero dropped keep-alive \
              requests"
             `Quick test_two_phase_graceful_drain;
-          Alcotest.test_case
+          Loopback_case.test_case
             "mid-request client disconnect cancellation and HTTP/1.1 pipelining"
             `Quick test_client_disconnect_cancellation_and_pipelining;
         ] );

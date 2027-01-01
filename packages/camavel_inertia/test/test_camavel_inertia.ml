@@ -1763,13 +1763,13 @@ let () =
             `Quick test_ssr_timeout_cap_and_circuit_breaker;
           Alcotest.test_case "cancelled probe releases the slot" `Quick
             test_ssr_cancelled_probe_releases_slot;
-          Alcotest.test_case
+          Loopback_case.test_case
             "live Eio loopback TCP (chunked) and Unix socket round-trips" `Quick
             test_ssr_live_tcp_and_unix_wrapped;
           Alcotest.test_case
             "transport, sanitizer, health, and dispatcher edge cases" `Quick
             test_ssr_parse_sanitize_health_and_dispatcher;
-          Alcotest.test_case "HTTP parser and health error branches" `Quick
+          Loopback_case.test_case "HTTP parser and health error branches" `Quick
             test_ssr_http_error_branches;
         ] );
       ( "vite",

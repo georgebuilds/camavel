@@ -802,7 +802,7 @@ let () =
         ] );
       ( "Provider_flows_and_csrf",
         [
-          Alcotest.test_case
+          Loopback_case.test_case
             "GitHub, Google, OIDC Discovery, JWKS rotation, replay/CSRF, and \
              Secret redaction"
             `Quick test_provider_flows_and_csrf;

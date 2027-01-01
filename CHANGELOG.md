@@ -6,6 +6,11 @@ Camavel follows pre-1.0 Semantic Versioning across all eighteen opam packages, w
 
 ## [Unreleased]
 
+### Fixed
+
+- `camavel_driver_tls` requires `tls` and `tls-eio` 2.1.1 or later. It does not build with the older versions that its package file allowed.
+- Package tests that need IP sockets are skipped where the build sandbox denies them, such as opam's on macOS, and the SMTP and TLS driver tests do not depend on how the machine resolves `localhost`.
+
 ## [0.3.2] - 2026-12-30
 
 ### Upgrade

@@ -674,13 +674,13 @@ let () =
         ] );
       ( "live_http",
         [
-          Alcotest.test_case
+          Loopback_case.test_case
             "GET, HEAD, POST/PUT/PATCH JSON, form, multipart, and auth" `Quick
             test_live_methods_json_form_multipart;
-          Alcotest.test_case
+          Loopback_case.test_case
             "per-request Eio timeout deadline and parent cancellation" `Quick
             test_timeout_and_parent_cancellation;
-          Alcotest.test_case
+          Loopback_case.test_case
             "response body byte cap (fixed Content-Length and streamed)" `Quick
             test_response_body_byte_cap;
           Alcotest.test_case "HTTPS fail-closed without ~https and URL checks"

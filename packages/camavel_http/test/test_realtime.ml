@@ -1611,8 +1611,8 @@ let () =
       ( "Sse_streaming_and_replay",
         [
           Alcotest.test_case "sse frame encoding" `Quick test_sse_frame_encoding;
-          Alcotest.test_case "sse live streaming replay auth and drain" `Quick
-            test_sse_live_streaming_replay_auth_and_drain;
+          Loopback_case.test_case "sse live streaming replay auth and drain"
+            `Quick test_sse_live_streaming_replay_auth_and_drain;
         ] );
       ( "Websocket_rfc6455_and_cswsh",
         [
@@ -1620,31 +1620,33 @@ let () =
             `Quick test_ws_accept_key_and_qcheck;
           Alcotest.test_case "ws cswsh origin validation" `Quick
             test_ws_origin_cswsh_unit;
-          Alcotest.test_case "ws live protocol framing backpressure and drain"
-            `Quick test_ws_live_protocol_and_backpressure;
-          Alcotest.test_case
+          Loopback_case.test_case
+            "ws live protocol framing backpressure and drain" `Quick
+            test_ws_live_protocol_and_backpressure;
+          Loopback_case.test_case
             "ws abrupt close during write/heartbeat does not poison mutex"
             `Quick test_ws_abrupt_close_during_write_no_poison;
-          Alcotest.test_case
+          Loopback_case.test_case
             "ws subscribe replay deduplicates and orders overlapping live \
              events"
             `Quick test_ws_subscribe_replay_deduplicates_overlapping_live_events;
-          Alcotest.test_case
+          Loopback_case.test_case
             "ws subscribe replay enforces max_queue_depth backpressure on \
              buffered live events"
             `Quick test_ws_subscribe_replay_buffered_live_backpressure;
         ] );
       ( "Hub_auth_and_contracts",
         [
-          Alcotest.test_case "hub router auth isolation and typed contracts"
-            `Quick test_hub_router_auth_and_typed_contracts;
+          Loopback_case.test_case
+            "hub router auth isolation and typed contracts" `Quick
+            test_hub_router_auth_and_typed_contracts;
           Alcotest.test_case "publish_raw rejects invalid event names" `Quick
             test_publish_raw_rejects_invalid_event_name;
           Alcotest.test_case "channel, event, and broker units" `Quick
             test_channel_event_and_broker_units;
           Alcotest.test_case "broker bounds idle history" `Quick
             test_broker_bounds_idle_history;
-          Alcotest.test_case "stalled writes release connections" `Quick
+          Loopback_case.test_case "stalled writes release connections" `Quick
             test_stalled_writes_release_connections;
           Alcotest.test_case "handshake and SSE error responses" `Quick
             test_realtime_handshake_and_sse_errors;

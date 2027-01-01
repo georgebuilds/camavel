@@ -230,7 +230,9 @@ Pass it as `~id_token_policy`, as in the example above.
 - an RSA key that does not declare an `alg`;
 - an RSA key that the provider publishes for both algorithms, also when the two entries have different key IDs.
 
-Sign-in with such a key fails with `Token_exchange_failed` and the reason. To change the algorithm:
+Sign-in fails with `Token_exchange_failed` and the reason when this leaves no usable key with the token's `kid`, or no usable signing key at all. If another usable key has the same `kid`, Camavel verifies the token with that key as usual.
+
+To change the algorithm:
 
 1. Let the provider publish a separate RSA key for `PS256`, with its own `kid` and `"alg": "PS256"`. The `RS256` key must declare `"alg": "RS256"`.
 2. List both algorithms in the policy, and deploy it before the provider signs with `PS256`.
@@ -257,7 +259,7 @@ It does not use a provider key that:
 - declares an `alg` that is unsupported or does not fit the key type and curve;
 - is an RSA key that is not bound to one algorithm, when the policy allows [both `RS256` and `PS256`](#change-a-provider-from-rs256-to-ps256).
 
-The provider's other keys stay available. When a token names a key that the provider publishes but Camavel cannot use, sign-in fails with `Token_exchange_failed` and the reason, for example `RSA key shorter than 2048 bits`. When none of the keys can be used, the error says so and lists the reasons. Camavel caches keys for 5 minutes, so a key that the provider corrects under the same `kid` is used after that time at the latest.
+The provider's other keys stay available. When a token names a key that the provider publishes but Camavel cannot use, and no usable key has the same `kid`, sign-in fails with `Token_exchange_failed` and the reason, for example `RSA key shorter than 2048 bits`. When none of the keys can be used, the error says so and lists the reasons. Camavel caches keys for 5 minutes, so a key that the provider corrects under the same `kid` is used after that time at the latest.
 
 ### Providers with short RSA keys
 

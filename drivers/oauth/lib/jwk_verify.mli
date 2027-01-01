@@ -94,7 +94,12 @@ module Key_set : sig
       with a reason. When it allows both [RS256] and [PS256], those are keys
       without an [alg], and keys with the same modulus that are published for
       both algorithms, also under different key IDs. Any other policy does not
-      skip a key. *)
+      skip a key.
+
+      {!verify_id_token} applies the same rule to the list that it gets, so the
+      error for a token that needs a skipped key depends on that list. It is
+      [Invalid_signature] with the original keys, and [Unknown_kid] with
+      [usable] when no other key there matches the token. *)
 end
 
 val parse_jwks_json : Yojson.Safe.t -> (jwks, string) result
@@ -136,9 +141,12 @@ val verify_id_token :
     not a string, and a header or payload that repeats a JSON member are
     [Malformed_jwt]. Then verifies the signature with a JWK whose type fits the
     algorithm. An RSA key that {!Key_set.for_policy} skips does not verify any
-    token, so the result is [Invalid_signature]. Then checks [iss], [aud] (+
-    [azp] for multi-audience), [exp]/[nbf]/[iat] within [clock_skew_s] (default
-    [60.0]), and validates [nonce] via [Eqaf.equal]. *)
+    token. The result is [Unknown_kid] when [jwks] does not contain a key with
+    the token's [kid], or any key for a token without one, and
+    [Invalid_signature] when it contains such keys but none of them verifies the
+    signature. Then checks [iss], [aud] (+ [azp] for multi-audience),
+    [exp]/[nbf]/[iat] within [clock_skew_s] (default [60.0]), and validates
+    [nonce] via [Eqaf.equal]. *)
 
 (** {1 Test seams}
 

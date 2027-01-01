@@ -92,6 +92,7 @@ const link = (path: string) => withBase(path)
       </li>
     </ul>
     <p class="fw-note">This is a pre-1.0 alpha release. All core runtime, routing, contracts, SQLite 3 and PostgreSQL 16 data layers, migrations <code>0001..0007</code>, Argon2id accounts and database sessions, smart-type validation and 3-state <code>Patch.t</code>, pure <code>Camavel.Gate</code> policies and edge security, streaming uploads, typed mail with <code>/_dev/mail</code> capture, Inertia v3 + Vue 3, <code>Camavel_html</code> + HTMX, and the <code>camavel</code> CLI are live on <code>main</code>. Upcoming Production Operations and Public Beta milestones are tracked on the <a :href="link('/reference/roadmap.html')">roadmap</a>.</p>
+    <p class="fw-note"><a :href="link('/guide/post-quantum-tls.html')">Post-quantum TLS</a>: put Camavel behind a proxy that supports X25519MLKEM768. Camavel's own TLS driver does not support it yet.</p>
   </section>
 
   <section class="fw-section" aria-labelledby="proof">

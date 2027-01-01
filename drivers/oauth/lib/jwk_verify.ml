@@ -1,6 +1,6 @@
-(* MIT License. Pure-OCaml RS256/ES256/EdDSA JWKS and OIDC ID-token verifier. *)
+(* MIT License. Pure-OCaml RS256/ES256/ES384/EdDSA JWKS and OIDC ID-token verifier. *)
 
-type alg = RS256 | ES256 | EdDSA
+type alg = RS256 | ES256 | ES384 | EdDSA
 
 type jwk = {
   kid : string option;
@@ -8,6 +8,7 @@ type jwk = {
   key :
     [ `Rsa of Mirage_crypto_pk.Rsa.pub
     | `P256 of Mirage_crypto_ec.P256.Dsa.pub
+    | `P384 of Mirage_crypto_ec.P384.Dsa.pub
     | `Ed25519 of Mirage_crypto_ec.Ed25519.pub ];
 }
 
@@ -79,20 +80,36 @@ let z_of_big_endian_bytes s =
   in
   loop Z.zero 0
 
-let pad_left_32 s =
+let pad_left ~size s =
   let len = String.length s in
-  if len = 32 then Ok s
-  else if len > 32 then Error "EC coordinate exceeds 32 bytes"
-  else Ok (String.make (32 - len) '\x00' ^ s)
+  if len = size then Ok s
+  else if len > size then
+    Error (Printf.sprintf "EC coordinate exceeds %d bytes" size)
+  else Ok (String.make (size - len) '\x00' ^ s)
 
 let alg_of_string = function
   | "RS256" -> Some RS256
   | "ES256" -> Some ES256
+  | "ES384" -> Some ES384
   | "EdDSA" -> Some EdDSA
   | _ -> None
 
 let assoc_string fields key =
   match List.assoc_opt key fields with Some (`String s) -> Some s | _ -> None
+
+(* An unusable P-384 key is skipped, as RFC 7517 section 5 recommends, so that it
+   cannot make the other keys of a provider unavailable. *)
+let parse_p384 fields =
+  let coordinate name =
+    match Option.map b64url_decode (assoc_string fields name) with
+    | Some (Ok raw) -> Result.to_option (pad_left ~size:48 raw)
+    | Some (Error _) | None -> None
+  in
+  match (coordinate "x", coordinate "y") with
+  | Some x, Some y ->
+      Result.to_option
+        (Mirage_crypto_ec.P384.Dsa.pub_of_octets ("\x04" ^ x ^ y))
+  | _ -> None
 
 let parse_single_jwk = function
   | `Assoc fields -> (
@@ -113,8 +130,15 @@ let parse_single_jwk = function
               | None -> Error `Unsupported_alg)
           | Some _ -> Error `Unsupported_alg
         in
+        let is_p384 =
+          assoc_string fields "kty" = Some "EC"
+          && assoc_string fields "crv" = Some "P-384"
+        in
         match alg_res with
         | Error `Unsupported_alg -> Ok None
+        (* ES384 and P-384 belong together (RFC 7518 section 3.4). *)
+        | Ok (Some ES384) when not is_p384 -> Ok None
+        | Ok (Some (RS256 | ES256 | EdDSA)) when is_p384 -> Ok None
         | Ok alg -> (
             let kid = assoc_string fields "kid" in
             match assoc_string fields "kty" with
@@ -140,7 +164,9 @@ let parse_single_jwk = function
                     | Some x_b64, Some y_b64 -> (
                         match (b64url_decode x_b64, b64url_decode y_b64) with
                         | Ok x_raw, Ok y_raw -> (
-                            match (pad_left_32 x_raw, pad_left_32 y_raw) with
+                            match
+                              (pad_left ~size:32 x_raw, pad_left ~size:32 y_raw)
+                            with
                             | Ok x32, Ok y32 -> (
                                 let sec1 = "\x04" ^ x32 ^ y32 in
                                 match
@@ -153,6 +179,11 @@ let parse_single_jwk = function
                         | Error msg, _ | _, Error msg ->
                             Error ("Invalid EC base64url: " ^ msg))
                     | _ -> Error "EC JWK missing x or y")
+                | Some "P-384" ->
+                    Ok
+                      (Option.map
+                         (fun pub -> { kid; alg; key = `P384 pub })
+                         (parse_p384 fields))
                 | _ -> Ok None)
             | Some "OKP" -> (
                 match assoc_string fields "crv" with
@@ -189,6 +220,12 @@ let parse_jwks_json = function
       | _ -> Error "JWKS JSON missing 'keys' array")
   | _ -> Error "Expected JSON object for JWKS"
 
+(* JWS carries an ECDSA signature as r || s, each padded to the size of the
+   curve order. Other lengths, including DER, are refused. *)
+let split_ecdsa_signature ~size signature =
+  if String.length signature <> 2 * size then None
+  else Some (String.sub signature 0 size, String.sub signature size size)
+
 let verify_with_jwk ~alg ~signing_input ~signature (jwk : jwk) =
   let alg_compatible =
     match jwk.alg with None -> true | Some declared -> declared = alg
@@ -202,20 +239,25 @@ let verify_with_jwk ~alg ~signing_input ~signature (jwk : jwk) =
             ~hashp:(function `SHA256 -> true | _ -> false)
             ~key:pub ~signature (`Message signing_input)
         with Mirage_crypto_pk.Rsa.Insufficient_key -> false)
-    | ES256, `P256 pub ->
-        if String.length signature <> 64 then false
-        else
-          let r = String.sub signature 0 32 in
-          let s = String.sub signature 32 32 in
-          let digest =
+    | ES256, `P256 pub -> (
+        match split_ecdsa_signature ~size:32 signature with
+        | None -> false
+        | Some rs ->
             Digestif.SHA256.(digest_string signing_input |> to_raw_string)
-          in
-          Mirage_crypto_ec.P256.Dsa.verify ~key:pub (r, s) digest
+            |> Mirage_crypto_ec.P256.Dsa.verify ~key:pub rs)
+    | ES384, `P384 pub -> (
+        match split_ecdsa_signature ~size:48 signature with
+        | None -> false
+        | Some rs ->
+            Digestif.SHA384.(digest_string signing_input |> to_raw_string)
+            |> Mirage_crypto_ec.P384.Dsa.verify ~key:pub rs)
     | EdDSA, `Ed25519 pub ->
         if String.length signature <> 64 then false
         else
           Mirage_crypto_ec.Ed25519.verify ~key:pub signature ~msg:signing_input
-    | _ -> false
+    | (RS256 | ES256 | ES384 | EdDSA), (`Rsa _ | `P256 _ | `P384 _ | `Ed25519 _)
+      ->
+        false
 
 let json_float_opt = function
   | `Float f -> Some f
@@ -436,3 +478,7 @@ let verify_id_token ~jwks ~expected_issuer ~expected_audience ~expected_nonce
       )
   | _ ->
       Error (Malformed_jwt "JWT must consist of exactly 3 dot-separated parts")
+
+module For_tests = struct
+  let verify_signature = verify_with_jwk
+end

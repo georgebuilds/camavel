@@ -653,6 +653,14 @@ jobs:
           playwright install --with-deps --no-shell chromium
           NODE_PATH="$(npm root -g)" DUNE_CONFIG__LANDLOCK=disabled opam exec -- node scripts/starter-browser-smoke.mjs
 
+      - name: Sign in through the OAuth driver in Chromium
+        if: needs.select-suite.outputs.suite == 'full'
+        run: |
+          # Earlier steps rebuild some installed libraries in the default profile.
+          opam exec -- dune build --profile ci @install
+          OCAMLPATH="$PWD/_build/install/default/lib" opam exec -- dune build --profile ci --workspace "$PWD/dune-workspace.drivers" --root drivers oauth/test/oauth_browser_app.exe
+          NODE_PATH="$(npm root -g)" node scripts/oauth-browser-smoke.mjs
+
       - name: Upload frontend and CLI coverage to Codecov
         if: needs.select-suite.outputs.suite == 'full'
         uses: codecov/codecov-action@v6

@@ -12,7 +12,7 @@ import { withBase } from 'vitepress'
 Camavel offers two opt-in MIT packages for OAuth 2.0 and OpenID Connect social login. Neither package is bundled into core `camavel`, so applications that do not use OAuth do not pull in social login code or dependencies:
 
 - **`camavel_socialite` (official optional package under `packages/camavel_socialite/`):** Lightweight OAuth 2.0 Authorization Code with RFC 7636 S256 PKCE, session-bound CSRF state, Google OIDC and GitHub OAuth presets, and custom provider extensibility built directly on `Camavel_http.Client` and `Camavel_http.Session` with zero new third-party opam dependencies and deterministic `Camavel_http.Client.Fake` testing.
-- **`camavel_driver_oauth` (isolated driver overlay under `drivers/oauth/`):** Adds pure-OCaml JWKS asymmetric signature verification (`RS256`, `ES256`, `EdDSA`), OIDC Discovery, and takeover-safe `oauth_identities` SQL account linking over `Camavel_db`.
+- **`camavel_driver_oauth` (isolated driver overlay under `drivers/oauth/`):** Adds pure-OCaml JWKS asymmetric signature verification (`RS256`, `ES256`, `ES384` (from 0.4.0), `EdDSA`), OIDC Discovery, and takeover-safe `oauth_identities` SQL account linking over `Camavel_db`.
 
 ## Official optional package (`camavel_socialite`)
 
@@ -55,7 +55,7 @@ Browse the full `camavel_socialite` signatures in the <a :href="withBase('/api/c
 
 ## Isolated JWKS and account-linking driver (`camavel_driver_oauth`)
 
-`camavel_driver_oauth` is an isolated MIT driver overlay under `drivers/oauth/` implementing OAuth 2.0 Authorization Code with PKCE S256, OpenID Connect Discovery, pure-OCaml JWKS signature verification (`RS256`, `ES256`, and `EdDSA`), and takeover-safe account linking over `Camavel_db` and `Camavel_http.Session`. It does not depend on OpenSSL, C JWT bindings, or server PPXs, and does not modify the default starter migrations.
+`camavel_driver_oauth` is an isolated MIT driver overlay under `drivers/oauth/` implementing OAuth 2.0 Authorization Code with PKCE S256, OpenID Connect Discovery, pure-OCaml JWKS signature verification (`RS256`, `ES256`, `ES384` (from 0.4.0), and `EdDSA`), and takeover-safe account linking over `Camavel_db` and `Camavel_http.Session`. It does not depend on OpenSSL, C JWT bindings, or server PPXs, and does not modify the default starter migrations.
 
 ## Install and opt-in migration (`camavel_driver_oauth`)
 
@@ -164,6 +164,8 @@ let rotate_session_after_social_login (session : Camavel_http.Session.t)
 
 ## Pure-OCaml JWKS verification
 
-`Jwk_verify` verifies `RS256` (`mirage-crypto-pk` RSA PKCS#1 v1.5 + SHA-256), `ES256` (`mirage-crypto-ec` P-256 ECDSA + SHA-256), and `EdDSA` (`mirage-crypto-ec` Ed25519) purely in OCaml. It rejects `"alg":"none"`, HMAC confusion (`HS256`/`HS384`/`HS512`) against asymmetric JWKS keys, expired or not-yet-valid tokens outside clock skew, audience/issuer/nonce mismatches, and rotates cached JWKS keys automatically on an unknown `kid` (bounded to one refresh per 30 seconds).
+`Jwk_verify` verifies `RS256` (`mirage-crypto-pk` RSA PKCS#1 v1.5 + SHA-256), `ES256` (`mirage-crypto-ec` P-256 ECDSA + SHA-256), `ES384` (from 0.4.0, `mirage-crypto-ec` P-384 ECDSA + SHA-384), and `EdDSA` (`mirage-crypto-ec` Ed25519) purely in OCaml. It rejects `"alg":"none"`, HMAC confusion (`HS256`/`HS384`/`HS512`) against asymmetric JWKS keys, expired or not-yet-valid tokens outside clock skew, audience/issuer/nonce mismatches, and fetches the JWKS again when a token has an unknown `kid` (at most once per callback).
+
+The provider chooses the ID token algorithm, so you do not configure it. The token `alg`, the key type, the curve, and the key's own `alg` must agree. For example, `ES384` requires a P-384 key, and a signature must be the 96-byte `r || s` form that JWS defines, not DER. P-384 keys that are malformed or declare another algorithm are skipped, so the provider's other keys stay available.
 
 Browse the full module signatures in the <a :href="withBase('/api/camavel_driver_oauth/index.html')" target="_self"><code>camavel_driver_oauth</code> API reference</a>.

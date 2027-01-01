@@ -26,6 +26,9 @@ type key_bundle = {
   ec_kid : string;
   ec_priv : Mirage_crypto_ec.P256.Dsa.priv;
   ec_pub : Mirage_crypto_ec.P256.Dsa.pub;
+  p384_kid : string;
+  p384_priv : Mirage_crypto_ec.P384.Dsa.priv;
+  p384_pub : Mirage_crypto_ec.P384.Dsa.pub;
   ed_kid : string;
   ed_priv : Mirage_crypto_ec.Ed25519.priv;
   ed_pub : Mirage_crypto_ec.Ed25519.pub;
@@ -41,6 +44,7 @@ let generate_keys ?(suffix = "v1") () =
   ensure_rng ();
   let rsa_priv = Mirage_crypto_pk.Rsa.generate ~bits:2048 () in
   let ec_priv, ec_pub = Mirage_crypto_ec.P256.Dsa.generate () in
+  let p384_priv, p384_pub = Mirage_crypto_ec.P384.Dsa.generate () in
   let ed_priv, ed_pub = Mirage_crypto_ec.Ed25519.generate () in
   {
     rsa_kid = "rsa-" ^ suffix;
@@ -48,10 +52,26 @@ let generate_keys ?(suffix = "v1") () =
     ec_kid = "ec-" ^ suffix;
     ec_priv;
     ec_pub;
+    p384_kid = "p384-" ^ suffix;
+    p384_priv;
+    p384_pub;
     ed_kid = "ed-" ^ suffix;
     ed_priv;
     ed_pub;
   }
+
+let p384_jwk ?(alg = Some "ES384") ?(crv = "P-384") ~kid pub =
+  let octets = Mirage_crypto_ec.P384.Dsa.pub_to_octets ~compress:false pub in
+  `Assoc
+    ([
+       ("kty", `String "EC");
+       ("crv", `String crv);
+       ("use", `String "sig");
+       ("kid", `String kid);
+       ("x", `String (b64url (String.sub octets 1 48)));
+       ("y", `String (b64url (String.sub octets 49 48)));
+     ]
+    @ match alg with Some a -> [ ("alg", `String a) ] | None -> [])
 
 let jwks_of_bundle kb =
   let rsa_pub = Mirage_crypto_pk.Rsa.pub_of_priv kb.rsa_priv in
@@ -95,7 +115,7 @@ let jwks_of_bundle kb =
         ("x", `String (b64url ed_octets));
       ]
   in
-  [ rsa_jwk; ec_jwk; ed_jwk ]
+  [ rsa_jwk; ec_jwk; p384_jwk ~kid:kb.p384_kid kb.p384_pub; ed_jwk ]
 
 let jwks_json_of_keys bundles =
   `Assoc [ ("keys", `List (List.concat_map jwks_of_bundle bundles)) ]
@@ -125,6 +145,19 @@ let sign_es256 ~key ~kid payload =
   let r, s = Mirage_crypto_ec.P256.Dsa.sign ~key digest in
   signing_input ^ "." ^ b64url (r ^ s)
 
+let sign_es384 ?(alg = "ES384") ?(encode = fun (r, s) -> r ^ s) ~key ~kid
+    payload =
+  let header =
+    `Assoc
+      [ ("alg", `String alg); ("typ", `String "JWT"); ("kid", `String kid) ]
+  in
+  let h_b64 = b64url (Yojson.Safe.to_string header) in
+  let p_b64 = b64url (Yojson.Safe.to_string payload) in
+  let signing_input = h_b64 ^ "." ^ p_b64 in
+  let digest = Digestif.SHA384.(digest_string signing_input |> to_raw_string) in
+  signing_input ^ "."
+  ^ b64url (encode (Mirage_crypto_ec.P384.Dsa.sign ~key digest))
+
 let sign_eddsa ~key ~kid payload =
   let header =
     `Assoc
@@ -151,7 +184,8 @@ type code_record = {
   sub : string;
   email : string;
   email_verified : bool;
-  alg : [ `RS256 | `ES256 | `EdDSA ];
+  alg : [ `RS256 | `ES256 | `ES384 | `EdDSA ];
+  forged : bool;
 }
 
 type t = {
@@ -226,6 +260,48 @@ let start ~sw ~net ~clock ~client_id ~client_secret () =
         let bundles = Stdlib.Mutex.protect t.mu (fun () -> !(t.keys_ref)) in
         Camavel_http.Response.json Camavel_http.Status.ok
           (jwks_json_of_keys bundles)
+    | Camavel_http.Method.GET, "/authorize" ->
+        (* A page with links, so a browser test crosses sites by user action. *)
+        let link label decision =
+          let target =
+            Uri.make ~path:"/approve"
+              ~query:
+                (("decision", [ decision ]) :: Camavel_http.Request.query req)
+              ()
+          in
+          Printf.sprintf "<p><a href=\"%s\">%s</a></p>"
+            (String.concat "&amp;"
+               (String.split_on_char '&' (Uri.to_string target)))
+            label
+        in
+        Camavel_http.Response.html Camavel_http.Status.ok
+          ("<!doctype html><title>Test provider</title><h1>Test provider</h1>"
+         ^ link "Approve" "approve"
+          ^ link "Approve with a forged token" "forge")
+    | Camavel_http.Method.GET, "/approve" -> (
+        let get = Camavel_http.Request.query_param req in
+        match
+          (get "redirect_uri", get "state", get "nonce", get "code_challenge")
+        with
+        | Some redirect_uri, Some state, Some nonce, Some code_challenge ->
+            let code = Pkce.random_token ~bytes:16 () in
+            Stdlib.Mutex.protect t.mu (fun () ->
+                Hashtbl.replace t.codes code
+                  {
+                    code_challenge;
+                    nonce;
+                    sub = "browser-user";
+                    email = "browser@camavel.test";
+                    email_verified = true;
+                    alg = `ES384;
+                    forged = get "decision" = Some "forge";
+                  });
+            Camavel_http.Response.redirect ~status:Camavel_http.Status.found
+              (Uri.to_string
+                 (Uri.add_query_params'
+                    (Uri.of_string redirect_uri)
+                    [ ("code", code); ("state", state) ]))
+        | _ -> Camavel_http.Response.empty Camavel_http.Status.bad_request)
     | Camavel_http.Method.POST, "/token" -> (
         let body = Camavel_http.Request.body req in
         let form = parse_form_body body in
@@ -283,6 +359,13 @@ let start ~sw ~net ~clock ~client_id ~client_secret () =
                           claims
                     | `ES256 ->
                         sign_es256 ~key:active.ec_priv ~kid:active.ec_kid claims
+                    | `ES384 ->
+                        let key =
+                          if cr.forged then
+                            fst (Mirage_crypto_ec.P384.Dsa.generate ())
+                          else active.p384_priv
+                        in
+                        sign_es384 ~key ~kid:active.p384_kid claims
                     | `EdDSA ->
                         sign_eddsa ~key:active.ed_priv ~kid:active.ed_kid claims
                   in
@@ -356,7 +439,15 @@ let register_auth_code t ~code ~code_challenge ~nonce ~sub ~email
     ~email_verified ?(alg = `RS256) () =
   Stdlib.Mutex.protect t.mu (fun () ->
       Hashtbl.replace t.codes code
-        { code_challenge; nonce; sub; email; email_verified; alg })
+        {
+          code_challenge;
+          nonce;
+          sub;
+          email;
+          email_verified;
+          alg;
+          forged = false;
+        })
 
 let rotate_keys t =
   let fresh = generate_keys ~suffix:"v2" () in

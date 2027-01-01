@@ -15,6 +15,7 @@ x-knopher:
 # Camavel Knowledge Bundle
 
 - [Camavel Facture billing add-on](camavel-facture.md)
+- [OAuth ID token algorithms](oauth-id-token-algorithms.md)
 - [Task scheduling](task-scheduling.md)
 - [Production mail delivery](mail-delivery.md)
 - [Inertia SSR recovery](inertia-ssr-recovery.md)

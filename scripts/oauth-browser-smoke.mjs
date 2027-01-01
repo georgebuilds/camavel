@@ -1,0 +1,88 @@
+// Signs in through a real browser with an ES384 ID token. The application runs on
+// localhost and the provider on 127.0.0.1, so the session cookie must survive a
+// cross-site redirect.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { createRequire } from 'node:module'
+import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
+
+const app = process.env.OAUTH_BROWSER_APP ?? fileURLToPath(
+  new URL('../drivers/_build/drivers_overlay/oauth/test/oauth_browser_app.exe', import.meta.url))
+const { chromium } = createRequire(import.meta.url)('playwright')
+
+const child = spawn(app, [], { stdio: ['pipe', 'pipe', 'inherit'] })
+const exited = once(child, 'exit')
+const heading = (page, name) => page.getByRole('heading', { name, exact: true }).waitFor()
+
+async function withPage(browser, check) {
+  const context = await browser.newContext()
+  context.setDefaultTimeout(15000)
+  try {
+    await check(await context.newPage(), context)
+  } finally {
+    await context.close()
+  }
+}
+
+async function reachProvider(page, origin) {
+  await page.goto(origin)
+  await heading(page, 'Signed out')
+  await page.getByRole('link', { name: 'Sign in' }).click()
+  await heading(page, 'Test provider')
+  assert.equal(new URL(page.url()).hostname, '127.0.0.1')
+}
+
+let browser
+let passed = false
+try {
+  const origin = await Promise.race([
+    (async () => {
+      for await (const line of createInterface({ input: child.stdout })) {
+        if (line.startsWith('ready ')) return line.slice(6)
+      }
+      throw new Error('The application stopped before it was ready')
+    })(),
+    new Promise((_, fail) => setTimeout(() => fail(new Error('The application did not start')), 30000).unref()),
+  ])
+  browser = await chromium.launch({ channel: 'chromium' })
+
+  await withPage(browser, async (page, context) => {
+    await reachProvider(page, origin)
+    const before = await context.cookies(origin)
+    await page.getByRole('link', { name: 'Approve', exact: true }).click()
+    await heading(page, 'Signed in')
+    assert.equal(page.url(), `${origin}/`)
+    assert.equal(await page.getByTestId('email').textContent(), 'browser@camavel.test')
+    await page.reload()
+    await heading(page, 'Signed in')
+
+    const session = (cookies) => cookies.find((cookie) => cookie.httpOnly)
+    const after = await context.cookies(origin)
+    assert(session(before) && session(after), 'The session cookie must be HttpOnly')
+    assert.notEqual(session(after).value, session(before).value, 'Sign-in must rotate the session')
+  })
+
+  await withPage(browser, async (page) => {
+    await reachProvider(page, origin)
+    await page.getByRole('link', { name: 'Approve with a forged token' }).click()
+    await heading(page, 'Sign-in failed')
+    assert.match(await page.getByTestId('error').textContent(), /Invalid JWT signature/)
+    await page.goto(origin)
+    await heading(page, 'Signed out')
+  })
+  passed = true
+} finally {
+  await browser?.close()
+  child.stdin.end()
+  const stopped = await Promise.race([exited, new Promise((ok) => setTimeout(ok, 5000).unref())])
+  if (!stopped) child.kill('SIGKILL')
+  // An earlier failure is more useful than the exit status it may have caused.
+  if (passed) {
+    assert(stopped, 'The application did not stop within 5 seconds')
+    const [code, signal] = stopped
+    assert.equal(code, 0, `The application stopped with ${signal ?? `exit code ${code}`}`)
+  }
+}
+console.log('ES384 browser sign-in passed; a forged token was refused.')

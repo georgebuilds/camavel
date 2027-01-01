@@ -1,0 +1,14 @@
+; Compiles an unchanged copy of auth_totp.ml against the Digestif and Rng_init
+; modules in this directory, so that a test decides which time steps share a
+; code.
+
+(copy_files# ../../auth_totp.{ml,mli})
+
+(test
+ (name test_totp_repeated_codes)
+ (package camavel)
+ (modes exe)
+ ; The modules that replace a library do not need an interface.
+ (flags
+  (:standard -w -70))
+ (libraries eqaf mirage-crypto-rng ptime alcotest))

@@ -28,12 +28,15 @@ Camavel follows pre-1.0 Semantic Versioning across all eighteen opam packages, w
 - `camavel_driver_oauth` has a connection point for an ML-DSA verifier that the application supplies (`Jwk_verify.External_verifier`, `Oauth_client.create ?external_verifiers`), for providers that sign ID tokens with `ML-DSA-44`, `ML-DSA-65`, or `ML-DSA-87`. Camavel does not contain an ML-DSA implementation and has not verified any. The provider's `id_token_policy` must also list the algorithm, and the default policy does not. See [Connect an ML-DSA verifier](docs/guide/oauth-social-login.md#connect-an-ml-dsa-verifier).
 - `Provider.google` and `Provider.oidc_discover` accept `?id_token_policy`, which limits the ID token algorithms of one provider. Without it, all four default algorithms stay accepted. See [Limit the algorithms of a provider](docs/guide/oauth-social-login.md#limit-the-algorithms-of-a-provider).
 - `Jwk_verify.Key_set.of_json` reports why each provider key was skipped, and `Jwk_verify.precheck_token` makes the token checks that do not need a key.
+- `Camavel.Auth.Totp.Enrolment` stores the algorithm, digits, and period of an authenticator app together with its secret, in the same text column. It also reads a secret that is stored alone, as SHA-1 with 6 digits and 30 seconds. If your application used these defaults, you do not need a migration. If it used other settings, keep them for the existing rows: see [Secrets with other settings](docs/guide/authentication-and-sessions.md#secrets-with-other-settings). SHA-1 stays the default. `Enrolment.confirm` lets an application offer SHA-256 and records SHA-1 when the user's app ignores it. See [Record the algorithm of each enrolment](docs/guide/authentication-and-sessions.md#record-the-algorithm-of-each-enrolment).
+- `Camavel.Auth.Totp.legacy_config` is the permanent configuration of a stored secret that does not record one.
 
 ### Changed
 
 - `camavel_driver_oauth` skips a provider key that it cannot use and keeps the provider's other keys available. Before, one malformed RSA, P-256, or Ed25519 key stopped sign-in for the whole provider. The sign-in error names the reason when a token needs a skipped key, or when the provider does not publish any usable key.
 - `camavel_driver_oauth` checks the algorithm of an ID token before it requests the provider's keys, shares one request between concurrent callbacks, and requests the keys again for a new key ID at most once in 30 seconds for each client. Create one `Oauth_client` for each provider and keep it, because the client holds the key cache.
 - `camavel_driver_oauth` depends directly on `mtime` (2.0.0 or later), which `eio` and `caqti` already install. It measures the age of cached keys and the time between key requests, together with the system clock. Time in suspend counts, and setting the system clock back does not extend either time.
+- `Camavel.Auth.Totp.verify_at_step` returns the latest matching time step when a code is the same in several steps of the window. Before, it returned the earliest, so a stored step could leave the code valid once more. The codes that it accepts do not change.
 
 ### Fixed
 

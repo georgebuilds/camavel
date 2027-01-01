@@ -2849,11 +2849,12 @@
         {
           "module": "Camavel.Auth_totp",
           "mliPath": "packages/camavel/auth_totp.mli",
-          "normalizedSha256": "6adcec2d45e522522b59344d3e4f30c5c0cd66307981333f4327c5423ba19b25",
+          "normalizedSha256": "26342408d7fd23cf5393bd462da678e22c07c5ccb7a3a3d3fd103fa7861de3e4",
           "declarations": [
             "type algorithm = Sha1 | Sha256 | Sha512",
             "type config = { algorithm : algorithm; digits : int; period_s : int; window : int; }",
             "val default_config : config",
+            "val legacy_config : config",
             "val algorithm_to_string : algorithm -> string",
             "val base32_encode : string -> string",
             "val base32_decode : string -> (string, [ `Invalid_base32 ]) result",
@@ -2872,6 +2873,7 @@
             "val verify_at_step : ?config:config -> ?last_used_step:int64 -> secret:secret -> now:Ptime.t -> string -> int64 option",
             "val verify : ?config:config -> secret:secret -> now:Ptime.t -> string -> bool",
             "val otpauth_uri : ?config:config -> issuer:string -> account:string -> secret:secret -> unit -> string",
+            "module Enrolment : sig ... end",
             "type recovery_code",
             "type recovery_code_hash = private string",
             "val default_recovery_code_count : int",

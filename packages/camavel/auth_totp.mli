@@ -17,7 +17,13 @@ type config = {
 }
 
 val default_config : config
-(** [{ algorithm = Sha1; digits = 6; period_s = 30; window = 1 }]. *)
+(** [{ algorithm = Sha1; digits = 6; period_s = 30; window = 1 }]. Applications
+    that store only a secret rely on these values when they verify a code. *)
+
+val legacy_config : config
+(** The configuration of a stored secret that does not record one: SHA-1, 6
+    digits, 30 seconds, and a window of 1. These values are permanent and do not
+    follow {!default_config}. *)
 
 val algorithm_to_string : algorithm -> string
 (** Returns ["SHA1"], ["SHA256"], or ["SHA512"]. *)
@@ -89,7 +95,10 @@ val verify_at_step :
     [[current_step - window .. current_step + window]] without short-circuiting,
     comparing every candidate with [Eqaf.equal]. When [last_used_step] is
     provided, rejects any matching step [<= last_used_step] to prevent same-step
-    replay. Returns [Some matched_step] on success or [None] otherwise. *)
+    replay. Returns [Some matched_step] on success or [None] otherwise. In the
+    rare case that [code] matches several steps in the window, this is the
+    latest one, so storing it as the last used step rejects [code] for all of
+    them. *)
 
 val verify : ?config:config -> secret:secret -> now:Ptime.t -> string -> bool
 (** Equivalent to [Option.is_some (verify_at_step ?config ~secret ~now code)].
@@ -106,6 +115,88 @@ val otpauth_uri :
     [otpauth://totp/<issuer>:<account>?secret=...&issuer=...&algorithm=...&digits=...&period=...]
     provisioning URI. Raises [Invalid_argument] if [issuer] or [account] is
     empty, contains control characters, or if [issuer] contains [':']. *)
+
+(** {1 Enrolments} *)
+
+(** A secret together with the algorithm, digits, and period that the user's
+    authenticator app uses. Store this instead of the secret alone, so that
+    sign-in does not depend on a default. *)
+module Enrolment : sig
+  type t
+
+  type storage_error =
+    [ `Malformed  (** Not a secret and not a recorded enrolment. *)
+    | `Unknown_version  (** Written by a later format, such as [v2:...]. *)
+    | `Unsupported_algorithm  (** Not [SHA1], [SHA256], or [SHA512]. *)
+    | `Out_of_range  (** The digits or period are outside {!config} limits. *)
+    ]
+
+  val create :
+    ?algorithm:algorithm -> ?digits:int -> ?period_s:int -> secret -> t
+  (** Uses the values of {!default_config} for omitted arguments, so the default
+      algorithm is SHA-1. Some authenticator apps ignore any other algorithm and
+      show codes that fail, so use {!confirm} when you offer one. Raises
+      [Invalid_argument] when [digits] or [period_s] is out of range. *)
+
+  val secret : t -> secret
+  val algorithm : t -> algorithm
+  val digits : t -> int
+  val period_s : t -> int
+
+  val to_storage : t -> string
+  (** Returns [v1:<algorithm>:<digits>:<period>:<Base32 secret>], for example
+      [v1:SHA1:6:30:JBSWY3DPEHPK3PXP]. The value contains the secret, so encrypt
+      it with {!Camavel.Crypto.Field_aead} before you store it. *)
+
+  val of_storage : string -> (t, storage_error) result
+  (** Reads a value from {!to_storage}. A Base32 secret alone, as stored by
+      earlier applications, is read with {!legacy_config}. If your application
+      used another algorithm, digits, or period for such secrets, read them with
+      [Totp.secret_of_base32] and {!create} instead, because this function
+      cannot detect it. Errors do not contain any part of the stored value.
+
+      [Ok] does not mean that the secret is strong. Like
+      [Totp.secret_of_base32], this accepts short secrets, so that existing
+      users can still sign in. Use [Totp.generate_secret] for new ones. *)
+
+  val storage_error_to_string : storage_error -> string
+  val pp_storage_error : Format.formatter -> storage_error -> unit
+
+  val pp : Format.formatter -> t -> unit
+  (** Prints the algorithm, digits, and period, and does not print the secret.
+  *)
+
+  val otpauth_uri : issuer:string -> account:string -> t -> string
+  (** The provisioning URI for this enrolment. See [Totp.otpauth_uri]. *)
+
+  val confirm : ?window:int -> now:Ptime.t -> t -> string -> (t * int64) option
+  (** Checks the first code of a new enrolment, and returns the enrolment to
+      store with the time step that the code used. Store that step as the last
+      used step. {!verify_at_step} then refuses the code in every step of the
+      window in which it was confirmed.
+
+      When the offered algorithm is not SHA-1, the code is also checked with
+      SHA-1. If only SHA-1 matches, the app ignored the offered algorithm, and
+      the returned enrolment records SHA-1. The digits and period are not tried
+      with other values. Store the returned enrolment and not the offered one. A
+      code that matches both is refused, because it does not show which
+      algorithm the app uses; ask for a later code.
+
+      Checking two algorithms doubles the number of codes that are accepted, to
+      six with the default window. Limit the attempts for each user.
+
+      Use this only during enrolment. Use {!verify_at_step} for sign-in. *)
+
+  val verify_at_step :
+    ?window:int ->
+    ?last_used_step:int64 ->
+    now:Ptime.t ->
+    t ->
+    string ->
+    int64 option
+  (** Checks a sign-in code with the recorded algorithm only. [window] defaults
+      to [1]. Otherwise the same as [Totp.verify_at_step]. *)
+end
 
 (** {1 SHA-256 hashed one-time recovery codes} *)
 

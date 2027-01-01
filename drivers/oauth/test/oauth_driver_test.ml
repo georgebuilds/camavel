@@ -1352,6 +1352,22 @@ let test_one_algorithm_for_each_rsa_key () =
     [ jwk ~alg:"RS256" "a" kb.rsa_priv; jwk ~alg:"RS256" "b" kb.rsa_priv ]
     ~usable:[ "a"; "b" ] ~reasons:[]
     [ ("RS256 a", rs256 "a", true); ("RS256 b", rs256 "b", true) ];
+  (* An entry that cannot verify is skipped first, so it does not conflict. *)
+  List.iter
+    (fun (field, value, reason) ->
+      check
+        ("the other entry has " ^ field)
+        [
+          jwk ~alg:"RS256" "a" kb.rsa_priv;
+          jwk ~alg:"PS256" "b" kb.rsa_priv |> with_field field value;
+        ]
+        ~usable:[ "a" ]
+        ~reasons:[ ("b", reason) ]
+        [ ("RS256 a", rs256 "a", true); ("PS256 a", ps256 "a", false) ])
+    [
+      ("use", `String "enc", "key with a use other than sig");
+      ("key_ops", `List [ `String "sign" ], "key with unsuitable key_ops");
+    ];
   (* Separate keys are the supported way to change the algorithm. *)
   List.iter
     (fun second ->
@@ -1572,6 +1588,61 @@ let test_trusted_audience_settings () =
     (Provider.decode_trusted_audiences ~key:"OAUTH_OKTA_TRUSTED_AUDIENCES"
        (Camavel.Config.Source.of_assoc
           [ ("OAUTH_OKTA_TRUSTED_AUDIENCES", "a,b") ]))
+
+(* RFC 7517 section 4.5 asks for distinct key IDs, but does not require them. *)
+let test_keys_with_one_kid () =
+  let open Oauth_mock_server in
+  let kb = generate_keys () and other = generate_keys () in
+  let rename kid = function
+    | `Assoc _ as jwk -> with_field "kid" (`String kid) jwk
+    | other -> other
+  in
+  let key_of bundle kty crv =
+    List.find
+      (fun jwk ->
+        let has name value = Yojson.Safe.Util.member name jwk = `String value in
+        has "kty" kty && (crv = "" || has "crv" crv))
+      (jwks_of_bundle bundle)
+  in
+  let parse jwks =
+    Result.get_ok (Jwk_verify.parse_jwks_json (`Assoc [ ("keys", `List jwks) ]))
+  in
+  let claims = standard_claims in
+  let own_rsa = key_of kb "RSA" "" and other_rsa = key_of other "RSA" "" in
+  let check label jwks tok expected =
+    List.iter
+      (fun jwks ->
+        let actual = verify (parse (List.map (rename "same") jwks)) tok in
+        if expected then check_accepted label actual
+        else check_outcome label (Error Jwk_verify.Invalid_signature) actual)
+      [ jwks; List.rev jwks ]
+  in
+  let rs256 key = sign_rs256 ~key ~kid:"same" claims in
+  check "two RSA keys" [ own_rsa; other_rsa ] (rs256 kb.rsa_priv) true;
+  check "the other RSA key" [ own_rsa; other_rsa ] (rs256 other.rsa_priv) true;
+  check "a key that is not published" [ own_rsa; other_rsa ] (rs256 kb.pss_priv)
+    false;
+  let every_type =
+    [
+      own_rsa;
+      key_of kb "EC" "P-256";
+      key_of kb "EC" "P-384";
+      key_of kb "OKP" "Ed25519";
+    ]
+  in
+  List.iter
+    (fun (name, tok) -> check name every_type tok true)
+    [
+      ("RS256 among all types", rs256 kb.rsa_priv);
+      ("ES256 among all types", sign_es256 ~key:kb.ec_priv ~kid:"same" claims);
+      ("ES384 among all types", sign_es384 ~key:kb.p384_priv ~kid:"same" claims);
+      ("EdDSA among all types", sign_eddsa ~key:kb.ed_priv ~kid:"same" claims);
+    ];
+  (* A key under another ID is not tried, also when its signature is right. *)
+  check_outcome "another ID" (Error Jwk_verify.Invalid_signature)
+    (verify
+       (parse [ rename "same" other_rsa; rename "another" own_rsa ])
+       (rs256 kb.rsa_priv))
 
 let test_ed25519_name () =
   let open Oauth_mock_server in
@@ -2775,6 +2846,26 @@ let test_exact_subjects t =
         (from_userinfo (`String id)))
     [ ""; " "; "\t\n" ]
 
+(* The size of the response is the only limit for the keys that one token can
+   make the client try. *)
+let test_key_set_size t =
+  let client = t.client () in
+  let keys = Oauth_mock_server.(jwks_of_bundle (signing_keys t.mock)) in
+  let filler size =
+    `Assoc [ ("kty", `String "unused"); ("x", `String (String.make size 'x')) ]
+  in
+  let size jwks =
+    String.length (Yojson.Safe.to_string (`Assoc [ ("keys", `List jwks) ]))
+  in
+  let limit = 131_072 in
+  let room = limit - size (filler 0 :: keys) in
+  publish t.mock (filler (room + 1) :: keys);
+  check_text "one byte too large"
+    "OAuth token exchange failed: HTTP response exceeded 131072 byte limit"
+    (t.sign_in client);
+  publish t.mock (filler room :: keys);
+  check_text "the largest key set" signed_in (t.sign_in client)
+
 let test_rsa_keys_for_both_algorithms t =
   let client =
     t.client ~id_token_policy:(policy_of [ Jwk_verify.RS256; PS256 ]) ()
@@ -3787,6 +3878,8 @@ let () =
             test_declared_alg_of_a_record;
           Alcotest.test_case "ML-DSA in a policy without a verifier" `Quick
             test_missing_external_verifier;
+          Alcotest.test_case "Keys with one key ID" `Quick
+            test_keys_with_one_kid;
           Alcotest.test_case "Audiences of an ID token" `Quick test_audiences;
           Alcotest.test_case "Settings for trusted audiences" `Quick
             test_trusted_audience_settings;
@@ -3803,6 +3896,8 @@ let () =
             (with_key_requests test_audiences_in_sign_in);
           Loopback_case.test_case "Exact subjects" `Quick
             (with_key_requests test_exact_subjects);
+          Loopback_case.test_case "Size of a key set" `Quick
+            (with_key_requests test_key_set_size);
           Loopback_case.test_case "RSA keys when both algorithms are allowed"
             `Quick
             (with_key_requests test_rsa_keys_for_both_algorithms);

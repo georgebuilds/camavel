@@ -283,10 +283,12 @@ Pass it as `~id_token_policy`, as in the example above.
 
 #### Change a provider from RS256 to PS256
 
-[RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.1) requires that a key is used with one algorithm only. When a policy allows both `RS256` and `PS256`, Camavel therefore does not use:
+[RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.1) requires that a key is used with one algorithm only. When a policy allows both `RS256` and `PS256`, Camavel therefore uses each RSA key that can verify an ID token for exactly one of them. It does not use:
 
 - an RSA key that does not declare an `alg`;
 - an RSA key that the provider publishes for both algorithms, also when the two entries have different key IDs.
+
+Only entries that can verify count. If the provider publishes the same RSA key a second time for the other algorithm, but marks that entry as unusable for verification, for example with `"use": "enc"` or with a `key_ops` that does not contain `verify`, the usable entry still works.
 
 Sign-in fails with `Token_exchange_failed` and the reason when this leaves no usable key with the token's `kid`, or no usable signing key at all. If another usable key has the same `kid`, Camavel verifies the token with that key as usual.
 
@@ -390,6 +392,12 @@ It does not use a provider key that:
 - is an RSA key that is not bound to one algorithm, when the policy allows [both `RS256` and `PS256`](#change-a-provider-from-rs256-to-ps256).
 
 The provider's other keys stay available. When a token names a key that the provider publishes but Camavel cannot use, and no usable key has the same `kid`, sign-in fails with `Token_exchange_failed` and the reason, for example `RSA key shorter than 2048 bits`. When none of the keys can be used, the error says so and lists the reasons. Camavel caches keys for 5 minutes, so a key that the provider corrects under the same `kid` is used after that time at the latest.
+
+### Keys with the same key ID
+
+[RFC 7517](https://www.rfc-editor.org/rfc/rfc7517.html#section-4.5) recommends a different `kid` for each key, but does not require it. When several keys have the `kid` of a token, Camavel tries each one that fits the algorithm, and accepts the token if one of them verifies it. It does not try keys with another `kid`. For a token without a `kid`, it tries all keys that fit.
+
+The number of keys is limited by the size of the key set: a response from `jwks_uri` above 128 KiB (131,072 bytes) is refused. If you call `Jwk_verify.verify_id_token` with your own keys, limit their number yourself.
 
 ### Providers with short RSA keys
 

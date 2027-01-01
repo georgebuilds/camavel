@@ -13,7 +13,7 @@ A key and a token match only when the token `alg`, the key type, the curve, and 
 
 `PS256` uses SHA-256 for the message and for MGF1, and a salt of exactly 32 bytes (RFC 7518 section 3.5). Each signature format is refused under the other name. mirage-crypto does not check the width of the RSA result for a modulus of 8k + 1 bits, such as 2049, so `Jwk_verify` checks it first (RFC 8017 section 8.1.2).
 
-`RS256` and `PS256` share the RSA key type, and RFC 8725 section 3.1 requires one algorithm for each key. When a policy allows both, `Key_set.for_policy` therefore skips an RSA key without an `alg`, and a key whose modulus is published for both algorithms under any `kid`. `verify_id_token` applies the same rule, because a caller can pass records that did not come from the parser. A policy with one of the two algorithms, including the default, binds every RSA key by itself and does not skip any. A provider that changes the algorithm needs a separate key with its own `kid`.
+`RS256` and `PS256` share the RSA key type, and RFC 8725 section 3.1 requires one algorithm for each key. When a policy allows both, each RSA key that can verify is used for exactly one of them: `Key_set.for_policy` skips an RSA key without an `alg`, and a key whose modulus the key set contains for both algorithms under any `kid`. `Key_set.of_json` skips an entry that cannot verify first, for example for `"use": "enc"` or a `key_ops` without `verify`, so such an entry does not count. Every record in a list that a caller builds itself counts. `verify_id_token` applies the same rule, because a caller can pass records that did not come from the parser. A policy with one of the two algorithms, including the default, binds every RSA key by itself and does not skip any. A provider that changes the algorithm needs a separate key with its own `kid`.
 
 `mirage-crypto-pk` before 2.3.0 raises `Invalid_argument` for the signature values 0 and 1. The driver treats that as an invalid signature, so its lower bound can stay at 2.0.0.
 
@@ -65,6 +65,12 @@ A token is refused when its header has any `crit` member or a `kid` that is not 
 `Key_set.of_json` skips each key that cannot be used, as RFC 7517 section 5 recommends, so one bad key does not stop sign-in with the others. It keeps the `kid` and a fixed reason for each skipped key. The reasons never contain key content, because they reach error messages. The signature check tests the RSA size and the declared `alg` again, because `jwk` is a public type and a caller can build one without the parser.
 
 `parse_jwks_json` still returns `Ok []` when no key is usable. `Oauth_client` turns that into an error with the reasons.
+
+## Keys with the same key ID
+
+RFC 7517 section 4.5 recommends distinct key IDs and does not require them. `verify_id_token` tries every key with the `kid` of the token that fits its algorithm, in any order. A token without a `kid` is tried with every key that fits.
+
+The 128 KiB limit for a key set also limits the attempts. On an Intel N150, the worst case is a set of about 720 P-384 keys, which takes about 1.9 seconds for one token. About 940 P-256 keys take 0.8 seconds, and RSA and Ed25519 sets less than 0.2 seconds. Only the provider can cause this, because both the keys and the token come from its endpoints, and it can already sign in as any of its users. A lower limit on the number was therefore not added.
 
 ## Key requests
 

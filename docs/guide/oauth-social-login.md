@@ -270,7 +270,7 @@ let discover ~net ~clock ~https ~client_secret ~redirect_uri =
 
 Trust an audience only if you know who runs it. Every application in `aud` receives a token that is also valid for yours.
 
-A refused token gives `Id_token_verification_failed Untrusted_audience`. The error does not contain the audience. To find it, look at the client settings of your provider, or decode a token of a test account.
+A refused token gives `Id_token_verification_failed Untrusted_audience`. The error does not contain the audience. Some other errors, such as `Audience_mismatch` and `Issuer_mismatch`, contain values from the token, so do not show them to users. To find it, look at the client settings of your provider, or decode a token of a test account.
 
 `camavel_socialite` does not verify ID tokens. It reads the user from the `userinfo_endpoint`, so this setting does not exist there.
 

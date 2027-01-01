@@ -33,7 +33,7 @@ A key and a token match only when the token `alg`, the key type, the curve, and 
 `aud` must contain the client ID, and every other value must be in `Provider.config.trusted_audiences`, which is empty by default (OpenID Connect Core section 3.1.3.7, step 3). An `azp` of the client ID alone is not sufficient, because it shows who asked for the token and not who else receives it.
 
 - The `azp` checks did not change and come first. A token that was refused before therefore keeps its error, and only a newly refused token gives `Untrusted_audience`.
-- `Untrusted_audience` does not carry the audience, so token content does not reach a log through it. It is a new constructor, because `Audience_mismatch` means that the client ID is missing, and `Malformed_jwt` would be wrong for a well-formed token.
+- `Untrusted_audience` does not carry the audience, so token content does not reach a log through it. This does not apply to every error: `Audience_mismatch`, `Azp_mismatch`, and `Issuer_mismatch` still contain claims, as before. It is a new constructor, because `Audience_mismatch` means that the client ID is missing, and `Malformed_jwt` would be wrong for a well-formed token.
 - An empty or repeated entry is refused in code and in a variable, and a blank variable is refused as well. A list that would be ignored is also refused: with `require_oidc_id_token = false`, or as `OAUTH_GITHUB_TRUSTED_AUDIENCES`.
 - Camavel does not decode a generic OIDC provider from variables, so `Provider.decode_trusted_audiences` is public for applications that do.
 

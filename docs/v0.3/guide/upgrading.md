@@ -140,48 +140,80 @@ Code that matches every case of `Jwk_verify.verify_error` needs a new case, for 
 
 **What you see:** the provider constructor returns an error, or `create` raises `Invalid_argument` with both providers in the message. See [Give each provider its own name](/v0.3/guide/oauth-social-login#give-each-provider-its-own-name) for the cases that Camavel cannot detect.
 
-**What to do:** if the provider is Google or GitHub itself, use `Provider.google` or `Provider.github`. The name stays the same. Every other provider needs its own name, also GitHub Enterprise next to github.com. Then correct the stored accounts. `oauth_identities` does not contain the issuer, so first decide which case you have.
+**What to do:** if the provider is Google or GitHub itself, use `Provider.google` or `Provider.github`. The name stays the same. Every other provider needs its own name, also GitHub Enterprise next to github.com. Then correct the stored accounts. `oauth_identities` does not contain the issuer, so first decide which case you have:
 
-Stop all instances of the application before you change the rows, so that a sign-in that is still in progress cannot write one. Start only instances with the new names afterwards.
+- **The name always belonged to one provider.** Use this case only if you know that the name had the same issuer on every instance, for the whole time. Then all rows belong to that provider. Move them to its new name, for example `acme`.
+- **The name belonged to two providers, or you are not sure.** The same subject can exist at both providers, and both people could then use one account. This also applies if you now remove one of the two providers. Disable all rows: move them to a name that no provider uses, for example `disabled-google`.
 
-##### The name always belonged to one provider
+##### Move the rows to another name
 
-Use this case only if you know that the name had the same issuer on every instance, for the whole time. Then all rows belong to that provider, and you can move them to its new name:
-
-```sql
-UPDATE oauth_identities SET provider = 'acme'
-WHERE provider = 'google'
-  AND NOT EXISTS (SELECT 1 FROM oauth_identities WHERE provider = 'acme');
-```
-
-If it does not change any row although there are accounts, the new name already has rows. Choose another name.
-
-##### The name belonged to two providers, or you are not sure
-
-The same subject can exist at both providers, and both people could then use one account. A row does not show who that was. The date, the email address, and a list of the provider's users cannot prove it either. This also applies if you now remove one of the two providers.
-
-Disable all rows with that name, and end the sessions of their users. The first statement is for the `sessions` table of the starters:
+1. Stop all instances of the application, so that a sign-in that is still in progress cannot write a row. Make a backup.
+2. Choose a new name that is not in use. Search for it in the configuration of every application that uses this database, also in the code. The script checks that the table does not contain it. If you disable rows, never give this name to a provider.
+3. Save this script as `move-identities.sql`, and replace both names:
 
 ```sql
 BEGIN;
-DELETE FROM sessions WHERE user_id IN
-  (SELECT user_id FROM oauth_identities WHERE provider = 'google');
+CREATE TEMP TABLE upgrade_check (step TEXT, ok BOOLEAN NOT NULL CHECK (ok));
+CREATE TEMP TABLE affected AS
+  SELECT id, user_id FROM oauth_identities WHERE provider = 'google';
+
+INSERT INTO upgrade_check SELECT 'there are rows to move',
+  EXISTS (SELECT 1 FROM affected);
+INSERT INTO upgrade_check SELECT 'the new name is not in use',
+  NOT EXISTS (SELECT 1 FROM oauth_identities WHERE provider = 'disabled-google');
+
 UPDATE oauth_identities SET provider = 'disabled-google'
-WHERE provider = 'google';
+WHERE id IN (SELECT id FROM affected)
+  AND NOT EXISTS
+    (SELECT 1 FROM oauth_identities WHERE provider = 'disabled-google');
+INSERT INTO upgrade_check SELECT 'every row has the new name',
+  (SELECT count(*) FROM affected) =
+  (SELECT count(*) FROM oauth_identities WHERE provider = 'disabled-google');
+
+DELETE FROM sessions WHERE user_id IN (SELECT user_id FROM affected);
+INSERT INTO upgrade_check SELECT 'their sessions are gone',
+  NOT EXISTS (SELECT 1 FROM sessions
+              WHERE user_id IN (SELECT user_id FROM affected));
 COMMIT;
 ```
 
-Never give a provider the name `disabled-google`. The users keep their accounts, but must prove their identity in another way and link the provider again:
+4. Run it so that the first error stops it. Without these options, both programs continue after an error, and SQLite could then store a part of the changes:
 
-1. The user signs in with a password, or resets it with a link to the verified email address of the account. This also works for an account that was created by social sign-in.
-2. The user links the provider with `Link_existing_account`.
+```bash
+psql -v ON_ERROR_STOP=1 -f move-identities.sql "$DATABASE_URL"   # PostgreSQL
+sqlite3 -bail app.db < move-identities.sql                       # SQLite
+```
+
+If a check fails, the program reports a failed `CHECK` constraint, and the database does not change. If the new name is in use, choose another one.
+
+5. [End the sessions](#end-the-sessions) that are not in the `sessions` table.
+6. Check that `SELECT count(*) FROM oauth_identities WHERE provider = 'google'` returns `0`. Then start only instances with the new names.
+
+If you go back to an earlier release, keep social sign-in with these providers off. With the old names, it would mix the accounts again. A restart is not a correction either: Camavel remembers names only until the process ends, and the stored rows do not change.
+
+##### End the sessions
+
+A session stays valid when its identity changes. A person who reached the account of somebody else through a shared name or a shortened ID therefore stays signed in. End the sessions of every account that such an identity could open, also when you know the owner and the identity stays. The script does this for the `sessions` table of the starters. If you store sessions in another place, do it there while the application is stopped:
+
+- **Redis or Valkey:** call `Redis_session_store.revoke_user_sessions` for each `user_id`.
+- **`SESSION_DRIVER=cookie`:** the server cannot end the session of one user. Change the key of the cookie codec, which ends all sessions. In the starters, it comes from `APP_KEY`, so check first what else depends on that key.
+- **Another store:** end all sessions if you cannot find them by user.
+
+Also end all sessions if identities were unlinked while the name was shared, because the table does not show those accounts any more.
+
+Then look at what a wrong sign-in could have changed in each of these accounts: API tokens, other linked providers, the email address, and the password.
+
+##### Enable a disabled account again
+
+The users keep their accounts, but must prove that they own both the account and the provider user:
+
+1. The user signs in with a password, or resets it with a link to the verified email address of the account. This also works for an account that was created by social sign-in. If the email address or the password changed while the name was shared, check first who changed it.
+2. The user links the provider with `Link_existing_account`, under its new name.
 3. You delete the disabled row of that user.
 
-With `Auto_link_verified_only`, a provider sign-in with the same verified email address links the account without the first step. Use `Require_explicit_link` until the disabled rows are gone, unless you trust the email addresses of each provider.
+Do not move a disabled row back. The date, the email address, a list of the provider's users, and an old sign-in log do not prove who owns it. Such a log shows which account the earlier release opened, and that can be the wrong one.
 
-Enable a row again only with a record from the time of the link that names the issuer, the subject, and the account, for example in an audit log. If two people used one account, decide with its owner what happens to the data.
-
-If you go back to an earlier release, keep social sign-in with these providers off. With the old names, it would mix the accounts again.
+With `Auto_link_verified_only`, a provider sign-in with the same verified email address links the account without the first step. Use `Require_explicit_link` until the disabled rows are gone, unless you trust the email addresses of each provider. If two people used one account, decide with its owner what happens to the data.
 
 #### Keys with the same key ID
 
@@ -222,25 +254,52 @@ For SQLite, replace `E' \t\n\f\r'` with `' ' || char(9, 10, 12, 13)`. If an appl
 
 **How to correct it:**
 
-1. Stop all instances of the application, so that a sign-in that is still in progress, or an earlier release, cannot read or write a row.
-2. For each affected row, check that the provider has, and had, only one user with this ID when you ignore outer whitespace. If there is or was another one, or you cannot find out, the row does not show whose account it is. Change its `provider` to a name that you never use, such as `disabled-acme`, and let the user prove their identity as described in [Provider names](#the-name-belonged-to-two-providers-or-you-are-not-sure).
-3. If the user has a new account, move the data that you want to keep to the earlier one.
-4. Give the earlier identity the exact ID, in one transaction. Leave out the `DELETE` if there is not a new identity:
+1. Stop all instances of the application, so that a sign-in that is still in progress, or an earlier release, cannot read or write a row. Make a backup.
+2. For each affected row, check that the provider has, and had, only one user with this ID when you ignore outer whitespace. Otherwise, or if you cannot find out, the row does not show whose account it is. Disable these rows all at once, with [the script for provider names](#move-the-rows-to-another-name). Use a new name that is not in use, such as `disabled-acme`, and select only these rows for the table `affected`:
+
+```sql
+CREATE TEMP TABLE affected AS
+  SELECT id, user_id FROM oauth_identities
+  WHERE provider = 'acme' AND provider_user_id IN ('4711', '4712');
+```
+
+The users then [prove their identity](#enable-a-disabled-account-again). If you find more rows later, use another new name for them.
+
+3. If the user of a remaining row has a new account, move the data that you want to keep to the earlier one.
+4. Give the earlier identity the exact ID. Save this script as `correct-identity.sql`, and run it [with the same options](#move-the-rows-to-another-name). If there is not a new identity, leave out the `DELETE` from `oauth_identities`, and change `2` to `1`:
 
 ```sql
 BEGIN;
+CREATE TEMP TABLE upgrade_check (step TEXT, ok BOOLEAN NOT NULL CHECK (ok));
+CREATE TEMP TABLE affected AS
+  SELECT id, user_id FROM oauth_identities
+  WHERE provider = 'acme'
+    AND ((id = '<earlier identity>' AND provider_user_id = '4711')
+      OR provider_user_id = ' 4711');
+
+INSERT INTO upgrade_check SELECT 'the identities did not change',
+  (SELECT count(*) FROM affected) = 2;
+
 DELETE FROM oauth_identities
 WHERE id = '<new identity>'
   AND provider = 'acme' AND provider_user_id = ' 4711';
 UPDATE oauth_identities SET provider_user_id = ' 4711'
 WHERE id = '<earlier identity>'
   AND provider = 'acme' AND provider_user_id = '4711';
+INSERT INTO upgrade_check SELECT 'the earlier identity has the exact ID',
+  EXISTS (SELECT 1 FROM oauth_identities
+          WHERE id = '<earlier identity>'
+            AND provider = 'acme' AND provider_user_id = ' 4711');
+
+DELETE FROM sessions WHERE user_id IN (SELECT user_id FROM affected);
+INSERT INTO upgrade_check SELECT 'their sessions are gone',
+  NOT EXISTS (SELECT 1 FROM sessions
+              WHERE user_id IN (SELECT user_id FROM affected));
 COMMIT;
 ```
 
-Each statement must change exactly one row. If not, use `ROLLBACK` instead of `COMMIT`, and read the rows again.
-
-5. Start only instances with `0.4.0`.
+5. [End the sessions](#end-the-sessions) that are not in the `sessions` table. This also applies to accounts whose owner you know, because another person could have used the shortened ID before.
+6. Start only instances with `0.4.0`.
 
 **If you go back to an earlier release:** keep the provider off. An earlier release shortens the ID again, so the user ` 4711` would not find the corrected row, and could open the account of the user `4711`.
 

@@ -33,6 +33,9 @@ A subject is a case-sensitive string, and OpenID Connect Core section 5.3.2 requ
 
 Camavel cannot correct these rows, because the table does not show which ones are wrong. The upgrade page has the steps.
 
-- Rows under a name that two providers used can belong to either one. Dates, email addresses, and user lists do not prove which, because a subject is unique only within its issuer. Such rows are disabled with an unused provider name until the person proves their identity in another way. Rows can be moved to a new name only when the name had one issuer for the whole time.
+- Rows under a name that two providers used can belong to either one. Dates, email addresses, user lists, and old sign-in logs do not prove which. A subject is unique only within its issuer, and a log shows the account that the lookup opened, not its owner. Such rows are disabled with an unused provider name, and are not enabled again. The person proves control of the account and of the provider user, and links them with a new row. Rows can be moved to a new name only when the name had one issuer for the whole time.
+- The new name must be unused, in every configuration and in the table. Otherwise the rows would open accounts for the users of an active provider.
 - A subject stored without its outer whitespace can be the exact subject of another user. That user reaches the account until the row is corrected, and the warning in the log can come later.
+- A session does not depend on the identity that created it. The sessions of every account that a shared name or subject could open must end, also when the owner is known and the row stays. Cookie sessions can only end together, with a new key.
+- Each script writes its checks to a temporary table with a `CHECK` constraint, because this works the same in SQLite and PostgreSQL. The client must stop at the first error (`ON_ERROR_STOP`, `-bail`). SQLite would otherwise continue the transaction after a failed statement and commit the rest.
 - Both corrections need all instances stopped. After a rollback, the affected providers stay off, because an earlier release shortens subjects and accepts a shared name again.

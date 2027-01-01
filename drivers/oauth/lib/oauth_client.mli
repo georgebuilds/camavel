@@ -49,12 +49,19 @@ val create :
     [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t ->
     [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t) ->
   ?state_ttl_s:int ->
+  ?external_verifiers:Jwk_verify.External_verifier.t list ->
   Provider.config ->
   t
 (** Keep one client for each provider, because it holds the key cache. Raises
     [Invalid_argument] when [state_ttl_s] is not between 30 and 3600, or when a
     [Google] or [Oidc] configuration sets [require_oidc_id_token] to [false] and
-    has an [id_token_policy] other than the default, which would be ignored. *)
+    has an [id_token_policy] other than the default, which would be ignored.
+
+    [external_verifiers] (default [[]]) connects ML-DSA implementations that the
+    application supplies, see {!Jwk_verify.External_verifier}. A verifier is
+    ignored when [id_token_policy] does not list its algorithm. Raises
+    [Invalid_argument] when the configuration requires an ID token and the
+    policy lists an ML-DSA algorithm that does not have exactly one verifier. *)
 
 val begin_authorization :
   t ->

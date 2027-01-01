@@ -43,6 +43,7 @@
   oauth_driver_test.bc
   oauth_driver_test.exe
   es384_wycheproof.json
+  ml_dsa_rfc9964.json
   rsa_wycheproof.json)
  (action
   (run

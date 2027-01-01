@@ -80,9 +80,11 @@ async function withPage(browser, origin, check) {
   const context = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true })
   const page = await context.newPage()
   const errors = []
+  const consoleErrors = []
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('console', (message) => {
     const detail = message.text()
+    if (message.type() === 'error') consoleErrors.push(`${detail} ${message.location().url}`)
     if (message.type() === 'error' && /Content Security Policy.*\bscript-src\b/.test(detail)) errors.push(detail)
   })
   page.on('requestfailed', (request) => {
@@ -98,6 +100,7 @@ async function withPage(browser, origin, check) {
     assert.deepEqual(errors, [], 'Frontend errors')
   } catch (error) {
     if (errors.length) console.error(errors.join('\n'))
+    if (consoleErrors.length) console.error(`Browser console errors:\n${consoleErrors.join('\n')}`)
     throw error
   } finally {
     await context.close()

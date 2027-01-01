@@ -2,6 +2,7 @@
 
 ## 2026-12-31
 
+- Added [TOTP enrolments](totp-enrolments.md) with the recorded algorithm, the permanent legacy configuration, and the SHA-256 confirmation.
 - Updated [OAuth ID token algorithms](oauth-id-token-algorithms.md) with PS256, which needs a policy, and the `Ed25519` name.
 - Updated [OAuth ID token algorithms](oauth-id-token-algorithms.md) with provider policies, refused tokens, skipped provider keys, and the limits on key requests.
 - Added [OAuth ID token algorithms](oauth-id-token-algorithms.md) with ES384 verification and its key checks.

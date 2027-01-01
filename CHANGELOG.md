@@ -25,6 +25,8 @@ Camavel follows pre-1.0 Semantic Versioning across all eighteen opam packages, w
 - `camavel_driver_oauth` accepts `Ed25519`, the RFC 9864 name for `EdDSA` with an Ed25519 key, in tokens and provider keys. Both names mean the same algorithm, also in a policy.
 - `Provider.google` and `Provider.oidc_discover` accept `?id_token_policy`, which limits the ID token algorithms of one provider. Without it, all four default algorithms stay accepted. See [Limit the algorithms of a provider](docs/guide/oauth-social-login.md#limit-the-algorithms-of-a-provider).
 - `Jwk_verify.Key_set.of_json` reports why each provider key was skipped, and `Jwk_verify.precheck_token` makes the token checks that do not need a key.
+- `Camavel.Auth.Totp.Enrolment` stores the algorithm, digits, and period of an authenticator app together with its secret, in the same text column. It also reads the secrets that applications already store, so you do not need a migration. SHA-1 stays the default. `Enrolment.confirm` lets an application offer SHA-256 and records SHA-1 when the user's app ignores it. See [Record the algorithm of each enrolment](docs/guide/authentication-and-sessions.md#record-the-algorithm-of-each-enrolment).
+- `Camavel.Auth.Totp.legacy_config` is the permanent configuration of a stored secret that does not record one.
 
 ### Changed
 

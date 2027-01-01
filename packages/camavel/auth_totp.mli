@@ -95,7 +95,10 @@ val verify_at_step :
     [[current_step - window .. current_step + window]] without short-circuiting,
     comparing every candidate with [Eqaf.equal]. When [last_used_step] is
     provided, rejects any matching step [<= last_used_step] to prevent same-step
-    replay. Returns [Some matched_step] on success or [None] otherwise. *)
+    replay. Returns [Some matched_step] on success or [None] otherwise. In the
+    rare case that [code] matches several steps in the window, this is the
+    latest one, so storing it as the last used step rejects [code] for all of
+    them. *)
 
 val verify : ?config:config -> secret:secret -> now:Ptime.t -> string -> bool
 (** Equivalent to [Option.is_some (verify_at_step ?config ~secret ~now code)].
@@ -147,8 +150,14 @@ module Enrolment : sig
 
   val of_storage : string -> (t, storage_error) result
   (** Reads a value from {!to_storage}. A Base32 secret alone, as stored by
-      earlier applications, is read with {!legacy_config}. Errors do not contain
-      any part of the stored value. *)
+      earlier applications, is read with {!legacy_config}. If your application
+      used another algorithm, digits, or period for such secrets, read them with
+      [Totp.secret_of_base32] and {!create} instead, because this function
+      cannot detect it. Errors do not contain any part of the stored value.
+
+      [Ok] does not mean that the secret is strong. Like
+      [Totp.secret_of_base32], this accepts short secrets, so that existing
+      users can still sign in. Use [Totp.generate_secret] for new ones. *)
 
   val storage_error_to_string : storage_error -> string
   val pp_storage_error : Format.formatter -> storage_error -> unit
@@ -163,13 +172,18 @@ module Enrolment : sig
   val confirm : ?window:int -> now:Ptime.t -> t -> string -> (t * int64) option
   (** Checks the first code of a new enrolment, and returns the enrolment to
       store with the time step that the code used. Store that step as the last
-      used step, so that the code cannot be used again to sign in.
+      used step. {!verify_at_step} then refuses the code in every step of the
+      window in which it was confirmed.
 
       When the offered algorithm is not SHA-1, the code is also checked with
       SHA-1. If only SHA-1 matches, the app ignored the offered algorithm, and
-      the returned enrolment records SHA-1. Store the returned enrolment and not
-      the offered one. A code that matches both is refused, because it does not
-      show which algorithm the app uses; ask for the next code.
+      the returned enrolment records SHA-1. The digits and period are not tried
+      with other values. Store the returned enrolment and not the offered one. A
+      code that matches both is refused, because it does not show which
+      algorithm the app uses; ask for a later code.
+
+      Checking two algorithms doubles the number of codes that are accepted, to
+      six with the default window. Limit the attempts for each user.
 
       Use this only during enrolment. Use {!verify_at_step} for sign-in. *)
 

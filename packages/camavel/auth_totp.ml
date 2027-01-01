@@ -232,8 +232,9 @@ let verify_at_step ?(config = default_config) ?last_used_step ~secret ~now code
       | None -> true
       | Some prev -> Int64.compare step prev > 0
     in
-    if input_valid && eq && fresh && Option.is_none !matched then
-      matched := Some step
+    (* Steps ascend, so this keeps the latest match. A code can be the same in
+       two steps, and the earlier one would leave it valid in the later one. *)
+    if input_valid && eq && fresh then matched := Some step
   done;
   !matched
 

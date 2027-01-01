@@ -183,9 +183,9 @@ let enroll_and_verify_totp
 
 From 0.4.0, `Totp.Enrolment` keeps a secret together with the algorithm, digits, and period that the user's authenticator app uses. Store the value of `Enrolment.to_storage` instead of the secret alone, in the same encrypted text column. It has the form `v1:SHA1:6:30:<Base32 secret>`.
 
-You do not need a migration. `Enrolment.of_storage` also reads a Base32 secret alone, as SHA-1 with 6 digits and 30 seconds (`Totp.legacy_config`). Calls to `Totp.verify_at_step` with a stored secret also work as before.
+`Enrolment.of_storage` also reads a Base32 secret alone, as SHA-1 with 6 digits and 30 seconds (`Totp.legacy_config`). You do not need a migration if your application used these default settings. If it passed another `~config`, see [Secrets with other settings](#secrets-with-other-settings) first, because those users could not sign in otherwise. Calls to `Totp.verify_at_step` with a stored secret work as before.
 
-Code that reads the column with `Totp.secret_of_base32` cannot read the new form. Deploy `Enrolment.of_storage` to every server before you store new enrolments, and keep that in mind when you roll back.
+Code that reads the column with `Totp.secret_of_base32` cannot read the new form. Deploy `Enrolment.of_storage` to every server before you store the first new enrolment. After that, do not roll back to a release without it, because users with a new enrolment could not sign in. Keep the new reader in the release that you roll back to, and stop only the writing of new enrolments.
 
 ```ocaml check
 let sign_in_with_totp
@@ -209,6 +209,32 @@ let sign_in_with_totp
 
 `Ok (Some step)` means that the code is correct. Store `step` as the last used step, with an update that succeeds only when the stored step is lower, so that two requests cannot use the same code. `of_storage` errors do not contain any part of the stored value, so they are safe to log.
 
+`of_storage` accepts short secrets, as `Totp.secret_of_base32` does, so that existing users can still sign in. Use `Totp.generate_secret` for new enrolments. It creates 20 random bytes by default and at least 16.
+
+### Secrets with other settings
+
+A stored secret alone does not show which settings it belongs to. If your application used another algorithm, digits, or period, keep them for these rows. This example is for an application that used SHA-256 and 8 digits:
+
+```ocaml check
+let read_enrolment (stored : string) =
+  let module Totp = Camavel.Auth.Totp in
+  if String.contains stored ':' then
+    Result.map_error Totp.Enrolment.storage_error_to_string
+      (Totp.Enrolment.of_storage stored)
+  else
+    match Totp.secret_of_base32 stored with
+    | Error _ -> Error "The stored TOTP secret is malformed"
+    | Ok secret ->
+        (* The settings that the application used for its earlier rows. *)
+        Ok
+          (Totp.Enrolment.create ~algorithm:Totp.Sha256 ~digits:8 ~period_s:30
+             secret)
+```
+
+Use it instead of `of_storage`. You can also write `Enrolment.to_storage` of its result back to each earlier row, encrypted as before. When every row has the new form, `of_storage` alone is sufficient.
+
+Keep the last used step of each user as it is, also when you rewrite a row. The window is not stored. If your application used another window, continue to pass it, as `~window`.
+
 ### Offer SHA-256
 
 SHA-1 is the default, and it is the right choice for most applications. HMAC-SHA-1 is not affected by the known collision attacks on SHA-1, and some authenticator apps ignore the algorithm in the QR code. Such an app shows normal codes that always fail if the server expects SHA-256.
@@ -219,7 +245,8 @@ If you need SHA-256, offer it and let the first code show what the app does. `En
 let offer_sha256 ~(email : string) =
   let module Totp = Camavel.Auth.Totp in
   let offered =
-    Totp.Enrolment.create ~algorithm:Totp.Sha256 (Totp.generate_secret ())
+    Totp.Enrolment.create ~algorithm:Totp.Sha256
+      (Totp.generate_secret ~bytes_len:32 ())
   in
   (offered, Totp.Enrolment.otpauth_uri ~issuer:"Acme" ~account:email offered)
 
@@ -230,11 +257,13 @@ let confirm_enrolment ~(now : Ptime.t) offered (code : string) =
       Ok (Camavel.Auth.Totp.Enrolment.to_storage enrolment, used_step)
 ```
 
-- Store the enrolment that `confirm` returns, not the one you offered. It records SHA-1 when the app ignored SHA-256.
-- Store `used_step` as the last used step. Otherwise the confirmation code can be used again to sign in.
+- The secret has 32 bytes here, because RFC 6238 recommends a secret as long as the hash. The default of 20 bytes fits SHA-1. Both lengths work with both algorithms.
+- Limit the attempts for each user, for example with `Throttle.hit`. `confirm` accepts up to six codes with the default window, and a check of one algorithm accepts three.
+- Store the enrolment that `confirm` returns, not the one you offered. It records SHA-1 when the app ignored SHA-256. `confirm` does not detect an app that also ignores the digits or the period, so keep the defaults for those.
+- Store `used_step` as the last used step. Otherwise the confirmation code can be used again to sign in. If the code is the same in several steps of the window, `used_step` is the latest one, so the code is refused for all of them.
 - Do not turn on two-factor authentication for the user before `confirm` succeeds. Until then, keep the offered enrolment on the server and encrypted, because it contains the secret.
 - Use `confirm` only for enrolment. `Enrolment.verify_at_step` checks a sign-in code with the recorded algorithm only.
-- In rare cases a code is correct for both algorithms. `confirm` refuses it, and the next code works.
+- In rare cases a code is correct for both algorithms. `confirm` refuses it, and the user needs to enter a later code.
 
 ## Migration `0005` and `Auth_harness`
 

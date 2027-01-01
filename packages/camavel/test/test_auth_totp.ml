@@ -496,6 +496,42 @@ let test_enrolment_confirmation () =
        ~now:(ptime_of_int64 (Int64.mul step 30L))
        offered ambiguous)
 
+(* Real codes of this secret that are the same in the first and the last step of
+   a window. *)
+let test_repeated_code () =
+  List.iter
+    (fun (algorithm, step, code) ->
+      let name = Totp.algorithm_to_string algorithm in
+      let config = { Totp.default_config with algorithm } in
+      let now = ptime_of_int64 (Int64.mul step 30L) in
+      let latest = Int64.succ step in
+      List.iter
+        (fun step ->
+          Alcotest.(check string)
+            (name ^ ": the code repeats")
+            code
+            (Totp.generate_for_step ~config ~secret:sha1_secret ~step ()))
+        [ Int64.pred step; latest ];
+      let check label = Alcotest.(check (option int64)) (name ^ ": " ^ label) in
+      check "the shared verifier" (Some latest)
+        (Totp.verify_at_step ~config ~secret:sha1_secret ~now code);
+      let recorded, used =
+        Option.get
+          (Enrolment.confirm ~now
+             (Enrolment.create ~algorithm:Sha256 sha1_secret)
+             code)
+      in
+      Alcotest.(check bool)
+        (name ^ " is recorded") true
+        (Enrolment.algorithm recorded = algorithm);
+      check "confirmation" (Some latest) (Some used);
+      check "the code cannot be used again" None
+        (Enrolment.verify_at_step ~last_used_step:used ~now recorded code);
+      check "a repeat after an earlier use" (Some latest)
+        (Enrolment.verify_at_step ~last_used_step:(Int64.pred step) ~now
+           recorded code))
+    [ (Totp.Sha1, 153_568L, "468457"); (Sha256, 172_320L, "387387") ]
+
 let test_enrolment_sign_in () =
   let verify ?window ?last_used_step t code =
     Enrolment.verify_at_step ?window ?last_used_step ~now t code
@@ -642,6 +678,8 @@ let () =
             test_enrolment_storage;
           Alcotest.test_case "confirmation records the proven algorithm" `Quick
             test_enrolment_confirmation;
+          Alcotest.test_case "a code that repeats within the window" `Quick
+            test_repeated_code;
           Alcotest.test_case "sign-in, replay protection, and window" `Quick
             test_enrolment_sign_in;
         ] );

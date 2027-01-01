@@ -2,6 +2,7 @@
 
 ## 2026-12-31
 
+- Updated [Production image and starter toolchain](release-toolchain.md) with the network check before the browser sign-in of the Debian image job.
 - Updated [OAuth ID token algorithms](oauth-id-token-algorithms.md) with PS256, which needs a policy, and the `Ed25519` name.
 - Updated [OAuth ID token algorithms](oauth-id-token-algorithms.md) with provider policies, refused tokens, skipped provider keys, and the limits on key requests.
 - Added [OAuth ID token algorithms](oauth-id-token-algorithms.md) with ES384 verification and its key checks.

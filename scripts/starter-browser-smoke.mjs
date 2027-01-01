@@ -85,6 +85,9 @@ async function withPage(browser, origin, check) {
     const detail = message.text()
     if (message.type() === 'error' && /Content Security Policy.*\bscript-src\b/.test(detail)) errors.push(detail)
   })
+  page.on('requestfailed', (request) => {
+    console.error(`Browser request failed: ${request.failure()?.errorText} ${request.method()} ${request.url()}`)
+  })
   page.on('response', (response) => {
     if (response.status() >= 400 && ['script', 'stylesheet'].includes(response.request().resourceType())) {
       errors.push(`${response.status()} ${response.url()}`)

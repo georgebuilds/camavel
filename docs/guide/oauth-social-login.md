@@ -173,7 +173,7 @@ Camavel caches the provider's keys for 5 minutes. Time during which the server i
 
 Each HTTP request to the provider has a 10-second timer. It is not a hard limit, because a DNS lookup cannot be interrupted. A slow lookup can hold a sign-in, or the shutdown of the server, for longer.
 
-The provider chooses the ID token algorithm. Camavel accepts `RS256`, `ES256`, `ES384`, and `EdDSA` by default, and `PS256` only when [a policy lists it](#accept-ps256). The token `alg`, the key type, the curve, and the key's own `alg` must agree. For example, `ES384` requires a P-384 key, and a signature must be the 96-byte `r || s` form that JWS defines, not DER.
+The provider chooses the ID token algorithm. Camavel accepts `RS256`, `ES256`, `ES384`, and `EdDSA` by default, and `PS256` only when [a policy lists it](#accept-ps256). ML-DSA also needs [a verifier that you supply](#connect-an-ml-dsa-verifier). The token `alg`, the key type, the curve, and the key's own `alg` must agree. For example, `ES384` requires a P-384 key, and a signature must be the 96-byte `r || s` form that JWS defines, not DER.
 
 From 0.4.0, a token or a key can name EdDSA with an Ed25519 key either `EdDSA` or `Ed25519`, the name that [RFC 9864](https://www.rfc-editor.org/rfc/rfc9864.html) introduces. Camavel treats both as the same algorithm, so a token can use one name and its key the other. `Jwk_verify.EdDSA` in a policy allows both names. Ed448 is not supported.
 
@@ -240,6 +240,68 @@ To change the algorithm:
 
 A policy with only one of the two algorithms does not have these requirements. The default policy is one of them, because it does not contain `PS256`.
 
+### Connect an ML-DSA verifier
+
+Camavel does not verify ML-DSA signatures itself. From 0.4.0, an application can connect an implementation for `ML-DSA-44`, `ML-DSA-65`, or `ML-DSA-87`, the algorithms that [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html) defines for ID tokens. You only need this when your provider signs ID tokens with one of them.
+
+::: danger
+Camavel has not verified any ML-DSA implementation and does not recommend one. An implementation that accepts a forged signature lets an attacker sign in as any user of that provider. Camavel cannot detect this.
+:::
+
+Check these points before you connect an implementation:
+
+- It had an independent security review, and the version that you install is the one that was reviewed.
+- It passes the NIST ACVP and Wycheproof verification vectors for the parameter set that you use, including the invalid signatures. Run them yourself, on the platform that you deploy to.
+- It implements the final FIPS 204, not an earlier Dilithium or draft version.
+- It verifies pure ML-DSA with an empty context string. HashML-DSA and any other context are not valid for ID tokens.
+- It returns `false` for an invalid signature, and your `verify` function passes that result on unchanged.
+- Someone follows its security notices and can update it.
+
+Then connect it, and list the algorithm in the provider's policy. Both are necessary:
+
+```ocaml
+open Camavel_driver_oauth
+
+(* [My_ml_dsa.verify_65] stands for the implementation that you checked. *)
+let ml_dsa_65 =
+  match
+    Jwk_verify.External_verifier.make ~alg:"ML-DSA-65"
+      ~verify:(fun ~public_key ~signature ~message ->
+        My_ml_dsa.verify_65 ~context:"" ~public_key ~signature message)
+  with
+  | Ok verifier -> verifier
+  | Error (`Reserved_algorithm | `Unsupported_algorithm) ->
+      failwith "not an ML-DSA algorithm"
+
+let policy =
+  match Jwk_verify.Policy.of_algs [ Jwk_verify.RS256; ML_DSA_65 ] with
+  | Ok policy -> policy
+  | Error `Empty -> failwith "empty policy"
+
+(* [config] was made with [~id_token_policy:policy]. *)
+let client ~net ~clock ~https config =
+  Oauth_client.create ~net ~clock ~https ~external_verifiers:[ ml_dsa_65 ]
+    config
+```
+
+- A verifier without a policy that lists its algorithm does not have an effect.
+- `Oauth_client.create` raises `Invalid_argument` when the policy lists an ML-DSA algorithm that does not have exactly one verifier.
+- `External_verifier.make` refuses every other name, including `none`, `HS256`, and the algorithms that Camavel verifies itself. A connected verifier only gets tokens and keys of its own algorithm.
+
+Camavel does everything except the signature calculation. It reads the key (type `AKP`), requires a matching `alg`, and checks the exact lengths before it calls your function:
+
+| Algorithm | Public key | Signature |
+|---|---|---|
+| `ML-DSA-44` | 1312 bytes | 2420 bytes |
+| `ML-DSA-65` | 1952 bytes | 3309 bytes |
+| `ML-DSA-87` | 2592 bytes | 4627 bytes |
+
+All other token, key, and claim checks on this page also apply. An exception from your function counts as an invalid signature, and Camavel does not report it, so log it in the function if you need it. Cancellation is not affected.
+
+This only changes which ID token signatures an application can accept. It does not change TLS, sessions, or any other cryptography in Camavel, and a policy that also lists another algorithm still accepts that one.
+
+We will review the available implementations and the plans of providers again by 2027-03-31.
+
 ### Tokens and keys that are refused
 
 From 0.4.0, Camavel refuses a token when:
@@ -257,6 +319,8 @@ It does not use a provider key that:
 - has the `use` value `sig` together with an encryption or key agreement operation in `key_ops`, such as `encrypt` or `deriveKey`;
 - has a `kid` that is not a string;
 - declares an `alg` that is unsupported or does not fit the key type and curve;
+- is an ML-DSA key without an `alg`, with a private key (`priv`), or with a length that does not fit its `alg`;
+- is an ML-DSA key whose algorithm the policy does not list;
 - is an RSA key that is not bound to one algorithm, when the policy allows [both `RS256` and `PS256`](#change-a-provider-from-rs256-to-ps256).
 
 The provider's other keys stay available. When a token names a key that the provider publishes but Camavel cannot use, and no usable key has the same `kid`, sign-in fails with `Token_exchange_failed` and the reason, for example `RSA key shorter than 2048 bits`. When none of the keys can be used, the error says so and lists the reasons. Camavel caches keys for 5 minutes, so a key that the provider corrects under the same `kid` is used after that time at the latest.

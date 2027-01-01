@@ -176,7 +176,14 @@ let sign_unsigned_alg ~alg ?kid payload =
   let p_b64 = b64url (Yojson.Safe.to_string payload) in
   h_b64 ^ "." ^ p_b64 ^ "." ^ b64url "fake-hmac-or-none-sig"
 
-type token_alg = [ `RS256 | `PS256 | `ES256 | `ES384 | `EdDSA | `Ed25519 ]
+type token_alg =
+  [ `RS256
+  | `PS256
+  | `ES256
+  | `ES384
+  | `EdDSA
+  | `Ed25519
+  | `Signed_by of Yojson.Safe.t -> string ]
 
 type code_record = {
   code_challenge : string;
@@ -378,6 +385,7 @@ let start ~sw ~net ~clock ~client_id ~client_secret () =
                   in
                   let id_tok =
                     match cr.alg with
+                    | `Signed_by sign -> sign claims
                     | `RS256 ->
                         sign_rs256 ~key:active.rsa_priv ~kid:active.rsa_kid
                           claims

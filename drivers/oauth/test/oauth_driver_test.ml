@@ -1049,7 +1049,7 @@ let test_declared_alg_of_a_record () =
       check_outcome "declared for another algorithm"
         (Error Jwk_verify.Invalid_signature)
         (verify [ { Jwk_verify.kid; alg = Some alg; key } ] tok))
-    [ Jwk_verify.PS256; ES256; ES384; EdDSA ]
+    [ Jwk_verify.PS256; ES256; ES384; EdDSA; ML_DSA_44; ML_DSA_65; ML_DSA_87 ]
 
 (* ------------------------------------------------------------------ *)
 (* Suite: PS256 and the Ed25519 name                                   *)
@@ -1433,6 +1433,530 @@ let test_ed25519_name () =
     (sign_eddsa ~alg:"Ed25519" ~key:other ~kid standard_claims)
 
 (* ------------------------------------------------------------------ *)
+(* Suite: ML-DSA through an external verifier                          *)
+(* ------------------------------------------------------------------ *)
+
+(* NOT a signature scheme: anyone can compute this value. It has the length of an
+   ML-DSA signature and depends on the key and the message, which is enough to
+   test what Camavel passes to a verifier and what it does with the answer. *)
+let fake_signature ~size ~public_key ~message =
+  let block i =
+    Digestif.SHA256.(
+      digest_string (Printf.sprintf "%d:%s:%s" i public_key message)
+      |> to_raw_string)
+  in
+  String.sub (String.concat "" (List.init ((size / 32) + 1) block)) 0 size
+
+type ml_dsa = {
+  alg : Jwk_verify.alg;
+  name : string;
+  key_size : int;
+  signature_size : int;
+}
+
+let ml_dsa_44, ml_dsa_65, ml_dsa_87 =
+  ( {
+      alg = ML_DSA_44;
+      name = "ML-DSA-44";
+      key_size = 1312;
+      signature_size = 2420;
+    },
+    {
+      alg = ML_DSA_65;
+      name = "ML-DSA-65";
+      key_size = 1952;
+      signature_size = 3309;
+    },
+    {
+      alg = ML_DSA_87;
+      name = "ML-DSA-87";
+      key_size = 2592;
+      signature_size = 4627;
+    } )
+
+let every_ml_dsa = [ ml_dsa_44; ml_dsa_65; ml_dsa_87 ]
+let ml_dsa_policy = policy_of (List.map (fun p -> p.alg) every_ml_dsa)
+
+let external_verifier name verify =
+  Result.get_ok (Jwk_verify.External_verifier.make ~alg:name ~verify)
+
+(* The calls in order, and a verifier that checks [fake_signature]. *)
+let recording_verifier p =
+  let calls = ref [] in
+  let verify ~public_key ~signature ~message =
+    calls := !calls @ [ (public_key, signature, message) ];
+    String.equal signature
+      (fake_signature ~size:p.signature_size ~public_key ~message)
+  in
+  (calls, external_verifier p.name verify)
+
+let ml_dsa_public_key ?(fill = '\x07') p = String.make p.key_size fill
+
+let akp_jwk ?(kid = "akp") ?public_key p =
+  let public_key = Option.value ~default:(ml_dsa_public_key p) public_key in
+  `Assoc
+    [
+      ("kty", `String "AKP");
+      ("alg", `String p.name);
+      ("kid", `String kid);
+      ("pub", `String (Oauth_mock_server.b64url public_key));
+    ]
+
+let ml_dsa_token ?(kid = Some "akp") ?(header = []) ?public_key
+    ?(encode = Fun.id) p claims =
+  let public_key = Option.value ~default:(ml_dsa_public_key p) public_key in
+  let header =
+    (("alg", `String p.name) :: header)
+    @ Option.fold ~none:[] ~some:(fun kid -> [ ("kid", `String kid) ]) kid
+  in
+  let part json = Oauth_mock_server.b64url (Yojson.Safe.to_string json) in
+  let message = part (`Assoc header) ^ "." ^ part claims in
+  let signature =
+    encode (fake_signature ~size:p.signature_size ~public_key ~message)
+  in
+  message ^ "." ^ Oauth_mock_server.b64url signature
+
+let verify_ml_dsa ?(policy = ml_dsa_policy) external_verifiers jwks tok =
+  Jwk_verify.verify_id_token ~jwks ~expected_issuer:"https://idp.camavel.test"
+    ~expected_audience:"client-abc" ~expected_nonce:"nonce-xyz" ~now_s ~policy
+    ~external_verifiers tok
+
+let test_external_verifier_names () =
+  let make alg =
+    match
+      Jwk_verify.External_verifier.make ~alg
+        ~verify:(fun ~public_key:_ ~signature:_ ~message:_ -> true)
+    with
+    | Ok _ -> "ok"
+    | Error `Reserved_algorithm -> "reserved"
+    | Error `Unsupported_algorithm -> "unsupported"
+  in
+  List.iter
+    (fun (expected, names) ->
+      List.iter
+        (fun name -> Alcotest.(check string) name expected (make name))
+        names)
+    [
+      ("ok", [ "ML-DSA-44"; "ML-DSA-65"; "ML-DSA-87" ]);
+      ( "reserved",
+        [
+          "none";
+          "HS256";
+          "HS384";
+          "HS512";
+          "RS256";
+          "PS256";
+          "ES256";
+          "ES384";
+          "EdDSA";
+          "Ed25519";
+        ] );
+      ( "unsupported",
+        [
+          "";
+          "None";
+          "RS384";
+          "ES512";
+          "Ed448";
+          "ml-dsa-44";
+          "ML-DSA-44 ";
+          "ML-DSA-45";
+          "ML_DSA_44";
+          "HashML-DSA-44";
+          "ML-DSA-44-ES256";
+          "SLH-DSA-SHA2-128s";
+        ] );
+    ]
+
+(* The expected bytes come from the RFC and not from the code under test. *)
+let test_ml_dsa_published_examples () =
+  let open Yojson.Safe.Util in
+  let examples =
+    Yojson.Safe.from_file "ml_dsa_rfc9964.json" |> member "examples" |> to_list
+  in
+  Alcotest.(check int) "examples" 3 (List.length examples);
+  List.iter2
+    (fun p example ->
+      let hex name = hex_decode (example |> member name |> to_string) in
+      let jwk = example |> member "jwk" in
+      Alcotest.(check string) "alg" p.name (jwk |> member "alg" |> to_string);
+      let key =
+        match parse_keys [ jwk ] with
+        | [ key ] -> key
+        | _ -> Alcotest.fail (p.name ^ ": the published key is not accepted")
+      in
+      let jws = example |> member "jws" |> to_string in
+      let dot = String.rindex jws '.' in
+      let signing_input = String.sub jws 0 dot in
+      let signature =
+        String.sub jws (dot + 1) (String.length jws - dot - 1)
+        |> Base64.decode_exn ~pad:false ~alphabet:Base64.uri_safe_alphabet
+      in
+      let public_key =
+        jwk |> member "pub" |> to_string
+        |> Base64.decode_exn ~pad:false ~alphabet:Base64.uri_safe_alphabet
+      in
+      List.iter
+        (fun answer ->
+          let calls = ref [] in
+          let verifier =
+            external_verifier p.name (fun ~public_key ~signature ~message ->
+                calls := (public_key, signature, message) :: !calls;
+                answer)
+          in
+          Alcotest.(check bool)
+            (p.name ^ ": the verifier decides")
+            answer
+            (Jwk_verify.For_tests.verify_signature
+               ~external_verifiers:[ verifier ] ~alg:p.alg ~signing_input
+               ~signature key);
+          Alcotest.(check (list (triple string string string)))
+            (p.name ^ ": the bytes of the RFC")
+            [ (public_key, hex "raw_signature", hex "raw_to_be_signed") ]
+            !calls)
+        [ true; false ])
+    every_ml_dsa examples
+
+let test_ml_dsa_needs_policy_and_verifier () =
+  let kb = Oauth_mock_server.generate_keys () in
+  let built_in_keys = Oauth_mock_server.jwks_of_bundle kb in
+  List.iter
+    (fun p ->
+      let forbidden = Error (Jwk_verify.Forbidden_algorithm p.name) in
+      let calls, verifier = recording_verifier p in
+      let jwks = parse_keys (akp_jwk p :: built_in_keys) in
+      let tok = ml_dsa_token p standard_claims in
+      let none_called label =
+        Alcotest.(check int) (p.name ^ ": " ^ label) 0 (List.length !calls)
+      in
+      Alcotest.(check bool)
+        (p.name ^ " is not in the default")
+        false
+        Jwk_verify.Policy.(allows default p.alg);
+      let others =
+        List.filter_map
+          (fun q -> if q.alg = p.alg then None else Some q.alg)
+          every_ml_dsa
+      in
+      let without_it =
+        policy_of ([ Jwk_verify.RS256; PS256; ES256; ES384; EdDSA ] @ others)
+      in
+      (* The policy comes first: with an empty key set, an accepted algorithm
+         would be [Unknown_kid]. *)
+      List.iter
+        (fun jwks ->
+          check_outcome "connected, default policy" forbidden
+            (verify_ml_dsa ~policy:Jwk_verify.Policy.default [ verifier ] jwks
+               tok);
+          check_outcome "connected, every other algorithm" forbidden
+            (verify_ml_dsa ~policy:without_it [ verifier ] jwks tok);
+          check_outcome "listed, not connected" forbidden
+            (verify_ml_dsa [] jwks tok);
+          check_outcome "listed, connected for the others" forbidden
+            (verify_ml_dsa
+               (List.filter_map
+                  (fun q ->
+                    if q.alg = p.alg then None
+                    else Some (snd (recording_verifier q)))
+                  every_ml_dsa)
+               jwks tok);
+          List.iter
+            (fun q ->
+              if q.alg <> p.alg then
+                check_outcome
+                  ("listed, connected only for " ^ q.name)
+                  forbidden
+                  (verify_ml_dsa [ snd (recording_verifier q) ] jwks tok))
+            every_ml_dsa;
+          check_outcome "two verifiers for one algorithm" forbidden
+            (verify_ml_dsa [ verifier; verifier ] jwks tok))
+        [ jwks; [] ];
+      none_called "the verifier does not run without permission";
+      check_outcome "listed and connected, no key"
+        (Error (Jwk_verify.Unknown_kid (Some "akp")))
+        (verify_ml_dsa [ verifier ] [] tok);
+      none_called "the verifier does not run without a key";
+      check_accepted
+        (p.name ^ " listed and connected")
+        (verify_ml_dsa [ verifier ] jwks tok);
+      let message = String.sub tok 0 (String.rindex tok '.') in
+      let public_key = ml_dsa_public_key p in
+      Alcotest.(check (list (triple string string string)))
+        (p.name ^ ": arguments")
+        [
+          ( public_key,
+            fake_signature ~size:p.signature_size ~public_key ~message,
+            message );
+        ]
+        !calls;
+      (* A verifier that accepts everything still cannot accept another
+         algorithm, also with a key that has the same key ID. *)
+      let accept_all =
+        external_verifier p.name (fun ~public_key:_ ~signature:_ ~message:_ ->
+            true)
+      in
+      let policy = policy_of [ p.alg; RS256; PS256; ES256; ES384; EdDSA ] in
+      List.iter
+        (fun (_, name, kid, sign) ->
+          let good = sign standard_claims in
+          let cut = String.rindex good '.' in
+          let bad =
+            String.sub good 0 cut ^ "."
+            ^ Oauth_mock_server.b64url (String.make p.signature_size '\x01')
+          in
+          let jwks = parse_keys (akp_jwk ~kid p :: built_in_keys) in
+          check_accepted
+            (name ^ " next to " ^ p.name)
+            (verify_ml_dsa ~policy [ accept_all ] jwks good);
+          check_outcome
+            (name ^ " is not given to the verifier")
+            (Error Jwk_verify.Invalid_signature)
+            (verify_ml_dsa ~policy [ accept_all ] jwks bad))
+        (signers kb);
+      List.iter
+        (fun alg ->
+          check_outcome alg (Error (Jwk_verify.Forbidden_algorithm alg))
+            (verify_ml_dsa ~policy [ accept_all ] jwks
+               (Oauth_mock_server.sign_unsigned_alg ~alg ~kid:"akp"
+                  standard_claims)))
+        [ "none"; "HS256"; "HS384"; "HS512"; "ml-dsa-44"; "HashML-DSA-44" ])
+    every_ml_dsa
+
+let test_ml_dsa_keys_and_lengths () =
+  List.iter
+    (fun p ->
+      let calls, verifier = recording_verifier p in
+      let refused ?(error = Jwk_verify.Invalid_signature) label jwks tok =
+        check_outcome
+          (p.name ^ ": " ^ label)
+          (Error error)
+          (verify_ml_dsa [ verifier ] jwks tok);
+        Alcotest.(check int)
+          (p.name ^ ": " ^ label ^ ", verifier calls")
+          0 (List.length !calls)
+      in
+      let jwk = akp_jwk p in
+      let good = ml_dsa_token p standard_claims in
+      let other = if p.alg = ML_DSA_44 then ml_dsa_65 else ml_dsa_44 in
+      (* Signature lengths *)
+      List.iter
+        (fun (label, encode) ->
+          refused label (parse_keys [ jwk ])
+            (ml_dsa_token ~encode p standard_claims))
+        [
+          ("one byte less", fun s -> String.sub s 0 (String.length s - 1));
+          ("one byte more", fun s -> s ^ "\x00");
+          ("another algorithm", fun _ -> String.make other.signature_size 'x');
+          ("Ed25519 length", fun s -> String.sub s 0 64);
+        ];
+      (* Keys of the parser *)
+      let pub raw = `String (Oauth_mock_server.b64url raw) in
+      let raw = ml_dsa_public_key p in
+      let ops names = `List (List.map (fun op -> `String op) names) in
+      let wrong_length = "AKP key with a wrong length for its alg" in
+      let misfit = "key with an alg that does not fit its type or curve" in
+      List.iter
+        (fun (label, bad, reason) ->
+          let set =
+            Result.get_ok
+              (Jwk_verify.Key_set.of_json (`Assoc [ ("keys", `List [ bad ]) ]))
+          in
+          Alcotest.(check (list string))
+            (p.name ^ ": " ^ label)
+            [ reason ]
+            (List.map
+               (fun (s : Jwk_verify.Key_set.skipped) -> s.reason)
+               set.skipped);
+          refused label ~error:(Unknown_kid (Some "akp")) set.usable good)
+        [
+          ("no alg", without_field "alg" jwk, "AKP key without an alg");
+          ("no pub", without_field "pub" jwk, "malformed AKP key");
+          ( "pub is not base64url",
+            with_field "pub" (`String "***") jwk,
+            "malformed AKP key" );
+          ("pub is a number", with_field "pub" (`Int 1) jwk, "malformed AKP key");
+          ("empty pub", with_field "pub" (`String "") jwk, wrong_length);
+          ( "one byte less in pub",
+            with_field "pub" (pub (String.sub raw 1 (p.key_size - 1))) jwk,
+            wrong_length );
+          ( "one byte more in pub",
+            with_field "pub" (pub (raw ^ "\x00")) jwk,
+            wrong_length );
+          ( "alg of another size",
+            with_field "alg" (`String other.name) jwk,
+            wrong_length );
+          ("alg ES256", with_field "alg" (`String "ES256") jwk, misfit);
+          ( "alg SLH-DSA",
+            with_field "alg" (`String "SLH-DSA-SHA2-128s") jwk,
+            "key with an unsupported alg" );
+          ( "kty of another type",
+            with_field "kty" (`String "OKP") jwk,
+            "key with an unsupported type or curve" );
+          ( "private key",
+            with_field "priv" (pub (String.make 32 '\x00')) jwk,
+            "AKP key that contains a private key" );
+          ( "use enc",
+            with_field "use" (`String "enc") jwk,
+            "key with a use other than sig" );
+          ( "key_ops sign",
+            with_field "key_ops" (ops [ "sign" ]) jwk,
+            "key with unsuitable key_ops" );
+          ( "repeated pub",
+            (match jwk with
+            | `Assoc fields -> `Assoc (("pub", pub raw) :: fields)),
+            "key that repeats a JSON member" );
+        ];
+      let rsa =
+        Oauth_mock_server.rsa_jwk ~alg:p.name ~kid:"akp"
+          (Mirage_crypto_pk.Rsa.pub_of_priv
+             (Oauth_mock_server.generate_keys ()).rsa_priv)
+      in
+      refused "RSA key that names ML-DSA" ~error:(Unknown_kid (Some "akp"))
+        (parse_keys [ rsa ]) good;
+      (* [jwk] is a public type, so the parser may not have checked a key. *)
+      let record alg key = [ { Jwk_verify.kid = Some "akp"; alg; key } ] in
+      refused "record without an alg" (record None (`Akp raw)) good;
+      Alcotest.(check bool)
+        (p.name ^ ": the signature check alone also needs an alg")
+        false
+        (Jwk_verify.For_tests.verify_signature ~external_verifiers:[ verifier ]
+           ~alg:p.alg ~signing_input:"message"
+           ~signature:
+             (fake_signature ~size:p.signature_size ~public_key:raw
+                ~message:"message")
+           (List.hd (record None (`Akp raw))));
+      refused "record with another alg"
+        (record (Some other.alg) (`Akp raw))
+        good;
+      refused "record with a short key"
+        (record (Some p.alg) (`Akp (String.sub raw 1 (p.key_size - 1))))
+        good;
+      refused "record with a long key"
+        (record (Some p.alg) (`Akp (raw ^ "\x00")))
+        good;
+      (* Header and claim rules *)
+      List.iter
+        (fun (label, header, error) ->
+          refused label ~error:(Jwk_verify.Malformed_jwt error)
+            (parse_keys [ jwk ])
+            (ml_dsa_token ~header p standard_claims))
+        [
+          ( "crit",
+            [ ("crit", `List [ `String "b64" ]) ],
+            "Unsupported critical header (\"crit\")" );
+          ( "repeated alg",
+            [ ("alg", `String p.name) ],
+            "The header repeats a JSON member" );
+        ];
+      check_accepted
+        (p.name ^ ": record with everything correct")
+        (verify_ml_dsa [ verifier ] (record (Some p.alg) (`Akp raw)) good);
+      check_accepted
+        (p.name ^ ": key_ops, use, and no kid in the token")
+        (verify_ml_dsa [ verifier ]
+           (parse_keys
+              [
+                akp_jwk ~kid:"other"
+                  ~public_key:(ml_dsa_public_key ~fill:'o' p)
+                  p;
+                with_field "use" (`String "sig")
+                  (with_field "key_ops" (ops [ "verify" ]) jwk);
+              ])
+           (ml_dsa_token ~kid:None p standard_claims));
+      (* A valid signature does not replace the claim checks. *)
+      check_outcome (p.name ^ ": nonce") (Error Jwk_verify.Nonce_mismatch)
+        (verify_ml_dsa [ verifier ] (parse_keys [ jwk ])
+           (ml_dsa_token p
+              (with_field "nonce" (`String "other") standard_claims))))
+    every_ml_dsa
+
+let test_external_verifier_exceptions () =
+  let p = ml_dsa_65 in
+  let jwks = parse_keys [ akp_jwk p ] in
+  let tok = ml_dsa_token p standard_claims in
+  let raising exn =
+    external_verifier p.name (fun ~public_key:_ ~signature:_ ~message:_ ->
+        raise exn)
+  in
+  List.iter
+    (fun exn ->
+      check_outcome (Printexc.to_string exn)
+        (Error Jwk_verify.Invalid_signature)
+        (verify_ml_dsa [ raising exn ] jwks tok))
+    [
+      Failure "broken";
+      Invalid_argument "length";
+      Not_found;
+      Stack_overflow;
+      Eio.Time.Timeout;
+    ];
+  (* One key that the implementation cannot read does not hide the next one. *)
+  let bad = ml_dsa_public_key ~fill:'b' p in
+  let picky =
+    external_verifier p.name (fun ~public_key ~signature ~message ->
+        if String.equal public_key bad then failwith "cannot decode the key"
+        else
+          String.equal signature
+            (fake_signature ~size:p.signature_size ~public_key ~message))
+  in
+  check_accepted "the next key is tried"
+    (verify_ml_dsa [ picky ]
+       (parse_keys [ akp_jwk ~public_key:bad p; akp_jwk p ])
+       tok);
+  Alcotest.check_raises "cancellation is raised again"
+    (Eio.Cancel.Cancelled Exit) (fun () ->
+      ignore (verify_ml_dsa [ raising (Eio.Cancel.Cancelled Exit) ] jwks tok));
+  Eio_main.run @@ fun _ ->
+  let started, start = Eio.Promise.create () in
+  let continued = ref false in
+  let waiting =
+    external_verifier p.name (fun ~public_key:_ ~signature:_ ~message:_ ->
+        Eio.Promise.resolve start ();
+        Eio.Fiber.await_cancel ())
+  in
+  Eio.Fiber.first
+    (fun () ->
+      ignore (verify_ml_dsa [ waiting ] jwks tok);
+      continued := true)
+    (fun () -> Eio.Promise.await started);
+  Alcotest.(check bool) "a cancelled fiber does not continue" false !continued
+
+let test_ml_dsa_key_set_for_policy () =
+  let kb = Oauth_mock_server.generate_keys () in
+  let set =
+    Result.get_ok
+      (Jwk_verify.Key_set.of_json
+         (`Assoc
+            [
+              ( "keys",
+                `List
+                  (akp_jwk ml_dsa_65
+                  :: akp_jwk ~kid:"small" ml_dsa_44
+                  :: Oauth_mock_server.jwks_of_bundle kb) );
+            ]))
+  in
+  Alcotest.(check int) "all keys are readable" 7 (List.length set.usable);
+  let check label policy expected =
+    let kept = Jwk_verify.Key_set.for_policy policy set in
+    Alcotest.(check (list (pair (option string) string)))
+      label
+      (List.map
+         (fun kid ->
+           (Some kid, "AKP key with an alg that the policy does not allow"))
+         expected)
+      (List.map
+         (fun (s : Jwk_verify.Key_set.skipped) -> (s.kid, s.reason))
+         kept.skipped);
+    Alcotest.(check int)
+      (label ^ ": the others stay")
+      (7 - List.length expected)
+      (List.length kept.usable)
+  in
+  check "default" Jwk_verify.Policy.default [ "akp"; "small" ];
+  check "ML-DSA-65" (policy_of [ ML_DSA_65; RS256 ]) [ "small" ];
+  check "both" (policy_of [ ML_DSA_65; ML_DSA_44 ]) []
+
+(* ------------------------------------------------------------------ *)
 (* Suite 2: Provider_flows_and_csrf                                    *)
 (* ------------------------------------------------------------------ *)
 
@@ -1791,7 +2315,11 @@ let shifted_clock ~offset ?(longest_sleep = ref infinity)
 
 type key_request_test = {
   mock : Oauth_mock_server.t;
-  client : ?id_token_policy:Jwk_verify.Policy.t -> unit -> Oauth_client.t;
+  client :
+    ?id_token_policy:Jwk_verify.Policy.t ->
+    ?external_verifiers:Jwk_verify.External_verifier.t list ->
+    unit ->
+    Oauth_client.t;
   sign_in : ?alg:Oauth_mock_server.token_alg -> Oauth_client.t -> string;
       (** ["signed in"] or the error text. *)
   advance : float -> unit;  (** Lets time pass on both clocks. *)
@@ -1825,7 +2353,7 @@ let with_key_requests f () =
     Oauth_mock_server.start ~sw ~net ~clock:provider_clock ~client_id
       ~client_secret:raw_secret ()
   in
-  let client ?id_token_policy () =
+  let client ?id_token_policy ?external_verifiers () =
     Provider.oidc_discover ~net ~clock ~name:"idp"
       ~issuer:(Oauth_mock_server.issuer mock)
       ~client_id
@@ -1834,7 +2362,7 @@ let with_key_requests f () =
       ~redirect_uri:(Uri.of_string "http://127.0.0.1/auth/callback")
       ?id_token_policy ~allow_insecure_http_for_tests:true ()
     |> Result.get_ok
-    |> Oauth_client.create ~net ~clock
+    |> Oauth_client.create ~net ~clock ?external_verifiers
     |> Oauth_client.For_tests.with_monotonic_clock monotonic_now
   in
   let codes = ref 0 in
@@ -2253,6 +2781,112 @@ let test_forced_request_interval t =
   sign_in "large step: forced" 1;
   sign_in "large step: limited again" 0
 
+let test_ml_dsa_sign_in t =
+  let p = ml_dsa_65 in
+  let calls, verifier = recording_verifier p in
+  let keys = Oauth_mock_server.signing_keys t.mock in
+  let built_in = Oauth_mock_server.jwks_of_bundle keys in
+  let alg = `Signed_by (ml_dsa_token p) in
+  let policy = policy_of [ Jwk_verify.RS256; ML_DSA_65 ] in
+  let client ?(id_token_policy = policy) () =
+    t.client ~id_token_policy ~external_verifiers:[ verifier ] ()
+  in
+  publish t.mock (akp_jwk p :: built_in);
+  let connected = client () in
+  check_text "ML-DSA" signed_in (t.sign_in ~alg connected);
+  Alcotest.(check int) "one verification" 1 (List.length !calls);
+  check_text "RS256 with the same client" signed_in (t.sign_in connected);
+  check_text "ML-DSA from the cache" signed_in (t.sign_in ~alg connected);
+  t.requests "one key set for all" 1;
+  Alcotest.(check int) "two verifications" 2 (List.length !calls);
+  check_text "a wrong signature"
+    "OIDC ID-token verification failed: Invalid JWT signature"
+    (t.sign_in
+       ~alg:
+         (`Signed_by
+            (ml_dsa_token ~encode:(fun s -> String.map (fun _ -> 'x') s) p))
+       connected);
+  t.requests "a wrong signature" 0;
+  (* A rotated ML-DSA key is found like any other. *)
+  let next = ml_dsa_public_key ~fill:'n' p in
+  publish t.mock (akp_jwk ~kid:"next" ~public_key:next p :: built_in);
+  check_text "a new key ID" signed_in
+    (t.sign_in
+       ~alg:(`Signed_by (ml_dsa_token ~kid:(Some "next") ~public_key:next p))
+       connected);
+  t.requests "a new key ID" 1;
+  let count = List.length !calls in
+  (* Connected, but not in the policy: refused without a key request. *)
+  let default = client ~id_token_policy:Jwk_verify.Policy.default () in
+  check_text "default policy"
+    "OIDC ID-token verification failed: Forbidden JWT algorithm \"ML-DSA-65\""
+    (t.sign_in ~alg default);
+  t.requests "default policy" 0;
+  (* The published ML-DSA key does not change sign-in for such a client. *)
+  publish t.mock (akp_jwk ~kid:keys.rsa_kid p :: List.tl built_in);
+  let unusable =
+    Printf.sprintf
+      "OAuth token exchange failed: The provider publishes signing key %S, but \
+       Camavel cannot use it (AKP key with an alg that the policy does not \
+       allow)"
+      keys.rsa_kid
+  in
+  check_text "an ML-DSA key with the ID of the token" unusable
+    (t.sign_in default);
+  t.requests "first request" 1;
+  check_text "again" unusable (t.sign_in default);
+  t.requests "the key is published" 0;
+  publish t.mock [ akp_jwk p ];
+  t.advance 301.0;
+  check_text "only ML-DSA keys"
+    "OAuth token exchange failed: The provider does not publish a usable \
+     signing key (skipped: AKP key with an alg that the policy does not allow)"
+    (t.sign_in default);
+  t.requests "only ML-DSA keys" 1;
+  Alcotest.(check int) "the verifier did not run" count (List.length !calls)
+
+let test_missing_external_verifier () =
+  Eio_main.run @@ fun env ->
+  let net = Eio.Stdenv.net env and clock = Eio.Stdenv.clock env in
+  let google id_token_policy =
+    Result.get_ok
+      (Provider.google ~client_id:"id"
+         ~client_secret:(Result.get_ok (Camavel.Secret.of_nonempty_token "s3"))
+         ~redirect_uri:(Uri.of_string "https://app.test/callback")
+         ~id_token_policy ())
+  in
+  let create policy algs =
+    let external_verifiers =
+      List.map (fun p -> snd (recording_verifier p)) algs
+    in
+    match
+      Oauth_client.create ~net ~clock ~external_verifiers (google policy)
+    with
+    | (_ : Oauth_client.t) -> "created"
+    | exception Invalid_argument message -> message
+  in
+  let missing name =
+    "Oauth_client.create: id_token_policy lists " ^ name
+    ^ ", which needs exactly one external verifier"
+  in
+  let listed = policy_of [ Jwk_verify.RS256; ML_DSA_65 ] in
+  List.iter
+    (fun (label, expected, policy, algs) ->
+      check_text label expected (create policy algs))
+    [
+      ("default, none", "created", Jwk_verify.Policy.default, []);
+      ("default, unused", "created", Jwk_verify.Policy.default, [ ml_dsa_65 ]);
+      ("listed", "created", listed, [ ml_dsa_65 ]);
+      ("listed, one unused", "created", listed, [ ml_dsa_44; ml_dsa_65 ]);
+      ("listed, none", missing "ML-DSA-65", listed, []);
+      ("listed, another", missing "ML-DSA-65", listed, [ ml_dsa_44 ]);
+      ("listed, two", missing "ML-DSA-65", listed, [ ml_dsa_65; ml_dsa_65 ]);
+      ( "one of three",
+        missing "ML-DSA-87",
+        ml_dsa_policy,
+        [ ml_dsa_44; ml_dsa_65 ] );
+    ]
+
 let test_ignored_policy () =
   Eio_main.run @@ fun env ->
   let net = Eio.Stdenv.net env in
@@ -2645,6 +3279,21 @@ let () =
           Alcotest.test_case "Ed25519 and EdDSA name the same algorithm" `Quick
             test_ed25519_name;
         ] );
+      ( "External_ml_dsa_verifier",
+        [
+          Alcotest.test_case "Accepted algorithm names" `Quick
+            test_external_verifier_names;
+          Alcotest.test_case "RFC 9964 examples" `Quick
+            test_ml_dsa_published_examples;
+          Alcotest.test_case "Policy and verifier are both needed" `Quick
+            test_ml_dsa_needs_policy_and_verifier;
+          Alcotest.test_case "Keys, lengths, and headers" `Quick
+            test_ml_dsa_keys_and_lengths;
+          Alcotest.test_case "Exceptions and cancellation" `Quick
+            test_external_verifier_exceptions;
+          Alcotest.test_case "Keys that a policy does not allow" `Quick
+            test_ml_dsa_key_set_for_policy;
+        ] );
       ( "Policy_and_input_checks",
         [
           Alcotest.test_case "Algorithm policy for every algorithm" `Quick
@@ -2662,6 +3311,8 @@ let () =
             test_key_ops_consistency;
           Alcotest.test_case "Declared algorithm of a key record" `Quick
             test_declared_alg_of_a_record;
+          Alcotest.test_case "ML-DSA in a policy without a verifier" `Quick
+            test_missing_external_verifier;
           Alcotest.test_case "A policy that would be ignored" `Quick
             test_ignored_policy;
         ] );
@@ -2672,6 +3323,8 @@ let () =
           Loopback_case.test_case "RSA keys when both algorithms are allowed"
             `Quick
             (with_key_requests test_rsa_keys_for_both_algorithms);
+          Loopback_case.test_case "ML-DSA through an external verifier" `Quick
+            (with_key_requests test_ml_dsa_sign_in);
           Loopback_case.test_case "A key set without usable keys" `Quick
             (with_key_requests test_no_usable_keys);
           Loopback_case.test_case "A published key that cannot be used" `Quick

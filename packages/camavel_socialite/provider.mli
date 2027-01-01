@@ -126,9 +126,14 @@ val userinfo_mode : t -> userinfo_mode
 val parse_oidc_userinfo :
   provider:string -> Yojson.Safe.t -> (User.t, string) result
 (** Parses a standard OpenID Connect userinfo JSON object ([sub], which is kept
-    exactly as it is and must not be empty or only whitespace, optional [email],
-    strict boolean [email_verified], [name] or [given_name]/[family_name],
-    [preferred_username]/[nickname], and [picture]). *)
+    exactly as it is, must not be repeated, and must not be empty or only
+    whitespace, optional [email], strict boolean [email_verified], [name] or
+    [given_name]/[family_name], [preferred_username]/[nickname], and [picture]).
+
+    OpenID Connect requires a string for [sub]. A whole number is also accepted
+    for compatibility with providers that only have a userinfo endpoint. When
+    the provider also sends an ID token, {!Camavel_socialite.fetch_user} refuses
+    it. *)
 
 val parse_github_user :
   provider:string ->

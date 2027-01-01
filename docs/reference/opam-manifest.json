@@ -2056,10 +2056,12 @@
         {
           "module": "Camavel_socialite.User_id",
           "mliPath": "packages/camavel_socialite/user_id.mli",
-          "normalizedSha256": "715aa09e8a042d6a5c4ac0b9e3324e2f2365eabfdec42cfc5fbc2afc1e1da550",
+          "normalizedSha256": "5aa3565974ac60779c858da4799d1a399f6cb06b5c314fc30e5e6623d3d4f548",
           "declarations": [
-            "val of_claim : (string * Yojson.Safe.t) list -> string -> string option",
-            "val check_id_token : Token.t -> user_id:string -> (unit, string) result"
+            "val of_oidc : (string * Yojson.Safe.t) list -> (string, [ `Missing | `Repeated ]) result",
+            "val of_github : (string * Yojson.Safe.t) list -> string option",
+            "val check_token_response : Yojson.Safe.t -> (unit, string) result",
+            "val check_id_token : Token.t -> userinfo:Yojson.Safe.t -> (unit, string) result"
           ]
         }
       ]

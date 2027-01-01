@@ -125,7 +125,14 @@ From 0.4.0, Camavel uses the subject (`provider_user_id`) exactly as the provide
 - An empty subject, or one that is only whitespace, is refused.
 - A subject that starts or ends with whitespace is accepted and logged as a warning. The warning names the provider and does not contain the subject. Look for the event `oauth.subject_outer_whitespace` (`camavel_driver_oauth`) or the component `camavel.socialite`.
 
-Ask the provider to correct such subjects. If the person had an account before the upgrade, see [Subject identifiers](/v0.3/guide/upgrading#subject-identifiers).
+`camavel_socialite` does not verify ID tokens, but with `Standard_oidc` it compares the subject of the `userinfo_endpoint` with the ID token when the provider sends one:
+
+- Both must have one `sub`, and both values must be the same string. A repeated `sub` is refused, also without an ID token.
+- An ID token that is present but empty, `null`, not a string, or not readable is refused. A missing one is accepted, and the user then comes from the `userinfo_endpoint` alone.
+- Without an ID token, a `sub` that is a whole number is accepted. OpenID Connect requires a string, so this is only for compatibility with providers that do not follow it. GitHub IDs are whole numbers and do not change.
+- `Custom_parser` and `Custom_fetcher` results are not compared.
+
+Ask the provider to correct subjects with outer whitespace. If the person had an account before the upgrade, see [Subject identifiers](/v0.3/guide/upgrading#subject-identifiers).
 
 ### Give each provider its own name
 

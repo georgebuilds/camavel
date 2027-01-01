@@ -450,7 +450,12 @@ let exchange_code t ~code ?code_verifier () =
                    (Camavel_http.Client.redact ~secrets:redact_secrets
                       (Camavel_http.Client.error_to_string err)))
           | Ok json -> (
-              match Token.of_yojson json with
+              let checked =
+                match Provider.userinfo_mode t.provider with
+                | Standard_oidc -> User_id.check_token_response json
+                | Github _ | Custom_parser _ | Custom_fetcher _ -> Ok ()
+              in
+              match Result.bind checked (fun () -> Token.of_yojson json) with
               | Error msg ->
                   Error
                     (Token_exchange_failed
@@ -516,7 +521,7 @@ let fetch_user t (tokens : Token.t) =
             Result.bind
               (Provider.parse_oidc_userinfo ~provider:provider_id json)
               (fun user ->
-                User_id.check_id_token tokens ~user_id:user.provider_user_id
+                User_id.check_id_token tokens ~userinfo:json
                 |> Result.map (fun () -> user))
           with
           | Ok user ->

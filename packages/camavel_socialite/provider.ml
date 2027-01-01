@@ -235,13 +235,17 @@ let assoc_nonempty_str fields key =
 let parse_oidc_userinfo ~provider raw =
   match raw with
   | `Assoc fields -> (
-      match User_id.of_claim fields "sub" with
-      | None ->
+      match User_id.of_oidc fields with
+      | Error `Missing ->
           Error
             (Printf.sprintf
                "%s userinfo response has a missing, empty, or blank 'sub' claim"
                provider)
-      | Some provider_user_id ->
+      | Error `Repeated ->
+          Error
+            (Printf.sprintf "%s userinfo response repeats the 'sub' claim"
+               provider)
+      | Ok provider_user_id ->
           let email = assoc_nonempty_str fields "email" in
           let email_verified =
             match (email, List.assoc_opt "email_verified" fields) with
@@ -330,7 +334,7 @@ let resolve_github_emails ~fallback_email = function
 let parse_github_user ~provider ?emails_json raw =
   match raw with
   | `Assoc fields -> (
-      match User_id.of_claim fields "id" with
+      match User_id.of_github fields with
       | None ->
           Error
             "GitHub /user response has a missing, empty, or blank 'id' field"

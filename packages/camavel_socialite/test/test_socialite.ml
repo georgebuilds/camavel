@@ -281,8 +281,7 @@ let test_exact_user_ids () =
   check "plain" ("user \"uid-7\"", 0) (oidc (text "uid-7"));
   check "plain, same ID token" ("user \"uid-7\"", 0)
     (oidc (text "uid-7") ~id_token:(token (text "uid-7")));
-  check "a number" ("user \"7\"", 0)
-    (oidc (`Int 7) ~id_token:(token (text "7")));
+  check "a number without an ID token" ("user \"7\"", 0) (oidc (`Int 7));
   check "inner space" ("user \"uid-7 b\"", 0) (oidc (text "uid-7 b"));
   List.iter
     (fun id ->
@@ -335,7 +334,114 @@ let test_exact_user_ids () =
       ("not an object", "e30.W10.sig");
       ("without sub", id_token_of (`Assoc []));
       ("blank sub", token (text " "));
+      ("number", token (`Int 7));
+      ( "repeated sub",
+        id_token_of (`Assoc [ ("sub", text "uid-7"); ("sub", text "uid-7") ]) );
     ]
+
+(* [Token.t] has one [None] for an absent ID token, so these responses go through
+   the token request as well. *)
+let test_id_token_responses () =
+  let client_secret = secret_exn "responses-secret" in
+  let redirect_uri = Uri.of_string "https://app.example.test/cb" in
+  let google =
+    Result.get_ok
+      (Socialite.Provider.google ~client_id:"g" ~client_secret ~redirect_uri ())
+  in
+  let github =
+    Result.get_ok
+      (Socialite.Provider.github ~client_id:"g" ~client_secret ~redirect_uri
+         ~fetch_emails:false ())
+  in
+  let custom_parser =
+    Result.get_ok
+      (Socialite.Provider.custom ~id:"responses" ~client_id:"g" ~client_secret
+         ~redirect_uri
+         ~authorization_endpoint:(Uri.of_string "https://idp.example.test/auth")
+         ~token_endpoint:(Uri.of_string "https://idp.example.test/token")
+         ~userinfo_endpoint:(Uri.of_string "https://idp.example.test/me")
+         ~userinfo_mode:
+           (Custom_parser
+              (fun ~provider json ->
+                Socialite.Provider.parse_oidc_userinfo ~provider json))
+         ())
+  in
+  let sign_in provider id_token userinfo =
+    let fake = Client.Fake.make () in
+    let respond meth endpoint fields =
+      Client.Fake.stub fake ~meth ~url_exact:(Uri.to_string endpoint) (fun _ ->
+          Client.Fake.Respond (Client.Fake.json_response (`Assoc fields)))
+    in
+    respond Http.Method.POST
+      (Socialite.Provider.token_endpoint provider)
+      (("access_token", `String "access-token-value") :: id_token);
+    respond Http.Method.GET
+      (Socialite.Provider.userinfo_endpoint provider)
+      userinfo;
+    let t = Socialite.create ~client:(Client.Fake.client fake) provider in
+    let code_verifier = (Socialite.Pkce.generate ()).code_verifier in
+    match
+      Result.bind
+        (Socialite.exchange_code t ~code:"code" ~code_verifier ())
+        (Socialite.fetch_user t)
+    with
+    | Ok user -> Printf.sprintf "user %S" user.provider_user_id
+    | Error err -> Socialite.error_to_string err
+  in
+  let check label expected actual =
+    Alcotest.(check string) label expected actual
+  in
+  let text s = `String s in
+  let uid = [ ("sub", text "uid-7") ] in
+  let token claims = ("id_token", text (id_token_of (`Assoc claims))) in
+  check "no ID token" "user \"uid-7\"" (sign_in google [] uid);
+  check "ID token" "user \"uid-7\"" (sign_in google [ token uid ] uid);
+  List.iter
+    (fun (label, id_token) ->
+      check label
+        "OAuth token exchange failed: The token response has an 'id_token' \
+         that is not a single, non-empty string"
+        (sign_in google id_token uid);
+      (* These do not read the ID token. *)
+      check (label ^ ", GitHub") "user \"7\""
+        (sign_in github id_token [ ("id", `Int 7) ]);
+      check
+        (label ^ ", custom parser")
+        "user \"uid-7\""
+        (sign_in custom_parser id_token uid))
+    [
+      ("empty", [ ("id_token", text "") ]);
+      ("blank", [ ("id_token", text " ") ]);
+      ("null", [ ("id_token", `Null) ]);
+      ("number", [ ("id_token", `Int 1) ]);
+      ("object", [ ("id_token", `Assoc uid) ]);
+      ("repeated", [ token uid; token uid ]);
+      ("null, then a token", [ ("id_token", `Null); token uid ]);
+    ];
+  let repeated =
+    "OAuth userinfo fetch failed: google userinfo response repeats the 'sub' \
+     claim"
+  in
+  List.iter
+    (fun (label, userinfo) ->
+      check label repeated (sign_in google [] userinfo);
+      check
+        (label ^ ", with an ID token")
+        repeated
+        (sign_in google [ token uid ] userinfo))
+    [
+      ("two subjects", uid @ [ ("sub", text "uid-8") ]);
+      ("one subject twice", uid @ uid);
+      ("null first", ("sub", `Null) :: uid);
+    ];
+  check "number without an ID token" "user \"7\""
+    (sign_in google [] [ ("sub", `Int 7) ]);
+  check "number with an ID token"
+    "OAuth userinfo fetch failed: The provider sent an ID token, so the 'sub' \
+     claim of the userinfo response must be a string"
+    (sign_in google [ token [ ("sub", text "7") ] ] [ ("sub", `Int 7) ]);
+  check "large number without an ID token" "user \"123456789012345678901234\""
+    (sign_in google [] [ ("sub", `Intlit "123456789012345678901234") ])
 
 let test_google_end_to_end_with_client_fake () =
   let now_ref = ref 1_700_000_000.0 in
@@ -1230,6 +1336,7 @@ let () =
           Alcotest.test_case "One provider for each ID" `Quick
             test_one_provider_for_each_id;
           Alcotest.test_case "Exact user IDs" `Quick test_exact_user_ids;
+          Alcotest.test_case "ID token responses" `Quick test_id_token_responses;
           Alcotest.test_case "OIDC strict email_verified semantics" `Quick
             test_oidc_strict_email_verified;
           Alcotest.test_case "error messages and create validation" `Quick

@@ -143,7 +143,10 @@ val exchange_code :
   (Token.t, error) result
 (** Exchanges an authorization [code] (and optional PKCE [code_verifier]) at the
     provider's token endpoint via [Camavel_http.Client.post_form], scrubbing
-    [client_secret] and [code_verifier] from all error messages. *)
+    [client_secret] and [code_verifier] from all error messages.
+
+    With [Standard_oidc], a response with an [id_token] that is not a single,
+    non-empty string is [Token_exchange_failed]. A missing one is accepted. *)
 
 val fetch_user : t -> Token.t -> (User.t, error) result
 (** Fetches and normalizes the provider user profile using
@@ -151,10 +154,11 @@ val fetch_user : t -> Token.t -> (User.t, error) result
     [access_token] and [client_secret] from all error messages.
 
     With [Standard_oidc], the [sub] of the response must be exactly the [sub] of
-    the ID token when the provider sent one. Otherwise, or when the ID token
-    cannot be read, the result is [Userinfo_failed]. The signature of the ID
-    token is not verified. [Custom_parser] and [Custom_fetcher] results are not
-    compared.
+    the ID token when the provider sent one, and both must be strings that are
+    not repeated. Otherwise, or when the ID token cannot be read, the result is
+    [Userinfo_failed]. Without an ID token, [sub] can also be a whole number.
+    The signature of the ID token is not verified. [Custom_parser] and
+    [Custom_fetcher] results are not compared.
 
     The user ID is used exactly as the provider sends it. With [Standard_oidc]
     and [Github], one that starts or ends with whitespace causes a warning on

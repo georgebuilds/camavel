@@ -196,9 +196,9 @@ If you go back to an earlier release, keep social sign-in with these providers o
 **Who is affected:**
 
 - Users whose ID from a `userinfo_endpoint` starts or ends with a space or a line break. Google and GitHub do not send such IDs. With `camavel_driver_oauth`, this is only possible for a configuration with `require_oidc_id_token = false`.
-- Applications that use `camavel_socialite` with a `Standard_oidc` provider, including Google, that sends an ID token. Its `sub` must now be equal to the `sub` of the UserInfo response.
+- Applications that use `camavel_socialite` with a `Standard_oidc` provider, including Google, that sends an ID token. Its `sub` must now be exactly the same string as the `sub` of the UserInfo response.
 
-**What you see:** earlier releases stored the ID without the outer whitespace, and now the exact value is used. An affected user gets a new, empty account, or an error that asks them to sign in first because the email address exists. The log has a warning for each such sign-in. It names the provider and does not contain the ID. If the two `sub` values are different, or the ID token cannot be read, sign-in fails with `Userinfo_failed`. Tests that use a made-up `id_token` need one with a matching `sub`.
+**What you see:** earlier releases stored the ID without the outer whitespace, and now the exact value is used. An affected user gets a new, empty account, or an error that asks them to sign in first because the email address exists. The log has a warning for each such sign-in. It names the provider and does not contain the ID. If the two `sub` values are different or not strings, if one is repeated, or if the ID token cannot be read, sign-in fails with `Userinfo_failed`. An `id_token` that is empty, `null`, or not a string gives `Token_exchange_failed`. If your provider sends such a value because it does not support ID tokens, use `Custom_parser`. Tests that use a made-up `id_token` need one with a matching `sub`.
 
 ::: danger An account with a shortened ID can open for another person
 The stored ID can be the exact ID of a different user. For example, an account stored as `4711` for the user ` 4711` opens for the user `4711`. The warning in the log appears only when the user ` 4711` signs in, which can be later. Check the provider before you start `0.4.0`, and keep it off until its accounts are correct.

@@ -7,7 +7,7 @@ tags: ["camavel", "oauth", "oidc", "jwks", "security"]
 
 # OAuth ID token algorithms
 
-`Camavel_driver_oauth.Jwk_verify` verifies `RS256`, `PS256`, `ES256`, `ES384`, and `EdDSA` (Ed25519). The identity provider chooses the algorithm. `none` and the `HS*` family are not in the `alg` type, so a token that names one is refused before a key is selected.
+`Camavel_driver_oauth.Jwk_verify` verifies `RS256`, `PS256`, `ES256`, `ES384`, and `EdDSA` (Ed25519). The identity provider chooses the algorithm. ML-DSA needs a [verifier from the application](#ml-dsa-connection-point). `none` and the `HS*` family are not in the `alg` type, so a token that names one is refused before a key is selected.
 
 A key and a token match only when the token `alg`, the key type, the curve, and the `alg` of the JWK (when it is present) agree. ECDSA signatures must be the fixed-length `r || s` form of RFC 7518 section 3.4. DER signatures are refused.
 
@@ -27,6 +27,27 @@ A key and a token match only when the token `alg`, the key type, the curve, and 
 - Discovery metadata (`id_token_signing_alg_values_supported`) is not read. It must not widen a policy. Narrowing by it was left out because a provider that advertises incorrectly would stop working without a configuration change.
 - A policy refusal reuses `Forbidden_algorithm`, and the header refusals below reuse `Malformed_jwt`, so `verify_error` did not change.
 - `Oauth_client.create` refuses a `Google` or `Oidc` record that turns off ID token verification and limits the policy. A record with the default policy is still accepted, because the field is mandatory and the default does not show that a limit was expected. Applications can use such a record for an OAuth provider without ID tokens. The callback then reads UserInfo in GitHub's format and does not verify an ID token.
+
+## ML-DSA connection point
+
+Camavel does not contain an ML-DSA implementation. `Jwk_verify.External_verifier` lets an application supply one for `ML-DSA-44`, `ML-DSA-65`, or `ML-DSA-87` (RFC 9964), through `Oauth_client.create ?external_verifiers` or `verify_id_token ?external_verifiers`. Camavel has not verified any implementation.
+
+- The policy must also list the algorithm. A verifier alone does not have an effect, and `Policy.default` does not contain ML-DSA. When the configuration requires an ID token, `Oauth_client.create` refuses a policy that lists ML-DSA without exactly one verifier, because every sign-in with it would fail.
+- `verify_id_token` returns `Forbidden_algorithm` for an ML-DSA token before key selection when the policy does not list its algorithm, or when it does not have exactly one verifier. Errors that depend on the keys come only after these checks. Two verifiers could disagree, so neither is used.
+- `External_verifier.make` refuses `none`, `HS*`, and the built-in algorithms, so a verifier cannot replace a built-in check.
+- `Jwk_verify` reads the `AKP` key, requires its `alg`, refuses `priv`, and checks the FIPS 204 lengths of the key and the signature. It checks the key length again at verification, because `jwk` is a public type.
+- The application's function does the complete FIPS 204 verification, including decoding and refusing keys and signatures. Camavel checks the JOSE structure, the algorithm, the lengths, and the claims.
+- An exception counts as an invalid signature. `Eio.Cancel.Cancelled`, `Out_of_memory`, `Stack_overflow`, and `Sys.Break` are raised again with their backtrace. As a failed signature, they would look like a sign-in error, and the next key would be tried.
+- `parse_jwks_json` and `Key_set.of_json` return valid ML-DSA keys for every caller. `Key_set.for_policy` skips those whose algorithm the policy does not allow, and `Oauth_client` applies it. Sign-in works as before for clients without ML-DSA, but the reason for such a key changed: when an error names it, it says that the policy does not allow the algorithm. Before, it said that the algorithm is unsupported.
+- `?external_verifiers` is an optional argument of the existing functions. This changes their types, so code that stores them under the old type or checks the old module signature needs a wrapper. Separate functions would have avoided that, but would have left two entry points for the same check.
+
+The state on 2026-12-31:
+
+- The standards are final: FIPS 204 and RFC 9964.
+- Okta [plans](https://www.okta.com/blog/identity-security/post-quantum-cryptography-readiness/) ML-DSA token signing for Auth0 in the second quarter of 2027 and for Okta in the second half of 2027, as an option next to `RS256`.
+- mirage-crypto 2.4.1 does not contain ML-DSA. The opam package `mldsa` 0.2.1 implements it, but its own policy says that it did not have an independent cryptographic audit.
+
+A built-in version needs a mirage-crypto release with ML-DSA or an independent audit of a released package, and then the NIST ACVP and Wycheproof vectors. **Review this by 2027-03-31**, before the Auth0 date.
 
 ## Refused tokens and skipped keys
 
@@ -66,4 +87,4 @@ ES384 lets providers leave P-256, whose approval for new signatures ends after 2
 
 `PS256` does not last longer than `RS256` in those timelines. It is for providers that offer or require it.
 
-`drivers/oauth/test/es384_wycheproof.json` and `rsa_wycheproof.json` hold published Wycheproof vectors. The RSA file covers PS256 with 2048, 3072, and 4096-bit keys, other salt lengths and hashes, and valid RS256 signatures with 3072 and 4096-bit keys. `scripts/oauth-browser-smoke.mjs` signs in through Chromium with ES384 and PS256 against a provider on another site, and checks that a forged token and an algorithm outside the policy are refused. It uses a browser because tests that only inspect headers do not show how a browser treats the session cookie.
+`drivers/oauth/test/es384_wycheproof.json` and `rsa_wycheproof.json` hold published Wycheproof vectors. `ml_dsa_rfc9964.json` holds the three JOSE examples of RFC 9964. The tests compare the bytes that a verifier receives with the values in the RFC, and use a fake signature for the other cases, so they do not test an ML-DSA implementation. The RSA file covers PS256 with 2048, 3072, and 4096-bit keys, other salt lengths and hashes, and valid RS256 signatures with 3072 and 4096-bit keys. `scripts/oauth-browser-smoke.mjs` signs in through Chromium with ES384 and PS256 against a provider on another site, and checks that a forged token and an algorithm outside the policy are refused. It uses a browser because tests that only inspect headers do not show how a browser treats the session cookie.

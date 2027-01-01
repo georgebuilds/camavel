@@ -77,7 +77,16 @@ val sign_eddsa :
 
 val sign_unsigned_alg : alg:string -> ?kid:string -> Yojson.Safe.t -> string
 
-type token_alg = [ `RS256 | `PS256 | `ES256 | `ES384 | `EdDSA | `Ed25519 ]
+type token_alg =
+  [ `RS256
+  | `PS256
+  | `ES256
+  | `ES384
+  | `EdDSA
+  | `Ed25519
+  | `Signed_by of Yojson.Safe.t -> string
+    (** Makes the whole token from the claims. *) ]
+
 type t
 
 val start :

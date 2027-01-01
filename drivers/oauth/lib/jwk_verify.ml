@@ -1,6 +1,40 @@
 (* MIT License. Pure-OCaml RS256/PS256/ES256/ES384/EdDSA JWKS and OIDC ID-token verifier. *)
 
-type alg = RS256 | PS256 | ES256 | ES384 | EdDSA
+type alg =
+  | RS256
+  | PS256
+  | ES256
+  | ES384
+  | EdDSA
+  | ML_DSA_44
+  | ML_DSA_65
+  | ML_DSA_87
+
+let alg_of_string = function
+  | "RS256" -> Some RS256
+  | "PS256" -> Some PS256
+  | "ES256" -> Some ES256
+  | "ES384" -> Some ES384
+  (* RFC 9864 replaces the name "EdDSA" with "Ed25519". Only Ed25519 keys are
+     supported, so both names mean the same key and signature here. *)
+  | "EdDSA" | "Ed25519" -> Some EdDSA
+  | "ML-DSA-44" -> Some ML_DSA_44
+  | "ML-DSA-65" -> Some ML_DSA_65
+  | "ML-DSA-87" -> Some ML_DSA_87
+  | _ -> None
+
+type ml_dsa = { name : string; public_key_size : int; signature_size : int }
+
+(* FIPS 204 table 2, repeated in RFC 9964 section 5. [None] means that Camavel
+   verifies the algorithm itself. *)
+let ml_dsa = function
+  | ML_DSA_44 ->
+      Some { name = "ML-DSA-44"; public_key_size = 1312; signature_size = 2420 }
+  | ML_DSA_65 ->
+      Some { name = "ML-DSA-65"; public_key_size = 1952; signature_size = 3309 }
+  | ML_DSA_87 ->
+      Some { name = "ML-DSA-87"; public_key_size = 2592; signature_size = 4627 }
+  | RS256 | PS256 | ES256 | ES384 | EdDSA -> None
 
 module Policy = struct
   type t = alg list
@@ -13,6 +47,40 @@ module Policy = struct
   let equal a b = List.sort_uniq compare a = List.sort_uniq compare b
 end
 
+module External_verifier = struct
+  type t = {
+    alg : alg;
+    verify : public_key:string -> signature:string -> message:string -> bool;
+  }
+
+  let make ~alg ~verify =
+    match alg_of_string alg with
+    | Some alg when Option.is_some (ml_dsa alg) -> Ok { alg; verify }
+    | Some _ -> Error `Reserved_algorithm
+    | None when alg = "none" || String.starts_with ~prefix:"HS" alg ->
+        Error `Reserved_algorithm
+    | None -> Error `Unsupported_algorithm
+
+  let alg t = t.alg
+
+  (* Two verifiers for one algorithm could disagree, so neither is used. *)
+  let find verifiers alg =
+    match List.filter (fun t -> t.alg = alg) verifiers with
+    | [ verifier ] -> Some verifier
+    | [] | _ :: _ :: _ -> None
+
+  (* An exception must not accept a token or end the request. Cancellation, an
+     interrupt, and exhausted memory or stack are not results of the
+     verification, and trying the next key could hide them. *)
+  let run t ~public_key ~signature ~message =
+    try t.verify ~public_key ~signature ~message with
+    | (Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as
+      exn ->
+        let backtrace = Printexc.get_raw_backtrace () in
+        Printexc.raise_with_backtrace exn backtrace
+    | _ -> false
+end
+
 type jwk = {
   kid : string option;
   alg : alg option;
@@ -20,7 +88,8 @@ type jwk = {
     [ `Rsa of Mirage_crypto_pk.Rsa.pub
     | `P256 of Mirage_crypto_ec.P256.Dsa.pub
     | `P384 of Mirage_crypto_ec.P384.Dsa.pub
-    | `Ed25519 of Mirage_crypto_ec.Ed25519.pub ];
+    | `Ed25519 of Mirage_crypto_ec.Ed25519.pub
+    | `Akp of string ];
 }
 
 type jwks = jwk list
@@ -98,16 +167,6 @@ let pad_left ~size s =
     Error (Printf.sprintf "EC coordinate exceeds %d bytes" size)
   else Ok (String.make (size - len) '\x00' ^ s)
 
-let alg_of_string = function
-  | "RS256" -> Some RS256
-  | "PS256" -> Some PS256
-  | "ES256" -> Some ES256
-  | "ES384" -> Some ES384
-  (* RFC 9864 replaces the name "EdDSA" with "Ed25519". Only Ed25519 keys are
-     supported, so both names mean the same key and signature here. *)
-  | "EdDSA" | "Ed25519" -> Some EdDSA
-  | _ -> None
-
 let assoc_string fields key =
   match List.assoc_opt key fields with Some (`String s) -> Some s | _ -> None
 
@@ -161,7 +220,27 @@ let parse_ec ~malformed ~size pub_of_octets fields =
   let* y = coordinate "y" in
   pub_of_octets ("\x04" ^ x ^ y) |> Result.map_error (fun _ -> malformed)
 
-let parse_key fields =
+let alg_misfit = "key with an alg that does not fit its type or curve"
+
+(* RFC 9964 section 3: an AKP key needs an "alg", and a public one must not
+   contain "priv". *)
+let parse_akp ~alg fields =
+  let* alg = Option.to_result ~none:"AKP key without an alg" alg in
+  let* { public_key_size; _ } =
+    Option.to_result ~none:alg_misfit (ml_dsa alg)
+  in
+  let* () =
+    require "AKP key that contains a private key"
+      (not (List.mem_assoc "priv" fields))
+  in
+  let* raw = decoded_member ~malformed:"malformed AKP key" fields "pub" in
+  let* () =
+    require "AKP key with a wrong length for its alg"
+      (String.length raw = public_key_size)
+  in
+  Ok raw
+
+let parse_key ~alg fields =
   match (assoc_string fields "kty", assoc_string fields "crv") with
   | Some "RSA", _ -> parse_rsa fields |> Result.map (fun pub -> `Rsa pub)
   | Some "EC", Some "P-256" ->
@@ -180,6 +259,7 @@ let parse_key fields =
       Mirage_crypto_ec.Ed25519.pub_of_octets raw
       |> Result.map_error (fun _ -> malformed)
       |> Result.map (fun pub -> `Ed25519 pub)
+  | Some "AKP", _ -> parse_akp ~alg fields |> Result.map (fun pub -> `Akp pub)
   | _ -> Error "key with an unsupported type or curve"
 
 (* RFC 7517 section 4.3: the values must not repeat and must agree with "use".
@@ -202,16 +282,17 @@ let key_ops_allow_verify ~use fields =
   | Some _ -> false
 
 (* The key type and curve that each algorithm needs (RFC 7518 section 3.1, RFC
-   8037 section 3.1, RFC 9864 section 2.2). *)
+   8037 section 3.1, RFC 9864 section 2.2, RFC 9964 section 5). *)
 let key_fits_alg alg key =
   match (alg, key) with
   | (RS256 | PS256), `Rsa _
   | ES256, `P256 _
   | ES384, `P384 _
-  | EdDSA, `Ed25519 _ ->
+  | EdDSA, `Ed25519 _
+  | (ML_DSA_44 | ML_DSA_65 | ML_DSA_87), `Akp _ ->
       true
-  | ( (RS256 | PS256 | ES256 | ES384 | EdDSA),
-      (`Rsa _ | `P256 _ | `P384 _ | `Ed25519 _) ) ->
+  | ( (RS256 | PS256 | ES256 | ES384 | EdDSA | ML_DSA_44 | ML_DSA_65 | ML_DSA_87),
+      (`Rsa _ | `P256 _ | `P384 _ | `Ed25519 _ | `Akp _) ) ->
       false
 
 (* RFC 8725 section 3.1: a key is used with one algorithm only. An RSA key fits
@@ -221,7 +302,7 @@ let rsa_alg_conflict ~policy (jwks : jwks) (jwk : jwk) =
   let same_modulus (pub : Mirage_crypto_pk.Rsa.pub) (other : jwk) =
     match other.key with
     | `Rsa other -> Z.equal other.n pub.n
-    | `P256 _ | `P384 _ | `Ed25519 _ -> false
+    | `P256 _ | `P384 _ | `Ed25519 _ | `Akp _ -> false
   in
   match (jwk.key, jwk.alg) with
   | `Rsa _, None when Policy.(allows policy RS256 && allows policy PS256) ->
@@ -234,7 +315,15 @@ let rsa_alg_conflict ~policy (jwks : jwks) (jwk : jwk) =
                 && Option.fold ~none:false ~some:(( <> ) alg) other.alg)
               jwks ->
       Some "RSA key published for more than one algorithm"
-  | (`Rsa _ | `P256 _ | `P384 _ | `Ed25519 _), _ -> None
+  | (`Rsa _ | `P256 _ | `P384 _ | `Ed25519 _ | `Akp _), _ -> None
+
+(* Why a policy does not use a key that could be read. *)
+let excluded_by_policy ~policy jwks (jwk : jwk) =
+  match (jwk.key, jwk.alg) with
+  | `Akp _, Some alg when Policy.allows policy alg -> None
+  | `Akp _, _ -> Some "AKP key with an alg that the policy does not allow"
+  | (`Rsa _ | `P256 _ | `P384 _ | `Ed25519 _), _ ->
+      rsa_alg_conflict ~policy jwks jwk
 
 module Key_set = struct
   type skipped = { kid : string option; reason : string }
@@ -268,9 +357,9 @@ module Key_set = struct
       | Some name ->
           alg_of_string name |> Option.map Option.some |> member_or unsupported
     in
-    let* key = parse_key fields in
+    let* key = parse_key ~alg fields in
     let* () =
-      require "key with an alg that does not fit its type or curve"
+      require alg_misfit
         (Option.fold ~none:true ~some:(fun alg -> key_fits_alg alg key) alg)
     in
     Ok { kid; alg; key }
@@ -309,7 +398,7 @@ module Key_set = struct
     let usable, conflicts =
       List.partition_map
         (fun (jwk : jwk) ->
-          match rsa_alg_conflict ~policy usable jwk with
+          match excluded_by_policy ~policy usable jwk with
           | None -> Left jwk
           | Some reason -> Right { kid = jwk.kid; reason })
         usable
@@ -346,9 +435,13 @@ let false_if_refused verify =
   try verify ()
   with Mirage_crypto_pk.Rsa.Insufficient_key | Invalid_argument _ -> false
 
-let verify_with_jwk ~alg ~signing_input ~signature (jwk : jwk) =
+let verify_with_jwk ?(external_verifiers = []) ~alg ~signing_input ~signature
+    (jwk : jwk) =
   let alg_compatible =
-    match jwk.alg with None -> true | Some declared -> declared = alg
+    match (jwk.alg, jwk.key) with
+    | Some declared, _ -> declared = alg
+    | None, `Akp _ -> false
+    | None, (`Rsa _ | `P256 _ | `P384 _ | `Ed25519 _) -> true
   in
   if not alg_compatible then false
   else
@@ -379,8 +472,17 @@ let verify_with_jwk ~alg ~signing_input ~signature (jwk : jwk) =
         if String.length signature <> 64 then false
         else
           Mirage_crypto_ec.Ed25519.verify ~key:pub signature ~msg:signing_input
-    | ( (RS256 | PS256 | ES256 | ES384 | EdDSA),
-        (`Rsa _ | `P256 _ | `P384 _ | `Ed25519 _) ) ->
+    | (ML_DSA_44 | ML_DSA_65 | ML_DSA_87), `Akp public_key -> (
+        match (ml_dsa alg, External_verifier.find external_verifiers alg) with
+        | Some { public_key_size; signature_size; _ }, Some verifier ->
+            String.length public_key = public_key_size
+            && String.length signature = signature_size
+            && External_verifier.run verifier ~public_key ~signature
+                 ~message:signing_input
+        | _, None | None, _ -> false)
+    | ( ( RS256 | PS256 | ES256 | ES384 | EdDSA | ML_DSA_44 | ML_DSA_65
+        | ML_DSA_87 ),
+        (`Rsa _ | `P256 _ | `P384 _ | `Ed25519 _ | `Akp _) ) ->
         false
 
 let json_float_opt = function
@@ -449,7 +551,8 @@ let read_token ~policy token =
 let precheck_token ?(policy = Policy.default) token =
   Result.map ignore (read_token ~policy token)
 
-let verify_signature ~policy ~jwks { alg; kid; signing_input; signature; _ } =
+let verify_signature ~external_verifiers ~policy ~jwks
+    { alg; kid; signing_input; signature; _ } =
   let candidates =
     match kid with
     | Some _ -> List.filter (fun (jwk : jwk) -> jwk.kid = kid) jwks
@@ -459,8 +562,9 @@ let verify_signature ~policy ~jwks { alg; kid; signing_input; signature; _ } =
   else if
     List.exists
       (fun jwk ->
-        Option.is_none (rsa_alg_conflict ~policy jwks jwk)
-        && verify_with_jwk ~alg ~signing_input ~signature jwk)
+        Option.is_none (excluded_by_policy ~policy jwks jwk)
+        && verify_with_jwk ~external_verifiers ~alg ~signing_input ~signature
+             jwk)
       candidates
   then Ok ()
   else Error Invalid_signature
@@ -560,9 +664,18 @@ let verify_claims ~expected_issuer ~expected_audience ~expected_nonce ~now_s
                         | _ -> Error Nonce_mismatch))))
 
 let verify_id_token ~jwks ~expected_issuer ~expected_audience ~expected_nonce
-    ~now_s ?(clock_skew_s = 60.0) ?(policy = Policy.default) token =
+    ~now_s ?(clock_skew_s = 60.0) ?(policy = Policy.default)
+    ?(external_verifiers = []) token =
   let* token = read_token ~policy token in
-  let* () = verify_signature ~policy ~jwks token in
+  let* () =
+    match ml_dsa token.alg with
+    | Some { name; _ }
+      when Option.is_none (External_verifier.find external_verifiers token.alg)
+      ->
+        Error (Forbidden_algorithm name)
+    | Some _ | None -> Ok ()
+  in
+  let* () = verify_signature ~external_verifiers ~policy ~jwks token in
   verify_claims ~expected_issuer ~expected_audience ~expected_nonce ~now_s
     ~clock_skew_s token.claims
 

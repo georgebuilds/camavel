@@ -4345,11 +4345,12 @@
         {
           "module": "Camavel_driver_oauth.Jwk_verify",
           "mliPath": "drivers/oauth/lib/jwk_verify.mli",
-          "normalizedSha256": "153c266a2ac3209f2e222676db9eaaf042368432c9f8e9b903ca96f107b7cd39",
+          "normalizedSha256": "f66a87bebaefc0f4d04ad2f8bb31b48c54ba47ba2cb9263b14eda181c0002325",
           "declarations": [
-            "type alg = | RS256 | PS256 | ES256 | ES384 | EdDSA",
+            "type alg = | RS256 | PS256 | ES256 | ES384 | EdDSA | ML_DSA_44 | ML_DSA_65 | ML_DSA_87",
             "module Policy : sig ... end",
-            "type jwk = { kid : string option; alg : alg option; key : [ `Rsa of Mirage_crypto_pk.Rsa.pub | `P256 of Mirage_crypto_ec.P256.Dsa.pub | `P384 of Mirage_crypto_ec.P384.Dsa.pub | `Ed25519 of Mirage_crypto_ec.Ed25519.pub ]; }",
+            "module External_verifier : sig ... end",
+            "type jwk = { kid : string option; alg : alg option; key : [ `Rsa of Mirage_crypto_pk.Rsa.pub | `P256 of Mirage_crypto_ec.P256.Dsa.pub | `P384 of Mirage_crypto_ec.P384.Dsa.pub | `Ed25519 of Mirage_crypto_ec.Ed25519.pub | `Akp of string ]; }",
             "type jwks = jwk list",
             "type verified_claims = { iss : string; sub : string; aud : string list; exp : float; iat : float option; nonce : string option; email : string option; email_verified : bool; name : string option; picture : string option; raw : Yojson.Safe.t; }",
             "type verify_error = | Malformed_jwt of string | Forbidden_algorithm of string | Unknown_kid of string option | Invalid_signature | Issuer_mismatch of { expected : string; actual : string } | Audience_mismatch of { expected : string; actual : string list } | Azp_mismatch of { expected : string; actual : string option } | Token_expired of { exp : float; now : float } | Token_not_yet_valid of { nbf : float; now : float } | Nonce_mismatch | Missing_claim of string",
@@ -4357,14 +4358,14 @@
             "module Key_set : sig ... end",
             "val parse_jwks_json : Yojson.Safe.t -> (jwks, string) result",
             "val precheck_token : ?policy:Policy.t -> string -> (unit, verify_error) result",
-            "val verify_id_token : jwks:jwks -> expected_issuer:string -> expected_audience:string -> expected_nonce:string -> now_s:float -> ?clock_skew_s:float -> ?policy:Policy.t -> string -> (verified_claims, verify_error) result",
+            "val verify_id_token : jwks:jwks -> expected_issuer:string -> expected_audience:string -> expected_nonce:string -> now_s:float -> ?clock_skew_s:float -> ?policy:Policy.t -> ?external_verifiers:External_verifier.t list -> string -> (verified_claims, verify_error) result",
             "module For_tests : sig ... end"
           ]
         },
         {
           "module": "Camavel_driver_oauth.Oauth_client",
           "mliPath": "drivers/oauth/lib/oauth_client.mli",
-          "normalizedSha256": "f0109a0c5868ffab5044b8ac0d7fcc87a87dd8d50e46fb9b5d00399deec607e7",
+          "normalizedSha256": "b5a04720458e8f6dc300f4f5bded46066f9c75379d841efff3043bf27067d5bd",
           "declarations": [
             "type mode = Login | Link_existing_account",
             "type token_set = { access_token : Camavel.Secret.t; token_type : string; expires_in_s : int option; refresh_token : Camavel.Secret.t option; id_token : Camavel.Secret.t option; scope : string option; }",
@@ -4374,7 +4375,7 @@
             "val pp_profile : Format.formatter -> profile -> unit",
             "val pp_error : Format.formatter -> error -> unit",
             "type t",
-            "val create : net:[> `Generic ] Eio.Net.ty Eio.Resource.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> ?https: (Uri.t -> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t -> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t) -> ?state_ttl_s:int -> Provider.config -> t",
+            "val create : net:[> `Generic ] Eio.Net.ty Eio.Resource.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> ?https: (Uri.t -> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t -> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t) -> ?state_ttl_s:int -> ?external_verifiers:Jwk_verify.External_verifier.t list -> Provider.config -> t",
             "val begin_authorization : t -> session:Camavel_http.Session.t -> ?mode:mode -> ?redirect_to:string -> unit -> Camavel_http.Response.t",
             "val complete_callback : t -> session:Camavel_http.Session.t -> Camavel_http.Request.t -> (profile * mode * string option, error) result",
             "module For_tests : sig ... end"

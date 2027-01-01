@@ -22,9 +22,10 @@ A subject is a case-sensitive string, and OpenID Connect Core section 5.3.2 requ
 ## Provider names
 
 - `Provider.oidc_discover` and `Camavel_socialite.Provider.custom` refuse `google` and `github`. `Oauth_client.create` refuses them in a record of another kind.
-- `Oauth_client.create` and `Camavel_socialite.create` bind each name to one identity source until the process ends. The source is the issuer, or the `userinfo_endpoint` when ID tokens are not used. The state is global to the process, because Camavel does not have a list of providers, and a check that an application must call would miss the applications that need it.
+- `Oauth_client.create` and `Camavel_socialite.create` bind each name to one identity source until the process ends. The source is the issuer, or the `userinfo_endpoint` together with the `token_endpoint` when ID tokens are not used. The token endpoint is included because several token services can share one UserInfo endpoint. The two kinds are tagged, so an issuer and a UserInfo endpoint with one URL are different sources. The state is global to the process, because Camavel does not have a list of providers, and a check that an application must call would miss the applications that need it.
 - The same name and source can be used again, for example with another client ID, because the subjects then come from one issuer.
-- Configurations with `allow_insecure_http_for_tests` are left out of the comparison. Test suites start local providers on new ports under one name.
+- A source on a loopback address over plain HTTP is left out of the comparison when `allow_insecure_http_for_tests` is set, because test suites start local providers on new ports under one name. The callback address does not matter. A source on another host is always compared.
+- A restart clears the names. It does not make stored rows safe for another provider.
 - The database schema did not change. A changed issuer behind an existing name, and two processes with one database, are therefore not detected. The section "Give each provider its own name" of the social login guide lists all such cases.
 
 ## Accounts stored by earlier releases

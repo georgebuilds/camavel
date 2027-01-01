@@ -89,9 +89,10 @@ val create :
 
     Each provider ID belongs to one provider, because applications find accounts
     by it and the user ID. Raises [Invalid_argument] when an earlier call in
-    this process used the same ID with another [userinfo_endpoint]. The same
-    provider can be used again. Plain [http] endpoints, which are only for
-    tests, are left out of this check. *)
+    this process used the same ID with another [userinfo_endpoint] or
+    [token_endpoint]. The same provider can be used again. Providers on a
+    loopback address over plain [http], which are only for tests, are left out
+    of this check. *)
 
 val provider : t -> Provider.t
 

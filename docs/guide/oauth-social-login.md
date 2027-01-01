@@ -132,7 +132,8 @@ Ask the provider to correct such subjects. If the person had an account before t
 Accounts are found by the provider name (`provider_id`) and the subject. A subject is unique only at its own provider, so two providers with the same name could open the same account. From 0.4.0, Camavel refuses this where it can detect it:
 
 - `Provider.oidc_discover` returns an error for the names `google` and `github`, which belong to the built-in providers. `Camavel_socialite.Provider.custom` does the same.
-- `Oauth_client.create` raises `Invalid_argument` when the process already used the name for another issuer, or for another `userinfo_endpoint` when the configuration does not use ID tokens. It also refuses a record that gives `google` or `github` to another provider. `Camavel_socialite.create` compares the `userinfo_endpoint`.
+- `Oauth_client.create` raises `Invalid_argument` when the process already used the name for another provider. It compares the issuer, or the `userinfo_endpoint` and the `token_endpoint` when the configuration does not use ID tokens. It also refuses a record that gives `google` or `github` to another provider.
+- `Camavel_socialite.create` compares the `userinfo_endpoint` and the `token_endpoint`. Two token services can share one `userinfo_endpoint`, so they need two names.
 
 Create all clients when the application starts, so that it stops there and not during a sign-in. You can create several clients with one name for the same provider. If each of your customers has an own provider, give each one its own name, also when they use separate databases.
 
@@ -142,7 +143,9 @@ Camavel cannot detect these cases, so check them yourself:
 - Two applications or processes share one database and use one name for different providers.
 - One application uses a name in `camavel_socialite` and in `camavel_driver_oauth` for different providers.
 - A `Custom_fetcher` reads users from another place than the `userinfo_endpoint` of its provider.
-- A configuration sets `allow_insecure_http_for_tests`, or a `camavel_socialite` provider has a plain `http` `userinfo_endpoint`. Test suites often start local providers with the same name, so the comparison leaves these out.
+- A provider on `localhost`, `127.0.0.1`, or `::1` uses plain `http`, which needs `allow_insecure_http_for_tests`. Test suites often start local providers with the same name, so the comparison leaves these out. A local callback address alone does not turn the check off.
+
+The names are remembered only until the process ends. After a restart, Camavel accepts a name for a different provider, but the stored accounts still belong to the earlier one. Before you use a name for another provider, follow [the steps on the upgrade page](/guide/upgrading#provider-names).
 
 ## Authorization, callback, and takeover-safe linking
 

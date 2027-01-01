@@ -922,14 +922,17 @@ let test_one_provider_for_each_id () =
   let client = Client.Fake.client (Client.Fake.make ()) in
   let client_secret = secret_exn "names-secret" in
   let redirect_uri = Uri.of_string "https://app.example.test/cb" in
-  let custom ?(scheme = "https") ?(client_id = "names") id host =
+  let custom ?(scheme = "https") ?(client_id = "names") ?token_endpoint
+      ?(redirect_uri = redirect_uri) ?(test = scheme = "http") id host =
     let endpoint path =
       Uri.of_string (Printf.sprintf "%s://%s/%s" scheme host path)
     in
+    let token_endpoint =
+      Option.fold ~none:(endpoint "token") ~some:Uri.of_string token_endpoint
+    in
     Socialite.Provider.custom ~id ~client_id ~client_secret ~redirect_uri
-      ~authorization_endpoint:(endpoint "auth")
-      ~token_endpoint:(endpoint "token") ~userinfo_endpoint:(endpoint "me")
-      ~allow_insecure_http_for_tests:(scheme = "http") ()
+      ~authorization_endpoint:(endpoint "auth") ~token_endpoint
+      ~userinfo_endpoint:(endpoint "me") ~allow_insecure_http_for_tests:test ()
   in
   let create provider =
     match Socialite.create ~client (Result.get_ok provider) with
@@ -942,17 +945,44 @@ let test_one_provider_for_each_id () =
   check "first" "created" (custom "names-a" "one.example.test");
   check "same provider again" "created"
     (custom ~client_id:"other" "names-a" "one.example.test");
+  let refused ?token_endpoint base =
+    Printf.sprintf
+      "Camavel_socialite.create: provider id \"names-a\" is already used for \
+       the userinfo endpoint https://one.example.test/me with the token \
+       endpoint https://one.example.test/token. Give the userinfo endpoint \
+       %s/me with the token endpoint %s another id, because accounts are found \
+       by this id"
+      base
+      (Option.value ~default:(base ^ "/token") token_endpoint)
+  in
   check "another provider"
-    "Camavel_socialite.create: provider id \"names-a\" is already used for \
-     https://one.example.test/me. Give https://two.example.test/me another id, \
-     because accounts are found by this id"
+    (refused "https://two.example.test")
     (custom "names-a" "two.example.test");
+  let token_endpoint = "https://two.example.test/token" in
+  check "two token endpoints with one userinfo endpoint"
+    (refused "https://one.example.test" ~token_endpoint)
+    (custom ~token_endpoint "names-a" "one.example.test");
+  check "another provider with a local callback"
+    (refused "https://two.example.test")
+    (custom ~test:true
+       ~redirect_uri:(Uri.of_string "http://localhost:8000/cb")
+       "names-a" "two.example.test");
+  List.iter
+    (fun host ->
+      check
+        ("http on another host " ^ host)
+        (refused (Uri.to_string (Uri.of_string ("http://" ^ host))))
+        (custom ~scheme:"http" "names-a" host))
+    [ "one.example.test"; "127.0.0.1.example.test" ];
+  check "local userinfo endpoint with a real token endpoint"
+    (refused "http://127.0.0.1:1001" ~token_endpoint)
+    (custom ~scheme:"http" ~token_endpoint "names-a" "127.0.0.1:1001");
   check "another id" "created" (custom "names-b" "two.example.test");
   List.iter
     (fun host ->
       check ("test provider " ^ host) "created"
         (custom ~scheme:"http" "names-a" host))
-    [ "127.0.0.1:1001"; "127.0.0.1:1002" ];
+    [ "127.0.0.1:1001"; "127.0.0.1:1002"; "localhost:1003"; "[::1]:1004" ];
   List.iter
     (fun id ->
       match custom id "one.example.test" with

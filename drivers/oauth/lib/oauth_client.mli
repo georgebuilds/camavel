@@ -63,10 +63,11 @@ val create :
     Each [provider_id] belongs to one provider, because accounts are found by it
     and the subject. Raises [Invalid_argument] when an earlier call in this
     process used the same [provider_id] with another issuer (or another
-    [userinfo_endpoint], when the configuration does not use ID tokens), or when
-    the configuration of another provider uses ["google"] or ["github"]. The
-    same provider can be used again. The first check leaves out configurations
-    with [allow_insecure_http_for_tests].
+    [userinfo_endpoint] or [token_endpoint], when the configuration does not use
+    ID tokens), or when the configuration of another provider uses ["google"] or
+    ["github"]. The same provider can be used again. The first check leaves out
+    a provider on a loopback address over plain HTTP, which needs
+    [allow_insecure_http_for_tests].
 
     [external_verifiers] (default [[]]) connects ML-DSA implementations that the
     application supplies, see {!Jwk_verify.External_verifier}. A verifier is

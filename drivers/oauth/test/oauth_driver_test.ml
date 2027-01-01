@@ -3486,26 +3486,89 @@ let test_one_provider_for_each_name () =
       name owner other
   in
   let one = "https://one.test" and two = "https://two.test" in
+  let issuer url = "the issuer " ^ url in
+  let userinfo ?(token = Uri.to_string github.endpoints.token_endpoint) url =
+    Printf.sprintf "the UserInfo endpoint %s with the token endpoint %s" url
+      token
+  in
+  let local_test config =
+    { config with Provider.allow_insecure_http_for_tests = true }
+  in
+  let with_token_endpoint url (config : Provider.config) =
+    {
+      config with
+      endpoints = { config.endpoints with token_endpoint = Uri.of_string url };
+    }
+  in
   check "first" "created" (oidc "names-a" one);
   check "same provider again" "created" (oidc ~client_id:"id2" "names-a" one);
-  check "another issuer" (used "names-a" one two) (oidc "names-a" two);
+  check "another issuer"
+    (used "names-a" (issuer one) (issuer two))
+    (oidc "names-a" two);
   check "the first stays" "created" (oidc "names-a" one);
   check "another name" "created" (oidc "names-b" two);
   check "without ID tokens" "created"
     (without_id_token "names-c" "https://one.test/me" github);
   check "another UserInfo endpoint"
-    (used "names-c" "https://one.test/me" "https://two.test/me")
+    (used "names-c"
+       (userinfo "https://one.test/me")
+       (userinfo "https://two.test/me"))
     (without_id_token "names-c" "https://two.test/me" github);
   check "one provider, with and without ID tokens"
-    (used "names-a" one "https://one.test/me")
+    (used "names-a" (issuer one)
+       (userinfo "https://one.test/me"
+          ~token:(Uri.to_string google.endpoints.token_endpoint)))
     (without_id_token "names-a" "https://one.test/me" google);
+  check "an issuer and a UserInfo endpoint with one URL"
+    (used "names-a" (issuer one) (userinfo one))
+    (without_id_token "names-a" one github);
+  check "two token endpoints with one UserInfo endpoint"
+    (used "names-c"
+       (userinfo "https://one.test/me")
+       (userinfo "https://one.test/me" ~token:"https://two.test/token"))
+    (without_id_token "names-c" "https://one.test/me" github
+    |> with_token_endpoint "https://two.test/token");
   List.iter
-    (fun issuer ->
+    (fun url ->
+      check ("test issuer " ^ url) "created" (local_test (oidc "names-a" url));
       check
-        ("test provider " ^ issuer)
+        ("test UserInfo endpoint " ^ url)
         "created"
-        { (oidc "names-a" issuer) with allow_insecure_http_for_tests = true })
-    [ "http://127.0.0.1:1001"; "http://127.0.0.1:1002" ];
+        (without_id_token "names-a" url github
+        |> with_token_endpoint url |> local_test))
+    [
+      "http://127.0.0.1:1001";
+      "http://127.0.0.1:1002";
+      "http://localhost:1003";
+      "http://[::1]:1004";
+    ];
+  (* Only a local source is a test. A local callback is not enough. *)
+  check "https issuer with a local callback"
+    (used "names-a" (issuer one) (issuer two))
+    (local_test
+       {
+         (oidc "names-a" two) with
+         redirect_uri = Uri.of_string "http://localhost:8000/callback";
+       });
+  List.iter
+    (fun url ->
+      check
+        ("http issuer on another host " ^ url)
+        (used "names-a" (issuer one) (issuer url))
+        (local_test (oidc "names-a" url)))
+    [
+      "http://one.test";
+      "http://127.0.0.1.one.test";
+      "http://localhost.one.test";
+    ];
+  check "local issuer without the setting"
+    (used "names-a" (issuer one) (issuer "http://127.0.0.1:1001"))
+    (oidc "names-a" "http://127.0.0.1:1001");
+  check "local UserInfo endpoint with a real token endpoint"
+    (used "names-c"
+       (userinfo "https://one.test/me")
+       (userinfo "http://127.0.0.1:1001"))
+    (local_test (without_id_token "names-c" "http://127.0.0.1:1001" github));
   check "google" "created" google;
   check "github" "created" github;
   check "two presets of one provider" "created"

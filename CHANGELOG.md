@@ -9,10 +9,21 @@ Camavel follows pre-1.0 Semantic Versioning across all eighteen opam packages, w
 ### Upgrade
 
 - **OAuth driver types:** `Jwk_verify.alg` has a new `ES384` constructor and `Jwk_verify.jwk` keys can be `` `P384 ``. Code that matches either type exhaustively needs a new case. Applications that only call `Oauth_client` do not change.
+- **OAuth provider configuration:** `Provider.config` has a new `id_token_policy` field. Code that builds the record itself must set it, for example to `Jwk_verify.Policy.default`. Code that uses `Provider.github`, `google`, `oidc_discover`, or the `decode_*` functions does not change.
+- **Sign-in now refuses these inputs**, which earlier releases accepted:
+  - ID tokens signed with an RSA key shorter than 2048 bits. The provider must publish a longer key.
+  - ID tokens with a `crit` header, including an empty or malformed one. Camavel does not implement any critical extension.
+  - ID tokens whose `kid` header is not a string, including `null`.
+  - ID tokens signed with a provider key whose `key_ops` does not contain `verify`, or whose own `kid` is not a string.
 
 ### Added
 
 - `camavel_driver_oauth` verifies `ES384` ID tokens with P-384 keys, so sign-in keeps working when a provider moves away from P-256. The accepted algorithms are now `RS256`, `ES256`, `ES384`, and `EdDSA`.
+- `Provider.google` and `Provider.oidc_discover` accept `?id_token_policy`, which limits the ID token algorithms of one provider. Without it, all four stay accepted. See [Limit the algorithms of a provider](docs/guide/oauth-social-login.md#limit-the-algorithms-of-a-provider).
+
+### Changed
+
+- `camavel_driver_oauth` skips a provider key that it cannot use and keeps the provider's other keys available. Before, one malformed RSA, P-256, or Ed25519 key stopped sign-in for the whole provider. A token signed by a skipped key is refused.
 
 ### Fixed
 

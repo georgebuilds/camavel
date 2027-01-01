@@ -6,6 +6,21 @@
 
 type alg = RS256 | ES256 | ES384 | EdDSA
 
+(** The algorithms that are accepted from one provider. Unsigned and [HS*]
+    tokens cannot be allowed, because {!type-alg} does not contain them. *)
+module Policy : sig
+  type t
+
+  val default : t
+  (** [RS256], [ES256], [ES384], and [EdDSA]. An algorithm that a later release
+      adds is not included automatically. *)
+
+  val of_algs : alg list -> (t, [ `Empty ]) result
+  (** Accepts only the listed algorithms. *)
+
+  val allows : t -> alg -> bool
+end
+
 type jwk = {
   kid : string option;
   alg : alg option;
@@ -48,9 +63,13 @@ type verify_error =
 val pp_verify_error : Format.formatter -> verify_error -> unit
 
 val parse_jwks_json : Yojson.Safe.t -> (jwks, string) result
-(** Reads the supported signing keys of a JWKS. Skips keys with another [use],
-    an unsupported [alg] or curve, and P-384 keys that are malformed or declare
-    an [alg] other than [ES384]. *)
+(** Reads the usable signing keys of a JWKS. As RFC 7517 section 5 recommends, a
+    key that cannot be used is skipped, and the other keys stay available. That
+    covers keys that are malformed, RSA keys shorter than 2048 bits, keys with
+    another [use], keys whose [key_ops] does not contain ["verify"], keys with a
+    [kid] that is not a string, and keys with an unsupported [alg] or one that
+    does not fit the key type and curve. Returns [Error] only when the document
+    does not contain a [keys] array. *)
 
 val verify_id_token :
   jwks:jwks ->
@@ -59,11 +78,14 @@ val verify_id_token :
   expected_nonce:string ->
   now_s:float ->
   ?clock_skew_s:float ->
+  ?policy:Policy.t ->
   string ->
   (verified_claims, verify_error) result
-(** Enforces [RS256 | ES256 | ES384 | EdDSA] allowlist (unconditionally
-    rejecting ["none"] and ["HS256"/"HS384"/"HS512"]), verifies cryptographic
-    signature matching JWK key type, checks [iss], [aud] (+ [azp] for
+(** Checks the token [alg] against [policy] (default {!Policy.default}) before
+    it selects a key, and returns [Forbidden_algorithm] when it is not allowed.
+    ["none"] and [HS*] are always refused. A header with [crit], or with a [kid]
+    that is not a string, is [Malformed_jwt]. Then verifies the signature with a
+    JWK whose type fits the algorithm, checks [iss], [aud] (+ [azp] for
     multi-audience), [exp]/[nbf]/[iat] within [clock_skew_s] (default [60.0]),
     and validates [nonce] via [Eqaf.equal]. *)
 

@@ -544,6 +544,7 @@ let complete_callback t ~session req =
                                                 ~expected_audience:
                                                   t.config.client_id
                                                 ~expected_nonce ~now_s
+                                                ~policy:t.config.id_token_policy
                                                 raw_id_tok
                                             with
                                             | Ok claims -> Ok claims

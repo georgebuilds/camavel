@@ -166,6 +166,50 @@ let rotate_session_after_social_login (session : Camavel_http.Session.t)
 
 `Jwk_verify` verifies `RS256` (`mirage-crypto-pk` RSA PKCS#1 v1.5 + SHA-256), `ES256` (`mirage-crypto-ec` P-256 ECDSA + SHA-256), `ES384` (from 0.4.0, `mirage-crypto-ec` P-384 ECDSA + SHA-384), and `EdDSA` (`mirage-crypto-ec` Ed25519) purely in OCaml. It rejects `"alg":"none"`, HMAC confusion (`HS256`/`HS384`/`HS512`) against asymmetric JWKS keys, expired or not-yet-valid tokens outside clock skew, audience/issuer/nonce mismatches, and fetches the JWKS again when a token has an unknown `kid` (at most once per callback).
 
-The provider chooses the ID token algorithm, so you do not configure it. The token `alg`, the key type, the curve, and the key's own `alg` must agree. For example, `ES384` requires a P-384 key, and a signature must be the 96-byte `r || s` form that JWS defines, not DER. P-384 keys that are malformed or declare another algorithm are skipped, so the provider's other keys stay available.
+The provider chooses the ID token algorithm, and Camavel accepts all four by default. The token `alg`, the key type, the curve, and the key's own `alg` must agree. For example, `ES384` requires a P-384 key, and a signature must be the 96-byte `r || s` form that JWS defines, not DER.
+
+### Limit the algorithms of a provider
+
+From 0.4.0, `Provider.google` and `Provider.oidc_discover` take an optional `~id_token_policy`. Use it when you know which algorithm a provider signs with:
+
+```ocaml
+open Camavel_driver_oauth
+
+let es384_only =
+  match Jwk_verify.Policy.of_algs [ Jwk_verify.ES384 ] with
+  | Ok policy -> policy
+  | Error `Empty -> failwith "empty policy"
+
+let configure_idp ~net ~clock ~https ~client_secret =
+  Provider.oidc_discover ~net ~clock ~https ~name:"idp"
+    ~issuer:"https://idp.example.com"
+    ~client_id:"client-id" ~client_secret
+    ~redirect_uri:(Uri.of_string "https://app.example.com/auth/idp/callback")
+    ~id_token_policy:es384_only ()
+```
+
+A token with another algorithm fails with `Id_token_verification_failed (Forbidden_algorithm _)` before Camavel selects a key. To limit a configuration from `Provider.decode_google`, replace its field: `{ config with id_token_policy }`.
+
+- Sign-in stops when the provider changes to an algorithm that the policy does not list, so add the new algorithm before the provider changes.
+- The algorithms that a discovery document advertises do not change the policy.
+- An algorithm that a later Camavel release adds is not in `Policy.default` unless its changelog entry says so.
+- GitHub sign-in does not use ID tokens, so the policy does not affect it.
+
+### Tokens and keys that are refused
+
+From 0.4.0, Camavel refuses a token when its header has:
+
+- a `crit` member. Camavel does not implement any critical extension, so every value is refused, including an empty list.
+- a `kid` that is not a string.
+
+It skips a provider key, and keeps the other keys available, when the key:
+
+- is malformed;
+- is an RSA key shorter than 2048 bits;
+- has a `use` other than `sig`, or a `key_ops` list without `verify`;
+- has a `kid` that is not a string;
+- declares an `alg` that is unsupported or does not fit the key type and curve.
+
+A token that a skipped key signed is refused, normally with `Unknown JWK kid`. If you see that error for a `kid` that the provider does publish, check the key against this list.
 
 Browse the full module signatures in the <a :href="withBase('/api/camavel_driver_oauth/index.html')" target="_self"><code>camavel_driver_oauth</code> API reference</a>.

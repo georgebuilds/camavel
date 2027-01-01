@@ -2,6 +2,16 @@
 
 type alg = RS256 | ES256 | ES384 | EdDSA
 
+module Policy = struct
+  type t = alg list
+
+  (* Written out on purpose: a new algorithm is not accepted from every provider
+     until someone adds it here. *)
+  let default = [ RS256; ES256; ES384; EdDSA ]
+  let of_algs = function [] -> Error `Empty | algs -> Ok algs
+  let allows t alg = List.mem alg t
+end
+
 type jwk = {
   kid : string option;
   alg : alg option;
@@ -97,126 +107,111 @@ let alg_of_string = function
 let assoc_string fields key =
   match List.assoc_opt key fields with Some (`String s) -> Some s | _ -> None
 
-(* An unusable P-384 key is skipped, as RFC 7517 section 5 recommends, so that it
-   cannot make the other keys of a provider unavailable. *)
-let parse_p384 fields =
-  let coordinate name =
-    match Option.map b64url_decode (assoc_string fields name) with
-    | Some (Ok raw) -> Result.to_option (pad_left ~size:48 raw)
-    | Some (Error _) | None -> None
+(* [None] when the member is present but is not a string, so that a malformed
+   value is not mistaken for an absent one. *)
+let optional_string fields key =
+  match List.assoc_opt key fields with
+  | None -> Some None
+  | Some (`String s) -> Some (Some s)
+  | Some _ -> None
+
+(* RFC 7518 section 3.3 *)
+let rsa_min_bits = 2048
+
+let rsa_long_enough (pub : Mirage_crypto_pk.Rsa.pub) =
+  Z.numbits pub.n >= rsa_min_bits
+
+let ( let* ) = Option.bind
+let require condition = if condition then Some () else None
+
+let decoded_member fields name =
+  let* encoded = assoc_string fields name in
+  Result.to_option (b64url_decode encoded)
+
+let parse_rsa fields =
+  let* n = decoded_member fields "n" in
+  let* e = decoded_member fields "e" in
+  let* pub =
+    Mirage_crypto_pk.Rsa.pub ~e:(z_of_big_endian_bytes e)
+      ~n:(z_of_big_endian_bytes n)
+    |> Result.to_option
   in
-  match (coordinate "x", coordinate "y") with
-  | Some x, Some y ->
-      Result.to_option
-        (Mirage_crypto_ec.P384.Dsa.pub_of_octets ("\x04" ^ x ^ y))
+  let* () = require (rsa_long_enough pub) in
+  Some pub
+
+(* The uncompressed SEC 1 form of the point in "x" and "y". *)
+let ec_point ~size fields =
+  let coordinate name =
+    let* raw = decoded_member fields name in
+    Result.to_option (pad_left ~size raw)
+  in
+  let* x = coordinate "x" in
+  let* y = coordinate "y" in
+  Some ("\x04" ^ x ^ y)
+
+let parse_key fields =
+  match (assoc_string fields "kty", assoc_string fields "crv") with
+  | Some "RSA", _ -> Option.map (fun pub -> `Rsa pub) (parse_rsa fields)
+  | Some "EC", Some "P-256" ->
+      let* point = ec_point ~size:32 fields in
+      Mirage_crypto_ec.P256.Dsa.pub_of_octets point
+      |> Result.to_option
+      |> Option.map (fun pub -> `P256 pub)
+  | Some "EC", Some "P-384" ->
+      let* point = ec_point ~size:48 fields in
+      Mirage_crypto_ec.P384.Dsa.pub_of_octets point
+      |> Result.to_option
+      |> Option.map (fun pub -> `P384 pub)
+  | Some "OKP", Some "Ed25519" ->
+      let* raw = decoded_member fields "x" in
+      Mirage_crypto_ec.Ed25519.pub_of_octets raw
+      |> Result.to_option
+      |> Option.map (fun pub -> `Ed25519 pub)
   | _ -> None
 
+let key_ops_allow_verify fields =
+  match List.assoc_opt "key_ops" fields with
+  | None -> true
+  | Some (`List ops) ->
+      List.for_all (function `String _ -> true | _ -> false) ops
+      && List.mem (`String "verify") ops
+  | Some _ -> false
+
+(* The key type and curve that each algorithm needs (RFC 7518 section 3.1, RFC
+   8037 section 3.1). *)
+let key_fits_alg alg key =
+  match (alg, key) with
+  | RS256, `Rsa _ | ES256, `P256 _ | ES384, `P384 _ | EdDSA, `Ed25519 _ -> true
+  | (RS256 | ES256 | ES384 | EdDSA), (`Rsa _ | `P256 _ | `P384 _ | `Ed25519 _)
+    ->
+      false
+
+(* [None] for a key that cannot verify a token here, whether it is malformed,
+   too weak, or meant for something else. *)
 let parse_single_jwk = function
-  | `Assoc fields -> (
-      let use_ok =
-        match List.assoc_opt "use" fields with
-        | None -> true
-        | Some (`String "sig") -> true
-        | Some _ -> false
+  | `Assoc fields ->
+      let* use = optional_string fields "use" in
+      let* () = require (Option.value ~default:"sig" use = "sig") in
+      let* () = require (key_ops_allow_verify fields) in
+      let* kid = optional_string fields "kid" in
+      let* declared = optional_string fields "alg" in
+      let* alg =
+        match declared with
+        | None -> Some None
+        | Some name -> Option.map Option.some (alg_of_string name)
       in
-      if not use_ok then Ok None
-      else
-        let alg_res =
-          match List.assoc_opt "alg" fields with
-          | None -> Ok None
-          | Some (`String raw_alg) -> (
-              match alg_of_string raw_alg with
-              | Some a -> Ok (Some a)
-              | None -> Error `Unsupported_alg)
-          | Some _ -> Error `Unsupported_alg
-        in
-        let is_p384 =
-          assoc_string fields "kty" = Some "EC"
-          && assoc_string fields "crv" = Some "P-384"
-        in
-        match alg_res with
-        | Error `Unsupported_alg -> Ok None
-        (* ES384 and P-384 belong together (RFC 7518 section 3.4). *)
-        | Ok (Some ES384) when not is_p384 -> Ok None
-        | Ok (Some (RS256 | ES256 | EdDSA)) when is_p384 -> Ok None
-        | Ok alg -> (
-            let kid = assoc_string fields "kid" in
-            match assoc_string fields "kty" with
-            | Some "RSA" -> (
-                match (assoc_string fields "n", assoc_string fields "e") with
-                | Some n_b64, Some e_b64 -> (
-                    match (b64url_decode n_b64, b64url_decode e_b64) with
-                    | Ok n_raw, Ok e_raw -> (
-                        let n = z_of_big_endian_bytes n_raw in
-                        let e = z_of_big_endian_bytes e_raw in
-                        match Mirage_crypto_pk.Rsa.pub ~e ~n with
-                        | Ok pub -> Ok (Some { kid; alg; key = `Rsa pub })
-                        | Error (`Msg msg) -> Error ("Invalid RSA JWK: " ^ msg))
-                    | Error msg, _ | _, Error msg ->
-                        Error ("Invalid RSA base64url: " ^ msg))
-                | _ -> Error "RSA JWK missing n or e")
-            | Some "EC" -> (
-                match assoc_string fields "crv" with
-                | Some "P-256" -> (
-                    match
-                      (assoc_string fields "x", assoc_string fields "y")
-                    with
-                    | Some x_b64, Some y_b64 -> (
-                        match (b64url_decode x_b64, b64url_decode y_b64) with
-                        | Ok x_raw, Ok y_raw -> (
-                            match
-                              (pad_left ~size:32 x_raw, pad_left ~size:32 y_raw)
-                            with
-                            | Ok x32, Ok y32 -> (
-                                let sec1 = "\x04" ^ x32 ^ y32 in
-                                match
-                                  Mirage_crypto_ec.P256.Dsa.pub_of_octets sec1
-                                with
-                                | Ok pub ->
-                                    Ok (Some { kid; alg; key = `P256 pub })
-                                | Error _ -> Error "Invalid P-256 JWK point")
-                            | Error msg, _ | _, Error msg -> Error msg)
-                        | Error msg, _ | _, Error msg ->
-                            Error ("Invalid EC base64url: " ^ msg))
-                    | _ -> Error "EC JWK missing x or y")
-                | Some "P-384" ->
-                    Ok
-                      (Option.map
-                         (fun pub -> { kid; alg; key = `P384 pub })
-                         (parse_p384 fields))
-                | _ -> Ok None)
-            | Some "OKP" -> (
-                match assoc_string fields "crv" with
-                | Some "Ed25519" -> (
-                    match assoc_string fields "x" with
-                    | Some x_b64 -> (
-                        match b64url_decode x_b64 with
-                        | Ok x_raw -> (
-                            match
-                              Mirage_crypto_ec.Ed25519.pub_of_octets x_raw
-                            with
-                            | Ok pub ->
-                                Ok (Some { kid; alg; key = `Ed25519 pub })
-                            | Error _ -> Error "Invalid Ed25519 JWK public key")
-                        | Error msg -> Error ("Invalid OKP base64url: " ^ msg))
-                    | None -> Error "OKP JWK missing x")
-                | _ -> Ok None)
-            | _ -> Ok None))
-  | _ -> Error "Expected JSON object for JWK entry"
+      let* key = parse_key fields in
+      let* () =
+        require
+          (Option.fold ~none:true ~some:(fun alg -> key_fits_alg alg key) alg)
+      in
+      Some { kid; alg; key }
+  | _ -> None
 
 let parse_jwks_json = function
   | `Assoc fields -> (
       match List.assoc_opt "keys" fields with
-      | Some (`List entries) ->
-          let rec loop acc = function
-            | [] -> Ok (List.rev acc)
-            | item :: rest -> (
-                match parse_single_jwk item with
-                | Error _ as err -> err
-                | Ok None -> loop acc rest
-                | Ok (Some k) -> loop (k :: acc) rest)
-          in
-          loop [] entries
+      | Some (`List entries) -> Ok (List.filter_map parse_single_jwk entries)
       | _ -> Error "JWKS JSON missing 'keys' array")
   | _ -> Error "Expected JSON object for JWKS"
 
@@ -233,7 +228,7 @@ let verify_with_jwk ~alg ~signing_input ~signature (jwk : jwk) =
   if not alg_compatible then false
   else
     match (alg, jwk.key) with
-    | RS256, `Rsa pub -> (
+    | RS256, `Rsa pub when rsa_long_enough pub -> (
         try
           Mirage_crypto_pk.Rsa.PKCS1.verify
             ~hashp:(function `SHA256 -> true | _ -> false)
@@ -266,7 +261,7 @@ let json_float_opt = function
   | _ -> None
 
 let verify_id_token ~jwks ~expected_issuer ~expected_audience ~expected_nonce
-    ~now_s ?(clock_skew_s = 60.0) token =
+    ~now_s ?(clock_skew_s = 60.0) ?(policy = Policy.default) token =
   match String.split_on_char '.' token with
   | [ header_b64; payload_b64; sig_b64 ] -> (
       if
@@ -302,6 +297,17 @@ let verify_id_token ~jwks ~expected_issuer ~expected_audience ~expected_nonce
                 | Some raw_alg -> (
                     match alg_of_string raw_alg with
                     | None -> Error (Forbidden_algorithm raw_alg)
+                    | Some alg when not (Policy.allows policy alg) ->
+                        Error (Forbidden_algorithm raw_alg)
+                    (* Camavel does not implement any critical extension, so each
+                       one is unknown (RFC 7515 section 4.1.11). An empty or
+                       malformed "crit" is invalid as well. *)
+                    | Some _ when List.mem_assoc "crit" hdr_fields ->
+                        Error
+                          (Malformed_jwt
+                             "Unsupported critical header (\"crit\")")
+                    | Some _ when optional_string hdr_fields "kid" = None ->
+                        Error (Malformed_jwt "\"kid\" must be a string")
                     | Some alg -> (
                         let kid = assoc_string hdr_fields "kid" in
                         let candidates =

@@ -255,6 +255,11 @@ let start ~sw ~net ~clock ~client_id ~client_secret () =
                ("token_endpoint", `String (base ^ "/token"));
                ("jwks_uri", `String (base ^ "/.well-known/jwks.json"));
                ("userinfo_endpoint", `String (base ^ "/userinfo"));
+               ( "id_token_signing_alg_values_supported",
+                 `List
+                   (List.map
+                      (fun alg -> `String alg)
+                      [ "RS256"; "ES256"; "ES384"; "EdDSA" ]) );
              ])
     | Camavel_http.Method.GET, "/.well-known/jwks.json" ->
         let bundles = Stdlib.Mutex.protect t.mu (fun () -> !(t.keys_ref)) in

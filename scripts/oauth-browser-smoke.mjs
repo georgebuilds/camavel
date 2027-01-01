@@ -26,10 +26,10 @@ async function withPage(browser, check) {
   }
 }
 
-async function reachProvider(page, origin) {
+async function reachProvider(page, origin, link = 'Sign in') {
   await page.goto(origin)
   await heading(page, 'Signed out')
-  await page.getByRole('link', { name: 'Sign in' }).click()
+  await page.getByRole('link', { name: link, exact: true }).click()
   await heading(page, 'Test provider')
   assert.equal(new URL(page.url()).hostname, '127.0.0.1')
 }
@@ -72,6 +72,17 @@ try {
     await page.goto(origin)
     await heading(page, 'Signed out')
   })
+
+  // The provider signs with ES384, which this client's policy does not allow.
+  await withPage(browser, async (page) => {
+    await reachProvider(page, origin, 'Sign in with RS256 only')
+    await page.getByRole('link', { name: 'Approve', exact: true }).click()
+    await heading(page, 'Sign-in failed')
+    assert.equal(new URL(page.url()).pathname, '/auth/rs256-only/callback')
+    assert.match(await page.getByTestId('error').textContent(), /Forbidden JWT algorithm "ES384"/)
+    await page.goto(origin)
+    await heading(page, 'Signed out')
+  })
   passed = true
 } finally {
   await browser?.close()
@@ -85,4 +96,4 @@ try {
     assert.equal(code, 0, `The application stopped with ${signal ?? `exit code ${code}`}`)
   }
 }
-console.log('ES384 browser sign-in passed; a forged token was refused.')
+console.log('ES384 browser sign-in passed; a forged token and a disallowed algorithm were refused.')

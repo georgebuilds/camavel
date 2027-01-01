@@ -24,7 +24,7 @@ let exec_ddl pool sql =
         Caqti_request.Infix.((Caqti_type.unit ->. Caqti_type.unit) @@ stmt)
         ())
 
-let handler ~clock ~pool ~client =
+let handler ~clock ~pool ~client ~rs256_only_client =
   let next = Atomic.make 1 in
   let uuid () =
     Printf.sprintf "44444444-4444-4444-8444-%012d" (Atomic.fetch_and_add next 1)
@@ -32,36 +32,46 @@ let handler ~clock ~pool ~client =
   let new_user_id () =
     Result.get_ok (Camavel_shared.Ids.User_id.of_string (uuid ()))
   in
+  let callback client ~session req =
+    match Oauth_client.complete_callback client ~session req with
+    | Error err ->
+        page "Sign-in failed"
+          (Format.asprintf "<p data-testid=\"error\">%a</p>"
+             Oauth_client.pp_error err)
+    | Ok (profile, mode, redirect_to) -> (
+        match
+          Oauth_identities.resolve_and_sign_in ~pool ~clock ~session
+            ~new_user_id ~new_identity_id:uuid ~mode profile
+        with
+        | Ok _ ->
+            Http.Response.redirect ~status:Http.Status.see_other
+              (Option.value ~default:"/" redirect_to)
+        | Error err ->
+            page "Sign-in failed"
+              (Format.asprintf "<p data-testid=\"error\">%a</p>"
+                 Oauth_identities.pp_link_error err))
+  in
   fun req ->
     let session = Http.Session_store.Middleware.require_session req in
     match (Http.Request.meth req, Http.Request.path req) with
     | GET, "/" -> (
         match Http.Session.principal session with
-        | None -> page "Signed out" "<a href=\"/auth/start\">Sign in</a>"
+        | None ->
+            page "Signed out"
+              "<p><a href=\"/auth/start\">Sign in</a></p><p><a \
+               href=\"/auth/rs256-only/start\">Sign in with RS256 only</a></p>"
         | Some principal ->
             page "Signed in"
               (Printf.sprintf "<p data-testid=\"email\">%s</p>" principal.email)
         )
     | GET, "/auth/start" ->
         Oauth_client.begin_authorization client ~session ~redirect_to:"/" ()
-    | GET, "/auth/callback" -> (
-        match Oauth_client.complete_callback client ~session req with
-        | Error err ->
-            page "Sign-in failed"
-              (Format.asprintf "<p data-testid=\"error\">%a</p>"
-                 Oauth_client.pp_error err)
-        | Ok (profile, mode, redirect_to) -> (
-            match
-              Oauth_identities.resolve_and_sign_in ~pool ~clock ~session
-                ~new_user_id ~new_identity_id:uuid ~mode profile
-            with
-            | Ok _ ->
-                Http.Response.redirect ~status:Http.Status.see_other
-                  (Option.value ~default:"/" redirect_to)
-            | Error err ->
-                page "Sign-in failed"
-                  (Format.asprintf "<p data-testid=\"error\">%a</p>"
-                     Oauth_identities.pp_link_error err)))
+    | GET, "/auth/callback" -> callback client ~session req
+    | GET, "/auth/rs256-only/start" ->
+        Oauth_client.begin_authorization rs256_only_client ~session
+          ~redirect_to:"/" ()
+    | GET, "/auth/rs256-only/callback" ->
+        callback rs256_only_client ~session req
     | _ -> Http.Response.empty Http.Status.not_found
 
 let () =
@@ -83,20 +93,25 @@ let () =
     | _ -> failwith "expected a TCP port"
   in
   let origin = Printf.sprintf "http://localhost:%d" port in
-  let config =
+  let client ?id_token_policy ~name path =
     match
-      Provider.oidc_discover ~net ~clock ~name:"browser"
+      Provider.oidc_discover ~net ~clock ~name
         ~issuer:(Oauth_mock_server.issuer provider)
         ~client_id
         ~client_secret:
           (Result.get_ok (Camavel.Secret.of_nonempty_token raw_secret))
-        ~redirect_uri:(Uri.of_string (origin ^ "/auth/callback"))
-        ~allow_insecure_http_for_tests:true ()
+        ~redirect_uri:(Uri.of_string (origin ^ path))
+        ?id_token_policy ~allow_insecure_http_for_tests:true ()
     with
-    | Ok config -> config
+    | Ok config -> Oauth_client.create ~net ~clock config
     | Error msg -> failwith msg
   in
-  let client = Oauth_client.create ~net ~clock config in
+  let rs256_only_client =
+    client ~name:"rs256-only" "/auth/rs256-only/callback"
+      ~id_token_policy:
+        (Result.get_ok (Jwk_verify.Policy.of_algs [ Jwk_verify.RS256 ]))
+  in
+  let client = client ~name:"browser" "/auth/callback" in
   let database = Filename.temp_file "camavel_oauth_browser_" ".sqlite3" in
   Fun.protect
     ~finally:(fun () ->
@@ -135,5 +150,5 @@ let () =
             ~on_ready:(fun () -> Printf.printf "ready %s\n%!" origin)
             (Http.Session_store.Middleware.wrap ~store ~clock
                ~secure_cookies:false
-               (handler ~clock ~pool ~client));
+               (handler ~clock ~pool ~client ~rs256_only_client));
           Oauth_mock_server.close provider))

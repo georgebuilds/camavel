@@ -268,6 +268,10 @@ let hex_decode h =
     (String.length h / 2)
     (fun i -> Char.chr (int_of_string ("0x" ^ String.sub h (2 * i) 2)))
 
+let with_field name value = function
+  | `Assoc fields -> `Assoc ((name, value) :: List.remove_assoc name fields)
+  | other -> other
+
 let parse_keys keys =
   match Jwk_verify.parse_jwks_json (`Assoc [ ("keys", `List keys) ]) with
   | Ok jwks -> jwks
@@ -465,15 +469,11 @@ let test_es384_rejections () =
         `Assoc (("alg", `String "ES256") :: List.remove_assoc "alg" fields)
     | other -> other
   in
-  expect "RS256 token, RSA key declared as ES256" invalid
+  expect "RS256 token, RSA key declared as ES256" (unknown kb.rsa_kid)
     (parse_keys [ rsa_as_es256 ])
     (Oauth_mock_server.sign_rs256 ~key:kb.rsa_priv ~kid:kb.rsa_kid claims);
 
   (* Unusable P-384 entries are skipped and leave the other keys available. *)
-  let with_field name value = function
-    | `Assoc fields -> `Assoc ((name, value) :: List.remove_assoc name fields)
-    | other -> other
-  in
   let good = p384_jwk ~kid kb.p384_pub in
   List.iter
     (fun (label, bad) ->
@@ -502,6 +502,312 @@ let test_es384_rejections () =
       ("invalid base64url", with_field "x" (`String "***") good);
       ("missing y", with_field "y" `Null good);
     ]
+
+(* ------------------------------------------------------------------ *)
+(* Suite: Policy and input checks                                      *)
+(* ------------------------------------------------------------------ *)
+
+let now_s = 1_700_000_000.0
+
+let standard_claims =
+  `Assoc
+    [
+      ("iss", `String "https://idp.camavel.test");
+      ("sub", `String "sub-policy");
+      ("aud", `String "client-abc");
+      ("exp", `Float (now_s +. 600.0));
+      ("nonce", `String "nonce-xyz");
+    ]
+
+let verify ?policy jwks tok =
+  Jwk_verify.verify_id_token ~jwks ~expected_issuer:"https://idp.camavel.test"
+    ~expected_audience:"client-abc" ~expected_nonce:"nonce-xyz" ~now_s ?policy
+    tok
+
+let outcome = function
+  | Ok (_ : Jwk_verify.verified_claims) -> "accepted"
+  | Error e -> Format.asprintf "%a" Jwk_verify.pp_verify_error e
+
+let check_outcome label expected actual =
+  Alcotest.(check string) label (outcome expected) (outcome actual)
+
+let check_accepted label = function
+  | Ok (_ : Jwk_verify.verified_claims) -> ()
+  | Error _ as refused -> Alcotest.fail (label ^ ": " ^ outcome refused)
+
+let policy_of algs = Result.get_ok (Jwk_verify.Policy.of_algs algs)
+
+let signers kb =
+  let open Oauth_mock_server in
+  [
+    ( Jwk_verify.RS256,
+      "RS256",
+      kb.rsa_kid,
+      sign_rs256 ~key:kb.rsa_priv ~kid:kb.rsa_kid );
+    (ES256, "ES256", kb.ec_kid, sign_es256 ~key:kb.ec_priv ~kid:kb.ec_kid);
+    ( ES384,
+      "ES384",
+      kb.p384_kid,
+      fun claims -> sign_es384 ~key:kb.p384_priv ~kid:kb.p384_kid claims );
+    (EdDSA, "EdDSA", kb.ed_kid, sign_eddsa ~key:kb.ed_priv ~kid:kb.ed_kid);
+  ]
+
+let test_policy () =
+  let open Jwk_verify in
+  let kb = Oauth_mock_server.generate_keys () in
+  let jwks = parse_keys (Oauth_mock_server.jwks_of_bundle kb) in
+  Alcotest.(check bool)
+    "an empty policy is refused" true
+    (Policy.of_algs [] = Error `Empty);
+  let all = signers kb in
+  List.iter
+    (fun (alg, name, _, sign) ->
+      let tok = sign standard_claims in
+      Alcotest.(check bool)
+        (name ^ " is in the default")
+        true
+        (Policy.allows Policy.default alg);
+      check_accepted (name ^ " without a policy") (verify jwks tok);
+      List.iter
+        (fun (allowed, allowed_name, _, _) ->
+          let policy = policy_of [ allowed ] in
+          let label = Printf.sprintf "%s token, %s policy" name allowed_name in
+          if allowed = alg then check_accepted label (verify ~policy jwks tok)
+          else
+            check_outcome label (Error (Forbidden_algorithm name))
+              (verify ~policy jwks tok))
+        all;
+      (* Every other algorithm together still does not admit this one. *)
+      let others =
+        List.filter_map
+          (fun (a, _, _, _) -> if a = alg then None else Some a)
+          all
+      in
+      check_outcome
+        (name ^ " token, policy with the others")
+        (Error (Forbidden_algorithm name))
+        (verify ~policy:(policy_of others) jwks tok);
+      (* The policy is checked first: an empty key set would be [Unknown_kid]. *)
+      check_outcome
+        (name ^ " refused before key selection")
+        (Error (Forbidden_algorithm name))
+        (verify ~policy:(policy_of others) [] tok))
+    all;
+  List.iter
+    (fun alg ->
+      check_outcome
+        (alg ^ " is refused whatever the policy")
+        (Error (Forbidden_algorithm alg))
+        (verify
+           ~policy:(policy_of [ RS256; ES256; ES384; EdDSA ])
+           jwks
+           (Oauth_mock_server.sign_unsigned_alg ~alg ~kid:kb.rsa_kid
+              standard_claims)))
+    [ "none"; "HS256"; "HS384"; "HS512" ]
+
+(* A correctly signed RS256 token with any header, so that only the header can be
+   the reason for a refusal. *)
+let sign_rs256_header ~key fields =
+  let encode json = Oauth_mock_server.b64url (Yojson.Safe.to_string json) in
+  let signing_input =
+    encode (`Assoc (("alg", `String "RS256") :: fields))
+    ^ "." ^ encode standard_claims
+  in
+  let signature =
+    Mirage_crypto_pk.Rsa.PKCS1.sign ~hash:`SHA256 ~key (`Message signing_input)
+  in
+  signing_input ^ "." ^ Oauth_mock_server.b64url signature
+
+let test_token_headers () =
+  let kb = Oauth_mock_server.generate_keys () in
+  let jwks = parse_keys (Oauth_mock_server.jwks_of_bundle kb) in
+  let sign = sign_rs256_header ~key:kb.rsa_priv in
+  let kid = ("kid", `String kb.rsa_kid) in
+  check_accepted "plain header" (verify jwks (sign [ kid ]));
+  check_accepted "header without a kid" (verify jwks (sign []));
+  check_accepted "an unknown header that is not critical"
+    (verify jwks (sign [ kid; ("x-note", `String "hello") ]));
+  let crit =
+    Error (Jwk_verify.Malformed_jwt "Unsupported critical header (\"crit\")")
+  in
+  List.iter
+    (fun (label, value, extra) ->
+      check_outcome ("crit: " ^ label) crit
+        (verify jwks (sign ((kid :: extra) @ [ ("crit", value) ]))))
+    [
+      ( "unknown extension",
+        `List [ `String "x-note" ],
+        [ ("x-note", `String "hello") ] );
+      ("extension that is absent", `List [ `String "x-note" ], []);
+      ("b64", `List [ `String "b64" ], [ ("b64", `Bool true) ]);
+      ("registered name", `List [ `String "alg" ], []);
+      ("empty list", `List [], []);
+      ("null", `Null, []);
+      ("string", `String "x-note", []);
+      ("object", `Assoc [], []);
+      ("list of numbers", `List [ `Int 1 ], []);
+    ];
+  List.iter
+    (fun (label, value) ->
+      check_outcome ("kid: " ^ label)
+        (Error (Jwk_verify.Malformed_jwt "\"kid\" must be a string"))
+        (verify jwks (sign [ ("kid", value) ])))
+    [
+      ("number", `Int 5);
+      ("null", `Null);
+      ("boolean", `Bool true);
+      ("list", `List [ `String kb.rsa_kid ]);
+      ("object", `Assoc []);
+    ]
+
+let without_field name = function
+  | `Assoc fields -> `Assoc (List.remove_assoc name fields)
+  | other -> other
+
+let test_skipped_keys () =
+  let kb = Oauth_mock_server.generate_keys () in
+  let rsa, p256, p384, ed =
+    match Oauth_mock_server.jwks_of_bundle kb with
+    | [ rsa; p256; p384; ed ] -> (rsa, p256, p384, ed)
+    | _ -> Alcotest.fail "expected four keys"
+  in
+  let b64 raw = `String (Oauth_mock_server.b64url raw) in
+  let ops names = `List (List.map (fun op -> `String op) names) in
+  let all = signers kb in
+  (* The bad key comes first, so it cannot end the parse of the others. *)
+  let check_skipped alg good (label, bad) =
+    let others = List.filter (fun k -> k != good) [ rsa; p256; p384; ed ] in
+    let jwks = parse_keys (bad :: others) in
+    Alcotest.(check int) (label ^ ": one key skipped") 3 (List.length jwks);
+    List.iter
+      (fun (a, name, kid, sign) ->
+        let result = verify jwks (sign standard_claims) in
+        if a = alg then
+          check_outcome
+            (Printf.sprintf "%s: its %s token is refused" label name)
+            (Error (Jwk_verify.Unknown_kid (Some kid))) result
+        else
+          check_accepted
+            (Printf.sprintf "%s: %s stays available" label name)
+            result)
+      all
+  in
+  List.iter
+    (check_skipped Jwk_verify.RS256 rsa)
+    [
+      ("RSA without n", without_field "n" rsa);
+      ("RSA without e", without_field "e" rsa);
+      ("RSA n is a number", with_field "n" (`Int 5) rsa);
+      ("RSA n is not base64url", with_field "n" (`String "***") rsa);
+      ("RSA n is empty", with_field "n" (`String "") rsa);
+      ("RSA e is 1", with_field "e" (b64 "\x01") rsa);
+      ("RSA without kty", without_field "kty" rsa);
+      ("RSA declared ES256", with_field "alg" (`String "ES256") rsa);
+    ];
+  List.iter
+    (check_skipped Jwk_verify.ES256 p256)
+    [
+      ("P-256 without y", without_field "y" p256);
+      ("P-256 x is not base64url", with_field "x" (`String "***") p256);
+      ("P-256 x is too long", with_field "x" (b64 (String.make 33 '\x01')) p256);
+      ( "P-256 point is not on the curve",
+        with_field "y" (b64 (String.make 32 '\x01')) p256 );
+      ("P-256 declared RS256", with_field "alg" (`String "RS256") p256);
+    ];
+  List.iter
+    (check_skipped Jwk_verify.EdDSA ed)
+    [
+      ("Ed25519 without x", without_field "x" ed);
+      ("Ed25519 x is not base64url", with_field "x" (`String "***") ed);
+      ("Ed25519 x is too short", with_field "x" (b64 "short") ed);
+      ("Ed25519 declared ES256", with_field "alg" (`String "ES256") ed);
+    ];
+  (* Members that every key type shares *)
+  List.iter
+    (fun (alg, name, good) ->
+      List.iter
+        (fun (label, member, value) ->
+          check_skipped alg good
+            (name ^ " " ^ label, with_field member value good))
+        [
+          ("key_ops encrypt", "key_ops", ops [ "encrypt" ]);
+          ("key_ops sign", "key_ops", ops [ "sign" ]);
+          ("key_ops empty", "key_ops", ops []);
+          ("key_ops string", "key_ops", `String "verify");
+          ("key_ops null", "key_ops", `Null);
+          ("key_ops mixed types", "key_ops", `List [ `String "verify"; `Int 1 ]);
+          ("kid number", "kid", `Int 5);
+          ("kid null", "kid", `Null);
+          ("use enc", "use", `String "enc");
+        ];
+      List.iter
+        (fun names ->
+          let jwks = parse_keys [ with_field "key_ops" (ops names) good ] in
+          let _, _, _, sign = List.find (fun (a, _, _, _) -> a = alg) all in
+          check_accepted
+            (name ^ " key_ops with verify")
+            (verify jwks (sign standard_claims)))
+        [ [ "verify" ]; [ "sign"; "verify" ] ])
+    [
+      (Jwk_verify.RS256, "RSA", rsa);
+      (ES256, "P-256", p256);
+      (ES384, "P-384", p384);
+      (EdDSA, "Ed25519", ed);
+    ];
+  (* Entries that are not keys *)
+  Alcotest.(check int)
+    "entries that are not objects are skipped" 1
+    (List.length (parse_keys [ `Null; `Int 1; `String "key"; `List []; rsa ]));
+  let sign_rsa = sign_rs256_header ~key:kb.rsa_priv in
+  check_outcome "a skipped key does not verify a token without a kid"
+    (Error Jwk_verify.Invalid_signature)
+    (verify
+       (parse_keys [ with_field "key_ops" (ops [ "encrypt" ]) rsa; p256 ])
+       (sign_rsa []));
+  (* A document without a key list is still an error, not an empty key set. *)
+  List.iter
+    (fun (label, json) ->
+      Alcotest.(check bool)
+        label true
+        (Result.is_error (Jwk_verify.parse_jwks_json json)))
+    [
+      ("document is a list", `List [ rsa ]);
+      ("keys is missing", `Assoc []);
+      ("keys is an object", `Assoc [ ("keys", rsa) ]);
+    ]
+
+let test_rsa_key_size () =
+  let kb = Oauth_mock_server.generate_keys () in
+  let check_size bits accepted =
+    let key = Mirage_crypto_pk.Rsa.generate ~bits () in
+    let pub = Mirage_crypto_pk.Rsa.pub_of_priv key in
+    Alcotest.(check int) "modulus size" bits (Z.numbits pub.n);
+    let kb = { kb with rsa_priv = key } in
+    let rsa_jwk = List.hd (Oauth_mock_server.jwks_of_bundle kb) in
+    let tok =
+      Oauth_mock_server.sign_rs256 ~key ~kid:kb.rsa_kid standard_claims
+    in
+    let parsed = verify (parse_keys [ rsa_jwk ]) tok in
+    (* [jwk] is a public type, so a key can also arrive without the parser. *)
+    let direct =
+      verify
+        [ { Jwk_verify.kid = None; alg = None; key = `Rsa pub } ]
+        (sign_rs256_header ~key [])
+    in
+    let label = Printf.sprintf "%d-bit RSA" bits in
+    if accepted then (
+      check_accepted label parsed;
+      check_accepted (label ^ " built directly") direct)
+    else (
+      check_outcome label (Error (Jwk_verify.Unknown_kid (Some kb.rsa_kid)))
+        parsed;
+      check_outcome
+        (label ^ " built directly")
+        (Error Jwk_verify.Invalid_signature) direct)
+  in
+  check_size 1024 false;
+  check_size 2047 false;
+  check_size 2048 true
 
 (* ------------------------------------------------------------------ *)
 (* Suite 2: Provider_flows_and_csrf                                    *)
@@ -740,6 +1046,99 @@ let test_provider_flows_and_csrf () =
   | Error err ->
       Alcotest.fail
         (Format.asprintf "github flow failed: %a" Oauth_client.pp_error err)
+
+let test_policy_in_sign_in () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net env and clock = Eio.Stdenv.clock env in
+  let client_id = "policy-client" and raw_secret = "policy-client-secret" in
+  let client_secret =
+    Result.get_ok (Camavel.Secret.of_nonempty_token raw_secret)
+  in
+  let mock =
+    Oauth_mock_server.start ~sw ~net ~clock ~client_id ~client_secret:raw_secret
+      ()
+  in
+  let base = Oauth_mock_server.base_url mock in
+  let redirect_uri = Uri.of_string "http://127.0.0.1/auth/callback" in
+  let discovered ?id_token_policy () =
+    Result.get_ok
+      (Provider.oidc_discover ~net ~clock ~name:"idp" ~issuer:base ~client_id
+         ~client_secret ~redirect_uri ?id_token_policy
+         ~allow_insecure_http_for_tests:true ())
+  in
+  let google ?id_token_policy () =
+    Result.get_ok
+      (Provider.google ~client_id ~client_secret ~redirect_uri
+         ~endpoints:(discovered ()).endpoints ?id_token_policy
+         ~allow_insecure_http_for_tests:true ())
+  in
+  let codes = ref 0 in
+  let sign_in config alg =
+    let client = Oauth_client.create ~net ~clock config in
+    let session =
+      Camavel_http.Session_store.Driver.fresh_at ~now_s:(Eio.Time.now clock)
+    in
+    let location =
+      Oauth_client.begin_authorization client ~session () |> fun response ->
+      Uri.of_string
+        (Option.get (Camavel_http.Response.header response "Location"))
+    in
+    incr codes;
+    let code = Printf.sprintf "policy_code_%d" !codes in
+    Oauth_mock_server.register_auth_code mock ~code
+      ~code_challenge:(extract_query_param location "code_challenge")
+      ~nonce:(extract_query_param location "nonce")
+      ~sub:"policy-user" ~email:"policy@camavel.test" ~email_verified:true ~alg
+      ();
+    Oauth_client.complete_callback client ~session
+      (Camavel_http.Request.make ~meth:GET
+         ~target:
+           (Printf.sprintf "/auth/callback?code=%s&state=%s" code
+              (Uri.pct_encode (extract_query_param location "state")))
+         ())
+  in
+  let algs =
+    [
+      (`RS256, Jwk_verify.RS256, "RS256");
+      (`ES256, ES256, "ES256");
+      (`ES384, ES384, "ES384");
+      (`EdDSA, EdDSA, "EdDSA");
+    ]
+  in
+  let check_signed_in label = function
+    | Ok ((profile : Oauth_client.profile), _, _) ->
+        Alcotest.(check string) label "policy-user" profile.provider_user_id
+    | Error err ->
+        Alcotest.fail (Format.asprintf "%s: %a" label Oauth_client.pp_error err)
+  in
+  List.iter
+    (fun (preset, default, limited) ->
+      List.iter
+        (fun (signed, alg, name) ->
+          let label = preset ^ " " ^ name in
+          check_signed_in
+            (label ^ " without configuration")
+            (sign_in default signed);
+          check_signed_in (label ^ " when allowed")
+            (sign_in (limited (policy_of [ alg ])) signed);
+          (* Discovery advertises all four, which must not widen the policy. *)
+          let others =
+            List.filter_map
+              (fun (_, a, _) -> if a = alg then None else Some a)
+              algs
+          in
+          match sign_in (limited (policy_of others)) signed with
+          | Error
+              (Oauth_client.Id_token_verification_failed
+                 (Jwk_verify.Forbidden_algorithm refused)) ->
+              Alcotest.(check string) (label ^ " when not allowed") name refused
+          | _ -> Alcotest.fail (label ^ ": expected Forbidden_algorithm"))
+        algs)
+    [
+      ("discovery", discovered (), fun p -> discovered ~id_token_policy:p ());
+      ("google", google (), fun p -> google ~id_token_policy:p ());
+    ]
 
 (* ------------------------------------------------------------------ *)
 (* Suite 3: Account_linking_and_migrations                             *)
@@ -1080,8 +1479,22 @@ let () =
           Alcotest.test_case "Curve, encoding, algorithm, and key ID mismatches"
             `Quick test_es384_rejections;
         ] );
+      ( "Policy_and_input_checks",
+        [
+          Alcotest.test_case "Algorithm policy for every algorithm" `Quick
+            test_policy;
+          Alcotest.test_case "Critical headers and key IDs" `Quick
+            test_token_headers;
+          Alcotest.test_case "Unusable keys are skipped one at a time" `Quick
+            test_skipped_keys;
+          Alcotest.test_case "RSA key size" `Quick test_rsa_key_size;
+        ] );
       ( "Provider_flows_and_csrf",
         [
+          Loopback_case.test_case
+            "Default and limited policies through the Google and discovery \
+             presets"
+            `Quick test_policy_in_sign_in;
           Loopback_case.test_case
             "GitHub, Google, OIDC Discovery, JWKS rotation, replay/CSRF, and \
              Secret redaction"

@@ -1,0 +1,925 @@
+<title><!--@TITLE@--></title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap">
+<!--@PRODUCT_FONTS@-->
+<style>
+/*@DOC_CSS@*/
+/*@SAMPLE_PROPS@*/
+</style>
+<style>
+/* This document's own additions; the shared styles above come from the skill on every build. */
+pre.code{background:var(--sheet);border:1px solid var(--rule);border-radius:10px;padding:12px 14px;overflow-x:auto;font-family:var(--mono);font-size:12.5px;line-height:1.55;margin:12px 0 18px;white-space:pre}
+.fig pre.code{margin:0}
+h3,h4{scroll-margin-top:16px}
+</style>
+<!--
+  The product's compiled stylesheet, adopted by every sample's shadow root. build.py fills it from
+  build/samples.css; never paste a stylesheet here by hand.
+-->
+<script type="text/plain" id="sample-css" data-lint-skip>/*@SAMPLE_CSS@*/</script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js" integrity="sha384-rbtjAdnIQE/aQJGEgXrVUlMibdfTSa4PQju4HDhN3sR2PmaKFzhEafuePsl9H/9I" crossorigin="anonymous"></script>
+<!--@BODY@-->
+<div class="shell">
+<nav class="toc" aria-label="Contents">
+  <p>Contents</p>
+  <ol>
+    <li><a href="#summary">Summary</a></li>
+    <li><a href="#jobs">Jobs</a></li>
+    <li><a href="#current">Current auth model</a></li>
+    <li><a href="#sanctum">The Sanctum model</a></li>
+    <li><a href="#package">Package decision</a></li>
+    <li><a href="#proposal">Proposal</a></li>
+    <li><a href="#data">Data and schema</a></li>
+    <li><a href="#security">Security</a></li>
+    <li><a href="#testing">Testing</a></li>
+    <li><a href="#preserves">What it preserves</a></li>
+    <li><a href="#cost">Cost and order</a></li>
+    <li><a href="#risks">Risks</a></li>
+    <li><a href="#open">Open decisions</a></li>
+  </ol>
+</nav>
+<main>
+<div class="top">
+  <p class="kicker">Planning document · Draft · 2026-12-09</p>
+  <div class="theme" role="group" aria-label="Theme">
+    <button type="button" data-theme-choice="auto" aria-pressed="true">Auto</button>
+    <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+    <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
+  </div>
+</div>
+<h1><!--@TITLE@--></h1>
+<p class="lede">Camavel signs people in with browser cookies only. This plan adds personal access tokens: long random secrets that the database stores only as hashes, that carry named abilities, and that can be revoked one at a time. A CLI, a mobile app, or an agent can then call the same JSON API that a browser calls, without weakening sessions or CSRF protection. The bet is a new add-on package, <code>camavel_sanctum</code>, that plugs into the router's existing <code>load_principal</code> seam, so <code>Session.Principal.t</code> and every existing handler stay as they are.</p>
+<ul class="meta">
+  <li class="chip mark">Status: plan, nothing implemented</li>
+  <li class="chip">Based on <code>main</code> at <code>c488973</code></li>
+  <li class="chip">Package: <code>camavel_sanctum</code> (official add-on)</li>
+  <li class="chip">Done means: documented and tested on SQLite and PostgreSQL</li>
+</ul>
+
+<section class="part" id="summary">
+  <header><p class="kicker">1</p><h2>Summary</h2></header>
+
+  <p><strong>Build Sanctum-style personal access tokens as a new official add-on package, <code>camavel_sanctum</code>, in this repository.</strong> It follows the model of Laravel Sanctum (a personal access token is a hashed row with abilities, an expiry, and a last-used time), but it changes four things for Camavel's shape: abilities are registered and fail closed, expiry is required by default, revocation keeps the row so reuse of a dead token can be detected, and a bearer header is authoritative over any cookie sent with it.</p>
+
+  <table>
+    <thead><tr><th>Topic</th><th>Recommendation</th></tr></thead>
+    <tbody>
+      <tr><td>Package</td><td>A new official add-on in <code>packages/camavel_sanctum</code>, released with Camavel like <code>camavel_socialite</code>, depending on <code>camavel (= :version)</code>. It does not go into core, into a driver overlay, or into a separate repository (section 5).</td></tr>
+      <tr><td>Principal</td><td><code>Session.Principal.t</code> does not change. The token's abilities travel in a request attribute, so handlers keep their types (section 6.2).</td></tr>
+      <tr><td>Credentials</td><td>A request with an <code>Authorization: Bearer</code> header is authenticated by that token alone, and its cookies are ignored. CSRF checks apply only to requests that authenticate with a cookie (section 6.3).</td></tr>
+      <tr><td>Token format</td><td><code>cmv_pat_</code>, a 12-character public lookup id, a 256-bit random secret, and a short checksum. The database stores the SHA-256 hash of the token and never the token (section 6.1).</td></tr>
+      <tr><td>Abilities</td><td>Registered strings such as <code>posts:write</code>. An ability can only narrow what the owner's policies already allow. A token calling a route that declares no ability is refused (section 6.4).</td></tr>
+      <tr><td>Lifetime</td><td>Expiry is required by default: 90 days, at most one year. Revoked tokens stay as rows until a retention period ends (sections 6.1 and 8).</td></tr>
+      <tr><td>Getting a token</td><td>Three paths, built in this order: the settings page (needs a session), password exchange for first-party mobile and CLI clients, and browser-approved device login for CLIs, agents, and wallet users (section 6.5).</td></tr>
+      <tr><td>Wallets</td><td><code>wei_camavel</code> and <code>camavel_sanctum</code> do not depend on each other. The application composes them, and unlinking a wallet revokes the tokens that wallet minted (section 6.8).</td></tr>
+      <tr><td>Core changes</td><td>Three small, additive changes: extract <code>Auth.authenticate</code> from <code>Auth.login</code>, add a password-reset hook so tokens die with sessions, and let <code>Telemetry.Redactor</code> scrub a token pattern (section 10).</td></tr>
+      <tr><td>Schema</td><td>Two tables at first, <code>personal_access_tokens</code> and <code>personal_access_token_events</code>, as paired PostgreSQL and SQLite migrations. A third, <code>device_authorizations</code>, arrives with device login (section 7).</td></tr>
+      <tr><td>Order</td><td>Fourteen pull requests in five phases. An operator can mint a token and call <code>/api/posts</code> with it after pull request 6, the first usable result (section 11).</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout">
+    <p class="kicker">Decisions asked of the owner</p>
+    <p>Five decisions change what gets built, and each has a recommended default in section 13: confirm the package placement (Q1), keep <code>Principal.t</code> unchanged and carry abilities in a request attribute (Q2), require registered abilities and fail closed (Q3), require expiry by default (Q4), and approve the three core changes (Q5). The rest have safe defaults.</p>
+  </div>
+</section>
+
+<section class="part" id="jobs">
+  <header><p class="kicker">2</p><h2>Jobs</h2></header>
+
+  <p>A <em>credential</em> is the secret a client presents to prove who it is: today a session cookie, after this plan also a bearer token. A <em>pushed</em> job is met without choosing to, usually while something else was the goal. A <em>pulled</em> job is sought on purpose.</p>
+
+  <table>
+    <thead><tr><th>Who</th><th>Arrives from</th><th>The question, in their words</th><th>Patience</th><th>Kind</th></tr></thead>
+    <tbody>
+      <tr><td>Signed-in person in the browser</td><td>The app's own pages</td><td>"Make me a key for my script, and show me which keys exist."</td><td>Minutes, once in a while</td><td>Pulled</td></tr>
+      <tr><td>Developer or operator with a CLI</td><td>A terminal or a cron job</td><td>"Let this script call the API as me, for only these things, and let me kill it."</td><td>Several minutes at setup, then none</td><td>Pulled at setup, pushed afterward</td></tr>
+      <tr><td>Mobile app user</td><td>An app on a phone</td><td>"Keep me signed in on this phone. If I lose it, sign it out."</td><td>Seconds, and only at sign-in</td><td>Pushed</td></tr>
+      <tr><td>Agent or automation</td><td>A runner, an LLM agent, or a CI job</td><td>"Act with the least power for a short time, and leave evidence of what I did."</td><td>None: it runs unattended</td><td>Pushed</td></tr>
+      <tr><td>Wallet user</td><td>A browser wallet (Sign-In with Ethereum)</td><td>"My wallet is my login. My CLI must work without a password."</td><td>Seconds in the browser</td><td>Pulled</td></tr>
+      <tr><td>Responder after a leak</td><td>A secret-scanning alert or a log line</td><td>"Whose token is this, what could it do, and how do I kill it now?"</td><td>Seconds</td><td>Pushed</td></tr>
+      <tr><td>Application developer</td><td>The Camavel docs</td><td>"Protect this route with one ability, and test it."</td><td>An afternoon</td><td>Pulled</td></tr>
+    </tbody>
+  </table>
+
+  <p><strong>Jobs the token layer does.</strong> It proves identity without cookies. It limits power with abilities and expiry. It lets people see and kill their own credentials. It leaves evidence of use and of abuse. It does not change how browser sessions behave.</p>
+  <p><strong>Served first:</strong> the operator and the signed-in person, because they unlock everything else, then the unattended client. <strong>Left to other work on purpose:</strong> an OAuth authorization server for third-party apps (consent screens, refresh tokens, client registration), JSON Web Tokens, team-owned tokens, billing plans per token, and service accounts that are not people (section 13, Q6).</p>
+</section>
+
+<section class="part" id="current">
+  <header><p class="kicker">3</p><h2>Current auth model and its constraints</h2></header>
+
+  <p>Every statement below was checked by reading the code on <code>main</code> at <code>c488973</code>, plus the <code>wei_camavel</code> overlay on <code>lantern-wei</code> <code>origin/main</code> (its Sign-In with Ethereum change, pull request 28). A <em>principal</em> is the <code>Session.Principal.t</code> record that handlers receive. A <em>seam</em> is a place where the framework already lets an application supply behavior.</p>
+
+  <table>
+    <thead><tr><th>Fact</th><th>Where</th><th>What it means for tokens</th></tr></thead>
+    <tbody>
+      <tr><td><code>Session.Principal.t</code> is a closed record: <code>user_id</code>, <code>email</code>, and <code>email_verified_at</code>. Every handler under <code>Router.authenticated</code> and <code>Router.verified</code> receives it.</td><td><code>packages/camavel_http/session.mli</code></td><td>A token must resolve to a row in <code>users</code>. The record does not have a field to carry abilities, and adding one would change every place that builds a principal.</td></tr>
+      <tr><td><code>Router.dispatch</code> takes <code>~load_principal:(Request.t -&gt; Principal.t option)</code> from the application. The router calls it inside the matched route, after all scope middleware has run.</td><td><code>router.mli</code>, <code>router.ml</code> (<code>dispatch</code>)</td><td>This is the seam. A scope middleware can authenticate a bearer token and attach it to the request, and <code>load_principal</code> can read it. Authentication does not need a change to the router.</td></tr>
+      <tr><td>Unauthenticated JSON requests get <code>401 {"error":"unauthenticated"}</code>. Unverified ones get <code>403 {"error":"email_unverified"}</code>. Neither sends <code>WWW-Authenticate</code>.</td><td><code>Router.Api</code> in <code>router.mli</code></td><td>Token failures need richer, RFC 6750 shaped answers. The package builds them itself.</td></tr>
+      <tr><td>The starter's <code>api_csrf_mw</code> enforces CSRF only when the <em>session</em> holds a principal. <code>Csrf.Exempt_stateless</code> is reserved for routes that do not read a principal from cookies.</td><td><code>starter/app/application.ml</code>, <code>csrf.mli</code></td><td>A bearer request does not have a session principal, so it already skips CSRF. That is correct, because CSRF protects ambient credentials, and it must stay true even when a cookie is also present.</td></tr>
+      <tr><td>The session middleware runs on every request. A fresh, untouched anonymous session is not persisted and does not emit cookies (<code>Session.needs_persist</code> is false).</td><td><code>session_store.ml</code>, <code>session.ml</code></td><td>Bearer-only responses do not carry <code>Set-Cookie</code>, as long as nothing touches the session.</td></tr>
+      <tr><td><code>Rate_limit.Key_by.user_or_ip</code> reads the session principal. The starter limits <code>/api</code> to 120 requests a minute with it.</td><td><code>rate_limit.mli</code>, <code>starter/app/routes/api.ml</code></td><td>Bearer requests would be keyed by IP address. Several clients behind one address would share a limit, and a token would not have a limit of its own. The package needs its own key extractor (<code>Key_by.custom</code> exists for this).</td></tr>
+      <tr><td><code>Auth.account_record.password_hash</code> is a <code>string</code>, and <code>users.password_hash</code> is <code>NOT NULL</code>. The OAuth driver stores the sentinel <code>!oauth_locked</code> for accounts created by social login.</td><td><code>auth.mli</code>, <code>0001_create_accounts_and_sessions.sql</code>, <code>drivers/oauth</code></td><td>Every account has a password hash, but some can never use it. Password exchange must treat the sentinel as "cannot sign in with a password".</td></tr>
+      <tr><td><code>Auth.login</code> checks credentials and then, in the same function, regenerates the session and sets the principal. The throttling, the dummy-hash timing parity, and the rehash live inline.</td><td><code>auth.ml</code> (<code>login</code>)</td><td>Password exchange cannot reuse <code>login</code> without a session, and it must not copy the security logic. The credential check needs to be extracted (core change 1).</td></tr>
+      <tr><td><code>Auth.reset_password</code> revokes the user's session rows and rotates the caller's session. It does not have a hook.</td><td><code>auth.mli</code></td><td>A reset after a compromise must also kill tokens, atomically. That needs a hook (core change 2).</td></tr>
+      <tr><td>The <code>wei_camavel</code> overlay owns wallet persistence through an <code>accounts</code> record (<code>find_principal</code>, <code>link_wallet</code>). Wallet-only registration is not implemented. <code>Siwe.verify</code> keeps its nonce in the session and finishes by regenerating the session and setting the principal.</td><td><code>overlays/wei_camavel/siwe.mli</code> in <code>lantern-wei</code></td><td>A wallet user must already have an email account. A token for a wallet user is a token for that account. A client with no cookie jar cannot use the current verify flow directly.</td></tr>
+      <tr><td><code>Telemetry.Redactor</code> redacts header and field names such as <code>authorization</code> and anything containing <code>token</code>, but it scrubs free text only by registered literal values.</td><td><code>telemetry.mli</code></td><td>A token that leaks into a log message or an error string would not be recognised. A pattern matcher is needed (core change 3).</td></tr>
+      <tr><td>The only server-side bearer parsing is a private helper for the metrics endpoint, which compares one configured secret.</td><td><code>packages/camavel/health.ml</code></td><td>Parsing of <code>Authorization</code> for user tokens is new, and it must reject a repeated header, which <code>Request.header</code> would hide (it returns the first value).</td></tr>
+      <tr><td>Realtime handlers take <code>~principal</code> as an argument. Nothing in the repository sets CORS headers.</td><td><code>realtime.mli</code>, repository search</td><td>Tokens work on realtime routes that sit in a token-accepting scope. Browser-based third-party clients need CORS, which is out of scope here.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout flag">
+    <p class="kicker">The central constraint</p>
+    <p>Because <code>Principal.t</code> cannot carry abilities, a handler that forgets to check one would give a token the full power of its owner. The plan treats this as the main design risk, and answers it with a fail-closed rule (section 6.4) instead of with a type change.</p>
+  </div>
+</section>
+
+
+<section class="part" id="sanctum">
+  <header><p class="kicker">4</p><h2>The Sanctum model, concept by concept</h2></header>
+
+  <p>Laravel Sanctum has two modes. A first-party single-page app uses the session cookie. Everything else uses <em>personal access tokens</em>. The Sanctum guard tries a session first, and falls back to a bearer token. The table gives each Sanctum concept, what Sanctum does, what this plan does, and why they differ.</p>
+
+  <table>
+    <thead><tr><th>Concept</th><th>What Laravel Sanctum does</th><th>What this plan does</th><th>Why it differs</th></tr></thead>
+    <tbody>
+      <tr><td>Personal access token</td><td>A row in <code>personal_access_tokens</code> owned by a polymorphic "tokenable", created with <code>createToken(name, abilities = ['*'], expiresAt = null)</code>.</td><td>A row owned by a <code>users</code> row, created by <code>Camavel_sanctum.issue</code>.</td><td>Camavel has one account table. Owners that are not people wait for Q6.</td></tr>
+      <tr><td>Token string</td><td><code>{id}|{40 random characters plus a crc32 checksum}</code>, with an optional configured prefix so secret scanners can recognise a leak. The plain text is shown once.</td><td><code>cmv_pat_</code>, a 12-character public lookup id, a 256-bit secret, and a checksum (section 6.1). The prefix is configurable.</td><td>Carrying the lookup id inside the token means the row's primary key stays private, and the whole string is recognisable.</td></tr>
+      <tr><td>Hashed storage</td><td>Stores <code>sha256(plain)</code> in a unique 64-character <code>token</code> column.</td><td>Stores the SHA-256 hex digest in <code>token_hash</code>, unique, 64 characters.</td><td>Same choice as Camavel's session ids and password reset tokens. A fast hash is correct for a 256-bit random secret (section 8).</td></tr>
+      <tr><td>Lookup</td><td>Splits at <code>|</code>, loads the row by id, and compares with <code>hash_equals</code>. A token without <code>|</code> is found by its hash.</td><td>Looks up by <code>lookup_id</code> through a unique index, then compares digests with <code>Eqaf.equal</code>. An unknown lookup id still runs a compare.</td><td>Keeps Sanctum's id-first lookup and adopts the timing discipline of <code>Auth.Reset_token</code>.</td></tr>
+      <tr><td>Abilities</td><td>A JSON text column, default <code>['*']</code>. <code>tokenCan($ability)</code> tests membership. Names are free-form strings.</td><td>A JSON array of registered names, with <code>*</code> and <code>namespace:*</code> wildcards, and no default grant. Checks only narrow what the owner's policies allow.</td><td>In Sanctum a misspelled ability silently grants nothing. A registry catches it when the token is issued and at startup.</td></tr>
+      <tr><td>Expiration</td><td>A nullable <code>expires_at</code>, plus a global <code>expiration</code> in minutes counted from <code>created_at</code>. The default is that tokens never expire.</td><td><code>expires_at</code> is required unless the application allows non-expiring tokens. The default is 90 days and the maximum one year.</td><td>A long-lived credential held by an agent is the largest leak risk.</td></tr>
+      <tr><td>Revocation</td><td>Deletes the row (<code>$user-&gt;tokens()-&gt;delete()</code>, <code>currentAccessToken()-&gt;delete()</code>).</td><td>Sets <code>revoked_at</code> and <code>revoked_reason</code>, and prunes the row after a retention period.</td><td>Keeping the row is what makes "a dead token was used again" detectable and visible to its owner.</td></tr>
+      <tr><td>Last used</td><td>Updates <code>last_used_at</code> when a token authenticates, and dispatches a <code>TokenAuthenticated</code> event.</td><td>Updates it at most once per resolution window (default 5 minutes), and skips the write when the value just read is fresh. Optionally records IP address and user agent.</td><td>SQLite has one writer. A write on every API request would serialize the application.</td></tr>
+      <tr><td>Token management</td><td>Does not ship routes or screens. Each application writes its own.</td><td>Ships route bindings, JSON contracts, an operator CLI, and a reference page in the Vue starter (sections 6.6 and 6.7).</td><td>Camavel's typed routes and <code>route:list</code> make shipped routes cheap to check, and applications mount them under their own prefix.</td></tr>
+      <tr><td>Bearer parsing</td><td>Reads <code>Request::bearerToken()</code> and checks the <code>id|token</code> shape.</td><td>A strict parser: exactly one <code>Authorization</code> header, the <code>Bearer</code> scheme in any letter case, one or more spaces, at most 256 bytes, and the token's format and checksum checked before any query.</td><td>Garbage is rejected without touching the database. A repeated header is ambiguous, so it is refused.</td></tr>
+      <tr><td>Guard order</td><td>Checks the configured session guards first and wraps a session user in a <code>TransientToken</code> whose <code>can()</code> always returns true. Otherwise it reads the bearer token.</td><td>A bearer header wins and is exclusive. With no header, the cookie path runs. A session credential passes every ability check, like <code>TransientToken</code>.</td><td>An explicit credential should not be overridden by an ambient cookie, and CSRF reasoning stays simple (section 6.3).</td></tr>
+      <tr><td>Ability middleware</td><td><code>abilities:a,b</code> requires all, and <code>ability:a,b</code> requires any.</td><td><code>require_all</code> and <code>require_any</code>, plus <code>Gate</code> helpers.</td><td>Same two shapes.</td></tr>
+      <tr><td>Single-page app mode</td><td>Lists stateful domains, and provides a CSRF cookie route.</td><td>Not copied.</td><td>Camavel's sessions, <code>XSRF-TOKEN</code> cookie, and <code>Csrf.verify</code> already cover first-party browser authentication.</td></tr>
+      <tr><td>Rate limits</td><td>Left to the framework's throttle middleware.</td><td>A per-credential key extractor, a failure throttle charged per client address, and the login buckets shared with password exchange.</td><td>Camavel's built-in key extractor looks only at the session user.</td></tr>
+      <tr><td>Audit trail</td><td>The <code>TokenAuthenticated</code> event is the only hook.</td><td>A <code>personal_access_token_events</code> table for lifecycle and credential failures, plus structured log lines.</td><td>A responder needs the history of one token without access to the logs.</td></tr>
+      <tr><td>Pruning</td><td><code>sanctum:prune-expired --hours=24</code> deletes rows whose expiry passed.</td><td>A scheduled task and <code>camavel token:prune</code> delete rows after a retention period.</td><td>Same idea, on Camavel's scheduler.</td></tr>
+      <tr><td>Test helper</td><td><code>Sanctum::actingAs</code>.</td><td><code>Camavel_sanctum.Testing.issue</code> returns a plain-text token to put in <code>Test_client</code> headers.</td><td>Same intent.</td></tr>
+    </tbody>
+  </table>
+  <p class="faint">The rows on token string, hashing, lookup, abilities, expiration, last used, bearer parsing, guard order, ability middleware, single-page mode, and pruning were read from the laravel/sanctum 4.x source documentation on 2026-12-09. The rows on revocation, management, rate limits, audit trail, and the test helper describe Sanctum's documented usage and were not re-read.</p>
+</section>
+
+<section class="part" id="package">
+  <header><p class="kicker">5</p><h2>Package decision: core, or a separate package</h2></header>
+
+  <p>The ecosystem page (<code>docs/concepts/ecosystem.md</code>) defines four tiers: core packages, official add-ons, production drivers, and companion libraries. The <code>lantern-wei</code> plan sets four criteria for leaving the monorepo: the package has needed its own release at least twice, its dependencies are heavy or optional for others, someone uses it without the rest, and its API has been stable for two minor releases.</p>
+
+  <table>
+    <thead><tr><th>Option</th><th>For</th><th>Against</th></tr></thead>
+    <tbody>
+      <tr><td><strong>A. Core.</strong> Modules inside <code>camavel</code> and <code>camavel_http</code>.</td><td>No new package. It could change <code>Principal.t</code> and the router in one change. Applications do not add a dependency.</td><td>Every application would carry token tables, routes, and a second credential path in its security surface, whether or not it has an API. It cannot be switched off. It enlarges two packages whose <code>.mli</code> baseline is tracked in <code>docs/reference/opam-manifest.json</code>.</td></tr>
+      <tr><td><strong>B. Official add-on <code>camavel_sanctum</code> in <code>packages/</code>. Recommended.</strong></td><td>Opt-in per application. It releases with Camavel and declares <code>(= :version)</code>, so it always matches the core it was tested with. The three core changes are tiny and can land in the same release. It does not add a third-party dependency. <code>camavel_socialite</code> is the precedent, and CI already builds and tests <code>packages/*</code>.</td><td>It cannot release faster than Camavel. It raises the package count from sixteen to seventeen and touches about eighteen plumbing files (below). Applications pin a Camavel minor to get it.</td></tr>
+      <tr><td><strong>C. Production driver overlay</strong> <code>drivers/sanctum</code>.</td><td>An isolated build.</td><td>Drivers exist to keep heavy dependencies (TLS, Redis, S3) behind their own Dune workspace and lockfile. Tokens do not bring such a dependency, so an overlay would not isolate anything. It would add a workspace file, a lockfile, and a CI step.</td></tr>
+      <tr><td><strong>D. Standalone <code>lantern-*</code> repository.</strong></td><td>Matches how <code>wei</code> is packaged.</td><td>A <code>lantern-*</code> package must be useful without Camavel. Tokens need <code>Principal.t</code>, <code>Router</code>, <code>Rate_limit</code>, and <code>Camavel_db</code>, so they are not.</td></tr>
+      <tr><td><strong>E. Separate <code>camavel-sanctum</code> repository.</strong> Laravel's pattern for <code>laravel/sanctum</code>.</td><td>Its own release cadence. It could support several Camavel minors at once.</td><td>None of the four split criteria holds today. Each change that crosses the router, the auth facade, and the redactor would need coordinated pull requests in two repositories. Camavel is not in opam yet, so the new repository would depend on an unpublished package.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout">
+    <p class="kicker">Recommendation</p>
+    <p><strong>Option B.</strong> Put <code>camavel_sanctum</code> in <code>packages/camavel_sanctum</code> as an official add-on, next to <code>camavel_socialite</code>. Revisit a split only when all four lantern criteria hold, and then follow the migration path in the lantern plan: freeze the API for one minor, extract with history, keep the opam name, and replace <code>(= :version)</code> with a tested range.</p>
+  </div>
+
+  <h3>Release coupling and the version convention</h3>
+  <ul>
+    <li><strong>Inside this repository</strong>, <code>CONTRIBUTING.md</code> requires every internal dependency to use <code>(= :version)</code>. <code>camavel_sanctum</code> declares <code>camavel</code>, <code>camavel_http</code>, <code>camavel_db</code>, <code>camavel_migrations</code>, and <code>camavel_shared</code> that way, and it takes the Camavel version on every release.</li>
+    <li><strong>Across repositories</strong>, <code>wei_camavel</code> shows the other half of the convention. In <code>lantern-wei</code> it uses <code>(= :version)</code> for its siblings <code>wei</code> and <code>wei_eio</code>, and it declares Camavel with a range, <code>camavel (&gt;= 0.1.1)</code>, because it releases separately. <code>camavel_sanctum</code> and <code>wei_camavel</code> do not depend on each other (section 6.8), so neither pins the other.</li>
+    <li><strong>Camavel is not in opam yet.</strong> Camavel 0.1.1 was tagged on 2026-12-07 as twelve packages. Its opam-repository submission, <code>ocaml/opam-repository</code> pull request 31420, was open on 2026-12-09 with a failing <code>opam-ci</code> status (last updated 2026-12-08). <code>camavel_socialite</code> and the OAuth, Redis, and TLS drivers are on <code>main</code> but not in that release. <code>camavel_sanctum</code> therefore ships in the release after the one under review, as they do. Nothing in this plan waits on pull request 31420 or changes it. Until Camavel is published, applications install by pinning the repository at a release tag, as the ecosystem page already says, and <code>scripts/verify-opam-release.py</code> dry-runs <code>camavel_sanctum</code> with the other packages.</li>
+  </ul>
+
+  <h3>What a new official package costs</h3>
+  <p>A search for <code>camavel_socialite</code> finds it named in 18 files outside its own directory. A new package needs the same: the root <code>dune-project</code>; <code>scripts/check-opam-matrix.py</code>, <code>scripts/verify-opam-release.py</code>, and <code>scripts/audit-licenses.py</code>; <code>docs/reference/opam-manifest.json</code>; the docs tooling (<code>docs/.vitepress/workspace.data.ts</code> and the <code>sync-odoc</code>, <code>snapshot-version</code>, <code>verify-dist</code>, and <code>generate-llms</code> scripts); the pages <code>README.md</code>, <code>docs/concepts/ecosystem.md</code>, <code>docs/concepts/packages-and-drivers.md</code>, <code>docs/concepts/architecture.md</code>, <code>docs/guide/packages-and-extensions.md</code>, <code>docs/reference/packages.md</code>, and <code>docs/reference/roadmap.md</code>; and the package's own guide. Pull request 1 carries all of this with an empty library, so later pull requests are only about behavior.</p>
+
+  <h3>Layout and dependencies</h3>
+  <table>
+    <thead><tr><th>Module</th><th>Purpose</th><th>Pull request</th></tr></thead>
+    <tbody>
+      <tr><td><code>Token</code></td><td>Generate, parse, checksum, and hash tokens. <code>Token.Plain.t</code> is abstract and prints as <code>&lt;REDACTED&gt;</code>.</td><td>2</td></tr>
+      <tr><td><code>Bearer</code></td><td>Strict <code>Authorization</code> header parsing.</td><td>2</td></tr>
+      <tr><td><code>Store</code>, <code>Migration</code></td><td>Dual-dialect queries registered in <code>Query_registry</code>, and the embedded SQL with its namespaced <code>Migration.source</code>, as <code>camavel_driver_oauth</code> does.</td><td>3</td></tr>
+      <tr><td><code>Credential</code>, <code>Middleware</code></td><td>The request attribute and <code>authenticate</code>.</td><td>5</td></tr>
+      <tr><td><code>Cli</code>, <code>Prune</code></td><td><code>token:*</code> commands through <code>Subcommand_registry</code>, and a scheduler task.</td><td>6</td></tr>
+      <tr><td><code>Ability</code></td><td>Registry, grammar, matching, and enforcement middleware.</td><td>7</td></tr>
+      <tr><td><code>Rate</code>, <code>Audit</code></td><td>Key extractor, failure throttle, last-used writes, event rows.</td><td>8</td></tr>
+      <tr><td><code>Routes</code>, <code>Contract</code></td><td>Management routes and the JSON types for <code>contract:generate</code>.</td><td>9</td></tr>
+      <tr><td><code>Exchange</code></td><td>Password exchange.</td><td>12</td></tr>
+      <tr><td><code>Device</code></td><td>Device approval.</td><td>13</td></tr>
+      <tr><td><code>camavel_sanctum.testing</code></td><td>A findlib sublibrary, as <code>wei.keystore</code> is for <code>wei</code>. It issues tokens for tests, so <code>camavel_test</code> in core does not depend on this package.</td><td>5</td></tr>
+    </tbody>
+  </table>
+  <p>External dependencies are the ones Camavel's closure already contains: <code>eio</code>, <code>caqti</code>, <code>digestif</code>, <code>eqaf</code>, <code>mirage-crypto-rng</code>, <code>base64</code>, <code>ptime</code>, and <code>yojson</code>. A new third-party package does not enter the dependency closure, so <code>scripts/audit-licenses.py</code> does not need a new allowance.</p>
+</section>
+
+
+<section class="part" id="proposal">
+  <header><p class="kicker">6</p><h2>Proposal</h2></header>
+
+  <p>The proposal has eight parts: the token and its lifecycle (6.1), how a token becomes the request's principal (6.2), the request flow and CSRF (6.3), abilities (6.4), the three ways to get a token (6.5), the management API and page (6.6), the command line (6.7), and how the proposal meets email and password, Google, wallets, and agents (6.8). Code shown here is a sketch of the intended shape. It is not compiled, and the pull request that builds it confirms each signature.</p>
+
+  <h3 id="t-format">6.1 Token format and lifecycle</h3>
+
+  <p>A token is one string with four parts. Only the first three are ever sent by a client, and only the lookup id is ever shown again.</p>
+
+  <table>
+    <thead><tr><th>Part</th><th>Shape</th><th>Purpose</th><th>Stored</th></tr></thead>
+    <tbody>
+      <tr><td>Prefix</td><td><code>cmv_pat_</code> (configurable at startup, lowercase letters and underscores)</td><td>Lets a secret scanner and a person recognise a Camavel token. A token with another prefix is rejected before any query.</td><td>No. It is configuration.</td></tr>
+      <tr><td>Lookup id</td><td>12 base62 characters, drawn at random</td><td>The public handle. It finds the row through a unique index and appears in lists, logs, and audit events.</td><td>Yes, <code>lookup_id</code></td></tr>
+      <tr><td>Secret</td><td>43 base62 characters, about 256 bits, drawn uniformly by rejection sampling from <code>Mirage_crypto_rng</code></td><td>The credential. It is shown once, when the token is created.</td><td>Only as <code>token_hash</code>, the SHA-256 hex digest</td></tr>
+      <tr><td>Checksum</td><td>6 base62 characters of a CRC-32 over the lookup id and secret</td><td>Rejects a mistyped or truncated token without a query, and lowers false positives in secret scanning. It is not a security control.</td><td>No. It is recomputed.</td></tr>
+    </tbody>
+  </table>
+  <p>The full shape is <code>cmv_pat_&lt;lookup:12&gt;&lt;secret:43&gt;&lt;check:6&gt;</code>, 69 characters. The parser accepts at most 256 bytes. The package does not print a token: <code>Token.Plain.t</code> is abstract, its printer shows <code>&lt;REDACTED&gt;</code>, and only <code>Token.Plain.reveal</code> returns the string, once, at creation.</p>
+
+  <p><strong>Why not the alternatives.</strong> Sanctum's <code>{id}|{token}</code> puts the row's primary key in the credential. Camavel's ids are UUIDs, so that is less harmful than a counter, but a separate public handle lets the key stay private and lets lists and logs name a token without a secret. A signed token such as a JSON Web Token cannot be revoked without a database lookup, and then it has the cost of a stored token without the benefit. A token made of random bytes with no prefix cannot be found by a secret scanner.</p>
+
+  <h4>Lifecycle</h4>
+  <div class="diagram"><pre class="mermaid">
+stateDiagram-v2
+  [*] --> Active: issue (settings page, CLI, exchange, device approval)
+  Active --> Active: used (last_used_at updated at most once per window)
+  Active --> Expired: expires_at passes (derived, no write)
+  Active --> Revoked: owner, operator, password reset, wallet unlink
+  Expired --> Pruned: retention period ends
+  Revoked --> Pruned: retention period ends
+  Pruned --> [*]
+  </pre></div>
+  <ul>
+    <li><strong>Expiry is exact and does not slide.</strong> Use does not extend a token. The default lifetime is 90 days and the maximum is one year, both set by the application. A token that must outlive the maximum is rotated.</li>
+    <li><strong>Revocation keeps the row.</strong> <code>revoked_at</code> and <code>revoked_reason</code> are set, and the token stops authenticating at once. A later attempt to use it still reaches the row, so the owner can see "a revoked token was used" and the audit trail can name it (section 8).</li>
+    <li><strong>Rotation is issue, then revoke.</strong> <code>rotate</code> creates a new token with the same name and abilities and returns it once. The old token is revoked at once, or after an overlap of up to 24 hours when the client needs time to switch.</li>
+    <li><strong>Pruning removes old rows.</strong> A scheduled task deletes expired or revoked rows whose retention period (default 30 days) has passed. Audit events outlive their token rows and follow their own retention (default one year).</li>
+    <li><strong>Deleting a user deletes their tokens</strong> through <code>ON DELETE CASCADE</code>, as <code>sessions</code> do.</li>
+  </ul>
+
+  <h3 id="t-principal">6.2 Principal and request attribute</h3>
+
+  <p>A token authenticates a person, so the handler still receives that person's <code>Session.Principal.t</code>. What the token adds is a <code>Credential.t</code>, which carries what a principal cannot:</p>
+  <pre class="code">type Camavel_sanctum.Credential.t = {
+  token_id : Token_id.t;            (* private row key *)
+  lookup_id : string;               (* public handle, safe to log *)
+  principal : Session.Principal.t;  (* the owner, built from the users row *)
+  abilities : Ability.Set.t;
+  expires_at : Ptime.t;
+}</pre>
+  <p>The authenticating middleware stores it with <code>Request.with_attr</code> under a key made by <code>Request.Attr.create_key</code>, the same typed attribute bag the session middleware already uses. <code>Session.Principal.t</code>, <code>Router</code>, and every handler signature stay as they are. The starter's <code>load_principal</code> gains one case:</p>
+  <pre class="code">let load_principal req =
+  match Camavel_sanctum.Credential.principal req with
+  | Some principal -> Some principal   (* a bearer token: its owner *)
+  | None -> (
+      match Http_lib.Request.attr Http.Context.session_key req with
+      | Some session -> Http_lib.Session.principal session
+      | None -> None)</pre>
+  <p>Only the authenticating middleware sets the attribute, and only inside a token scope (section 6.4), so a request outside one reaches exactly the code that runs today. A handler that needs to know how the request authenticated calls <code>Credential.get req</code>, which returns <code>None</code> for a session. The principal's <code>email_verified_at</code> comes from the same <code>users</code> row, so <code>Router.verified</code> keeps working: an owner who has not verified their email cannot use a token on a verified route.</p>
+
+  <h3 id="t-flow">6.3 Request flow and CSRF</h3>
+
+  <p><em>CSRF</em> (cross-site request forgery) works only against credentials that a browser attaches on its own, such as a cookie. A bearer token has to be set by script in a header, so a forged form or image request cannot carry it, and a cross-origin script request with a custom header needs a CORS preflight that Camavel does not answer. This is why a bearer request does not need a CSRF token, and why the rule that follows has to be exact.</p>
+
+  <div class="callout">
+    <p class="kicker">The rule</p>
+    <p>If a request has an <code>Authorization: Bearer</code> header, that header is the only credential considered. A valid token authenticates it, and any cookie is ignored. An invalid token is refused, and the request does not fall back to the cookie. A request without the header is a cookie request, with every session and CSRF check it has today.</p>
+  </div>
+
+  <div class="diagram"><pre class="mermaid">
+flowchart LR
+  A["Request enters a token scope"] --> B{"Authorization header?"}
+  B -- "none, or another scheme" --> C["Cookie path: session, CSRF, as today"]
+  B -- "Bearer, repeated header or malformed" --> X["401 invalid_token, no database query"]
+  B -- "Bearer, well formed" --> D{"Token found, hash equal, not revoked, not expired?"}
+  D -- "no" --> X
+  D -- "yes" --> E{"Ability allowed for this route?"}
+  E -- "no" --> F["403 insufficient_scope"]
+  E -- "yes" --> G["Handler runs as the owner, CSRF skipped, no cookies written"]
+  </pre></div>
+
+  <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+  participant C as Client
+  participant A as authenticate middleware
+  participant D as Database
+  participant B as ability middleware
+  participant H as Handler
+  C->>A: GET /api/posts with Authorization Bearer
+  A->>A: check shape, length, checksum (no query)
+  A->>D: find token and owner by lookup_id
+  D-->>A: row, or nothing
+  A->>A: compare hashes with Eqaf.equal, check revoked and expired
+  A->>D: update last_used_at, at most once per window
+  A->>B: request with the credential attribute
+  B->>B: is posts:read among the token abilities?
+  B->>H: load_principal returns the owner
+  H-->>C: 200 JSON, no Set-Cookie
+  </pre></div>
+
+  <h4>Three starter wiring points</h4>
+  <p>The router already runs scope middleware before a route's leaf. Three places in <code>starter/app/application.ml</code> need to know about tokens, and each is small.</p>
+  <table>
+    <thead><tr><th>Where</th><th>Today</th><th>Change</th></tr></thead>
+    <tbody>
+      <tr><td><code>load_principal</code></td><td>Reads the session principal.</td><td>Reads the credential first (section 6.2).</td></tr>
+      <tr><td><code>api_csrf_mw</code></td><td>Enforces CSRF when the session has a principal and the method changes state.</td><td>Skips CSRF when <code>Credential.get req</code> is <code>Some _</code>. Without this, a bearer request that also carries a stale cookie would be asked for a CSRF token.</td></tr>
+      <tr><td>The <code>/api</code> rate limit key</td><td><code>Key_by.user_or_ip</code></td><td><code>Camavel_sanctum.Rate.key_by</code>, built on <code>Key_by.custom</code>: <code>token:&lt;lookup_id&gt;</code> for a bearer request, otherwise the existing key.</td></tr>
+    </tbody>
+  </table>
+  <p>The order inside the <code>/api</code> scope becomes <code>[authenticate; rate limit; CSRF]</code>, so the rate limiter sees the credential. Failed authentication is limited before the database lookup: a per-address failure bucket is checked first, and a request over the limit gets <code>429</code> with <code>Retry-After</code> without a query (section 8).</p>
+
+  <h4>CSRF for the token routes themselves</h4>
+  <ul>
+    <li><strong>Creating, rotating, and revoking tokens needs a session.</strong> These routes are not in a token scope. They keep <code>Csrf.Enforce</code>, the Origin and <code>Sec-Fetch-Site</code> checks, and the <code>XSRF-TOKEN</code> double submit.</li>
+    <li><strong>A token cannot manage tokens.</strong> If it could, a leaked token could mint a successor and survive its own revocation. The one exception is itself: a token may read its own description (<code>GET /api/token</code>) and revoke itself (<code>DELETE /api/token</code>), which is what a CLI needs for <code>whoami</code> and <code>logout</code>.</li>
+    <li><strong>The exchange and device routes are public and stateless.</strong> They do not read or write a cookie, so they use <code>Csrf.Exempt_stateless</code>, the policy reserved for that case. Their own protections are throttles, one-time codes, and an approval step done in a browser session that does enforce CSRF.</li>
+  </ul>
+
+  <h3 id="t-abilities">6.4 Abilities</h3>
+
+  <p>An <em>ability</em> is a named permission written as a string. A token holds a set of them. They narrow the owner's power and do not widen it: a handler still applies the owner's policies through <code>Gate</code>, so a token with <code>posts:write</code> can write only the posts its owner may write.</p>
+
+  <ul>
+    <li><strong>Names are registered.</strong> The application calls <code>Ability.register "posts:write" ~description:"Create and edit your posts"</code> at startup. A name has the shape <code>area:action</code>, in lowercase letters, digits, and underscores. Issuing a token with an unregistered name fails, and so does starting the application with a route that requires one.</li>
+    <li><strong>Wildcards are limited.</strong> <code>posts:*</code> covers every registered <code>posts:</code> ability. A bare <code>*</code> exists only when the application turns it on, and the settings page labels it "Full access". Neither wildcard covers the token-management routes, because those are not reachable by a token.</li>
+    <li><strong>A new token does not get a default grant.</strong> Sanctum defaults a new token to <code>*</code>. Here the create form and the exchange API require at least one ability to be chosen.</li>
+    <li><strong>A session passes every check.</strong> A request without a bearer header does not carry a credential, so the ability middleware lets it through, as Sanctum's <code>TransientToken</code> does. Abilities restrict tokens, not people in a browser.</li>
+  </ul>
+
+  <h4>Fail closed by construction</h4>
+  <p>The central risk (section 3) is a route that a token can reach without declaring what it needs. The router has per-route and per-scope middleware, but does not have a place to declare an ability, and this plan does not add one. Instead the package makes the mistake a type error:</p>
+  <pre class="code">(* Ability: a route entry can only enter a token scope after it has been guarded. *)
+type 'env guarded
+val requires : Ability.requirement -> 'env Router.entry -> 'env guarded
+val token_scope :
+  ?prefix:string -> ?middleware:Middleware.t list ->
+  'env guarded list -> 'env Router.entry
+
+(* starter/app/routes/api.ml *)
+let token_routes =
+  Camavel_sanctum.token_scope ~prefix:"/api"
+    [ requires (All [ "posts:read" ])  (Router.verified Api.posts_index  posts_index);
+      requires (All [ "posts:write" ]) (Router.verified Api.posts_create posts_create) ]</pre>
+  <p><code>token_scope</code> wraps the authenticating middleware around the scope, and <code>requires</code> wraps one route in a scope that runs the ability middleware. A route cannot be placed in a token scope without a requirement, so forgetting one does not compile. A route outside every token scope ignores the bearer header, does not find a principal, and answers <code>401 unauthenticated</code>, as it does today. That is the fail-closed behavior section 1 refers to.</p>
+  <p>Requirements come in two shapes, as in Sanctum: <code>All [a; b]</code> and <code>Any [a; b]</code>. For a decision inside a handler, <code>Ability.can req "posts:read-drafts"</code> returns a boolean, and it is <code>true</code> for a session.</p>
+
+  <h4>What a refusal looks like</h4>
+  <p>Both answers follow RFC 6750 and carry a <code>WWW-Authenticate</code> header.</p>
+  <table>
+    <thead><tr><th>Case</th><th>Status</th><th>Header</th><th>Body</th></tr></thead>
+    <tbody>
+      <tr><td>Malformed, unknown, wrong secret, expired, or revoked token</td><td>401</td><td><code>Bearer realm="camavel", error="invalid_token"</code></td><td><code>{"error":"invalid_token","message":"The access token is invalid, expired, or revoked."}</code> The same answer for every cause, so a client cannot probe which tokens exist.</td></tr>
+      <tr><td>Valid token, missing ability</td><td>403</td><td><code>Bearer error="insufficient_scope", scope="posts:write"</code></td><td><code>{"error":"insufficient_scope","required":["posts:write"]}</code></td></tr>
+      <tr><td>Too many failed attempts from one address</td><td>429</td><td><code>Retry-After</code></td><td><code>{"error":"rate_limited"}</code></td></tr>
+    </tbody>
+  </table>
+
+
+
+  <h3 id="t-issue">6.5 Three ways to get a token</h3>
+
+  <p>Each path mints the same row. They differ in who proves what, and they are built in this order because each unlocks a wider set of clients.</p>
+
+  <table>
+    <thead><tr><th>Path</th><th>For</th><th>The person proves</th><th>Stored <code>origin</code></th><th>Pull request</th></tr></thead>
+    <tbody>
+      <tr><td><strong>1. Settings page or JSON API</strong></td><td>A signed-in person who wants a key for a script or an agent they run</td><td>An existing browser session, with CSRF and a verified email</td><td><code>settings</code>, or <code>cli</code> for the operator command</td><td>5, 6, 9, 10</td></tr>
+      <tr><td><strong>2. Password exchange</strong></td><td>A first-party mobile app or CLI that shows its own sign-in form</td><td>Email and password, sent to the exchange route</td><td><code>password</code></td><td>12</td></tr>
+      <tr><td><strong>3. Device approval</strong></td><td>A CLI, an agent runner, or any client that cannot show a form, and every person without a password (Google or wallet sign-in)</td><td>Any sign-in method, in a browser, plus a one-time code</td><td><code>device</code></td><td>13</td></tr>
+    </tbody>
+  </table>
+
+  <h4>Password exchange</h4>
+  <p><code>POST /api/auth/token</code> takes <code>{"email","password","device_name","abilities"}</code> and returns the token once, without a session or a cookie. It exists because a native app does not have a browser step it can lean on.</p>
+  <ul>
+    <li><strong>It reuses the security logic of <code>Auth.login</code>.</strong> Core change 1 (section 10) extracts <code>Auth.authenticate</code>, which does the throttle check, the dummy-hash timing parity, the constant-time compare, and the rehash, and returns the verified account without touching a session. Both <code>login</code> and the exchange call it, so the two cannot drift apart.</li>
+    <li><strong>It shares the login throttle buckets.</strong> Guessing a password through the exchange costs the same attempts as guessing it through the login form.</li>
+    <li><strong>It refuses accounts that cannot use a password.</strong> An account whose <code>password_hash</code> is the <code>!oauth_locked</code> sentinel gets the same <code>invalid_credentials</code> answer as a wrong password, so the route does not reveal how an account signs in.</li>
+    <li><strong>It mints less than the settings page can.</strong> The application lists the abilities the exchange may grant (<code>exchange_abilities</code>) and a shorter maximum expiry (default 30 days). An unverified email gets <code>403 email_unverified</code>, as <code>Router.verified</code> does.</li>
+    <li><strong>It is off until the application mounts it.</strong> Applications whose only first-party client is a browser do not need it.</li>
+  </ul>
+
+  <h4>Device approval</h4>
+  <p>This follows the shape of the OAuth device authorization grant (RFC 8628), without making Camavel an OAuth server. A client asks for a code, shows it to its user, and polls. The user opens a Camavel page in a browser, signs in by any method, checks what is being asked, and approves. The sequence appears in section 6.8, where it also shows the wallet case.</p>
+  <ul>
+    <li><strong>Two codes.</strong> The <em>device code</em> (32 random bytes, base62) stays with the client and is polled with. The <em>user code</em> (8 characters from an alphabet without look-alike letters, shown as <code>ABCD-EFGH</code>, about 40 bits) is typed by a person. The database stores only the SHA-256 hash of each.</li>
+    <li><strong>Short and rate limited.</strong> A request lives 10 minutes. The client polls at most once every 5 seconds, and a faster poll gets <code>slow_down</code>. The user code route throttles wrong guesses per address and per authorization, so a brute-force search of 2<sup>40</sup> codes is out of reach inside 10 minutes.</li>
+    <li><strong>The approval page shows what is being approved:</strong> the client's name and host as the client declared them (marked as unverified), the requesting address and age, the abilities, and a choice of expiry. It requires a verified session and CSRF.</li>
+    <li><strong>The token is created at the poll, and delivered once.</strong> Approval records only the grant: the owner, the abilities, and the expiry. The client's next poll finds the request approved and, in one transaction, marks it consumed and creates the token. The plain text is returned in that response and is not stored. If the response is lost, the client starts a new request, and the person revokes the unused token from their list.</li>
+  </ul>
+
+  <figure class="fig">
+    <div class="fighead"><b>The browser step of device approval</b><span class="kind live">Live, real tokens</span></div>
+    <div class="switch" data-sample-target="device" role="group" aria-label="State">
+      <button type="button" data-state="enter" aria-pressed="true">Enter the code</button>
+      <button type="button" data-state="approve" aria-pressed="false">Review and approve</button>
+      <button type="button" data-state="done" aria-pressed="false">Approved</button>
+      <button type="button" data-state="expired" aria-pressed="false">Code expired</button>
+    </div>
+    <div class="stage" data-sample="device" style="width:760px"></div>
+    <figcaption>The card uses <code>cm-auth-card</code> from <code>Auth/Login.vue</code>. Choosing Continue, Approve, or Deny inside the sample moves between the states. The client name and host are what the client declared, so the page says what they are and shows the address and age of the request beside them. Nothing is ticked that the client did not ask for, a person can untick abilities, and the expiry choices start at 24 hours. Approving records the grant. The token itself is created when the client next polls.</figcaption>
+  </figure>
+
+  <h3 id="t-api">6.6 Management API and page</h3>
+
+  <p>Management lives in the application, in a session scope, and is not reachable with a token. The package ships the route values and their JSON types, and the application mounts them.</p>
+
+  <table>
+    <thead><tr><th>Method and path</th><th>Access</th><th>Credential</th><th>CSRF</th><th>Does</th></tr></thead>
+    <tbody>
+      <tr><td><code>GET /settings/tokens</code></td><td>verified</td><td>Session</td><td>Not needed (read)</td><td>The Inertia page (figures below).</td></tr>
+      <tr><td><code>GET /api/tokens</code></td><td>verified</td><td>Session</td><td>Not needed (read)</td><td>Lists the caller's tokens. Does not return a secret or a hash.</td></tr>
+      <tr><td><code>POST /api/tokens</code></td><td>verified</td><td>Session</td><td><code>Enforce</code></td><td>Creates a token and returns the plain text once.</td></tr>
+      <tr><td><code>POST /api/tokens/:id/rotate</code></td><td>verified</td><td>Session</td><td><code>Enforce</code></td><td>Creates a replacement, and revokes the old token now or after an overlap.</td></tr>
+      <tr><td><code>DELETE /api/tokens/:id</code></td><td>verified</td><td>Session</td><td><code>Enforce</code></td><td>Revokes one token owned by the caller.</td></tr>
+      <tr><td><code>DELETE /api/tokens</code></td><td>verified</td><td>Session</td><td><code>Enforce</code></td><td>Revokes all of the caller's tokens ("sign out everywhere").</td></tr>
+      <tr><td><code>GET /api/token</code></td><td>authenticated</td><td>Token or session</td><td>Not needed (read)</td><td>Describes the credential that made this request: owner, abilities, expiry. This is the CLI's <code>whoami</code>.</td></tr>
+      <tr><td><code>DELETE /api/token</code></td><td>authenticated</td><td>Token</td><td>Not applicable</td><td>Revokes the token that made this request. This is the CLI's <code>logout</code>.</td></tr>
+      <tr><td><code>POST /api/auth/token</code></td><td>public</td><td>None</td><td><code>Exempt_stateless</code></td><td>Password exchange (pull request 12).</td></tr>
+      <tr><td><code>POST /api/device/code</code>, <code>POST /api/device/token</code></td><td>public</td><td>None</td><td><code>Exempt_stateless</code></td><td>Device approval, client side (pull request 13).</td></tr>
+      <tr><td><code>GET /device</code>, <code>POST /device</code></td><td>verified</td><td>Session</td><td><code>Enforce</code></td><td>Device approval, browser side (pull request 13).</td></tr>
+    </tbody>
+  </table>
+  <p>The two self routes require no ability, because a token must always be able to describe and revoke itself. They use the package's own <code>Self</code> requirement, which the package does not export to applications. An owner can have at most 50 active tokens (configurable). Revoking, rotating, and listing act only on rows whose <code>user_id</code> is the caller's, and a row that belongs to someone else answers <code>404</code>, the same as a row that does not exist. The routes are written with <code>Route.t</code>, so <code>camavel route:list</code>, <code>camavel contract:generate</code>, and the generated TypeScript client include them.</p>
+
+  <h4>JSON</h4>
+  <pre class="code">POST /api/tokens
+{ "name": "nightly-export", "abilities": ["posts:read"], "expires_in_days": 30 }
+
+201 Created
+Cache-Control: no-store
+{
+  "token": {
+    "id": "0194e7c2-5b1a-7c3e-9d40-6f2a8b1c4e90",
+    "name": "nightly-export",
+    "lookup_id": "k3Fq9ZxT0aLm",
+    "abilities": ["posts:read"],
+    "origin": "settings",
+    "created_at": "2026-12-09T14:02:11Z",
+    "expires_at": "2027-01-08T14:02:11Z",
+    "last_used_at": null,
+    "revoked_at": null
+  },
+  "plain_text_token": "cmv_pat_k3Fq9ZxT0aLm...",
+  "notice": "Store this value now. It is not shown again."
+}</pre>
+  <p class="faint">The token value above is elided on purpose. A real response carries all 69 characters, and the response is sent with <code>Cache-Control: no-store</code> and never logged: the redactor (core change 3) replaces any string in this shape.</p>
+
+  <h4>The settings page</h4>
+  <p>The starter gets one page, <code>Settings/Tokens.vue</code>, a create form, and the device approval page. They use the starter's existing classes. Three pieces do not exist in <code>app.css</code> yet and are drawn with inline style in the samples: a danger button, the one-time reveal panel, and a muted ability chip. Section 11 lists them as new primitives.</p>
+
+  <figure class="fig">
+    <div class="fighead"><b>The token list, in each state</b><span class="kind live">Live, real tokens</span></div>
+    <div class="switch" data-sample-target="tokens" role="group" aria-label="State">
+      <button type="button" data-state="list" aria-pressed="true">Three tokens</button>
+      <button type="button" data-state="created" aria-pressed="false">Just created</button>
+      <button type="button" data-state="limit" aria-pressed="false">At the limit</button>
+      <button type="button" data-state="empty" aria-pressed="false">None yet</button>
+      <button type="button" data-state="unverified" aria-pressed="false">Email not verified</button>
+    </div>
+    <div class="stage" data-sample="tokens" style="width:760px"></div>
+    <figcaption>Rows reuse <code>cm-post-list</code> and <code>cm-badge</code> from <code>Posts/Index.vue</code>. Each row shows the public handle (prefix and lookup id), last use, and expiry, and not a secret. A token that is about to expire is flagged in the row, and an expired one is dimmed and does not have a Revoke button. The reveal panel appears once, with a Copy button, and a reload does not bring it back. At the limit the New token button is disabled and a warning says why. The first row shows the address of the last use. That appears only when the application turns on the opt-in <code>last_used_ip</code> column (section 7).</figcaption>
+  </figure>
+
+  <figure class="fig">
+    <div class="fighead"><b>The same list at phone width</b><span class="kind live">Live, real tokens</span></div>
+    <div class="stage" data-sample="tokens-narrow" style="width:390px"></div>
+    <figcaption>Two rows at 390 px. The abilities wrap beside the name, the handle and dates wrap under it, and Revoke drops below the details. The third row and the other states are elided: they use the same row layout as the wide figure.</figcaption>
+  </figure>
+
+  <figure class="fig">
+    <div class="fighead"><b>Creating a token</b><span class="kind live">Live, real tokens</span></div>
+    <div class="switch" data-sample-target="token-create" role="group" aria-label="State">
+      <button type="button" data-state="form" aria-pressed="true">Empty form</button>
+      <button type="button" data-state="errors" aria-pressed="false">With errors</button>
+      <button type="button" data-state="full" aria-pressed="false">Everything ticked</button>
+    </div>
+    <div class="stage" data-sample="token-create" style="width:760px"></div>
+    <figcaption>Fields and fieldsets use the classes from <code>Auth/Login.vue</code> and <code>Posts/Create.vue</code>. Nothing is ticked by default. The expiry starts at the application's default of 90 days and the choices stop at one year. Ticking every ability shows a warning, because that comes close to the full power of the account. Each ability shows its registered description.</figcaption>
+  </figure>
+
+  <h3 id="t-cli">6.7 Command line</h3>
+
+  <p>Two command lines are involved, and only the second is part of Camavel.</p>
+
+  <h4>A client's own command line (an example, not shipped)</h4>
+  <p>A tool built against a Camavel application signs in once by device approval, keeps the token in the operating system's secret store, and sends it as a bearer header. Its transcript:</p>
+  <figure class="fig">
+    <div class="fighead"><b>Signing in from a terminal</b><span class="kind">Sketch</span></div>
+    <pre class="code">$ release-cli login
+Open https://app.example.test/device and enter the code ABCD-EFGH
+Waiting for approval (expires in 10 minutes)...
+Signed in as ada@example.com with posts:read, posts:publish until 2026-12-10.
+
+$ release-cli whoami
+ada@example.com  token cmv_pat_k3Fq9ZxT0aLm  expires 2026-12-10
+
+$ release-cli logout
+Token revoked.</pre>
+    <figcaption>A sketch of a third-party client, not a Camavel product. <code>whoami</code> calls <code>GET /api/token</code> and <code>logout</code> calls <code>DELETE /api/token</code>.</figcaption>
+  </figure>
+
+  <h4>The operator command line (<code>camavel token:*</code>)</h4>
+  <p>These commands register through <code>Subcommand_registry</code>, run on the server, and act as the operator, not as a user. They write audit events with the actor <code>cli:&lt;operating system user&gt;</code>.</p>
+  <table>
+    <thead><tr><th>Command</th><th>Does</th></tr></thead>
+    <tbody>
+      <tr><td><code>token:create --user EMAIL --name NAME --ability A [--ability B] [--expires-in 30d]</code></td><td>Creates a token and prints the plain text once, on standard output, with a notice on standard error. This is how the first token exists before any page does.</td></tr>
+      <tr><td><code>token:list [--user EMAIL] [--include-revoked] [--json]</code></td><td>Lists tokens with their handle, owner, abilities, expiry, last use, and state. It does not print a secret.</td></tr>
+      <tr><td><code>token:show LOOKUP_ID</code></td><td>One token with its recent audit events. This is the responder's first command after a leak.</td></tr>
+      <tr><td><code>token:revoke LOOKUP_ID [--reason TEXT]</code></td><td>Revokes one token by its public handle. The handle is safe to paste from a log or a scanner alert.</td></tr>
+      <tr><td><code>token:revoke-user EMAIL [--reason TEXT]</code></td><td>Revokes every token of one owner.</td></tr>
+      <tr><td><code>token:abilities</code></td><td>Lists the registered abilities and their descriptions.</td></tr>
+      <tr><td><code>token:prune [--dry-run]</code></td><td>Deletes expired and revoked rows past retention, and old audit events. The scheduler runs the same code daily.</td></tr>
+    </tbody>
+  </table>
+
+  <h3 id="t-methods">6.8 Email and password, Google, wallets, and agents</h3>
+
+  <p>A token is an addition to every sign-in method, and none of them changes how it signs in. The table says how each one meets tokens.</p>
+
+  <table>
+    <thead><tr><th>Sign-in method</th><th>Session today</th><th>Ways to a token</th><th>What the token layer does</th></tr></thead>
+    <tbody>
+      <tr><td>Email and password</td><td><code>Auth.login</code></td><td>Settings page, password exchange, device approval</td><td>A password reset revokes the owner's tokens in the same transaction that revokes their sessions (core change 2).</td></tr>
+      <tr><td>Google OAuth (<code>drivers/oauth</code>)</td><td>The callback sets a session. The account's <code>password_hash</code> is <code>!oauth_locked</code>.</td><td>Settings page and device approval. Not password exchange.</td><td>Nothing to hook. A person who signs in with Google approves a device in the browser exactly like anyone else.</td></tr>
+      <tr><td>Sign-In with Ethereum (<code>wei_camavel</code>)</td><td><code>Siwe.verify</code> sets a session for a wallet linked to an existing account.</td><td>Settings page and device approval, with the wallet as the browser step.</td><td>A token minted in a wallet session records <code>origin_ref = "siwe:&lt;lowercase wallet address&gt;"</code>. When the application unlinks that wallet, it calls <code>Camavel_sanctum.revoke_by_origin_ref</code>.</td></tr>
+      <tr><td>Wallet only, without an email (not possible today)</td><td>Blocked by <code>Principal.t</code> and <code>account_record</code></td><td>None until the account model changes</td><td>Tokens inherit whatever the account model allows. They need a <code>users</code> row, so they do not fix or worsen this (Q7).</td></tr>
+    </tbody>
+  </table>
+
+  <h4>Wallets: composed by the application, never by import</h4>
+  <p><code>camavel_sanctum</code> does not depend on <code>wei_camavel</code> or <code>wei</code>, and they do not depend on it. Each exposes a small public function, and the application connects them from its own <code>application.ml</code>, where an application that uses <code>wei_camavel</code> already supplies the overlay's <code>accounts</code> record. A wallet user who wants a CLI token takes the device path: the CLI shows a code, the browser step is a wallet sign-in through <code>Siwe</code>, and the approval page then mints a token owned by that person's account. The token itself is an ordinary token. The wallet contributes one fact, the sign-in that minted the token, so that a later unlink can take back what the wallet granted. The application records that fact once, as an <code>auth_ref</code> entry in the session payload after <code>Siwe.verify</code> succeeds, and the token routes copy it into <code>origin_ref</code>.</p>
+
+  <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+  participant L as CLI client
+  participant S as Camavel API
+  participant B as Browser
+  participant W as Wallet
+  L->>S: POST /api/device/code (client name, abilities)
+  S-->>L: device_code, user_code ABCD-EFGH, interval 5
+  L->>L: show the user code and the URL
+  B->>S: GET /device (not signed in)
+  S-->>B: sign-in page
+  alt wallet sign-in
+    B->>S: request SIWE nonce
+    W->>B: sign the SIWE message
+    B->>S: submit message and signature (Siwe.verify)
+    S-->>B: session for the linked account
+  else password or Google
+    B->>S: sign in as usual
+  end
+  B->>S: enter ABCD-EFGH, see the request, approve
+  L->>S: POST /api/device/token (device_code), every 5 s
+  S-->>L: authorization_pending, then the token once
+  </pre></div>
+
+  <p><strong>When a wallet is unlinked,</strong> the application calls <code>revoke_by_origin_ref ~user ~origin_ref:("siwe:" ^ address)</code> in the same handler that removes the link. Tokens minted by other means, or by other wallets, are untouched. A person can still revoke everything with "sign out everywhere".</p>
+
+  <h4>Agents and scoped access</h4>
+  <p>In this plan an agent is a program acting for a person, so it holds a token owned by that person. Four rules make that safe enough to use.</p>
+  <ul>
+    <li><strong>One token per agent, named for it.</strong> The name in the list and in every audit line then says which agent acted ("Release bot (agent)"), and revoking one agent does not disturb another.</li>
+    <li><strong>The least abilities, for the shortest time.</strong> The create form and the device approval page start empty and offer 7 days, 24 hours, and 30 days before a year. An agent that needs more asks again.</li>
+    <li><strong>An agent cannot widen itself.</strong> A token cannot reach the management routes, cannot call the exchange routes with its own credentials, and cannot approve a device request, because approval needs a browser session.</li>
+    <li><strong>Evidence of use.</strong> <code>last_used_at</code> and the event trail record when a token authenticated, which route family it reached, and which ability was refused (section 8).</li>
+  </ul>
+  <p>Restricting a token to part of an owner's data, for example one team's posts, is not in this plan. It would need a restriction column and a check in every policy, so it waits for a real need (Q8). Tokens owned by a program rather than a person, such as a service account, wait for Q6.</p>
+</section>
+
+
+<section class="part" id="data">
+  <header><p class="kicker">7</p><h2>Data and schema</h2></header>
+
+  <p>The package adds two tables with its first migration and a third with device approval. The plan does not change an existing table. Each migration is a pair, a PostgreSQL file and a <code>.sqlite.sql</code> file, embedded in the package under its own migration source, as <code>camavel_driver_oauth</code> does. The starter registers the source, so SQL is not copied into an application. Migrations are forward-only like the starter's, and removing the package means dropping its tables, which loses only tokens.</p>
+
+  <h3>Tokens and their events</h3>
+  <div class="diagram"><pre class="mermaid">
+erDiagram
+  users ||--o{ personal_access_tokens : owns
+  users ||--o{ personal_access_token_events : "subject of"
+  personal_access_tokens ||--o{ personal_access_token_events : "history, no foreign key"
+  users {
+    uuid id PK
+    text email UK
+    text password_hash "existing columns elided"
+  }
+  personal_access_tokens {
+    uuid id PK "new table"
+    uuid user_id FK "new: owner, cascade on delete"
+    text name "new: label shown in lists, 1 to 80 characters"
+    text lookup_id UK "new: 12-character public handle"
+    text token_hash UK "new: SHA-256 hex of the secret, 64 characters"
+    jsonb abilities "new: array of registered names, TEXT with json_valid on SQLite"
+    text origin "new: settings, cli, password, or device"
+    text origin_ref "new: sign-in that minted it, such as siwe:0x..., nullable"
+    timestamptz created_at "new"
+    timestamptz expires_at "new: required, after created_at"
+    timestamptz last_used_at "new: nullable"
+    timestamptz revoked_at "new: nullable"
+    text revoked_reason "new: set exactly when revoked_at is set"
+    text last_used_ip "new: nullable, opt-in"
+    text last_used_user_agent "new: nullable, opt-in"
+  }
+  personal_access_token_events {
+    bigint id PK "new table, identity or autoincrement"
+    uuid token_id "new: nullable, no foreign key so events outlive pruned tokens"
+    uuid user_id FK "new: nullable, set null on user delete"
+    text lookup_id "new: nullable public handle"
+    text event "new: created, first_used, revoked, rotated, and the refusals below"
+    text actor "new: user:ID, cli:OSUSER, system, or client"
+    jsonb detail "new: small typed record, never a secret"
+    text ip "new: nullable"
+    timestamptz occurred_at "new"
+  }
+  </pre></div>
+  <p class="faint">Types are PostgreSQL. On SQLite, <code>uuid</code> and the timestamps are <code>TEXT</code> (ISO 8601 with <code>strftime</code> defaults, as in <code>0001</code>), <code>jsonb</code> is <code>TEXT</code> with <code>CHECK (json_valid(...))</code>, and the event id is <code>INTEGER PRIMARY KEY AUTOINCREMENT</code> as in <code>mail_outbox_audit</code>. Existing <code>users</code> columns are elided.</p>
+
+  <h4>Columns, writers, readers</h4>
+  <table>
+    <thead><tr><th>Column</th><th>Written by</th><th>Read by</th><th>Rule</th></tr></thead>
+    <tbody>
+      <tr><td><code>id</code></td><td><code>Store.insert</code> (a UUIDv7 from <code>Camavel.Uuid_v7</code>)</td><td>Management routes, the CLI</td><td>Private. It does not appear in a token string.</td></tr>
+      <tr><td><code>user_id</code></td><td><code>Store.insert</code></td><td>Every query that scopes to an owner</td><td><code>NOT NULL</code>, <code>ON DELETE CASCADE</code>.</td></tr>
+      <tr><td><code>name</code></td><td><code>Store.insert</code></td><td>List, audit lines</td><td>1 to 80 characters, no control characters.</td></tr>
+      <tr><td><code>lookup_id</code></td><td><code>Store.insert</code></td><td><code>authenticate</code> (the hot path), the CLI, responders</td><td>Unique, 12 characters.</td></tr>
+      <tr><td><code>token_hash</code></td><td><code>Store.insert</code></td><td><code>authenticate</code>, loaded with the row and compared in memory</td><td>Unique, 64 characters. Not returned by a route and not logged.</td></tr>
+      <tr><td><code>abilities</code></td><td><code>Store.insert</code></td><td><code>authenticate</code> (decoded into <code>Ability.Set.t</code>)</td><td>An array of registered names. Not empty.</td></tr>
+      <tr><td><code>origin</code>, <code>origin_ref</code></td><td><code>Store.insert</code></td><td>The list, <code>revoke_by_origin_ref</code></td><td><code>origin</code> is one of four values. <code>origin_ref</code> is set only when the minting session recorded one.</td></tr>
+      <tr><td><code>created_at</code>, <code>expires_at</code></td><td><code>Store.insert</code> from the injected clock</td><td>Every request (expiry check), the list</td><td><code>CHECK (expires_at &gt; created_at)</code>.</td></tr>
+      <tr><td><code>last_used_at</code></td><td><code>Rate.touch</code>, at most once per window</td><td>The list, <code>token:show</code></td><td>Written only when the value just read is older than the window (default 5 minutes), by a conditional update, so SQLite's single writer is not taken on every request.</td></tr>
+      <tr><td><code>last_used_ip</code>, <code>last_used_user_agent</code></td><td>The same update, only when <code>record_client_address</code> is on (default off)</td><td>The list</td><td>Nullable. They hold personal data and change on use, so they are opt-in.</td></tr>
+      <tr><td><code>revoked_at</code>, <code>revoked_reason</code></td><td><code>Store.revoke</code></td><td><code>authenticate</code>, the list, prune</td><td><code>CHECK ((revoked_at IS NULL) = (revoked_reason IS NULL))</code>. Reasons are codes: <code>owner</code>, <code>operator</code>, <code>password_reset</code>, <code>origin_revoked</code>, <code>rotated</code>, <code>signed_out_everywhere</code>.</td></tr>
+      <tr><td>Event rows</td><td><code>Audit.record</code>, from a typed record so a secret cannot be passed in</td><td><code>token:show</code>, a future activity page</td><td>Refusals are stored only when the handle matches an existing row, so an attacker cannot grow the table by guessing handles. Unknown handles are counted and logged instead.</td></tr>
+    </tbody>
+  </table>
+  <p>None of this needs a backfill: both tables are new and empty.</p>
+
+  <h4>Indexes and the queries they serve</h4>
+  <table>
+    <thead><tr><th>Index</th><th>Query</th></tr></thead>
+    <tbody>
+      <tr><td>Unique on <code>lookup_id</code></td><td>The per-request lookup: the token row joined to its owner.</td></tr>
+      <tr><td>Unique on <code>token_hash</code></td><td>A guard against a duplicate from a generator bug. It does not serve a query.</td></tr>
+      <tr><td><code>(user_id, created_at DESC)</code></td><td>The token list for one owner.</td></tr>
+      <tr><td><code>(user_id, expires_at) WHERE revoked_at IS NULL</code></td><td>The active-token count that enforces the limit of 50.</td></tr>
+      <tr><td><code>(user_id, origin_ref) WHERE origin_ref IS NOT NULL</code></td><td><code>revoke_by_origin_ref</code> when a wallet is unlinked.</td></tr>
+      <tr><td><code>(expires_at)</code> and <code>(revoked_at) WHERE revoked_at IS NOT NULL</code></td><td>Prune: expired rows and revoked rows past retention.</td></tr>
+      <tr><td>Events: <code>(token_id, occurred_at DESC)</code>, <code>(user_id, occurred_at DESC)</code>, <code>(occurred_at)</code></td><td><code>token:show</code>, an owner's history, and event prune.</td></tr>
+    </tbody>
+  </table>
+  <p>Partial indexes work on both PostgreSQL 16 and SQLite 3. The dual-dialect test suite runs every query on both (section 9).</p>
+
+  <h3>Device authorizations (pull request 13)</h3>
+  <div class="diagram"><pre class="mermaid">
+erDiagram
+  users ||--o{ device_authorizations : approves
+  device_authorizations {
+    uuid id PK "new table"
+    text device_code_hash UK "new: SHA-256 hex, held by the client as plain text"
+    text user_code_hash UK "new: SHA-256 hex of the 8-character code"
+    text client_name "new: as declared by the client, shown as unverified"
+    text client_host "new: nullable, as declared"
+    text request_ip "new: nullable"
+    jsonb requested_abilities "new: what the client asked for"
+    text status "new: pending, approved, denied, or consumed"
+    uuid user_id FK "new: nullable until approval, cascade on delete"
+    jsonb approved_abilities "new: nullable, chosen by the person"
+    integer lifetime_hours "new: nullable, chosen by the person"
+    text origin_ref "new: nullable, copied from the approving session"
+    timestamptz last_polled_at "new: nullable, drives slow_down"
+    timestamptz expires_at "new: 10 minutes after creation"
+    timestamptz consumed_at "new: nullable"
+    timestamptz created_at "new"
+  }
+  </pre></div>
+  <ul>
+    <li><strong>Written by</strong> <code>Device.start</code> (the row), <code>Device.approve</code> and <code>Device.deny</code> (the browser step), and <code>Device.poll</code> (<code>last_polled_at</code>, then <code>consumed_at</code> in the same transaction that creates the token). <strong>Read by</strong> <code>Device.poll</code> and the approval page.</li>
+    <li>Rows are deleted by prune one hour after they expire or are consumed. The hashes of an 8-character code are guessable offline, which is acceptable because a row lives at most 10 minutes plus the prune delay.</li>
+    <li>Wrong-code guesses and fast polls use the <code>auth_rate_buckets</code> table that the login throttle already uses, under new key prefixes. Pull request 8 confirms whether <code>Auth_throttle</code> takes a custom prefix or needs a sibling function.</li>
+  </ul>
+</section>
+
+<section class="part" id="security">
+  <header><p class="kicker">8</p><h2>Security</h2></header>
+
+  <p>A bearer token is a password with no second step: whoever holds the string is the owner, for as long as it lives. The controls aim to make a leak unlikely, small, short, noticed, and recoverable.</p>
+
+  <table>
+    <thead><tr><th>Concern</th><th>Decision</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>Entropy</td><td>A 256-bit secret from the same random generator that makes session ids and reset tokens, drawn by rejection sampling so every character is uniform.</td><td>Guessing is out of reach. The 12-character lookup id is public, not secret, and is not counted as entropy.</td></tr>
+      <tr><td>Hashing at rest</td><td>SHA-256 of the secret, stored as 64 hex characters. Without a salt and without a slow hash.</td><td>A slow hash protects low-entropy passwords. A 256-bit random secret has nothing to guess, and a slow hash would add latency to every API request. Sessions and reset tokens already make this choice. A database read does not yield a usable token.</td></tr>
+      <tr><td>Constant-time compare</td><td><code>Eqaf.equal</code> on the two digests, which always have the same length. A lookup id with no row is compared against a fixed dummy digest, so the time of the compare does not say whether the handle exists.</td><td>Matches <code>Auth.Reset_token</code>. The row lookup itself is by a public value, so the one operation that touches the secret is the constant-time one.</td></tr>
+      <tr><td>Prefix lookup</td><td>Find the row by <code>lookup_id</code>, then compare in application code. Not <code>WHERE token_hash = ?</code> on the presented secret.</td><td>The database does not evaluate a comparison against a secret-derived value, and every failure can be tied to a handle for audit.</td></tr>
+      <tr><td>Where tokens are accepted</td><td>Only in the <code>Authorization</code> header. Not in a query string, a form field, or a cookie. Exactly one header, scheme <code>Bearer</code> in any letter case, up to 256 bytes.</td><td>Query strings reach access logs, browser history, and referrer headers. A second header is ambiguous, and <code>Request.header</code> would hide it.</td></tr>
+      <tr><td>Expiry</td><td>Required unless the application opts out. Default 90 days, maximum one year. Compared on every request against the injected clock, without leeway or a cache.</td><td>A leaked token has a bounded life. A cache would delay revocation. A cache can be added later with a documented time limit of at most 30 seconds.</td></tr>
+      <tr><td>Revocation</td><td>Immediate, row kept. Triggers: owner, operator, rotation, password reset, wallet unlink, and "sign out everywhere".</td><td>A revoked row lets the owner see that someone tried to use a dead token.</td></tr>
+      <tr><td>Abilities</td><td>Registered names, no default grant, fail closed by type (section 6.4). A token cannot reach management routes.</td><td>A leaked token carries only what the owner chose, and cannot mint a successor.</td></tr>
+      <tr><td>Rate limits</td><td>Three layers. A per-address failure bucket is charged on every failed authentication and checked before any query (default 20 failures per 5 minutes, then <code>429</code>). A per-token bucket on <code>/api</code> (default 120 a minute). Password exchange shares the login buckets, and the device routes have their own.</td><td>Brute force cannot reach the database. One busy agent cannot starve another. The address comes from <code>Trusted_proxy</code>, as for the existing limits.</td></tr>
+      <tr><td>Audit trail</td><td>Event rows for creation, first use, revocation, rotation, ability refusals, and refusals of a known handle (revoked, expired, wrong secret). Structured log lines carry the <code>lookup_id</code> and the request id, not the secret.</td><td>A responder can rebuild the history of one token from the database alone, without log access.</td></tr>
+      <tr><td>Secret leakage</td><td>See the list below.</td><td>A secret that is not printed cannot leak by printing.</td></tr>
+      <tr><td>Transport</td><td>Bearer requests follow the application's existing HTTPS setting. The package does not add its own.</td><td>One setting, one place to get it wrong.</td></tr>
+      <tr><td>Browsers on other origins</td><td>Not supported. Nothing sets CORS headers, so a page on another origin cannot call the API with a token.</td><td>It keeps the CSRF argument in section 6.3 true. A CORS policy is a separate decision.</td></tr>
+    </tbody>
+  </table>
+
+  <h4>Keeping the secret out of everything else</h4>
+  <ul>
+    <li><strong>Not stored.</strong> Only the hash is. The plain text exists in memory during issuance, in one response body, and in the client.</li>
+    <li><strong>An abstract type with a redacted printer.</strong> <code>Token.Plain.t</code> prints as <code>&lt;REDACTED&gt;</code> under <code>%a</code>, <code>show</code>, and <code>Sexp</code>. Only <code>Token.Plain.reveal</code> returns the string, and the package calls it in two places, the creation response and the device poll response.</li>
+    <li><strong>A pattern in the redactor.</strong> <code>Telemetry.Redactor</code> knows field and header names and registered literal values, but not the shape of a token. Core change 3 lets an application register a pattern, and the package registers <code>cmv_pat_</code> followed by 61 characters. A token that lands in an error message, an exception, or a free-text log line is replaced.</li>
+    <li><strong>Responses and pages.</strong> The creation and device poll responses carry <code>Cache-Control: no-store</code>. The reveal panel is rendered once, from the response, and is not placed in Inertia shared props, flash storage, or the session payload.</li>
+    <li><strong>Scanner-friendly.</strong> The distinctive prefix and the checksum let a secret scanner match a token with few false positives. Registering the pattern with a hosting provider's secret-scanning program is an owner decision (Q10).</li>
+    <li><strong>One answer for every failure.</strong> Unknown, expired, revoked, and wrong-secret tokens all return the same <code>401</code> body, so a client learns nothing from the difference.</li>
+  </ul>
+
+  <h4>Risks that remain, and what limits them</h4>
+  <table>
+    <thead><tr><th>Risk</th><th>Limit</th></tr></thead>
+    <tbody>
+      <tr><td>A stolen browser session mints a token and keeps access after the session ends.</td><td>Creation needs a verified email and a session with CSRF, the owner gets an email when a token is created (pull request 11), the number of tokens is capped, and "sign out everywhere" revokes both sessions and tokens. Whether to require a password re-entry before creating a token is an owner decision, because Camavel does not have a re-authentication step today (Q9).</td></tr>
+      <tr><td>A person approves a device request that an attacker started (device-code phishing).</td><td>The approval page shows the client name and host as unverified, the requesting address and age, and the exact abilities, and it makes the person choose a short expiry. A pending request lives 10 minutes. The owner gets the same creation email.</td></tr>
+      <tr><td>A token in a developer's shell history, a CI log, or a repository.</td><td>The prefix and checksum for scanners, short default expiry, per-agent tokens, and one-command revocation by handle (<code>token:revoke</code>).</td></tr>
+      <tr><td>A handler that makes its own decision about who may act and ignores the owner's policies.</td><td>Abilities narrow and do not widen, so a token cannot do more than its owner. The type rule makes a token route declare what it needs.</td></tr>
+      <tr><td>Database read access (for example through an SQL injection elsewhere).</td><td>The hashes are not usable as tokens. The token list shows handles only.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="part" id="testing">
+  <header><p class="kicker">9</p><h2>Testing</h2></header>
+
+  <p>Every layer below already has a home in the repository: <code>packages/camavel_test</code> (including <code>Db_harness.dual_dialect_cases</code>, <code>Test_client</code>, and the auth and clock harnesses), <code>starter/test/feature</code>, and the cram test <code>starter/test/security/route_policy_compile_fail.t</code>, which is the model for a test that must fail to compile.</p>
+
+  <table>
+    <thead><tr><th>Layer</th><th>What it proves</th><th>Cases</th></tr></thead>
+    <tbody>
+      <tr><td>Unit (<code>packages/camavel_sanctum/test</code>)</td><td>Parsing, formats, and pure rules, with property tests where a generator helps.</td><td>Token round trip and checksum. Rejection of wrong prefix, wrong length, bad characters, and a bad checksum. <code>Bearer</code> parsing: any letter case, one or more spaces, repeated header, empty value, 256 bytes and 257 bytes. Ability grammar and wildcard matching, including that <code>*</code> and <code>posts:*</code> do not cover token management. <code>Token.Plain.t</code> prints redacted under every printer. The redactor scrubs a token in free text, in an exception message, and in a JSON string.</td></tr>
+      <tr><td>Both dialects (<code>Db_harness.dual_dialect_cases</code>, SQLite 3 and PostgreSQL 16)</td><td>Every registered query returns the same results on both.</td><td>Insert, lookup by handle, list, revoke, prune, conditional last-used update, <code>revoke_by_origin_ref</code>, active count, event insert. The migration applies from empty on both. The <code>CHECK</code> constraints reject a bad row on both: a short hash, <code>expires_at</code> not after <code>created_at</code>, <code>revoked_at</code> without a reason. <code>ON DELETE CASCADE</code> removes tokens with the user, and events survive with a null user. Partial indexes are used (the query-count harness asserts the plan does not scan).</td></tr>
+      <tr><td>HTTP integration (<code>Test_client</code>)</td><td>The middleware, the router seam, and the starter wiring.</td><td>Valid token on a token route returns <code>200</code> without <code>Set-Cookie</code>. Missing, malformed, unknown, wrong-secret, expired, and revoked all return the same <code>401</code> and <code>WWW-Authenticate</code>. Missing ability returns <code>403 insufficient_scope</code>. A bearer header with a valid cookie authenticates as the token, and a bearer header with an invalid token and a valid cookie returns <code>401</code>, not the cookie's data. A bearer <code>POST</code> succeeds without a CSRF token even when a stale cookie is present. A cookie <code>POST</code> without a CSRF token still fails. A bearer header on a route outside every token scope returns <code>401 unauthenticated</code>. Management routes with a token return <code>401</code>. A token cannot create, list, or revoke other tokens, and can describe and revoke itself. An unverified owner is refused on a verified route. A session passes every ability check.</td></tr>
+      <tr><td>Compile-fail (cram)</td><td>An unguarded route cannot enter a token scope.</td><td>A <code>.t</code> test that builds a <code>token_scope</code> from a bare <code>Router.entry</code> and expects the type error.</td></tr>
+      <tr><td>Auth interplay</td><td>Tokens die and survive when they should.</td><td>A password reset revokes the owner's tokens and sessions together, and a failure rolls both back. Password exchange: wrong password, locked OAuth account, unverified email, and throttle all behave as in <code>Auth.login</code>, including the dummy-hash timing path. A wallet unlink revokes only tokens with that <code>origin_ref</code>. Deleting the user removes the tokens.</td></tr>
+      <tr><td>Device approval</td><td>The state machine and its limits.</td><td>Pending, approved, denied, consumed, and expired. A poll faster than the interval gets <code>slow_down</code>. Wrong user codes are throttled per address. A consumed device code cannot be used again. Two concurrent polls on an approved request create exactly one token. The approval page requires a verified session and CSRF.</td></tr>
+      <tr><td>Concurrency (as in <code>test_unique_races.ml</code>)</td><td>Races produce one outcome, on both dialects.</td><td>Fifty concurrent requests with one token write <code>last_used_at</code> at most once per window. A revoke racing with a use leaves every later request refused. Two concurrent creations at the 49th token do not exceed the limit. Revoking and rotating the same token concurrently yields one active token at most.</td></tr>
+      <tr><td>Rate limits (as in <code>test_rate_limit_surfaces.ml</code>)</td><td>Each layer limits, in order.</td><td>The failure bucket answers <code>429</code> before any query (the query counter reads zero). The per-token bucket limits one token and not another from the same address. Failures from one address do not lock out a valid token from another.</td></tr>
+      <tr><td>Leak canary</td><td>The secret appears nowhere it should not.</td><td>Issue a token, drive success, failure, and refusal requests, then assert that its plain text is absent from captured logs, telemetry spans, flash data, the session payload, Inertia props, error pages, and every audit event row.</td></tr>
+      <tr><td>End to end (as in <code>starter_smoke_test.ml</code>)</td><td>The shipped starter works for a real client.</td><td>Boot the starter on SQLite, run <code>camavel token:create</code>, call <code>/api/posts</code> over a real socket, revoke, and call again. Run the device flow against a headless browser step. Repeat on PostgreSQL in the existing database CI job.</td></tr>
+      <tr><td>Docs</td><td>The guide's code compiles and the package is in the matrix.</td><td><code>npm --prefix docs run verify:snippets -- --json</code> for the guide, the odoc build for the new package, <code>check-opam-matrix.py</code>, <code>verify-opam-release.py</code>, <code>audit-licenses.py</code>.</td></tr>
+    </tbody>
+  </table>
+
+  <p>Every pull request adds the tests for what it builds, on both dialects when it touches a query. Coverage is not a goal on its own. The merge gate is that each row of the tables in sections 6.3, 6.4, and 8 has a test named for it.</p>
+</section>
+
+
+<section class="part" id="preserves">
+  <header><p class="kicker">10</p><h2>What it preserves, and what it amends</h2></header>
+
+  <h3>Rules it honours</h3>
+  <table>
+    <thead><tr><th>Rule</th><th>Where it comes from</th><th>How the plan keeps it</th></tr></thead>
+    <tbody>
+      <tr><td><code>Session.Principal.t</code> and every handler signature stay as they are.</td><td><code>session.mli</code>, <code>router.mli</code></td><td>The token's owner is delivered through <code>load_principal</code>, and abilities travel in a request attribute (sections 6.2 and 6.4).</td></tr>
+      <tr><td>Routes are access-indexed: public, authenticated, verified.</td><td><code>router.mli</code></td><td>Token scopes wrap ordinary entries. A verified route still requires a verified owner.</td></tr>
+      <tr><td>Cookie requests keep the session, XSRF double submit, and Origin checks. <code>Exempt_stateless</code> is only for routes that do not read a cookie.</td><td><code>csrf.mli</code>, <code>starter/app/application.ml</code></td><td>Only a request with a valid bearer header skips CSRF. Token management is session-only and keeps <code>Enforce</code>.</td></tr>
+      <tr><td>Secrets are hashed at rest, compared in constant time, and not printed.</td><td><code>Auth.Reset_token</code>, <code>Session_store</code>, <code>Webhook_sig</code></td><td>Same hash, same <code>Eqaf.equal</code>, an abstract redacted type for the plain text (section 8).</td></tr>
+      <tr><td>Every query is registered for both dialects and tested on both.</td><td><code>Query_registry</code>, <code>Db_harness.dual_dialect_cases</code></td><td>Each new query is registered twice, and each migration is a PostgreSQL and a SQLite pair.</td></tr>
+      <tr><td>An anonymous request does not create a session or a cookie.</td><td><code>Session.needs_persist</code></td><td>A bearer request touches neither. Pull request 5 proves it with a test, and the risk list covers the case where a presented cookie is refreshed anyway.</td></tr>
+      <tr><td>Internal dependencies use <code>(= :version)</code>, and every package is in the opam matrix.</td><td><code>CONTRIBUTING.md</code>, <code>check-opam-matrix.py</code></td><td>Section 5.</td></tr>
+      <tr><td>Routes are typed values that feed <code>route:list</code> and <code>contract:generate</code>.</td><td><code>Route.t</code></td><td>The management routes are <code>Route.t</code> values, so the TypeScript client includes them.</td></tr>
+      <tr><td>The dependency closure does not grow.</td><td><code>audit-licenses.py</code></td><td>Only packages already in the closure (section 5).</td></tr>
+      <tr><td>Docs change with the code, and documented snippets compile.</td><td><code>AGENTS.md</code></td><td>Each pull request updates the guide, and <code>verify:snippets</code> runs on it.</td></tr>
+      <tr><td><code>wei_camavel</code> and Camavel do not need each other's unreleased code.</td><td>The <code>lantern-wei</code> plan</td><td>No dependency in either direction. The application composes them (section 6.8).</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Amendments, each separate</h3>
+  <p>Each amendment is additive and can be rejected without rejecting the plan. The consequence of rejecting it is named.</p>
+  <table>
+    <thead><tr><th>#</th><th>Change</th><th>Reason</th><th>If rejected</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td><strong><code>Auth.authenticate</code>.</strong> Extract the credential check from <code>Auth.login</code> into a function that returns the verified account and does not touch a session. <code>login</code> calls it. Its behavior does not change, and its existing tests are the proof.</td><td>Password exchange must reuse the throttle, the dummy-hash timing parity, the constant-time compare, and the rehash. Copying them would let the two paths drift.</td><td>Pull request 12 is dropped or duplicates the logic. Nothing else depends on it.</td></tr>
+      <tr><td>2</td><td><strong>A hook in <code>Auth.reset_password</code>.</strong> An optional callback that runs inside the transaction that already revokes the user's sessions.</td><td>A reset after a compromise must end tokens in the same transaction. Otherwise a failure between the two steps leaves live tokens after a "successful" reset.</td><td>The application revokes tokens in a separate step after the reset. There is a window, and a failure inside it leaves tokens alive.</td></tr>
+      <tr><td>3</td><td><strong>A pattern in <code>Telemetry.Redactor</code>.</strong> Let an application register a regular expression whose matches are replaced in free text.</td><td>Today a token in an exception message or a log string is not recognised, because the redactor matches field names and registered literal values only.</td><td>Redaction depends on field names. A token that leaks through an error string is not scrubbed.</td></tr>
+      <tr><td>4</td><td><strong>Starter wiring.</strong> Three edits in <code>starter/app/application.ml</code> (section 6.3), one migration source registration, the token routes, a settings page, and three CSS primitives.</td><td>The starter is the reference application, and it is where an application owner reads how to wire a package.</td><td>The package still works. Each application makes the same three edits from the guide.</td></tr>
+      <tr><td>5</td><td><strong>Ecosystem pages.</strong> A seventeenth package in the root <code>dune-project</code>, the scripts, and the docs listed in section 5.</td><td>Every official package is listed in the same places.</td><td>This follows Q1: another placement lists the package in different files.</td></tr>
+    </tbody>
+  </table>
+  <p>The plan does not amend <code>Session.Principal.t</code>, <code>Router</code>, <code>Csrf</code>, or any other core public interface.</p>
+</section>
+
+<section class="part" id="cost">
+  <header><p class="kicker">11</p><h2>Cost and order</h2></header>
+
+  <h3>What needs new data and what does not</h3>
+  <p><strong>Presentation only.</strong> The token list and the create form reuse classes the starter already ships (<code>cm-post-list</code>, <code>cm-badge</code>, <code>cm-flash</code>, <code>cm-alert-warn</code>, <code>cm-field</code>, <code>cm-patch-fieldset</code>, <code>cm-radio-row</code>, <code>cm-auth-card</code>). The layout does not need a new component.</p>
+  <p><strong>Needs data that does not exist yet.</strong></p>
+  <ul>
+    <li>The list needs <code>name</code>, <code>lookup_id</code>, <code>abilities</code>, <code>last_used_at</code>, <code>expires_at</code>, and <code>revoked_at</code> from <code>personal_access_tokens</code>, and <code>last_used_ip</code> only when the application opts in.</li>
+    <li>The create form and approval page need the ability registry with its descriptions, which exists only as application configuration the owner writes.</li>
+    <li>The approval page needs <code>client_name</code>, <code>client_host</code>, <code>request_ip</code>, and the requested abilities from <code>device_authorizations</code>, and the age of the request from <code>created_at</code>.</li>
+    <li>The notification mail (pull request 11) needs the token's <code>name</code>, handle, abilities, and expiry. It does not need the secret.</li>
+  </ul>
+  <p><strong>New CSS primitives.</strong> Three pieces in the samples are drawn with inline style because <code>app.css</code> lacks them. Each becomes a class in pull request 10.</p>
+  <table>
+    <thead><tr><th>Primitive</th><th>For</th><th>Colors and checks</th></tr></thead>
+    <tbody>
+      <tr><td><code>.cm-btn-danger</code></td><td>A destructive action: Revoke, Revoke all</td><td>Built from the existing <code>--cm-red-ink</code> and <code>--cm-red-tint</code> tokens that the error summary already uses.</td></tr>
+      <tr><td><code>.cm-token-reveal</code></td><td>The one-time panel that shows a new token</td><td>Border <code>#fde68a</code> and ground <code>#fffbeb</code>, the same amber as <code>.cm-alert-warn</code>. Text <code>#1c1917</code> on <code>#fffbeb</code> measures 16.9:1, and the warning text <code>#92400e</code> on <code>#fffbeb</code> measures 6.8:1 (AA is 4.5:1).</td></tr>
+      <tr><td><code>.cm-chip-muted</code></td><td>An ability chip on an inactive or expired token</td><td>Text <code>#57534e</code> on <code>#faf9f7</code> measures 7.3:1. The row also says "Inactive" in words, so dimming is not the only signal.</td></tr>
+    </tbody>
+  </table>
+  <p class="faint">Ratios come from <code>contrast.py</code>. The stylesheet is light only today, so the plan does not claim dark values. The amber and stone borders sit near their grounds (1.2:1 and 1.4:1), as the existing alert does, and do not carry meaning on their own.</p>
+
+  <h3>Fourteen pull requests in five phases</h3>
+  <p>Sizes count changed lines of code, not tests or docs: S is under about 200, M is 200 to 600, and L is over 600. Each pull request ships its own tests on both dialects and updates the affected docs (<code>AGENTS.md</code>). <strong>Needs</strong> names the pull requests that must merge first.</p>
+
+  <table>
+    <thead><tr><th>#</th><th>Pull request</th><th>Size</th><th>Needs</th><th>Done means</th></tr></thead>
+    <tbody>
+      <tr><td colspan="5"><strong>Phase 1: foundation. No behavior changes for existing applications.</strong></td></tr>
+      <tr><td>1</td><td>Scaffold the <code>camavel_sanctum</code> package with an empty library and all of the plumbing from section 5.</td><td>S</td><td>none</td><td><code>ODOC_WARN_ERROR=true dune build @install @doc</code> passes. <code>check-opam-matrix.py</code>, <code>verify-opam-release.py</code>, and <code>audit-licenses.py</code> pass. <code>npm --prefix docs run build &amp;&amp; npm --prefix docs run verify:dist</code> passes. The package appears in every list from section 5. A stub guide page exists.</td></tr>
+      <tr><td>2</td><td><code>Token</code> and <code>Bearer</code>: generate, parse, checksum, hash, redacted plain type, strict header parsing.</td><td>M</td><td>1</td><td>The unit and property rows of section 9 pass. <code>Token.Plain.t</code> does not print a secret under any printer. This pull request has neither a database nor HTTP.</td></tr>
+      <tr><td>3</td><td><code>Store</code> and the first migration (<code>personal_access_tokens</code>, <code>personal_access_token_events</code>), registered for both dialects.</td><td>M</td><td>1</td><td>The migration applies from empty on SQLite 3 and PostgreSQL 16. Every query passes <code>Db_harness.dual_dialect_cases</code>. The constraint and cascade rows of section 9 pass, and the query-count harness shows the indexes in use.</td></tr>
+      <tr><td>4</td><td>The three core amendments: <code>Auth.authenticate</code>, the reset hook, and the redactor pattern.</td><td>M</td><td>none</td><td>All existing auth and telemetry tests pass unchanged. New tests cover each amendment, including that the reset hook and the session revocation commit or roll back together. The <code>.mli</code> baseline in <code>docs/reference/opam-manifest.json</code> and the changelog are updated. It can merge before or after pull requests 1 to 3.</td></tr>
+      <tr><td colspan="5"><strong>Phase 2: authenticate. The first usable result.</strong></td></tr>
+      <tr><td>5</td><td><code>Credential</code>, the authenticating middleware, <code>token_scope</code> and <code>requires</code> (exact-name matching only), the three starter wiring points, and <code>Camavel_sanctum.testing</code>.</td><td>L</td><td>2, 3, 4</td><td>The HTTP rows of section 9 for authentication, cookies, and CSRF pass, including a bearer request with a stale cookie, a failed bearer request that does not fall back to the cookie, and a bearer response without <code>Set-Cookie</code>. The cram compile-fail test passes. The pull request confirms that <code>Session.Principal.t</code> can be built by the package and that a presented cookie is not refreshed on a bearer request (section 12).</td></tr>
+      <tr><td>6</td><td>The operator commands <code>token:create</code>, <code>list</code>, <code>show</code>, <code>revoke</code>, <code>revoke-user</code>, <code>prune</code>, and the scheduled prune.</td><td>M</td><td>5</td><td>The end-to-end row of section 9 passes: boot the starter, create a token, call <code>/api/posts</code>, revoke, and get <code>401</code>. The secret prints once. A command does not print a secret afterward. Prune honors retention and has a dry run.</td></tr>
+      <tr><td colspan="5"><strong>Phase 3: harden.</strong></td></tr>
+      <tr><td>7</td><td><code>Ability</code>: the registry, wildcard grammar, startup validation, <code>Ability.can</code>, the <code>Self</code> requirement, and the <code>*</code> switch.</td><td>M</td><td>5</td><td>Unregistered names fail at issue time and at startup. <code>*</code> and <code>area:*</code> do not cover token management. <code>403 insufficient_scope</code> carries the <code>WWW-Authenticate</code> header. Grammar property tests pass.</td></tr>
+      <tr><td>8</td><td><code>Rate</code> and <code>Audit</code>: the failure bucket, the per-token bucket, last-used writes, and event rows.</td><td>M</td><td>5</td><td>The rate-limit rows of section 9 pass, and the failure bucket answers before any query. The 50-way concurrency test shows at most one <code>last_used_at</code> write per window on both dialects. Events follow the table in section 7. The leak canary passes.</td></tr>
+      <tr><td colspan="5"><strong>Phase 4: self-service.</strong></td></tr>
+      <tr><td>9</td><td><code>Routes</code> and <code>Contract</code>: the management API, the two self routes, and the JSON types.</td><td>M</td><td>7, 8</td><td>The management and CSRF rows of section 9 pass. Another owner's token answers <code>404</code>. <code>route:list</code> and <code>contract:generate</code> include the routes. The limit of 50 holds under concurrent creation.</td></tr>
+      <tr><td>10</td><td>The starter page <code>Settings/Tokens.vue</code>, the create form, nav link, three CSS primitives, and the finished guide page.</td><td>M</td><td>9</td><td>Inertia feature tests pass for every state in the figures of section 6.6. The new classes meet the contrast numbers in this section. The reveal panel is reachable by keyboard and the Copy button announces its result. Guide snippets pass <code>verify:snippets</code>.</td></tr>
+      <tr><td>11</td><td>Notifications: mail on token creation and on "sign out everywhere", and a once-only expiry reminder seven days ahead.</td><td>S</td><td>9</td><td><code>Mail_assertions</code> tests pass. Mails name the token by handle and do not contain a secret. A reminder is sent once per token.</td></tr>
+      <tr><td colspan="5"><strong>Phase 5: clients without a browser form.</strong></td></tr>
+      <tr><td>12</td><td>Password exchange, <code>POST /api/auth/token</code>.</td><td>M</td><td>4, 8</td><td>The auth interplay rows of section 9 pass, including the locked OAuth account, the unverified email, shared throttle buckets, and the dummy-hash timing path. The route is mounted only by an application that asks for it.</td></tr>
+      <tr><td>13</td><td>Device approval: the second migration, <code>Device</code>, the public routes, and the approval page.</td><td>L</td><td>9, 12</td><td>The device and concurrency rows of section 9 pass on both dialects. Two concurrent polls create one token. The end-to-end flow passes with a headless browser step. The approval page matches the figure in section 6.6.</td></tr>
+      <tr><td>14</td><td>Wallet and agent recipes: the <code>origin_ref</code> helper, the public <code>revoke_by_origin_ref</code>, and a guide.</td><td>S</td><td>13</td><td>A test with a stand-in <code>accounts</code> record shaped like the overlay's proves that an unlink revokes only matching tokens, without depending on <code>wei_camavel</code>. The guide's snippets compile.</td></tr>
+    </tbody>
+  </table>
+
+  <p><strong>The smallest change with the largest effect</strong> is pull requests 2, 3, 5, and 6 together: an operator-minted, hashed, expiring bearer token that calls <code>/api/*</code> as its owner. It serves CLIs and agents without any page, password exchange, or device approval, and it fixes the data model that everything later builds on. Pull request 4 is independent and can go first.</p>
+</section>
+
+<section class="part" id="risks">
+  <header><p class="kicker">12</p><h2>Risks</h2></header>
+
+  <table>
+    <thead><tr><th>Risk</th><th>Effect</th><th>What the plan does about it</th></tr></thead>
+    <tbody>
+      <tr><td>The session middleware may refresh or persist a session whose cookie is presented with a bearer request.</td><td>Bearer responses could set cookies, and a bearer client with an old cookie could keep a session alive.</td><td>Pull request 5 tests it first. If the middleware refreshes a presented cookie, the token scope marks the session as untouched for bearer requests, or the authenticating middleware runs ahead of the session middleware for token routes. The plan assumes one of these is possible and does not add a core amendment for it.</td></tr>
+      <tr><td><code>Session.Principal.t</code> may not be constructible outside <code>camavel_http</code>.</td><td>The package could not build the owner's principal.</td><td>Pull request 5 checks. If it is private, a smart constructor is the smallest additive fix, and it becomes a sixth amendment for the owner to approve.</td></tr>
+      <tr><td>A handler decides who may act and ignores the owner's policies.</td><td>A token could do more than its owner.</td><td>Abilities narrow and do not widen. The type rule makes every token route declare what it needs. The docs show the <code>Gate</code> pattern next to <code>requires</code>.</td></tr>
+      <tr><td>The three core amendments are slow to review.</td><td>Password exchange waits, and tokens would not die atomically with a reset.</td><td>Pull request 4 is small, independent, and reviewable alone. Phase 2 does not need it.</td></tr>
+      <tr><td>Release timing. Camavel is not on opam yet, and the submission was open with a failing check on 2026-12-09.</td><td>The package ships a release after the one under review.</td><td>The plan changes nothing about that submission. Pull request 1 absorbs the plumbing cost early, with an empty library, so later pull requests are only behavior.</td></tr>
+      <tr><td>SQLite has one writer.</td><td>Per-request writes would serialize the application.</td><td>Last-used is written at most once per window and only when stale. Events are written only for creation, first use, revocation, and refusals of a known handle. Pull request 8 includes the concurrency test.</td></tr>
+      <tr><td>A second factor arrives later. Camavel has none today.</td><td>Password exchange would bypass it.</td><td>The exchange route is off by default, and the guide says that adding a second factor to login also means adding it to the exchange.</td></tr>
+      <tr><td>A stolen browser session mints a token.</td><td>Access that outlives the session.</td><td>Section 8 lists the limits. Re-entering the password before creation is Q9.</td></tr>
+      <tr><td>The signatures in this plan are intent, not compiled code.</td><td>A signature may change when it meets the real types.</td><td>Each pull request confirms what it uses, and the plan names the two places where an assumption could fail (the two rows above).</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="part" id="open">
+  <header><p class="kicker">13</p><h2>Open decisions</h2></header>
+
+  <p>Each row has a recommended default. The first five change what gets built. The rest have safe defaults and can wait.</p>
+
+  <table>
+    <thead><tr><th>#</th><th>Decision</th><th>Recommended default</th><th>If decided otherwise</th></tr></thead>
+    <tbody>
+      <tr><td>Q1</td><td>Where does the package live?</td><td>A new official add-on, <code>packages/camavel_sanctum</code>, released with Camavel (section 5).</td><td>Core (option A) makes it unavoidable and enlarges two packages. A separate repository (option E) needs the lantern split criteria and an unpublished Camavel.</td></tr>
+      <tr><td>Q2</td><td>Does <code>Session.Principal.t</code> stay unchanged?</td><td>Yes. Abilities travel in a request attribute.</td><td>Adding a field changes every place that builds or matches a principal, in every application.</td></tr>
+      <tr><td>Q3</td><td>Are abilities registered and enforced by type, with no default grant?</td><td>Yes (section 6.4).</td><td>Sanctum's default of <code>*</code> and free-form names are simpler, and they leave a forgotten check open.</td></tr>
+      <tr><td>Q4</td><td>Is expiry required, with a 90-day default and a one-year maximum?</td><td>Yes. An application may opt in to non-expiring tokens.</td><td>Optional expiry matches Sanctum and makes a leaked token live forever.</td></tr>
+      <tr><td>Q5</td><td>Approve the three core amendments in pull request 4?</td><td>Yes. Each is additive and reviewable alone.</td><td>Reject any of them: see the consequence column in section 10.</td></tr>
+      <tr><td>Q6</td><td>May a token belong to something other than a person (a service account or a team)?</td><td>No. Tokens belong to a <code>users</code> row. Revisit with a real need.</td><td>A new owner type needs its own principal, policies, and screens.</td></tr>
+      <tr><td>Q7</td><td>Coordinate with the <code>lantern-wei</code> question on wallet-only accounts without an email?</td><td>Do not wait on it. Tokens inherit whatever the account model allows.</td><td>Waiting delays nothing in phases 1 to 4, and blocks wallet-only users from tokens until it is answered.</td></tr>
+      <tr><td>Q8</td><td>Restrict a token to part of its owner's data, such as one team?</td><td>Not now.</td><td>It needs a restriction column and a check in every policy.</td></tr>
+      <tr><td>Q9</td><td>Require a password entry or a recent sign-in before creating a token?</td><td>Not until Camavel has a re-authentication step. Email the owner on creation instead (pull request 11).</td><td>Requiring it now means building that step inside this plan.</td></tr>
+      <tr><td>Q10</td><td>Operational defaults: addresses recorded on use (off), at most 50 active tokens, 20 failures per 5 minutes per address, and registering the prefix with secret-scanning programs.</td><td>As listed. Register the prefix after the first release that contains the package.</td><td>Each is a configuration value, so changing one does not change the design.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<footer class="end">
+  <p><strong>Where this lives.</strong> <code>.notes/sanctum-tokens/</code> in the repository, built from <code>page.src.html</code> and <code>samples/tokens.html</code> by the planning-docs build.</p>
+  <p><strong>What was verified.</strong> The code facts in section 3 and the starter wiring in section 6.3 were read from <code>main</code> at <code>c488973</code>, including <code>router.mli</code> (per-route and per-scope middleware, <code>load_principal</code>, <code>csrf_policy_for_request</code>), <code>request.mli</code> (typed attributes), <code>rate_limit.mli</code> (<code>Key_by.custom</code>), the starter migrations, and the cram test for compile-fail. The wallet facts were read from <code>lantern-wei</code> <code>origin/main</code> and its plan. The Laravel Sanctum rows named in section 4 were read from the 4.x documentation on 2026-12-09. The class strings in the figures come from the starter's <code>app.css</code> and pages, and the contrast ratios were computed with <code>contrast.py</code>.</p>
+  <p><strong>What was not.</strong> Nothing was built or run. Signatures are intent. The cited RFCs (6750, 8628, 9110, 9562) were not re-fetched. The status of the opam submission is as of 2026-12-09. Whether the session middleware refreshes a presented cookie, and whether <code>Principal.t</code> is constructible by another package, are open facts that pull request 5 settles (section 12).</p>
+</footer>
+</main>
+</div>
+
+<!--@SAMPLES@-->
+
+<script>
+/*@RUNTIME@*/
+</script>

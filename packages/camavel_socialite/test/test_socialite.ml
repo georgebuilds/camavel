@@ -1080,6 +1080,9 @@ let test_one_provider_for_each_id () =
         (refused (Uri.to_string (Uri.of_string ("http://" ^ host))))
         (custom ~scheme:"http" "names-a" host))
     [ "one.example.test"; "127.0.0.1.example.test" ];
+  check "https on a local address"
+    (refused "https://localhost:1001")
+    (custom ~test:true "names-a" "localhost:1001");
   check "local userinfo endpoint with a real token endpoint"
     (refused "http://127.0.0.1:1001" ~token_endpoint)
     (custom ~scheme:"http" ~token_endpoint "names-a" "127.0.0.1:1001");

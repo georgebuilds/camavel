@@ -3605,13 +3605,14 @@ let test_one_provider_for_each_name () =
   List.iter
     (fun url ->
       check
-        ("http issuer on another host " ^ url)
+        ("not a test issuer " ^ url)
         (used "names-a" (issuer one) (issuer url))
         (local_test (oidc "names-a" url)))
     [
       "http://one.test";
       "http://127.0.0.1.one.test";
       "http://localhost.one.test";
+      "https://localhost:1005";
     ];
   check "local issuer without the setting"
     (used "names-a" (issuer one) (issuer "http://127.0.0.1:1001"))

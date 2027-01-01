@@ -2,6 +2,7 @@
 
 ## 2027-01-01
 
+- Updated [TOTP enrolments](totp-enrolments.md) with the update for the used step, raw-byte secrets, and exact limits for replay and accepted codes.
 - Updated [OAuth accounts](oauth-accounts.md) with exact subjects.
 - Updated [OAuth ID token algorithms](oauth-id-token-algorithms.md) with keys that share a key ID, and with the entries that count for the rule of one algorithm for each RSA key.
 - Updated [OAuth ID token algorithms](oauth-id-token-algorithms.md) with the trusted audiences of a provider.

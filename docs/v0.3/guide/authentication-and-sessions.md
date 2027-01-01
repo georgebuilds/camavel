@@ -183,9 +183,9 @@ let enroll_and_verify_totp
 
 From 0.4.0, `Totp.Enrolment` keeps a secret together with the algorithm, digits, and period that the user's authenticator app uses. Store the value of `Enrolment.to_storage` instead of the secret alone, in the same encrypted text column. It has the form `v1:SHA1:6:30:<Base32 secret>`.
 
-`Enrolment.of_storage` also reads a Base32 secret alone, as SHA-1 with 6 digits and 30 seconds (`Totp.legacy_config`). You do not need a migration if your application used these default settings. If it passed another `~config`, see [Secrets with other settings](#secrets-with-other-settings) first, because those users could not sign in otherwise. Calls to `Totp.verify_at_step` with a stored secret work as before.
+`Enrolment.of_storage` also reads a Base32 secret alone, as SHA-1 with 6 digits and 30 seconds (`Totp.legacy_config`). You do not need a migration if your application stored Base32 text and used these default settings. If it passed another `~config`, read [Secrets with other settings](#secrets-with-other-settings) first. If it stored the raw bytes of the secret, read [Secrets stored as raw bytes](#secrets-stored-as-raw-bytes). Otherwise those users cannot sign in. Calls to `Totp.verify_at_step` with a stored secret work as before.
 
-Code that reads the column with `Totp.secret_of_base32` cannot read the new form. Deploy `Enrolment.of_storage` to every server before you store the first new enrolment. After that, do not roll back to a release without it, because users with a new enrolment could not sign in. Keep the new reader in the release that you roll back to, and stop only the writing of new enrolments.
+Code that reads the column with `Totp.secret_of_base32` cannot read the new form. Deploy `Enrolment.of_storage` to every server before you store the first new enrolment. After that, do not roll back to a release without it, because users with a new enrolment could not sign in. Keep the new reader in the release that you roll back to, and stop only the writing of the new form. Also stop new enrolments with settings that the old form cannot express. For example, if the old form means SHA-1, do not offer SHA-256 until you write the new form again.
 
 ```ocaml check
 let sign_in_with_totp
@@ -207,9 +207,24 @@ let sign_in_with_totp
           Ok (Enrolment.verify_at_step ?last_used_step ~now enrolment code))
 ```
 
-`Ok (Some step)` means that the code is correct. Store `step` as the last used step, with an update that succeeds only when the stored step is lower, so that two requests cannot use the same code. `of_storage` errors do not contain any part of the stored value, so they are safe to log.
+`Ok (Some step)` means that the code is correct. [Store the step](#store-the-used-step) before you sign the user in. `of_storage` errors do not contain any part of the stored value, so they are safe to log.
 
 `of_storage` accepts short secrets, as `Totp.secret_of_base32` does, so that existing users can still sign in. Use `Totp.generate_secret` for new enrolments. It creates 20 random bytes by default and at least 16.
+
+### Store the used step
+
+Save the step with one atomic update. A user who has not used a code yet has no stored step, so the update must accept `NULL` as well as a lower step:
+
+```sql
+UPDATE totp_enrolments
+SET last_used_step = :used_step
+WHERE id = :enrolment_id
+  AND (last_used_step IS NULL OR last_used_step < :used_step);
+```
+
+- Sign the user in only if this changed exactly one row. If it did not change a row, another request used this code or a later one, or the enrolment was replaced. Refuse the sign-in.
+- `:enrolment_id` is the row whose secret you checked. Give each enrolment a new ID, so that a code for an old secret cannot change the step of a new one.
+- After that, all steps up to the stored one are refused, also a code for an earlier step that was not used. The same digits can be correct again in a later step outside the window that you checked, because each step has its own code.
 
 ### Secrets with other settings
 
@@ -231,9 +246,23 @@ let read_enrolment (stored : string) =
              secret)
 ```
 
-Use it instead of `of_storage`. You can also write `Enrolment.to_storage` of its result back to each earlier row, encrypted as before. When every row has the new form, `of_storage` alone is sufficient.
+Use it instead of `of_storage`. The `:` is a safe sign here, because Base32 text cannot contain it. It does not work for raw bytes.
+
+You can also write `Enrolment.to_storage` of its result back to each earlier row, encrypted as before, after every server has the new reader. The update must apply only if the row still has the encrypted value that you read. When every row has the new form, `of_storage` alone is sufficient.
 
 Keep the last used step of each user as it is, also when you rewrite a row. The window is not stored. If your application used another window, continue to pass it, as `~window`.
+
+### Secrets stored as raw bytes
+
+If you encrypted the raw bytes from `Totp.secret_to_raw_bytes`, do not look at the decrypted bytes to find the format. A random secret can start with the same bytes as `v1:`, and that user could then not sign in. Record the format of each row outside the secret:
+
+1. Add a column for the format. Its default must say that the row has raw bytes, so that it is correct for the existing rows and for rows that the old release still inserts.
+2. Deploy a reader that uses only this column to choose. For raw bytes, use `Totp.secret_of_raw_bytes` and `Enrolment.create` with the settings that your application used. For the new form, use `Enrolment.of_storage`.
+3. After every server has that reader, store new enrolments in the new form, and set the column in the same statement.
+
+A writer that replaces the secret in an existing row must always set the column too. The old release does not do this, so insert a new row for each enrolment while it can still run.
+
+If you then convert the earlier rows, change the secret and the format in one statement that applies only if the row still has the encrypted value that you read. Keep the same secret bytes, the original algorithm, digits, and period, and the last used step. Without a format column, you can only convert all rows while sign-in and enrolment are stopped, before the first row is written in the new form.
 
 ### Offer SHA-256
 
@@ -258,12 +287,28 @@ let confirm_enrolment ~(now : Ptime.t) offered (code : string) =
 ```
 
 - The secret has 32 bytes here, because RFC 6238 recommends a secret as long as the hash. The default of 20 bytes fits SHA-1. Both lengths work with both algorithms.
-- Limit the attempts for each user, for example with `Throttle.hit`. `confirm` accepts up to six codes with the default window, and a check of one algorithm accepts three.
+- Limit the attempts for each user, for example with `Throttle.hit`. With the default window, `confirm` accepts up to six different codes, compared with up to three for one algorithm. Count the attempts for sign-in codes too.
 - Store the enrolment that `confirm` returns, not the one you offered. It records SHA-1 when the app ignored SHA-256. `confirm` does not detect an app that also ignores the digits or the period, so keep the defaults for those.
-- Store `used_step` as the last used step. Otherwise the confirmation code can be used again to sign in. If the code is the same in several steps of the window, `used_step` is the latest one, so the code is refused for all of them.
+- Use up the pending offer and save the enrolment with `used_step` in one transaction, as shown below. The stored step then refuses the confirmation code for sign-in, for all matching steps of the window that was checked.
 - Do not turn on two-factor authentication for the user before `confirm` succeeds. Until then, keep the offered enrolment on the server and encrypted, because it contains the secret.
 - Use `confirm` only for enrolment. `Enrolment.verify_at_step` checks a sign-in code with the recorded algorithm only.
 - In rare cases a code is correct for both algorithms. `confirm` refuses it, and the user needs to enter a later code.
+
+This transaction saves a confirmed enrolment. `user_id` is unique in `totp_enrolments`:
+
+```sql
+BEGIN;
+DELETE FROM totp_offers
+WHERE id = :offer_id AND user_id = :user_id;
+-- Continue only if this deleted exactly one row. Otherwise roll back.
+INSERT INTO totp_enrolments (id, user_id, secret, last_used_step)
+VALUES (:enrolment_id, :user_id, :encrypted_enrolment, :used_step);
+COMMIT;
+```
+
+If two requests confirm the same offer, only the first one deletes it. The second must not write anything, because a sign-in can already have stored a later step, and an overwrite would move the step back. To replace an existing enrolment, delete it in the same transaction, after the offer.
+
+The starters do not have these tables. The names are examples.
 
 ## Migration `0005` and `Auth_harness`
 

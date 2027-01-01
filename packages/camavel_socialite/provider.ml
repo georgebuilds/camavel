@@ -105,7 +105,7 @@ let validate_extra_params params =
   in
   loop params
 
-let custom ~id ~client_id ~client_secret ~redirect_uri ~authorization_endpoint
+let make ~id ~client_id ~client_secret ~redirect_uri ~authorization_endpoint
     ~token_endpoint ~userinfo_endpoint
     ?(scopes = [ "openid"; "email"; "profile" ]) ?(scope_separator = " ")
     ?(extra_auth_params = []) ?(pkce = true) ?(send_nonce = false)
@@ -168,13 +168,30 @@ let custom ~id ~client_id ~client_secret ~redirect_uri ~authorization_endpoint
     | _, _, _, _, _, Error e ->
         Error e
 
+let custom ~id ~client_id ~client_secret ~redirect_uri ~authorization_endpoint
+    ~token_endpoint ~userinfo_endpoint ?scopes ?scope_separator
+    ?extra_auth_params ?pkce ?send_nonce ?token_auth_method ?userinfo_mode
+    ?allow_insecure_http_for_tests () =
+  match String.trim id with
+  | ("google" | "github") as name ->
+      Error
+        (Printf.sprintf
+           "OAuth provider id %S belongs to a built-in provider. Use another \
+            id, or Provider.%s"
+           name name)
+  | _ ->
+      make ~id ~client_id ~client_secret ~redirect_uri ~authorization_endpoint
+        ~token_endpoint ~userinfo_endpoint ?scopes ?scope_separator
+        ?extra_auth_params ?pkce ?send_nonce ?token_auth_method ?userinfo_mode
+        ?allow_insecure_http_for_tests ()
+
 let google ~client_id ~client_secret ~redirect_uri
     ?(scopes = [ "openid"; "email"; "profile" ]) ?(extra_auth_params = [])
     ?(authorization_endpoint = default_google_authorization_endpoint)
     ?(token_endpoint = default_google_token_endpoint)
     ?(userinfo_endpoint = default_google_userinfo_endpoint)
     ?(allow_insecure_http_for_tests = false) () =
-  custom ~id:"google" ~client_id ~client_secret ~redirect_uri
+  make ~id:"google" ~client_id ~client_secret ~redirect_uri
     ~authorization_endpoint ~token_endpoint ~userinfo_endpoint ~scopes
     ~extra_auth_params ~pkce:true ~send_nonce:true ~token_auth_method:Form_body
     ~userinfo_mode:Standard_oidc ~allow_insecure_http_for_tests ()
@@ -187,7 +204,7 @@ let github ~client_id ~client_secret ~redirect_uri
     ?(emails_endpoint = default_github_emails_endpoint) ?(fetch_emails = true)
     ?(allow_insecure_http_for_tests = false) () =
   let emails_opt = if fetch_emails then Some emails_endpoint else None in
-  custom ~id:"github" ~client_id ~client_secret ~redirect_uri
+  make ~id:"github" ~client_id ~client_secret ~redirect_uri
     ~authorization_endpoint ~token_endpoint ~userinfo_endpoint ~scopes
     ~extra_auth_params ~pkce:true ~send_nonce:false ~token_auth_method:Form_body
     ~userinfo_mode:(Github { emails_endpoint = emails_opt })
@@ -215,26 +232,20 @@ let assoc_nonempty_str fields key =
       if String.length trimmed > 0 then Some trimmed else None
   | _ -> None
 
-let assoc_id_str fields key =
-  match List.assoc_opt key fields with
-  | Some (`String s) ->
-      let trimmed = String.trim s in
-      if String.length trimmed > 0 then Some trimmed else None
-  | Some (`Int n) -> Some (string_of_int n)
-  | Some (`Intlit s) ->
-      let trimmed = String.trim s in
-      if String.length trimmed > 0 then Some trimmed else None
-  | _ -> None
-
 let parse_oidc_userinfo ~provider raw =
   match raw with
   | `Assoc fields -> (
-      match assoc_id_str fields "sub" with
-      | None ->
+      match User_id.of_oidc fields with
+      | Error `Missing ->
           Error
-            (Printf.sprintf "%s userinfo response missing required 'sub' claim"
+            (Printf.sprintf
+               "%s userinfo response has a missing, empty, or blank 'sub' claim"
                provider)
-      | Some provider_user_id ->
+      | Error `Repeated ->
+          Error
+            (Printf.sprintf "%s userinfo response repeats the 'sub' claim"
+               provider)
+      | Ok provider_user_id ->
           let email = assoc_nonempty_str fields "email" in
           let email_verified =
             match (email, List.assoc_opt "email_verified" fields) with
@@ -323,8 +334,10 @@ let resolve_github_emails ~fallback_email = function
 let parse_github_user ~provider ?emails_json raw =
   match raw with
   | `Assoc fields -> (
-      match assoc_id_str fields "id" with
-      | None -> Error "GitHub /user response missing required 'id' field"
+      match User_id.of_github fields with
+      | None ->
+          Error
+            "GitHub /user response has a missing, empty, or blank 'id' field"
       | Some provider_user_id ->
           let nickname = assoc_nonempty_str fields "login" in
           let name =

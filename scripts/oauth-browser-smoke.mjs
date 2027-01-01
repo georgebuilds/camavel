@@ -93,6 +93,25 @@ try {
     await heading(page, 'Signed out')
   })
 
+  // The token names this application and one more audience. Only the client that
+  // trusts the other audience accepts it.
+  await withPage(browser, async (page) => {
+    await reachProvider(page, origin)
+    await page.getByRole('link', { name: 'Approve for a second audience', exact: true }).click()
+    await heading(page, 'Sign-in failed')
+    const error = await page.getByTestId('error').textContent()
+    assert.match(error, /untrusted audience.*trusted_audiences/)
+    assert.doesNotMatch(error, /reports-api/)
+    await page.goto(origin)
+    await heading(page, 'Signed out')
+
+    await page.getByRole('link', { name: 'Sign in with a trusted audience', exact: true }).click()
+    await page.getByRole('link', { name: 'Approve for a second audience', exact: true }).click()
+    await heading(page, 'Signed in')
+    assert.equal(page.url(), `${origin}/`)
+    assert.equal(await page.getByTestId('email').textContent(), 'browser-audiences@camavel.test')
+  })
+
   // The provider signs with ES384, which this client's policy does not allow.
   await withPage(browser, async (page) => {
     await reachProvider(page, origin, 'Sign in with RS256 only')
@@ -116,4 +135,4 @@ try {
     assert.equal(code, 0, `The application stopped with ${signal ?? `exit code ${code}`}`)
   }
 }
-console.log('ES384 and PS256 browser sign-in passed; a forged token and disallowed algorithms were refused.')
+console.log('ES384, PS256, and trusted-audience browser sign-in passed; a forged token, disallowed algorithms, and an untrusted audience were refused.')

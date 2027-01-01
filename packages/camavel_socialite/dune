@@ -13,6 +13,7 @@
   digestif.c
   base64
   eqaf
+  logs
   mirage-crypto-rng
   mirage-crypto-rng.unix))
 

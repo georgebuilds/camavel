@@ -115,6 +115,9 @@ type verify_error =
   | Invalid_signature
   | Issuer_mismatch of { expected : string; actual : string }
   | Audience_mismatch of { expected : string; actual : string list }
+  | Untrusted_audience
+      (** The token names [expected_audience] and also an audience that is not
+          in [trusted_audiences]. *)
   | Azp_mismatch of { expected : string; actual : string option }
   | Token_expired of { exp : float; now : float }
   | Token_not_yet_valid of { nbf : float; now : float }
@@ -191,6 +194,7 @@ val verify_id_token :
   ?clock_skew_s:float ->
   ?policy:Policy.t ->
   ?external_verifiers:External_verifier.t list ->
+  ?trusted_audiences:string list ->
   string ->
   (verified_claims, verify_error) result
 (** Checks the token [alg] against [policy] (default {!Policy.default}) before
@@ -203,9 +207,16 @@ val verify_id_token :
     algorithm. A key that {!Key_set.for_policy} skips does not verify any token.
     The result is [Unknown_kid] when [jwks] does not contain a key with the
     token's [kid], or any key for a token without one, and [Invalid_signature]
-    when it contains such keys but none of them verifies the signature. Then
-    checks [iss], [aud] (+ [azp] for multi-audience), [exp]/[nbf]/[iat] within
-    [clock_skew_s] (default [60.0]), and validates [nonce] via [Eqaf.equal]. *)
+    when it contains such keys but none of them verifies the signature. When
+    several keys have the token's [kid], the first four that can verify it are
+    tried, in the order of [jwks]. Keys that do not fit the algorithm or the
+    policy, or that have a wrong size, do not count. Then checks [iss], [aud],
+    [azp], [exp]/[nbf]/[iat] within [clock_skew_s] (default [60.0]), and
+    validates [nonce] via [Eqaf.equal].
+
+    [aud] must contain [expected_audience], and every other value must be in
+    [trusted_audiences] (default [[]]), compared exactly. A token with several
+    values needs an [azp], and an [azp] must be [expected_audience]. *)
 
 (** {1 Test seams}
 

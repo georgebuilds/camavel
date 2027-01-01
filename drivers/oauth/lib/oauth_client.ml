@@ -148,8 +148,20 @@ let create ~net ~clock ?https ?(state_ttl_s = 600) ?(external_verifiers = [])
         "Oauth_client.create: id_token_policy has no effect when \
          require_oidc_id_token is false"
   | Google | Oidc _ | Github -> ());
+  (match Trusted_audiences.check config.trusted_audiences with
+  | Ok () when config.require_oidc_id_token || config.trusted_audiences = [] ->
+      ()
+  | Ok () ->
+      invalid_arg
+        "Oauth_client.create: trusted_audiences has no effect when \
+         require_oidc_id_token is false"
+  | Error message ->
+      invalid_arg ("Oauth_client.create: trusted_audiences " ^ message));
   if config.require_oidc_id_token then
     require_external_verifiers config.id_token_policy external_verifiers;
+  (match Provider_names.claim config with
+  | Ok () -> ()
+  | Error message -> invalid_arg ("Oauth_client.create: " ^ message));
   let generic_net = (net :> [ `Generic ] Eio.Net.ty Eio.Resource.t) in
   let client = Cohttp_eio.Client.make ~https generic_net in
   {
@@ -497,12 +509,15 @@ let fetch_github_profile t ~tokens =
             match List.assoc_opt "id" fields with
             | Some (`Int n) -> Some (string_of_int n)
             | Some (`Intlit s) -> Some s
-            | Some (`String s) when String.length (String.trim s) > 0 ->
-                Some (String.trim s)
+            (* IDs are compared exactly, so nothing is trimmed. *)
+            | Some (`String s) when String.trim s <> "" -> Some s
             | _ -> None
           in
           match provider_user_id_opt with
-          | None -> Error (Userinfo_failed "GitHub /user response missing id")
+          | None ->
+              Error
+                (Userinfo_failed
+                   "GitHub /user response has a missing, empty, or blank id")
           | Some provider_user_id ->
               let display_name =
                 match assoc_str fields "name" with
@@ -571,6 +586,16 @@ let fetch_github_profile t ~tokens =
                 email_res)
       | Ok _ ->
           Error (Userinfo_failed "GitHub /user did not return JSON object"))
+
+let warn_outer_whitespace (profile : profile) =
+  if String.trim profile.provider_user_id <> profile.provider_user_id then
+    Camavel.Telemetry.Log.warn ~component:"oauth"
+      ~event:"oauth.subject_outer_whitespace"
+      ~fields:[ ("provider", `String profile.provider) ]
+      "The provider sent a user ID that starts or ends with whitespace. It is \
+       used unchanged. Releases before 0.4.0 removed the whitespace from IDs \
+       in userinfo responses, so an account that was linked before may not be \
+       found. See \"Subject identifiers\" on the Camavel upgrade page."
 
 let complete_callback t ~session req =
   (* 1. Atomically pop and remove pending state BEFORE any network exchange *)
@@ -718,6 +743,8 @@ let complete_callback t ~session req =
                                                   ~expected_nonce ~now_s ~policy
                                                   ~external_verifiers:
                                                     t.external_verifiers
+                                                  ~trusted_audiences:
+                                                    t.config.trusted_audiences
                                                   raw_id_tok)
                                       in
                                       match claims_res with
@@ -735,12 +762,14 @@ let complete_callback t ~session req =
                                               tokens;
                                             }
                                           in
+                                          warn_outer_whitespace prof;
                                           Ok (prof, mode, redirect_to))
                                 else
                                   match fetch_github_profile t ~tokens with
                                   | Error _ as err -> err
-                                  | Ok prof -> Ok (prof, mode, redirect_to))))))
-          ))
+                                  | Ok prof ->
+                                      warn_outer_whitespace prof;
+                                      Ok (prof, mode, redirect_to))))))))
 
 module For_tests = struct
   let with_monotonic_clock monotonic_now t = { t with monotonic_now }

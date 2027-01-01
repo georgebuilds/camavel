@@ -519,10 +519,10 @@ let standard_claims =
       ("nonce", `String "nonce-xyz");
     ]
 
-let verify ?policy jwks tok =
+let verify ?policy ?trusted_audiences jwks tok =
   Jwk_verify.verify_id_token ~jwks ~expected_issuer:"https://idp.camavel.test"
     ~expected_audience:"client-abc" ~expected_nonce:"nonce-xyz" ~now_s ?policy
-    tok
+    ?trusted_audiences tok
 
 let outcome = function
   | Ok (_ : Jwk_verify.verified_claims) -> "accepted"
@@ -1352,6 +1352,22 @@ let test_one_algorithm_for_each_rsa_key () =
     [ jwk ~alg:"RS256" "a" kb.rsa_priv; jwk ~alg:"RS256" "b" kb.rsa_priv ]
     ~usable:[ "a"; "b" ] ~reasons:[]
     [ ("RS256 a", rs256 "a", true); ("RS256 b", rs256 "b", true) ];
+  (* An entry that cannot verify is skipped first, so it does not conflict. *)
+  List.iter
+    (fun (field, value, reason) ->
+      check
+        ("the other entry has " ^ field)
+        [
+          jwk ~alg:"RS256" "a" kb.rsa_priv;
+          jwk ~alg:"PS256" "b" kb.rsa_priv |> with_field field value;
+        ]
+        ~usable:[ "a" ]
+        ~reasons:[ ("b", reason) ]
+        [ ("RS256 a", rs256 "a", true); ("PS256 a", ps256 "a", false) ])
+    [
+      ("use", `String "enc", "key with a use other than sig");
+      ("key_ops", `List [ `String "sign" ], "key with unsuitable key_ops");
+    ];
   (* Separate keys are the supported way to change the algorithm. *)
   List.iter
     (fun second ->
@@ -1386,6 +1402,299 @@ let test_one_algorithm_for_each_rsa_key () =
       ("RS256 policy", policy_of [ Jwk_verify.RS256 ], true);
       ("PS256 policy", policy_of [ Jwk_verify.PS256; ES256 ], false);
     ]
+
+let test_audiences () =
+  let open Oauth_mock_server in
+  let kb = generate_keys () in
+  let jwks =
+    Result.get_ok (Jwk_verify.parse_jwks_json (jwks_json_of_keys [ kb ]))
+  in
+  let token aud azp =
+    sign_rs256 ~key:kb.rsa_priv ~kid:kb.rsa_kid
+      (standard_claims |> with_field "aud" aud
+      |>
+      match azp with
+      | None -> Fun.id
+      | Some azp -> with_field "azp" (`String azp))
+  in
+  let own = `String "client-abc" and other name = `String name in
+  let ours = Some "client-abc" in
+  let wrong_azp actual =
+    Error (Jwk_verify.Azp_mismatch { expected = "client-abc"; actual })
+  in
+  let missing actual =
+    Error (Jwk_verify.Audience_mismatch { expected = "client-abc"; actual })
+  in
+  let untrusted = Error Jwk_verify.Untrusted_audience in
+  let check label ?(trusted = []) aud azp expected =
+    let actual =
+      verify jwks (token aud azp)
+        ?trusted_audiences:(if trusted = [] then None else Some trusted)
+    in
+    match expected with
+    | `Accepted -> check_accepted label actual
+    | `Refused expected -> check_outcome label expected actual
+  in
+  (* One audience works as before, with and without the setting. *)
+  List.iter
+    (fun trusted ->
+      check "one" ~trusted own None `Accepted;
+      check "one in a list" ~trusted (`List [ own ]) None `Accepted;
+      check "one with azp" ~trusted own ours `Accepted;
+      check "one with another azp" ~trusted own (Some "api")
+        (`Refused (wrong_azp (Some "api")));
+      check "only a trusted one" ~trusted (other "api") None
+        (`Refused (missing [ "api" ]));
+      check "an empty list" ~trusted (`List []) ours (`Refused (missing [])))
+    [ []; [ "api" ] ];
+  let two = `List [ own; other "api" ] in
+  check "two, not listed" two ours (`Refused untrusted);
+  (* These were refused before the setting existed, and keep their error. *)
+  check "two, not listed, no azp" two None (`Refused (wrong_azp None));
+  check "two, not listed, another azp" two (Some "api")
+    (`Refused (wrong_azp (Some "api")));
+  check "two, listed" ~trusted:[ "api" ] two ours `Accepted;
+  check "two, other order" ~trusted:[ "api" ]
+    (`List [ other "api"; own ])
+    ours `Accepted;
+  check "two, listed, no azp" ~trusted:[ "api" ] two None
+    (`Refused (wrong_azp None));
+  check "two, listed, another azp" ~trusted:[ "api" ] two (Some "api")
+    (`Refused (wrong_azp (Some "api")));
+  check "three, one not listed" ~trusted:[ "api" ]
+    (`List [ own; other "api"; other "app" ])
+    ours (`Refused untrusted);
+  check "three, all listed" ~trusted:[ "app"; "api" ]
+    (`List [ own; other "api"; other "app" ])
+    ours `Accepted;
+  List.iter
+    (fun name ->
+      check
+        (Printf.sprintf "not exactly the listed one: %S" name)
+        ~trusted:[ "api" ]
+        (`List [ own; other name ])
+        ours (`Refused untrusted))
+    [ "API"; " api"; "api "; "ap"; "api2"; "" ];
+  let message = outcome untrusted in
+  List.iter
+    (fun part ->
+      Alcotest.(check bool)
+        ("the refusal names " ^ part)
+        true
+        (contains_sub ~haystack:message ~needle:part))
+    [ "untrusted audience"; "trusted_audiences"; "OAUTH_GOOGLE_TRUSTED_AUD" ]
+
+let test_trusted_audience_settings () =
+  Eio_main.run @@ fun env ->
+  let net = Eio.Stdenv.net env and clock = Eio.Stdenv.clock env in
+  let client_secret = Result.get_ok (Camavel.Secret.of_nonempty_token "s3") in
+  let redirect_uri = Uri.of_string "https://app.test/callback" in
+  let google trusted_audiences =
+    Provider.google ~client_id:"id" ~client_secret ~redirect_uri
+      ~trusted_audiences ()
+  in
+  let settings = function
+    | Ok (config : Provider.config) ->
+        String.concat "|" ("ok" :: config.trusted_audiences)
+    | Error message -> message
+  in
+  let text = Alcotest.(check string) in
+  text "default" "ok"
+    (settings (Provider.google ~client_id:"id" ~client_secret ~redirect_uri ()));
+  text "github" "ok"
+    (settings (Provider.github ~client_id:"id" ~client_secret ~redirect_uri ()));
+  text "two" "ok|a|b" (settings (google [ "a"; "b" ]));
+  let empty = "trusted_audiences has an empty entry" in
+  let repeated = "trusted_audiences repeats an entry" in
+  let valid = Result.get_ok (google []) in
+  List.iter
+    (fun (trusted_audiences, message) ->
+      text message message (settings (google trusted_audiences));
+      text
+        (message ^ ", before the discovery request")
+        message
+        (settings
+           (Provider.oidc_discover ~net ~clock ~name:"audiences"
+              ~issuer:"https://idp.invalid" ~client_id:"id" ~client_secret
+              ~redirect_uri ~trusted_audiences ()));
+      match
+        Oauth_client.create ~net ~clock { valid with trusted_audiences }
+      with
+      | (_ : Oauth_client.t) -> Alcotest.fail (message ^ ": expected a refusal")
+      | exception Invalid_argument actual ->
+          text (message ^ ", record") ("Oauth_client.create: " ^ message) actual)
+    [ ([ "" ], empty); ([ "a"; " " ], empty); ([ "a"; "b"; "a" ], repeated) ];
+  (match
+     Oauth_client.create ~net ~clock
+       { valid with trusted_audiences = [ "a" ]; require_oidc_id_token = false }
+   with
+  | (_ : Oauth_client.t) -> Alcotest.fail "an ignored list must be refused"
+  | exception Invalid_argument actual ->
+      text "ignored list"
+        "Oauth_client.create: trusted_audiences has no effect when \
+         require_oidc_id_token is false"
+        actual);
+  let decode decoder prefix value =
+    Camavel.Config.Source.of_assoc
+      ([
+         (prefix ^ "_CLIENT_ID", "id");
+         (prefix ^ "_CLIENT_SECRET", "s3");
+         (prefix ^ "_REDIRECT_URI", "https://app.test/callback");
+       ]
+      @
+      match value with
+      | None -> []
+      | Some value -> [ (prefix ^ "_TRUSTED_AUDIENCES", value) ])
+    |> decoder
+    |> function
+    | Ok config -> settings (Ok config)
+    | Error [ (issue : Camavel.Config.Boot_error.issue) ] ->
+        issue.key ^ ": " ^ issue.message
+    | Error _ -> Alcotest.fail "expected one issue"
+  in
+  let google = decode Provider.decode_google "OAUTH_GOOGLE" in
+  let refused problem =
+    "OAUTH_GOOGLE_TRUSTED_AUDIENCES: OAUTH_GOOGLE_TRUSTED_AUDIENCES " ^ problem
+    ^ ". Use a comma-separated list, or remove the variable"
+  in
+  List.iter
+    (fun (value, expected) ->
+      text
+        (Option.fold ~none:"not set" ~some:(Printf.sprintf "%S") value)
+        expected (google value))
+    [
+      (None, "ok");
+      (Some "api", "ok|api");
+      (Some " api , https://b.test/x ", "ok|api|https://b.test/x");
+      (Some "", refused "is blank");
+      (Some "  ", refused "is blank");
+      (Some "api,", refused "has an empty entry");
+      (Some "api, ,b", refused "has an empty entry");
+      (Some "api,b, api", refused "repeats an entry");
+    ];
+  let github = decode Provider.decode_github "OAUTH_GITHUB" in
+  text "github, not set" "ok" (github None);
+  List.iter
+    (fun value ->
+      text "github"
+        "OAUTH_GITHUB_TRUSTED_AUDIENCES: OAUTH_GITHUB_TRUSTED_AUDIENCES has no \
+         effect, because GitHub sign-in does not use ID tokens. Remove the \
+         variable"
+        (github (Some value)))
+    [ "api"; "" ];
+  Alcotest.(check (result (list string) reject))
+    "another provider"
+    (Ok [ "a"; "b" ])
+    (Provider.decode_trusted_audiences ~key:"OAUTH_OKTA_TRUSTED_AUDIENCES"
+       (Camavel.Config.Source.of_assoc
+          [ ("OAUTH_OKTA_TRUSTED_AUDIENCES", "a,b") ]))
+
+(* RFC 7517 section 4.5 asks for distinct key IDs, but does not require them. *)
+let test_keys_with_one_kid () =
+  let open Oauth_mock_server in
+  let kb = generate_keys () and other = generate_keys () in
+  let rename kid = function
+    | `Assoc _ as jwk -> with_field "kid" (`String kid) jwk
+    | other -> other
+  in
+  let key_of bundle kty crv =
+    List.find
+      (fun jwk ->
+        let has name value = Yojson.Safe.Util.member name jwk = `String value in
+        has "kty" kty && (crv = "" || has "crv" crv))
+      (jwks_of_bundle bundle)
+  in
+  let parse jwks =
+    Result.get_ok (Jwk_verify.parse_jwks_json (`Assoc [ ("keys", `List jwks) ]))
+  in
+  let claims = standard_claims in
+  let own_rsa = key_of kb "RSA" "" and other_rsa = key_of other "RSA" "" in
+  let check label jwks tok expected =
+    List.iter
+      (fun jwks ->
+        let actual = verify (parse (List.map (rename "same") jwks)) tok in
+        if expected then check_accepted label actual
+        else check_outcome label (Error Jwk_verify.Invalid_signature) actual)
+      [ jwks; List.rev jwks ]
+  in
+  let rs256 key = sign_rs256 ~key ~kid:"same" claims in
+  check "two RSA keys" [ own_rsa; other_rsa ] (rs256 kb.rsa_priv) true;
+  check "the other RSA key" [ own_rsa; other_rsa ] (rs256 other.rsa_priv) true;
+  check "a key that is not published" [ own_rsa; other_rsa ] (rs256 kb.pss_priv)
+    false;
+  let every_type =
+    [
+      own_rsa;
+      key_of kb "EC" "P-256";
+      key_of kb "EC" "P-384";
+      key_of kb "OKP" "Ed25519";
+    ]
+  in
+  List.iter
+    (fun (name, tok) -> check name every_type tok true)
+    [
+      ("RS256 among all types", rs256 kb.rsa_priv);
+      ("ES256 among all types", sign_es256 ~key:kb.ec_priv ~kid:"same" claims);
+      ("ES384 among all types", sign_es384 ~key:kb.p384_priv ~kid:"same" claims);
+      ("EdDSA among all types", sign_eddsa ~key:kb.ed_priv ~kid:"same" claims);
+    ];
+  (* A key under another ID is not tried, also when its signature is right. *)
+  check_outcome "another ID" (Error Jwk_verify.Invalid_signature)
+    (verify
+       (parse [ rename "same" other_rsa; rename "another" own_rsa ])
+       (rs256 kb.rsa_priv));
+  (* At most four keys that fit are tried, in the order of the key set. *)
+  let own = key_of kb "EC" "P-256" in
+  let others =
+    List.init 4 (fun _ ->
+        let _, pub = Mirage_crypto_ec.P256.Dsa.generate () in
+        let raw = Mirage_crypto_ec.P256.Dsa.pub_to_octets pub in
+        own
+        |> with_field "x" (`String (b64url (String.sub raw 1 32)))
+        |> with_field "y" (`String (b64url (String.sub raw 33 32))))
+  in
+  let three = List.tl others in
+  let signed kid = sign_es256 ~key:kb.ec_priv ~kid claims in
+  let same jwks = parse (List.map (rename "same") jwks) in
+  check_accepted "the fourth key"
+    (verify (same (three @ [ own ])) (signed "same"));
+  check_outcome "the fifth key" (Error Jwk_verify.Invalid_signature)
+    (verify (same (others @ [ own ])) (signed "same"));
+  let without_alg = function
+    | `Assoc fields -> `Assoc (List.remove_assoc "alg" fields)
+    | jwk -> jwk
+  in
+  let not_counted =
+    List.map (with_field "use" (`String "enc")) others
+    @ List.map (with_field "alg" (`String "ES384")) others
+    @ List.init 4 (fun _ -> without_alg own_rsa)
+    @ List.init 4 (fun _ -> without_alg (key_of kb "EC" "P-384"))
+  in
+  check_accepted "keys that do not fit are not counted"
+    (verify (same (not_counted @ three @ [ own ])) (signed "same"));
+  check_accepted "keys with another ID are not counted"
+    (verify
+       (parse (List.map (rename "another") others @ [ rename "same" own ]))
+       (signed "same"));
+  let both = policy_of [ Jwk_verify.RS256; PS256; ES256 ] in
+  check_accepted "RSA keys that the policy excludes are not counted"
+    (verify ~policy:both
+       (same (List.init 4 (fun _ -> without_alg own_rsa) @ [ other_rsa ]))
+       (rs256 other.rsa_priv));
+  check_accepted "RSA keys for another algorithm are not counted"
+    (verify
+       (same
+          (List.init 4 (fun _ -> with_field "alg" (`String "PS256") own_rsa)
+          @ [ other_rsa ]))
+       (rs256 other.rsa_priv));
+  let header = b64url {|{"alg":"ES256"}|} in
+  let signing_input = header ^ "." ^ b64url (Yojson.Safe.to_string claims) in
+  let r, s =
+    Mirage_crypto_ec.P256.Dsa.sign ~key:kb.ec_priv
+      Digestif.SHA256.(digest_string signing_input |> to_raw_string)
+  in
+  check_accepted "a token without a key ID is tried with every key that fits"
+    (verify (same (others @ [ own ])) (signing_input ^ "." ^ b64url (r ^ s)))
 
 let test_ed25519_name () =
   let open Oauth_mock_server in
@@ -1720,6 +2029,58 @@ let test_ml_dsa_needs_policy_and_verifier () =
                (Oauth_mock_server.sign_unsigned_alg ~alg ~kid:"akp"
                   standard_claims)))
         [ "none"; "HS256"; "HS384"; "HS512"; "ml-dsa-44"; "HashML-DSA-44" ])
+    every_ml_dsa
+
+(* A caller can build keys that the parser would skip. They do not use up the
+   four attempts for one key ID. *)
+let test_limit_ignores_keys_of_wrong_size () =
+  let jwk ?alg key = { Jwk_verify.kid = Some "same"; alg; key } in
+  let kb = Oauth_mock_server.generate_keys () in
+  let short = Mirage_crypto_pk.Rsa.(pub_of_priv (generate ~bits:1024 ())) in
+  let four key = List.init 4 (fun _ -> key) in
+  let good = jwk (`Rsa (Mirage_crypto_pk.Rsa.pub_of_priv kb.rsa_priv)) in
+  let claims = standard_claims in
+  List.iter
+    (fun (name, policy, tok) ->
+      check_accepted
+        (name ^ ": short keys first")
+        (verify ~policy (four (jwk (`Rsa short)) @ [ good ]) tok))
+    [
+      ( "RS256",
+        policy_of [ Jwk_verify.RS256 ],
+        Oauth_mock_server.sign_rs256 ~key:kb.rsa_priv ~kid:"same" claims );
+      ( "PS256",
+        policy_of [ Jwk_verify.PS256 ],
+        Oauth_mock_server.sign_ps256 ~key:kb.rsa_priv ~kid:"same" claims );
+    ];
+  List.iter
+    (fun p ->
+      let calls, verifier = recording_verifier p in
+      let akp raw = jwk ~alg:p.alg (`Akp raw) in
+      let good = akp (ml_dsa_public_key p) in
+      let tok = ml_dsa_token ~kid:(Some "same") p claims in
+      List.iter
+        (fun (label, raw) ->
+          calls := [];
+          check_accepted
+            (p.name ^ ": " ^ label)
+            (verify_ml_dsa [ verifier ] (four (akp raw) @ [ good ]) tok);
+          Alcotest.(check int)
+            (p.name ^ ": " ^ label ^ ", verifier calls")
+            1 (List.length !calls))
+        [
+          ("empty keys first", "");
+          ("short keys first", String.make (p.key_size - 1) 'k');
+          ("long keys first", String.make (p.key_size + 1) 'k');
+        ];
+      calls := [];
+      check_outcome
+        (p.name ^ ": four other keys of the right size first")
+        (Error Jwk_verify.Invalid_signature)
+        (verify_ml_dsa [ verifier ]
+           (four (akp (ml_dsa_public_key ~fill:'k' p)) @ [ good ])
+           tok);
+      Alcotest.(check int) (p.name ^ ": four calls") 4 (List.length !calls))
     every_ml_dsa
 
 let test_ml_dsa_keys_and_lengths () =
@@ -2342,10 +2703,19 @@ type key_request_test = {
   client :
     ?id_token_policy:Jwk_verify.Policy.t ->
     ?external_verifiers:Jwk_verify.External_verifier.t list ->
+    ?trusted_audiences:string list ->
     unit ->
     Oauth_client.t;
-  sign_in : ?alg:Oauth_mock_server.token_alg -> Oauth_client.t -> string;
+  sign_in :
+    ?alg:Oauth_mock_server.token_alg ->
+    ?extra_audience:string ->
+    Oauth_client.t ->
+    string;
       (** ["signed in"] or the error text. *)
+  profile :
+    sub:string -> Oauth_client.t -> (Oauth_client.profile, string) result;
+  userinfo_client : unit -> Oauth_client.t;
+      (** Reads the user from [/user] and does not use ID tokens. *)
   advance : float -> unit;  (** Lets time pass on both clocks. *)
   move_wall_clock : float -> unit;
       (** Moves only the wall clock, for the client and the provider. *)
@@ -2377,20 +2747,40 @@ let with_key_requests f () =
     Oauth_mock_server.start ~sw ~net ~clock:provider_clock ~client_id
       ~client_secret:raw_secret ()
   in
-  let client ?id_token_policy ?external_verifiers () =
+  let config ?id_token_policy ?trusted_audiences () =
     Provider.oidc_discover ~net ~clock ~name:"idp"
       ~issuer:(Oauth_mock_server.issuer mock)
       ~client_id
       ~client_secret:
         (Result.get_ok (Camavel.Secret.of_nonempty_token raw_secret))
       ~redirect_uri:(Uri.of_string "http://127.0.0.1/auth/callback")
-      ?id_token_policy ~allow_insecure_http_for_tests:true ()
+      ?id_token_policy ?trusted_audiences ~allow_insecure_http_for_tests:true ()
     |> Result.get_ok
+  in
+  let userinfo_client () =
+    let config = config () in
+    let endpoint path =
+      Some (Uri.of_string (Oauth_mock_server.base_url mock ^ path))
+    in
+    Oauth_client.create ~net ~clock
+      {
+        config with
+        require_oidc_id_token = false;
+        endpoints =
+          {
+            config.endpoints with
+            userinfo_endpoint = endpoint "/user";
+            emails_endpoint = endpoint "/user/emails";
+          };
+      }
+  in
+  let client ?id_token_policy ?external_verifiers ?trusted_audiences () =
+    config ?id_token_policy ?trusted_audiences ()
     |> Oauth_client.create ~net ~clock ?external_verifiers
     |> Oauth_client.For_tests.with_monotonic_clock monotonic_now
   in
   let codes = ref 0 in
-  let sign_in ?(alg = `RS256) client =
+  let complete ?(alg = `RS256) ?extra_audience ?(sub = "keys-user") client =
     let session =
       Camavel_http.Session_store.Driver.fresh_at ~now_s:(Eio.Time.now clock)
     in
@@ -2403,8 +2793,9 @@ let with_key_requests f () =
     let code = Printf.sprintf "keys_code_%d" !codes in
     Oauth_mock_server.register_auth_code mock ~code
       ~code_challenge:(extract_query_param location "code_challenge")
-      ~nonce:(extract_query_param location "nonce")
-      ~sub:"keys-user" ~email:"keys@camavel.test" ~email_verified:true ~alg ();
+      ~nonce:(Option.value ~default:"" (Uri.get_query_param location "nonce"))
+      ~sub ~email:"keys@camavel.test" ~email_verified:true ~alg ?extra_audience
+      ();
     match
       Oauth_client.complete_callback client ~session
         (Camavel_http.Request.make ~meth:GET
@@ -2413,8 +2804,13 @@ let with_key_requests f () =
                 (Uri.pct_encode (extract_query_param location "state")))
            ())
     with
+    | Ok (profile, _, _) -> Ok profile
+    | Error err -> Error (Format.asprintf "%a" Oauth_client.pp_error err)
+  in
+  let sign_in ?alg ?extra_audience client =
+    match complete ?alg ?extra_audience client with
     | Ok _ -> "signed in"
-    | Error err -> Format.asprintf "%a" Oauth_client.pp_error err
+    | Error message -> message
   in
   let seen = ref 0 in
   let requests label expected =
@@ -2427,6 +2823,8 @@ let with_key_requests f () =
       mock;
       client;
       sign_in;
+      profile = (fun ~sub client -> complete ~sub client);
+      userinfo_client;
       advance =
         (fun seconds ->
           move elapsed seconds;
@@ -2448,6 +2846,129 @@ let publish mock keys =
 
 let unknown_kid kid =
   Printf.sprintf "OIDC ID-token verification failed: Unknown JWK kid %S" kid
+
+let test_audiences_in_sign_in t =
+  let default = t.client () in
+  let trusting = t.client ~trusted_audiences:[ "reports-api" ] () in
+  List.iter
+    (fun (label, client) ->
+      check_text (label ^ ", one audience") signed_in (t.sign_in client);
+      check_text
+        (label ^ ", unknown audience")
+        ("OIDC ID-token verification failed: "
+        ^ outcome (Error Jwk_verify.Untrusted_audience))
+        (t.sign_in ~extra_audience:"unknown" client))
+    [ ("default", default); ("trusting", trusting) ];
+  check_text "default, second audience"
+    ("OIDC ID-token verification failed: "
+    ^ outcome (Error Jwk_verify.Untrusted_audience))
+    (t.sign_in ~extra_audience:"reports-api" default);
+  check_text "trusting, second audience" signed_in
+    (t.sign_in ~extra_audience:"reports-api" trusting)
+
+let test_exact_subjects t =
+  let lines = ref [] in
+  let previous = Logs.reporter () in
+  Logs.set_reporter
+    {
+      report =
+        (fun _ level ~over k message ->
+          message @@ fun ?header:_ ?tags fmt ->
+          Format.kasprintf
+            (fun text ->
+              let tag def = Option.bind tags (Logs.Tag.find def) in
+              let module Log = Camavel.Telemetry.Log in
+              if level = Logs.Warning then
+                lines :=
+                  ( tag Log.event_tag,
+                    text
+                    ^ Option.fold ~none:""
+                        ~some:(fun f -> Yojson.Safe.to_string (`Assoc f))
+                        (tag Log.fields_tag) )
+                  :: !lines;
+              over ();
+              k ())
+            fmt);
+    };
+  Fun.protect ~finally:(fun () -> Logs.set_reporter previous) @@ fun () ->
+  let check label ~warnings expected actual =
+    Alcotest.(check (result string string))
+      label expected
+      (Result.map (fun (p : Oauth_client.profile) -> p.provider_user_id) actual);
+    Alcotest.(check int) (label ^ ": warnings") warnings (List.length !lines);
+    List.iter
+      (fun (event, text) ->
+        Alcotest.(check (option string))
+          (label ^ ": event") (Some "oauth.subject_outer_whitespace") event;
+        List.iter
+          (fun (part, expected) ->
+            Alcotest.(check bool)
+              (label ^ ": the warning contains " ^ part)
+              expected
+              (contains_sub ~haystack:text ~needle:part))
+          [
+            ({|"provider":"idp"|}, true);
+            ("Subject identifiers", true);
+            ("uid-7", false);
+          ])
+      !lines;
+    lines := []
+  in
+  let id_token = t.client () and userinfo = t.userinfo_client () in
+  let from_userinfo id =
+    Oauth_mock_server.set_github_id t.mock id;
+    t.profile ~sub:"unused" userinfo
+  in
+  check "ID token" ~warnings:0 (Ok "uid-7") (t.profile ~sub:"uid-7" id_token);
+  check "UserInfo" ~warnings:0 (Ok "uid-7") (from_userinfo (`String "uid-7"));
+  check "UserInfo number" ~warnings:0 (Ok "7") (from_userinfo (`Int 7));
+  List.iter
+    (fun id ->
+      check
+        (Printf.sprintf "ID token %S" id)
+        ~warnings:1 (Ok id)
+        (t.profile ~sub:id id_token);
+      check
+        (Printf.sprintf "UserInfo %S" id)
+        ~warnings:1 (Ok id)
+        (from_userinfo (`String id)))
+    [ " uid-7"; "uid-7 "; "\tuid-7\n" ];
+  List.iter
+    (fun id ->
+      check
+        (Printf.sprintf "ID token %S" id)
+        ~warnings:0
+        (Error
+           {|OIDC ID-token verification failed: JWT missing required claim "sub"|})
+        (t.profile ~sub:id id_token);
+      check
+        (Printf.sprintf "UserInfo %S" id)
+        ~warnings:0
+        (Error
+           "OAuth userinfo fetch failed: GitHub /user response has a missing, \
+            empty, or blank id")
+        (from_userinfo (`String id)))
+    [ ""; " "; "\t\n" ]
+
+(* The size of the response is the only limit for the keys that one token can
+   make the client try. *)
+let test_key_set_size t =
+  let client = t.client () in
+  let keys = Oauth_mock_server.(jwks_of_bundle (signing_keys t.mock)) in
+  let filler size =
+    `Assoc [ ("kty", `String "unused"); ("x", `String (String.make size 'x')) ]
+  in
+  let size jwks =
+    String.length (Yojson.Safe.to_string (`Assoc [ ("keys", `List jwks) ]))
+  in
+  let limit = 131_072 in
+  let room = limit - size (filler 0 :: keys) in
+  publish t.mock (filler (room + 1) :: keys);
+  check_text "one byte too large"
+    "OAuth token exchange failed: HTTP response exceeded 131072 byte limit"
+    (t.sign_in client);
+  publish t.mock (filler room :: keys);
+  check_text "the largest key set" signed_in (t.sign_in client)
 
 let test_rsa_keys_for_both_algorithms t =
   let client =
@@ -2939,7 +3460,8 @@ let test_ignored_policy () =
   let oidc =
     {
       google with
-      kind = Oidc { name = "idp"; issuer = "https://accounts.google.com" };
+      kind = Oidc { name = "ignored"; issuer = "https://accounts.google.com" };
+      provider_id = "ignored";
     }
   in
   let create config = ignore (Oauth_client.create ~net ~clock config) in
@@ -2950,18 +3472,191 @@ let test_ignored_policy () =
       create { config with id_token_policy = narrowed };
       (* The default is present in every record, so it does not show that the
          application expects a limit. *)
-      create { config with require_oidc_id_token = false };
-      match
-        create
-          {
-            config with
-            require_oidc_id_token = false;
-            id_token_policy = narrowed;
-          }
-      with
+      let without_id_token =
+        {
+          config with
+          provider_id = config.provider_id ^ "-userinfo";
+          require_oidc_id_token = false;
+        }
+      in
+      create without_id_token;
+      match create { without_id_token with id_token_policy = narrowed } with
       | () -> Alcotest.fail "an ignored policy must be refused"
-      | exception Invalid_argument _ -> ())
+      | exception Invalid_argument message ->
+          check_text "ignored policy"
+            "Oauth_client.create: id_token_policy has no effect when \
+             require_oidc_id_token is false"
+            message)
     [ google; oidc ]
+
+let test_one_provider_for_each_name () =
+  Eio_main.run @@ fun env ->
+  let net = Eio.Stdenv.net env and clock = Eio.Stdenv.clock env in
+  let client_secret = Result.get_ok (Camavel.Secret.of_nonempty_token "s3") in
+  let redirect_uri = Uri.of_string "https://app.test/callback" in
+  let google =
+    Result.get_ok
+      (Provider.google ~client_id:"id" ~client_secret ~redirect_uri ())
+  in
+  let github =
+    Result.get_ok
+      (Provider.github ~client_id:"id" ~client_secret ~redirect_uri ())
+  in
+  let oidc ?(client_id = "id") name issuer : Provider.config =
+    {
+      google with
+      kind = Oidc { name; issuer };
+      provider_id = name;
+      client_id;
+      endpoints = { google.endpoints with issuer = Some issuer };
+    }
+  in
+  let without_id_token name userinfo (config : Provider.config) =
+    {
+      config with
+      provider_id = name;
+      require_oidc_id_token = false;
+      endpoints =
+        {
+          config.endpoints with
+          userinfo_endpoint = Some (Uri.of_string userinfo);
+        };
+    }
+  in
+  let check label expected config =
+    check_text label
+      (if expected = "created" then expected
+       else "Oauth_client.create: provider_id " ^ expected)
+      (match Oauth_client.create ~net ~clock config with
+      | (_ : Oauth_client.t) -> "created"
+      | exception Invalid_argument message -> message)
+  in
+  let used name owner other =
+    Printf.sprintf
+      "%S is already used for %s. Give %s another name, because accounts are \
+       found by this name"
+      name owner other
+  in
+  let one = "https://one.test" and two = "https://two.test" in
+  let issuer url = "the issuer " ^ url in
+  let userinfo ?(token = Uri.to_string github.endpoints.token_endpoint) url =
+    Printf.sprintf "the UserInfo endpoint %s with the token endpoint %s" url
+      token
+  in
+  let local_test config =
+    { config with Provider.allow_insecure_http_for_tests = true }
+  in
+  let with_token_endpoint url (config : Provider.config) =
+    {
+      config with
+      endpoints = { config.endpoints with token_endpoint = Uri.of_string url };
+    }
+  in
+  check "first" "created" (oidc "names-a" one);
+  check "same provider again" "created" (oidc ~client_id:"id2" "names-a" one);
+  check "another issuer"
+    (used "names-a" (issuer one) (issuer two))
+    (oidc "names-a" two);
+  check "the first stays" "created" (oidc "names-a" one);
+  check "another name" "created" (oidc "names-b" two);
+  check "without ID tokens" "created"
+    (without_id_token "names-c" "https://one.test/me" github);
+  check "another UserInfo endpoint"
+    (used "names-c"
+       (userinfo "https://one.test/me")
+       (userinfo "https://two.test/me"))
+    (without_id_token "names-c" "https://two.test/me" github);
+  check "one provider, with and without ID tokens"
+    (used "names-a" (issuer one)
+       (userinfo "https://one.test/me"
+          ~token:(Uri.to_string google.endpoints.token_endpoint)))
+    (without_id_token "names-a" "https://one.test/me" google);
+  check "an issuer and a UserInfo endpoint with one URL"
+    (used "names-a" (issuer one) (userinfo one))
+    (without_id_token "names-a" one github);
+  check "two token endpoints with one UserInfo endpoint"
+    (used "names-c"
+       (userinfo "https://one.test/me")
+       (userinfo "https://one.test/me" ~token:"https://two.test/token"))
+    (without_id_token "names-c" "https://one.test/me" github
+    |> with_token_endpoint "https://two.test/token");
+  List.iter
+    (fun url ->
+      check ("test issuer " ^ url) "created" (local_test (oidc "names-a" url));
+      check
+        ("test UserInfo endpoint " ^ url)
+        "created"
+        (without_id_token "names-a" url github
+        |> with_token_endpoint url |> local_test))
+    [
+      "http://127.0.0.1:1001";
+      "http://127.0.0.1:1002";
+      "http://localhost:1003";
+      "http://[::1]:1004";
+    ];
+  (* Only a local source is a test. A local callback is not enough. *)
+  check "https issuer with a local callback"
+    (used "names-a" (issuer one) (issuer two))
+    (local_test
+       {
+         (oidc "names-a" two) with
+         redirect_uri = Uri.of_string "http://localhost:8000/callback";
+       });
+  List.iter
+    (fun url ->
+      check
+        ("not a test issuer " ^ url)
+        (used "names-a" (issuer one) (issuer url))
+        (local_test (oidc "names-a" url)))
+    [
+      "http://one.test";
+      "http://127.0.0.1.one.test";
+      "http://localhost.one.test";
+      "https://localhost:1005";
+    ];
+  check "local issuer without the setting"
+    (used "names-a" (issuer one) (issuer "http://127.0.0.1:1001"))
+    (oidc "names-a" "http://127.0.0.1:1001");
+  check "local UserInfo endpoint with a real token endpoint"
+    (used "names-c"
+       (userinfo "https://one.test/me")
+       (userinfo "http://127.0.0.1:1001"))
+    (local_test (without_id_token "names-c" "http://127.0.0.1:1001" github));
+  check "google" "created" google;
+  check "github" "created" github;
+  check "two presets of one provider" "created"
+    { google with provider_id = "names-google" };
+  List.iter
+    (fun (label, name, config) ->
+      let config = { config with Provider.provider_id = name } in
+      let refused = Printf.sprintf "%S belongs to a built-in provider" name in
+      check label refused config;
+      check
+        (label ^ ", test provider")
+        refused
+        { config with allow_insecure_http_for_tests = true })
+    [
+      ("OIDC as google", "google", oidc "google" one);
+      ("OIDC as github", "github", oidc "github" one);
+      ("Google as github", "github", google);
+      ("GitHub as google", "google", github);
+    ];
+  List.iter
+    (fun (name, preset) ->
+      match
+        Provider.oidc_discover ~net ~clock ~name ~issuer:one ~client_id:"id"
+          ~client_secret ~redirect_uri ()
+      with
+      | Ok _ -> Alcotest.failf "%S belongs to a preset" name
+      | Error message ->
+          check_text
+            (name ^ ": before the discovery request")
+            (Printf.sprintf
+               "OIDC provider name %S belongs to a built-in provider. Use \
+                another name, or Provider.%s"
+               preset preset)
+            message)
+    [ ("google", "google"); ("github", "github"); (" Google ", "google") ]
 
 (* ------------------------------------------------------------------ *)
 (* Suite 3: Account_linking_and_migrations                             *)
@@ -3351,6 +4046,15 @@ let () =
             test_declared_alg_of_a_record;
           Alcotest.test_case "ML-DSA in a policy without a verifier" `Quick
             test_missing_external_verifier;
+          Alcotest.test_case "Keys with one key ID" `Quick
+            test_keys_with_one_kid;
+          Alcotest.test_case "Keys of a wrong size and the limit" `Quick
+            test_limit_ignores_keys_of_wrong_size;
+          Alcotest.test_case "Audiences of an ID token" `Quick test_audiences;
+          Alcotest.test_case "Settings for trusted audiences" `Quick
+            test_trusted_audience_settings;
+          Alcotest.test_case "One provider for each name" `Quick
+            test_one_provider_for_each_name;
           Alcotest.test_case "A policy that would be ignored" `Quick
             test_ignored_policy;
         ] );
@@ -3358,6 +4062,12 @@ let () =
         [
           Loopback_case.test_case "A forbidden token needs no keys" `Quick
             (with_key_requests test_forbidden_token_needs_no_keys);
+          Loopback_case.test_case "Audiences of an ID token" `Quick
+            (with_key_requests test_audiences_in_sign_in);
+          Loopback_case.test_case "Exact subjects" `Quick
+            (with_key_requests test_exact_subjects);
+          Loopback_case.test_case "Size of a key set" `Quick
+            (with_key_requests test_key_set_size);
           Loopback_case.test_case "RSA keys when both algorithms are allowed"
             `Quick
             (with_key_requests test_rsa_keys_for_both_algorithms);

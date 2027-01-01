@@ -111,8 +111,11 @@ val register_auth_code :
   email:string ->
   email_verified:bool ->
   ?alg:token_alg ->
+  ?extra_audience:string ->
   unit ->
   unit
+(** [extra_audience] makes [aud] a list of the client ID and this value, and
+    adds [azp]. *)
 
 val rotate_keys : ?suffix:string -> t -> unit
 
@@ -130,3 +133,6 @@ val jwks_requests : t -> int
 
 val set_github_emails : t -> (string * bool * bool) list -> unit
 val close : t -> unit
+
+val set_github_id : t -> Yojson.Safe.t -> unit
+(** The [id] in the [/user] response. *)

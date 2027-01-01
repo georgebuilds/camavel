@@ -13,7 +13,7 @@ A key and a token match only when the token `alg`, the key type, the curve, and 
 
 `PS256` uses SHA-256 for the message and for MGF1, and a salt of exactly 32 bytes (RFC 7518 section 3.5). Each signature format is refused under the other name. mirage-crypto does not check the width of the RSA result for a modulus of 8k + 1 bits, such as 2049, so `Jwk_verify` checks it first (RFC 8017 section 8.1.2).
 
-`RS256` and `PS256` share the RSA key type, and RFC 8725 section 3.1 requires one algorithm for each key. When a policy allows both, `Key_set.for_policy` therefore skips an RSA key without an `alg`, and a key whose modulus is published for both algorithms under any `kid`. `verify_id_token` applies the same rule, because a caller can pass records that did not come from the parser. A policy with one of the two algorithms, including the default, binds every RSA key by itself and does not skip any. A provider that changes the algorithm needs a separate key with its own `kid`.
+`RS256` and `PS256` share the RSA key type, and RFC 8725 section 3.1 requires one algorithm for each key. When a policy allows both, each RSA key that can verify is used for exactly one of them: `Key_set.for_policy` skips an RSA key without an `alg`, and a key whose modulus the key set contains for both algorithms under any `kid`. `Key_set.of_json` skips an entry that cannot verify first, for example for `"use": "enc"` or a `key_ops` without `verify`, so such an entry does not count. Every record in a list that a caller builds itself counts. `verify_id_token` applies the same rule, because a caller can pass records that did not come from the parser. A policy with one of the two algorithms, including the default, binds every RSA key by itself and does not skip any. A provider that changes the algorithm needs a separate key with its own `kid`.
 
 `mirage-crypto-pk` before 2.3.0 raises `Invalid_argument` for the signature values 0 and 1. The driver treats that as an invalid signature, so its lower bound can stay at 2.0.0.
 
@@ -25,8 +25,17 @@ A key and a token match only when the token `alg`, the key type, the curve, and 
 
 - `Policy.default` contains `RS256`, `ES256`, `ES384`, and `EdDSA`, and is written out by hand. `PS256` is left out, so a provider has to opt in. Adding an algorithm to the `alg` type does not add it to the default, so each addition is a separate decision with a changelog entry.
 - Discovery metadata (`id_token_signing_alg_values_supported`) is not read. It must not widen a policy. Narrowing by it was left out because a provider that advertises incorrectly would stop working without a configuration change.
-- A policy refusal reuses `Forbidden_algorithm`, and the header refusals below reuse `Malformed_jwt`, so `verify_error` did not change.
+- A policy refusal reuses `Forbidden_algorithm`, and the header refusals below reuse `Malformed_jwt`, so they did not need a new case in `verify_error`.
 - `Oauth_client.create` refuses a `Google` or `Oidc` record that turns off ID token verification and limits the policy. A record with the default policy is still accepted, because the field is mandatory and the default does not show that a limit was expected. Applications can use such a record for an OAuth provider without ID tokens. The callback then reads UserInfo in GitHub's format and does not verify an ID token.
+
+## Audiences
+
+`aud` must contain the client ID, and every other value must be in `Provider.config.trusted_audiences`, which is empty by default (OpenID Connect Core section 3.1.3.7, step 3). An `azp` of the client ID alone is not sufficient, because it shows who asked for the token and not who else receives it.
+
+- The `azp` checks did not change and come first. A token that was refused before therefore keeps its error, and only a newly refused token gives `Untrusted_audience`.
+- `Untrusted_audience` does not carry the audience, so token content does not reach a log through it. This does not apply to every error: `Audience_mismatch`, `Azp_mismatch`, and `Issuer_mismatch` still contain claims, as before. It is a new constructor, because `Audience_mismatch` means that the client ID is missing, and `Malformed_jwt` would be wrong for a well-formed token.
+- An empty or repeated entry is refused in code and in a variable, and a blank variable is refused as well. A list that would be ignored is also refused: with `require_oidc_id_token = false`, or as `OAUTH_GITHUB_TRUSTED_AUDIENCES`.
+- Camavel does not decode a generic OIDC provider from variables, so `Provider.decode_trusted_audiences` is public for applications that do.
 
 ## ML-DSA connection point
 
@@ -56,6 +65,12 @@ A token is refused when its header has any `crit` member or a `kid` that is not 
 `Key_set.of_json` skips each key that cannot be used, as RFC 7517 section 5 recommends, so one bad key does not stop sign-in with the others. It keeps the `kid` and a fixed reason for each skipped key. The reasons never contain key content, because they reach error messages. The signature check tests the RSA size and the declared `alg` again, because `jwk` is a public type and a caller can build one without the parser.
 
 `parse_jwks_json` still returns `Ok []` when no key is usable. `Oauth_client` turns that into an error with the reasons.
+
+## Keys with the same key ID
+
+RFC 7517 section 4.5 recommends distinct key IDs and does not require them. `verify_id_token` tries the keys with the `kid` of the token in the order of the set, and at most four (`max_keys_for_kid`). Only keys that can verify count: they fit the algorithm, have a valid size, and are not excluded by the policy. The size is checked before the limit, because a caller can build a list that did not pass the parser. The limit bounds the work for one token, and Haskavel has the same one. Earlier releases did not have a limit. An invalid signature does not cause a key request, because a token could then cause requests.
+
+A token without a `kid` is tried with every key that fits. The limit does not apply, because such a token does not select a key, and a provider with five keys of one type would stop working. The 128 KiB limit for a key set is then the only one. We estimate that such a set holds more than 700 P-384 keys, and that they take about 2 seconds for one token on an Intel N150. This is an estimate from the size of one key and the time of one verification, not an upper limit. Only the provider can cause this, because both the keys and the token come from its endpoints, and it can already sign in as any of its users.
 
 ## Key requests
 
@@ -87,4 +102,4 @@ ES384 lets providers leave P-256, whose approval for new signatures ends after 2
 
 `PS256` does not last longer than `RS256` in those timelines. It is for providers that offer or require it.
 
-`drivers/oauth/test/es384_wycheproof.json` and `rsa_wycheproof.json` hold published Wycheproof vectors. `ml_dsa_rfc9964.json` holds the three JOSE examples of RFC 9964. The tests compare the bytes that a verifier receives with the values in the RFC, and use a fake signature for the other cases, so they do not test an ML-DSA implementation. The RSA file covers PS256 with 2048, 3072, and 4096-bit keys, other salt lengths and hashes, and valid RS256 signatures with 3072 and 4096-bit keys. `scripts/oauth-browser-smoke.mjs` signs in through Chromium with ES384 and PS256 against a provider on another site, and checks that a forged token and an algorithm outside the policy are refused. It uses a browser because tests that only inspect headers do not show how a browser treats the session cookie.
+`drivers/oauth/test/es384_wycheproof.json` and `rsa_wycheproof.json` hold published Wycheproof vectors. `ml_dsa_rfc9964.json` holds the three JOSE examples of RFC 9964. The tests compare the bytes that a verifier receives with the values in the RFC, and use a fake signature for the other cases, so they do not test an ML-DSA implementation. The RSA file covers PS256 with 2048, 3072, and 4096-bit keys, other salt lengths and hashes, and valid RS256 signatures with 3072 and 4096-bit keys. `scripts/oauth-browser-smoke.mjs` signs in through Chromium with ES384 and PS256 against a provider on another site, and checks that a forged token, an algorithm outside the policy, and an untrusted audience are refused. It also signs in with a token for a trusted second audience. It uses a browser because tests that only inspect headers do not show how a browser treats the session cookie.

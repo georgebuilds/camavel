@@ -185,6 +185,8 @@ type token_alg =
   | `Ed25519
   | `Signed_by of Yojson.Safe.t -> string ]
 
+let second_audience = "reports-api"
+
 type code_record = {
   code_challenge : string;
   nonce : string;
@@ -193,6 +195,7 @@ type code_record = {
   email_verified : bool;
   alg : token_alg;
   forged : bool;
+  extra_audience : string option;
 }
 
 type t = {
@@ -207,6 +210,7 @@ type t = {
   jwks_delay_s : float Atomic.t;
   codes : (string, code_record) Hashtbl.t;
   github_emails : (string * bool * bool) list ref;
+  github_id : Yojson.Safe.t ref;
   stop_u : unit Eio.Promise.u;
   stop_once : bool Atomic.t;
 }
@@ -251,6 +255,7 @@ let start ~sw ~net ~clock ~client_id ~client_secret () =
             ("unverified@camavel.test", true, false);
             ("mona@camavel.test", true, true);
           ];
+      github_id = ref (`Int 987654);
       stop_u;
       stop_once = Atomic.make false;
     }
@@ -304,7 +309,8 @@ let start ~sw ~net ~clock ~client_id ~client_secret () =
           ("<!doctype html><title>Test provider</title><h1>Test provider</h1>"
          ^ link "Approve" "approve"
           ^ link "Approve with PS256" "ps256"
-          ^ link "Approve with a forged token" "forge")
+          ^ link "Approve with a forged token" "forge"
+          ^ link "Approve for a second audience" "two-audiences")
     | Camavel_http.Method.GET, "/approve" -> (
         let get = Camavel_http.Request.query_param req in
         match
@@ -313,8 +319,10 @@ let start ~sw ~net ~clock ~client_id ~client_secret () =
         | Some redirect_uri, Some state, Some nonce, Some code_challenge ->
             let code = Pkce.random_token ~bytes:16 () in
             let alg, user =
-              if get "decision" = Some "ps256" then (`PS256, "browser-ps256")
-              else (`ES384, "browser")
+              match get "decision" with
+              | Some "ps256" -> (`PS256, "browser-ps256")
+              | Some "two-audiences" -> (`ES384, "browser-audiences")
+              | _ -> (`ES384, "browser")
             in
             Stdlib.Mutex.protect t.mu (fun () ->
                 Hashtbl.replace t.codes code
@@ -326,6 +334,10 @@ let start ~sw ~net ~clock ~client_id ~client_secret () =
                     email_verified = true;
                     alg;
                     forged = get "decision" = Some "forge";
+                    extra_audience =
+                      (if get "decision" = Some "two-audiences" then
+                         Some second_audience
+                       else None);
                   });
             Camavel_http.Response.redirect ~status:Camavel_http.Status.found
               (Uri.to_string
@@ -367,21 +379,28 @@ let start ~sw ~net ~clock ~client_id ~client_secret () =
                   let active =
                     Stdlib.Mutex.protect t.mu (fun () -> List.hd !(t.keys_ref))
                   in
+                  let audience =
+                    let own = `String t.client_id in
+                    match cr.extra_audience with
+                    | None -> [ ("aud", own) ]
+                    | Some extra ->
+                        [ ("aud", `List [ own; `String extra ]); ("azp", own) ]
+                  in
                   let claims =
                     `Assoc
-                      [
-                        ("iss", `String base);
-                        ("sub", `String cr.sub);
-                        ("aud", `String t.client_id);
-                        ("exp", `Float (now_s +. 3600.0));
-                        ("iat", `Float now_s);
-                        ("nonce", `String cr.nonce);
-                        ("email", `String cr.email);
-                        ("email_verified", `Bool cr.email_verified);
-                        ("name", `String "OAuth Test User");
-                        ( "picture",
-                          `String "https://cdn.camavel.test/avatar.png" );
-                      ]
+                      (audience
+                      @ [
+                          ("iss", `String base);
+                          ("sub", `String cr.sub);
+                          ("exp", `Float (now_s +. 3600.0));
+                          ("iat", `Float now_s);
+                          ("nonce", `String cr.nonce);
+                          ("email", `String cr.email);
+                          ("email_verified", `Bool cr.email_verified);
+                          ("name", `String "OAuth Test User");
+                          ( "picture",
+                            `String "https://cdn.camavel.test/avatar.png" );
+                        ])
                   in
                   let id_tok =
                     match cr.alg with
@@ -426,7 +445,7 @@ let start ~sw ~net ~clock ~client_id ~client_secret () =
             Camavel_http.Response.json Camavel_http.Status.ok
               (`Assoc
                  [
-                   ("id", `Int 987654);
+                   ("id", Stdlib.Mutex.protect t.mu (fun () -> !(t.github_id)));
                    ("login", `String "octocat");
                    ("name", `String "Mona Octocat");
                    ("avatar_url", `String "https://avatars.camavel.test/987654");
@@ -474,7 +493,7 @@ let base_url t = Printf.sprintf "http://127.0.0.1:%d" t.port
 let issuer t = base_url t
 
 let register_auth_code t ~code ~code_challenge ~nonce ~sub ~email
-    ~email_verified ?(alg = `RS256) () =
+    ~email_verified ?(alg = `RS256) ?extra_audience () =
   Stdlib.Mutex.protect t.mu (fun () ->
       Hashtbl.replace t.codes code
         {
@@ -485,6 +504,7 @@ let register_auth_code t ~code ~code_challenge ~nonce ~sub ~email
           email_verified;
           alg;
           forged = false;
+          extra_audience;
         })
 
 let jwks_requests t = Atomic.get t.jwks_requests
@@ -501,3 +521,5 @@ let rotate_keys ?(suffix = "v2") t =
 
 let set_github_emails t list =
   Stdlib.Mutex.protect t.mu (fun () -> t.github_emails := list)
+
+let set_github_id t id = Stdlib.Mutex.protect t.mu (fun () -> t.github_id := id)

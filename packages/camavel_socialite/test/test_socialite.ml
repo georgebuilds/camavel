@@ -182,6 +182,267 @@ let test_sanitize_redirect_to () =
     "reject empty" None
     (Socialite.sanitize_redirect_to "")
 
+let id_token_of claims =
+  let encode text =
+    Base64.encode_string ~pad:false ~alphabet:Base64.uri_safe_alphabet text
+  in
+  String.concat "."
+    [
+      encode {|{"alg":"RS256"}|};
+      encode (Yojson.Safe.to_string claims);
+      encode "signature";
+    ]
+
+let with_warnings f =
+  let warnings = ref [] in
+  let previous = Logs.reporter () in
+  Logs.set_reporter
+    {
+      report =
+        (fun src level ~over k message ->
+          message @@ fun ?header:_ ?tags:_ fmt ->
+          Format.kasprintf
+            (fun text ->
+              if level = Logs.Warning then
+                warnings := (Logs.Src.name src, text) :: !warnings;
+              over ();
+              k ())
+            fmt);
+    };
+  Fun.protect ~finally:(fun () -> Logs.set_reporter previous) @@ fun () ->
+  let result = f () in
+  (result, List.rev !warnings)
+
+let test_exact_user_ids () =
+  let client_secret = secret_exn "ids-secret" in
+  let redirect_uri = Uri.of_string "https://app.example.test/cb" in
+  let google =
+    Result.get_ok
+      (Socialite.Provider.google ~client_id:"g" ~client_secret ~redirect_uri ())
+  in
+  let github =
+    Result.get_ok
+      (Socialite.Provider.github ~client_id:"g" ~client_secret ~redirect_uri
+         ~fetch_emails:false ())
+  in
+  (* ["user <id>"] or the error, and the number of warnings. *)
+  let fetch provider claim ?id_token user_id =
+    let fake = Client.Fake.make () in
+    Client.Fake.stub fake ~meth:Http.Method.GET
+      ~url_exact:(Uri.to_string (Socialite.Provider.userinfo_endpoint provider))
+      (fun _ ->
+        Client.Fake.Respond
+          (Client.Fake.json_response (`Assoc [ (claim, user_id) ])));
+    let tokens =
+      Socialite.Token.of_yojson
+        (`Assoc
+           (("access_token", `String "access-token-value")
+           ::
+           (match id_token with
+           | None -> []
+           | Some token -> [ ("id_token", `String token) ])))
+      |> Result.get_ok
+    in
+    let result, warnings =
+      with_warnings @@ fun () ->
+      Socialite.fetch_user
+        (Socialite.create ~client:(Client.Fake.client fake) provider)
+        tokens
+    in
+    List.iter
+      (fun (src, text) ->
+        Alcotest.(check string) "log source" "camavel.socialite" src;
+        List.iter
+          (fun part ->
+            Alcotest.(check bool)
+              ("the warning contains " ^ part)
+              true
+              (contains_sub ~sub:part text))
+          [ Socialite.Provider.id provider; "Subject identifiers" ];
+        Alcotest.(check bool)
+          "the warning does not contain the ID" false
+          (contains_sub ~sub:"uid-7" text))
+      warnings;
+    ( (match result with
+      | Ok user -> Printf.sprintf "user %S" user.provider_user_id
+      | Error err -> Socialite.error_to_string err),
+      List.length warnings )
+  in
+  let check label expected actual =
+    Alcotest.(check (pair string int)) label expected actual
+  in
+  let token sub = id_token_of (`Assoc [ ("sub", sub) ]) in
+  let text s = `String s in
+  let oidc ?id_token sub = fetch google "sub" ?id_token sub in
+  let failed message = ("OAuth userinfo fetch failed: " ^ message, 0) in
+  let blank =
+    failed "google userinfo response has a missing, empty, or blank 'sub' claim"
+  in
+  check "plain" ("user \"uid-7\"", 0) (oidc (text "uid-7"));
+  check "plain, same ID token" ("user \"uid-7\"", 0)
+    (oidc (text "uid-7") ~id_token:(token (text "uid-7")));
+  check "a number without an ID token" ("user \"7\"", 0) (oidc (`Int 7));
+  check "inner space" ("user \"uid-7 b\"", 0) (oidc (text "uid-7 b"));
+  List.iter
+    (fun id ->
+      let accepted = (Printf.sprintf "user %S" id, 1) in
+      check "outer whitespace" accepted (oidc (text id));
+      check "outer whitespace, same ID token" accepted
+        (oidc (text id) ~id_token:(token (text id)));
+      check "outer whitespace, GitHub format" accepted
+        (fetch github "id" (text id)))
+    [ " uid-7"; "uid-7 "; "\tuid-7\n" ];
+  List.iter
+    (fun id ->
+      check (Printf.sprintf "blank %S" id) blank (oidc (text id));
+      check
+        (Printf.sprintf "blank %S, GitHub format" id)
+        (failed
+           "GitHub /user response has a missing, empty, or blank 'id' field")
+        (fetch github "id" (text id)))
+    [ ""; " "; "\t\n" ];
+  let different =
+    failed
+      "The userinfo response is for another user than the ID token: the 'sub' \
+       claims are different"
+  in
+  List.iter
+    (fun (userinfo, id_token) ->
+      check
+        (Printf.sprintf "%S and %S" userinfo id_token)
+        different
+        (oidc (text userinfo) ~id_token:(token (text id_token))))
+    [
+      ("uid-7", "uid-8");
+      ("uid-7 ", "uid-7");
+      ("uid-7", " uid-7");
+      ("uid-7", "UID-7");
+    ];
+  let unreadable =
+    failed
+      "The provider sent an ID token without a readable 'sub' claim, so the \
+       userinfo response cannot be compared with it"
+  in
+  List.iter
+    (fun (label, id_token) ->
+      check label unreadable (oidc (text "uid-7") ~id_token))
+    [
+      ("not a token", "opaque");
+      ("five parts", "a.b.c.d.e");
+      ("not Base64", "e30.!!.sig");
+      ("not JSON", "e30.YWJj.sig");
+      ("not an object", "e30.W10.sig");
+      ("without sub", id_token_of (`Assoc []));
+      ("blank sub", token (text " "));
+      ("number", token (`Int 7));
+      ( "repeated sub",
+        id_token_of (`Assoc [ ("sub", text "uid-7"); ("sub", text "uid-7") ]) );
+    ]
+
+(* [Token.t] has one [None] for an absent ID token, so these responses go through
+   the token request as well. *)
+let test_id_token_responses () =
+  let client_secret = secret_exn "responses-secret" in
+  let redirect_uri = Uri.of_string "https://app.example.test/cb" in
+  let google =
+    Result.get_ok
+      (Socialite.Provider.google ~client_id:"g" ~client_secret ~redirect_uri ())
+  in
+  let github =
+    Result.get_ok
+      (Socialite.Provider.github ~client_id:"g" ~client_secret ~redirect_uri
+         ~fetch_emails:false ())
+  in
+  let custom_parser =
+    Result.get_ok
+      (Socialite.Provider.custom ~id:"responses" ~client_id:"g" ~client_secret
+         ~redirect_uri
+         ~authorization_endpoint:(Uri.of_string "https://idp.example.test/auth")
+         ~token_endpoint:(Uri.of_string "https://idp.example.test/token")
+         ~userinfo_endpoint:(Uri.of_string "https://idp.example.test/me")
+         ~userinfo_mode:
+           (Custom_parser
+              (fun ~provider json ->
+                Socialite.Provider.parse_oidc_userinfo ~provider json))
+         ())
+  in
+  let sign_in provider id_token userinfo =
+    let fake = Client.Fake.make () in
+    let respond meth endpoint fields =
+      Client.Fake.stub fake ~meth ~url_exact:(Uri.to_string endpoint) (fun _ ->
+          Client.Fake.Respond (Client.Fake.json_response (`Assoc fields)))
+    in
+    respond Http.Method.POST
+      (Socialite.Provider.token_endpoint provider)
+      (("access_token", `String "access-token-value") :: id_token);
+    respond Http.Method.GET
+      (Socialite.Provider.userinfo_endpoint provider)
+      userinfo;
+    let t = Socialite.create ~client:(Client.Fake.client fake) provider in
+    let code_verifier = (Socialite.Pkce.generate ()).code_verifier in
+    match
+      Result.bind
+        (Socialite.exchange_code t ~code:"code" ~code_verifier ())
+        (Socialite.fetch_user t)
+    with
+    | Ok user -> Printf.sprintf "user %S" user.provider_user_id
+    | Error err -> Socialite.error_to_string err
+  in
+  let check label expected actual =
+    Alcotest.(check string) label expected actual
+  in
+  let text s = `String s in
+  let uid = [ ("sub", text "uid-7") ] in
+  let token claims = ("id_token", text (id_token_of (`Assoc claims))) in
+  check "no ID token" "user \"uid-7\"" (sign_in google [] uid);
+  check "ID token" "user \"uid-7\"" (sign_in google [ token uid ] uid);
+  List.iter
+    (fun (label, id_token) ->
+      check label
+        "OAuth token exchange failed: The token response has an 'id_token' \
+         that is not a single, non-empty string"
+        (sign_in google id_token uid);
+      (* These do not read the ID token. *)
+      check (label ^ ", GitHub") "user \"7\""
+        (sign_in github id_token [ ("id", `Int 7) ]);
+      check
+        (label ^ ", custom parser")
+        "user \"uid-7\""
+        (sign_in custom_parser id_token uid))
+    [
+      ("empty", [ ("id_token", text "") ]);
+      ("blank", [ ("id_token", text " ") ]);
+      ("null", [ ("id_token", `Null) ]);
+      ("number", [ ("id_token", `Int 1) ]);
+      ("object", [ ("id_token", `Assoc uid) ]);
+      ("repeated", [ token uid; token uid ]);
+      ("null, then a token", [ ("id_token", `Null); token uid ]);
+    ];
+  let repeated =
+    "OAuth userinfo fetch failed: google userinfo response repeats the 'sub' \
+     claim"
+  in
+  List.iter
+    (fun (label, userinfo) ->
+      check label repeated (sign_in google [] userinfo);
+      check
+        (label ^ ", with an ID token")
+        repeated
+        (sign_in google [ token uid ] userinfo))
+    [
+      ("two subjects", uid @ [ ("sub", text "uid-8") ]);
+      ("one subject twice", uid @ uid);
+      ("null first", ("sub", `Null) :: uid);
+    ];
+  check "number without an ID token" "user \"7\""
+    (sign_in google [] [ ("sub", `Int 7) ]);
+  check "number with an ID token"
+    "OAuth userinfo fetch failed: The provider sent an ID token, so the 'sub' \
+     claim of the userinfo response must be a string"
+    (sign_in google [ token [ ("sub", text "7") ] ] [ ("sub", `Int 7) ]);
+  check "large number without an ID token" "user \"123456789012345678901234\""
+    (sign_in google [] [ ("sub", `Intlit "123456789012345678901234") ])
+
 let test_google_end_to_end_with_client_fake () =
   let now_ref = ref 1_700_000_000.0 in
   let fake = Client.Fake.make () in
@@ -276,7 +537,10 @@ let test_google_end_to_end_with_client_fake () =
                 ("token_type", `String "Bearer");
                 ("expires_in", `Int 3599);
                 ("refresh_token", `String "1//fake_refresh_token");
-                ("id_token", `String "eyJ.fake.idtoken");
+                ( "id_token",
+                  `String
+                    (id_token_of (`Assoc [ ("sub", `String "109876543210") ]))
+                );
                 ("scope", `String "openid email profile");
               ])));
 
@@ -760,6 +1024,98 @@ let test_error_secret_redaction () =
         (contains_sub ~sub:Secret.redacted msg)
   | _ -> Alcotest.fail "expected Userinfo_failed"
 
+let test_one_provider_for_each_id () =
+  let client = Client.Fake.client (Client.Fake.make ()) in
+  let client_secret = secret_exn "names-secret" in
+  let redirect_uri = Uri.of_string "https://app.example.test/cb" in
+  let custom ?(scheme = "https") ?(client_id = "names") ?token_endpoint
+      ?(redirect_uri = redirect_uri) ?(test = scheme = "http") id host =
+    let endpoint path =
+      Uri.of_string (Printf.sprintf "%s://%s/%s" scheme host path)
+    in
+    let token_endpoint =
+      Option.fold ~none:(endpoint "token") ~some:Uri.of_string token_endpoint
+    in
+    Socialite.Provider.custom ~id ~client_id ~client_secret ~redirect_uri
+      ~authorization_endpoint:(endpoint "auth") ~token_endpoint
+      ~userinfo_endpoint:(endpoint "me") ~allow_insecure_http_for_tests:test ()
+  in
+  let create provider =
+    match Socialite.create ~client (Result.get_ok provider) with
+    | (_ : Socialite.t) -> "created"
+    | exception Invalid_argument message -> message
+  in
+  let check label expected provider =
+    Alcotest.(check string) label expected (create provider)
+  in
+  check "first" "created" (custom "names-a" "one.example.test");
+  check "same provider again" "created"
+    (custom ~client_id:"other" "names-a" "one.example.test");
+  let refused ?token_endpoint base =
+    Printf.sprintf
+      "Camavel_socialite.create: provider id \"names-a\" is already used for \
+       the userinfo endpoint https://one.example.test/me with the token \
+       endpoint https://one.example.test/token. Give the userinfo endpoint \
+       %s/me with the token endpoint %s another id, because accounts are found \
+       by this id"
+      base
+      (Option.value ~default:(base ^ "/token") token_endpoint)
+  in
+  check "another provider"
+    (refused "https://two.example.test")
+    (custom "names-a" "two.example.test");
+  let token_endpoint = "https://two.example.test/token" in
+  check "two token endpoints with one userinfo endpoint"
+    (refused "https://one.example.test" ~token_endpoint)
+    (custom ~token_endpoint "names-a" "one.example.test");
+  check "another provider with a local callback"
+    (refused "https://two.example.test")
+    (custom ~test:true
+       ~redirect_uri:(Uri.of_string "http://localhost:8000/cb")
+       "names-a" "two.example.test");
+  List.iter
+    (fun host ->
+      check
+        ("http on another host " ^ host)
+        (refused (Uri.to_string (Uri.of_string ("http://" ^ host))))
+        (custom ~scheme:"http" "names-a" host))
+    [ "one.example.test"; "127.0.0.1.example.test" ];
+  check "https on a local address"
+    (refused "https://localhost:1001")
+    (custom ~test:true "names-a" "localhost:1001");
+  check "local userinfo endpoint with a real token endpoint"
+    (refused "http://127.0.0.1:1001" ~token_endpoint)
+    (custom ~scheme:"http" ~token_endpoint "names-a" "127.0.0.1:1001");
+  check "another id" "created" (custom "names-b" "two.example.test");
+  List.iter
+    (fun host ->
+      check ("test provider " ^ host) "created"
+        (custom ~scheme:"http" "names-a" host))
+    [ "127.0.0.1:1001"; "127.0.0.1:1002"; "localhost:1003"; "[::1]:1004" ];
+  List.iter
+    (fun id ->
+      match custom id "one.example.test" with
+      | Ok _ -> Alcotest.failf "%S belongs to a preset" id
+      | Error message ->
+          Alcotest.(check bool)
+            (id ^ ": the error says why")
+            true
+            (contains_sub ~sub:"belongs to a built-in provider" message))
+    [ "google"; "github"; " google " ];
+  check "preset" "created"
+    (Socialite.Provider.github ~client_id:"gh" ~client_secret ~redirect_uri ());
+  (* GitHub Enterprise uses the preset with its own endpoints. *)
+  Alcotest.(check bool)
+    "github.com and GitHub Enterprise together" true
+    (String.starts_with
+       ~prefix:"Camavel_socialite.create: provider id \"github\" is already"
+       (create
+          (Socialite.Provider.github ~client_id:"ghe" ~client_secret
+             ~redirect_uri
+             ~userinfo_endpoint:
+               (Uri.of_string "https://ghe.example.test/api/v3/user")
+             ())))
+
 let test_oidc_strict_email_verified () =
   let json_string_true =
     `Assoc
@@ -980,6 +1336,10 @@ let () =
             test_provider_validation_and_redaction;
           Alcotest.test_case "sanitize_redirect_to open-redirect defense" `Quick
             test_sanitize_redirect_to;
+          Alcotest.test_case "One provider for each ID" `Quick
+            test_one_provider_for_each_id;
+          Alcotest.test_case "Exact user IDs" `Quick test_exact_user_ids;
+          Alcotest.test_case "ID token responses" `Quick test_id_token_responses;
           Alcotest.test_case "OIDC strict email_verified semantics" `Quick
             test_oidc_strict_email_verified;
           Alcotest.test_case "error messages and create validation" `Quick

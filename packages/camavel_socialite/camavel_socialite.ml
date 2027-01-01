@@ -111,6 +111,9 @@ let create ~client ?now ?clock ?(state_ttl_s = default_state_ttl_s)
     invalid_arg
       "Camavel_socialite.create: user_agent must be non-empty without control \
        characters";
+  (match Provider_names.claim provider with
+  | Ok () -> ()
+  | Error message -> invalid_arg ("Camavel_socialite.create: " ^ message));
   let now_fn =
     match (now, clock) with
     | Some f, _ -> f
@@ -447,7 +450,12 @@ let exchange_code t ~code ?code_verifier () =
                    (Camavel_http.Client.redact ~secrets:redact_secrets
                       (Camavel_http.Client.error_to_string err)))
           | Ok json -> (
-              match Token.of_yojson json with
+              let checked =
+                match Provider.userinfo_mode t.provider with
+                | Standard_oidc -> User_id.check_token_response json
+                | Github _ | Custom_parser _ | Custom_fetcher _ -> Ok ()
+              in
+              match Result.bind checked (fun () -> Token.of_yojson json) with
               | Error msg ->
                   Error
                     (Token_exchange_failed
@@ -485,6 +493,19 @@ let get_userinfo_json t ~tokens ~label uri =
                     (Camavel_http.Client.error_to_string err)))
         | Ok json -> Ok json)
 
+let log_src = Logs.Src.create "camavel.socialite" ~doc:"Camavel social sign-in"
+
+let warn_outer_whitespace (user : User.t) =
+  if String.trim user.provider_user_id <> user.provider_user_id then
+    Logs.warn ~src:log_src (fun log ->
+        log
+          "The provider %S sent a user ID that starts or ends with whitespace. \
+           It is used unchanged. Releases before 0.4.0 removed the whitespace \
+           from IDs in userinfo responses, so an account that was linked \
+           before may not be found. See \"Subject identifiers\" on the Camavel \
+           upgrade page."
+          user.provider)
+
 let fetch_user t (tokens : Token.t) =
   let secrets = [ tokens.access_token; Provider.client_secret t.provider ] in
   let provider_id = Provider.id t.provider in
@@ -496,8 +517,16 @@ let fetch_user t (tokens : Token.t) =
       with
       | Error _ as err -> err
       | Ok json -> (
-          match Provider.parse_oidc_userinfo ~provider:provider_id json with
-          | Ok user -> Ok user
+          match
+            Result.bind
+              (Provider.parse_oidc_userinfo ~provider:provider_id json)
+              (fun user ->
+                User_id.check_id_token tokens ~userinfo:json
+                |> Result.map (fun () -> user))
+          with
+          | Ok user ->
+              warn_outer_whitespace user;
+              Ok user
           | Error msg ->
               Error (Userinfo_failed (Camavel_http.Client.redact ~secrets msg)))
       )
@@ -523,7 +552,9 @@ let fetch_user t (tokens : Token.t) =
                 Provider.parse_github_user ~provider:provider_id ?emails_json
                   user_json
               with
-              | Ok user -> Ok user
+              | Ok user ->
+                  warn_outer_whitespace user;
+                  Ok user
               | Error msg ->
                   Error
                     (Userinfo_failed (Camavel_http.Client.redact ~secrets msg)))

@@ -16,10 +16,11 @@ Camavel offers two opt-in MIT packages for OAuth 2.0 and OpenID Connect social l
 
 ## Official optional package (`camavel_socialite`)
 
-Add `camavel_socialite` explicitly to your application's `dune-project` and `dune` `(libraries ...)` stanza when you need OAuth 2.0 social login. Because `camavel_socialite` depends only on `camavel_http` and packages already locked in `camavel.opam.locked`, it adds zero new third-party opam dependencies while keeping core `camavel` and starter apps completely free of OAuth code.
+Add `camavel_socialite` explicitly to your application's `dune-project` and `dune` `(libraries ...)` stanza when you need OAuth 2.0 social login. Because `camavel_socialite` depends only on `camavel_http` and packages already locked in `camavel.opam.locked`, it does not install any other third-party opam package while keeping core `camavel` and starter apps completely free of OAuth code.
 
 - **Session-bound CSPRNG state and S256 PKCE:** `Camavel_socialite.redirect` and `Camavel_socialite.authorization_url` generate a 256-bit CSPRNG `state`, RFC 7636 S256 `code_verifier`/`code_challenge` (and OIDC `nonce` for Google), sanitize any `redirect_to` target against open redirects, persist the pending state in `Camavel_http.Session.t`, and emit `302 Found` with `Cache-Control: no-store, private`.
 - **Single-use callback consumption and exchange:** `Camavel_socialite.handle_callback` (or the composable `verify_callback` / `exchange_code` / `fetch_user` steps) removes pending state from the session before making any outbound HTTP request, verifies provider ID, TTL window, and constant-time `Eqaf.equal` state equality, exchanges `code` + `code_verifier` via `Camavel_http.Client.post_form`, and fetches normalized `Camavel_socialite.User.t` profile claims via `Camavel_http.Client.get ~bearer_token`.
+- **Exact user IDs (from 0.4.0):** `provider_user_id` is the provider's value, unchanged. A value that is empty or only whitespace is refused. When a `Standard_oidc` provider also sends an ID token, the `sub` of both must be equal. Otherwise, or when the ID token cannot be read, the result is `Userinfo_failed`. The signature of this ID token is not verified, and results of `Custom_parser` and `Custom_fetcher` are not compared.
 - **Built-in presets and custom providers:** Use `Provider.google` (Google OIDC userinfo), `Provider.github` (GitHub `/user` plus `/user/emails` verified primary email lookup), or `Provider.custom` (supporting both `Form_body` and `Basic_auth` token authentication, `Custom_parser`, and `Custom_fetcher`).
 - **Deterministic testing with `Camavel_http.Client.Fake`:** Inject `Camavel_http.Client.Fake.client fake` in tests to stub token and userinfo endpoints without network I/O, or wire `Camavel_http.Client.make ~net ~clock ~https:(Camavel_driver_tls.https_wrapper ()) ()` in production.
 
@@ -117,6 +118,42 @@ let configure_providers () =
   | Error e, _ | _, Error e -> Error e
 ```
 
+### Subjects are compared exactly
+
+From 0.4.0, Camavel uses the subject (`provider_user_id`) exactly as the provider sends it, from an ID token and from a `userinfo_endpoint`. Earlier releases removed spaces and line breaks at the start and end of a value from a `userinfo_endpoint`, so two users of the provider could reach one account.
+
+- An empty subject, or one that is only whitespace, is refused.
+- A subject that starts or ends with whitespace is accepted and logged as a warning. The warning names the provider and does not contain the subject. Look for the event `oauth.subject_outer_whitespace` (`camavel_driver_oauth`) or the component `camavel.socialite`.
+
+`camavel_socialite` does not verify ID tokens, but with `Standard_oidc` it compares the subject of the `userinfo_endpoint` with the ID token when the provider sends one:
+
+- Both must have one `sub`, and both values must be the same string. A repeated `sub` is refused, also without an ID token.
+- An ID token that is present but empty, `null`, not a string, or not readable is refused. A missing one is accepted, and the user then comes from the `userinfo_endpoint` alone.
+- Without an ID token, a `sub` that is a whole number is accepted. OpenID Connect requires a string, so this is only for compatibility with providers that do not follow it. GitHub IDs are whole numbers and do not change.
+- `Custom_parser` and `Custom_fetcher` results are not compared.
+
+Ask the provider to correct subjects with outer whitespace. If the person had an account before the upgrade, see [Subject identifiers](/guide/upgrading#subject-identifiers).
+
+### Give each provider its own name
+
+Accounts are found by the provider name (`provider_id`) and the subject. A subject is unique only at its own provider, so two providers with the same name could open the same account. From 0.4.0, Camavel refuses this where it can detect it:
+
+- `Provider.oidc_discover` returns an error for the names `google` and `github`, which belong to the built-in providers. `Camavel_socialite.Provider.custom` does the same.
+- `Oauth_client.create` raises `Invalid_argument` when the process already used the name for another provider. It compares the issuer, or the `userinfo_endpoint` and the `token_endpoint` when the configuration does not use ID tokens. It also refuses a record that gives `google` or `github` to another provider.
+- `Camavel_socialite.create` compares the `userinfo_endpoint` and the `token_endpoint`. Two token services can share one `userinfo_endpoint`, so they need two names.
+
+Create all clients when the application starts, so that it stops there and not during a sign-in. You can create several clients with one name for the same provider. If each of your customers has an own provider, give each one its own name, also when they use separate databases.
+
+Camavel cannot detect these cases, so check them yourself:
+
+- You change the issuer behind an existing name. The stored accounts then belong to the earlier provider. Use a new name instead.
+- Two applications or processes share one database and use one name for different providers.
+- One application uses a name in `camavel_socialite` and in `camavel_driver_oauth` for different providers.
+- A `Custom_fetcher` reads users from another place than the `userinfo_endpoint` of its provider.
+- A provider on `localhost`, `127.0.0.1`, or `::1` uses plain `http`, which needs `allow_insecure_http_for_tests`. Test suites often start local providers with the same name, so the comparison leaves these out. A local callback address alone does not turn the check off.
+
+The names are remembered only until the process ends. After a restart, Camavel accepts a name for a different provider, but the stored accounts still belong to the earlier one. Before you use a name for another provider, follow [the steps on the upgrade page](/guide/upgrading#provider-names).
+
 ## Authorization, callback, and takeover-safe linking
 
 1. **Begin authorization:** `Oauth_client.begin_authorization` generates a fresh PKCE S256 verifier/challenge, high-entropy `state`, and OIDC `nonce`, persists them in the browser session with a bounded TTL, sanitizes any `redirect_to` target against open redirects, and returns `302 Found` with `Cache-Control: no-store, private`.
@@ -206,6 +243,37 @@ Your policy only decides what Camavel accepts. The provider decides which algori
 - An algorithm that a later Camavel release adds is not in `Policy.default` unless its changelog entry says so.
 - GitHub sign-in does not use ID tokens, so the policy does not affect it.
 
+### Trust another audience
+
+The `aud` claim of an ID token lists the applications that the token is for. From 0.4.0, Camavel accepts a token only when `aud` contains your client ID and every other value is an audience that you trust, as [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation) requires. The list of trusted audiences is empty by default. Most providers put only your client ID in `aud`, and you do not need to change anything for them.
+
+If your provider adds other audiences, such as an API that belongs to you, list them for that provider:
+
+```ocaml
+open Camavel_driver_oauth
+
+let discover ~net ~clock ~https ~client_secret ~redirect_uri =
+  Provider.oidc_discover ~net ~clock ~https ~name:"acme"
+    ~issuer:"https://id.acme.example"
+    ~client_id:"client-id"
+    ~client_secret
+    ~redirect_uri
+    ~trusted_audiences:[ "https://api.example.com" ] ()
+```
+
+- `Provider.google` takes the same argument. `Provider.decode_google` reads `OAUTH_GOOGLE_TRUSTED_AUDIENCES`, for example `OAUTH_GOOGLE_TRUSTED_AUDIENCES=first-audience,second-audience`.
+- For another provider, `Provider.decode_trusted_audiences ~key:"OAUTH_ACME_TRUSTED_AUDIENCES"` reads a variable with the same rules.
+- A blank value, an empty entry, or a repeated entry is an error at startup. Remove the variable if you do not trust any other audience.
+- The values are compared exactly, including upper and lower case. You do not need to list your own client ID.
+- A token with several audiences must also have an `azp` claim with your client ID, as before.
+- `OAUTH_GITHUB_TRUSTED_AUDIENCES` is an error, because GitHub sign-in does not use ID tokens.
+
+Trust an audience only if you know who runs it. Every application in `aud` receives a token that is also valid for yours.
+
+A refused token gives `Id_token_verification_failed Untrusted_audience`. The error does not contain the audience. Some other errors, such as `Audience_mismatch` and `Issuer_mismatch`, contain values from the token, so do not show them to users. To find it, look at the client settings of your provider, or decode a token of a test account.
+
+`camavel_socialite` does not verify ID tokens. It reads the user from the `userinfo_endpoint`, so this setting does not exist there.
+
 ### Accept PS256
 
 `PS256` is not in the default policy. A provider that signs with it needs a policy that lists it:
@@ -225,10 +293,12 @@ Pass it as `~id_token_policy`, as in the example above.
 
 #### Change a provider from RS256 to PS256
 
-[RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.1) requires that a key is used with one algorithm only. When a policy allows both `RS256` and `PS256`, Camavel therefore does not use:
+[RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.1) requires that a key is used with one algorithm only. When a policy allows both `RS256` and `PS256`, Camavel therefore uses each RSA key that can verify an ID token for exactly one of them. It does not use:
 
 - an RSA key that does not declare an `alg`;
 - an RSA key that the provider publishes for both algorithms, also when the two entries have different key IDs.
+
+Only entries that can verify count. If the provider publishes the same RSA key a second time for the other algorithm, but marks that entry as unusable for verification, for example with `"use": "enc"` or with a `key_ops` that does not contain `verify`, the usable entry still works.
 
 Sign-in fails with `Token_exchange_failed` and the reason when this leaves no usable key with the token's `kid`, or no usable signing key at all. If another usable key has the same `kid`, Camavel verifies the token with that key as usual.
 
@@ -333,6 +403,14 @@ It does not use a provider key that:
 
 The provider's other keys stay available. When a token names a key that the provider publishes but Camavel cannot use, and no usable key has the same `kid`, sign-in fails with `Token_exchange_failed` and the reason, for example `RSA key shorter than 2048 bits`. When none of the keys can be used, the error says so and lists the reasons. Camavel caches keys for 5 minutes, so a key that the provider corrects under the same `kid` is used after that time at the latest.
 
+### Keys with the same key ID
+
+[RFC 7517](https://www.rfc-editor.org/rfc/rfc7517.html#section-4.5) recommends a different `kid` for each key, but does not require it. When several keys have the `kid` of a token, Camavel tries each usable one that fits the algorithm, in the order of the key set, and accepts the token if one of them verifies it. It does not try keys with another `kid`.
+
+- It tries at most four keys for one `kid`. Only keys that can verify the token count, also in a list that you pass to `Jwk_verify.verify_id_token` yourself. Keys that do not fit the algorithm or the policy, and keys with a wrong size, do not count. If a provider publishes more usable keys than that with one `kid`, tokens signed by the later ones are refused with `Invalid JWT signature`.
+- For a token without a `kid`, it tries all keys that fit. Their number is limited only by the size of the key set: a response from `jwks_uri` above 128 KiB (131,072 bytes) is refused.
+- An invalid signature does not cause a new request for the keys. If a provider replaces a key but keeps its `kid`, sign-in can fail until the cached keys are 5 minutes old.
+
 ### Providers with short RSA keys
 
 Check the keys in your provider's `jwks_uri` before you upgrade to 0.4.0. RFC 7518 requires at least 2048 bits for `RS256` and `PS256`, and a token signed with a shorter key is now refused.
@@ -343,7 +421,7 @@ If your provider signs with a short key, ask it to use a longer RSA key or anoth
 
 ### Update a configuration record for 0.4.0
 
-`Provider.config` has a new `id_token_policy` field. You only need this step when your code builds the record itself instead of calling `Provider.google`, `Provider.github`, or `Provider.oidc_discover`:
+`Provider.config` has two new fields, `id_token_policy` and `trusted_audiences`. You only need this step when your code builds the record itself instead of calling `Provider.google`, `Provider.github`, or `Provider.oidc_discover`:
 
 ```ocaml
 open Camavel_driver_oauth
@@ -359,11 +437,12 @@ let config ~client_secret ~redirect_uri ~endpoints : Provider.config =
     endpoints;
     require_oidc_id_token = true;
     id_token_policy = Jwk_verify.Policy.default; (* new in 0.4.0 *)
+    trusted_audiences = []; (* new in 0.4.0 *)
     allow_insecure_http_for_tests = false;
   }
 ```
 
-`Oauth_client.create` raises `Invalid_argument` when a `Google` or `Oidc` record sets `require_oidc_id_token = false` and also limits `id_token_policy`, because that policy would have no effect.
+`Oauth_client.create` raises `Invalid_argument` when a `Google` or `Oidc` record sets `require_oidc_id_token = false` and also limits `id_token_policy`, because that policy would have no effect. It does the same when `trusted_audiences` is not empty.
 
 ::: warning
 A record with `require_oidc_id_token = false` and the default policy is accepted, also for the kinds `Google` and `Oidc`. Camavel then does not verify an ID token. It reads the profile from `userinfo_endpoint` and expects the format of GitHub's `/user` response. Use this only for an OAuth provider that does not issue ID tokens.
@@ -371,10 +450,10 @@ A record with `require_oidc_id_token = false` and the default policy is accepted
 
 ### Update stored OAuth functions for 0.4.0
 
-`Oauth_client.create` and `Jwk_verify.verify_id_token` have a new optional argument, `?external_verifiers`. Ordinary calls compile as before. You only need this step when your code does one of the following:
+`Oauth_client.create` and `Jwk_verify.verify_id_token` have a new optional argument, `?external_verifiers`, and `verify_id_token` also has `?policy` and `?trusted_audiences`. `Provider.google` and `Provider.oidc_discover` have two: `?id_token_policy` and `?trusted_audiences`. Ordinary calls compile as before. You only need this step when your code does one of the following:
 
 - It stores one of these functions, or a partial application of it, where the old type is written out, such as in a record field.
-- It checks `Oauth_client` or `Jwk_verify` against a module type with the old signature.
+- It checks `Oauth_client`, `Jwk_verify`, or `Provider` against a module type with the old signature.
 
 Wrap the function to get its old type back:
 
@@ -385,9 +464,19 @@ let create ~net ~clock ?https ?state_ttl_s config =
   Oauth_client.create ~net ~clock ?https ?state_ttl_s config
 
 let verify_id_token ~jwks ~expected_issuer ~expected_audience ~expected_nonce
-    ~now_s ?clock_skew_s ?policy token =
+    ~now_s ?clock_skew_s token =
   Jwk_verify.verify_id_token ~jwks ~expected_issuer ~expected_audience
-    ~expected_nonce ~now_s ?clock_skew_s ?policy token
+    ~expected_nonce ~now_s ?clock_skew_s token
+
+let google ~client_id ~client_secret ~redirect_uri ?scopes ?endpoints
+    ?allow_insecure_http_for_tests () =
+  Provider.google ~client_id ~client_secret ~redirect_uri ?scopes ?endpoints
+    ?allow_insecure_http_for_tests ()
+
+let oidc_discover ~net ~clock ?https ~name ~issuer ~client_id ~client_secret
+    ~redirect_uri ?scopes ?allow_insecure_http_for_tests () =
+  Provider.oidc_discover ~net ~clock ?https ~name ~issuer ~client_id
+    ~client_secret ~redirect_uri ?scopes ?allow_insecure_http_for_tests ()
 ```
 
 For a module type, put the wrapper after an `include` of the module, for example `struct include Oauth_client let create = ... end`.

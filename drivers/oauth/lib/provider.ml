@@ -21,6 +21,7 @@ type config = {
   endpoints : endpoints;
   require_oidc_id_token : bool;
   id_token_policy : Jwk_verify.Policy.t;
+  trusted_audiences : string list;
   allow_insecure_http_for_tests : bool;
 }
 
@@ -109,6 +110,10 @@ let default_google_endpoints =
     emails_endpoint = None;
   }
 
+let check_trusted_audiences audiences =
+  Trusted_audiences.check audiences
+  |> Result.map_error (fun message -> "trusted_audiences " ^ message)
+
 let github ~client_id ~client_secret ~redirect_uri
     ?(scopes = [ "read:user"; "user:email" ])
     ?(endpoints = default_github_endpoints)
@@ -130,20 +135,22 @@ let github ~client_id ~client_secret ~redirect_uri
           endpoints;
           require_oidc_id_token = false;
           id_token_policy = Jwk_verify.Policy.default;
+          trusted_audiences = [];
           allow_insecure_http_for_tests;
         }
 
 let google ~client_id ~client_secret ~redirect_uri
     ?(scopes = [ "openid"; "email"; "profile" ])
     ?(endpoints = default_google_endpoints)
-    ?(id_token_policy = Jwk_verify.Policy.default)
+    ?(id_token_policy = Jwk_verify.Policy.default) ?(trusted_audiences = [])
     ?(allow_insecure_http_for_tests = false) () =
   match
-    validate_common ~provider_id:"google" ~client_id ~redirect_uri ~endpoints
-      ~allow_insecure_http_for_tests
+    ( validate_common ~provider_id:"google" ~client_id ~redirect_uri ~endpoints
+        ~allow_insecure_http_for_tests,
+      check_trusted_audiences trusted_audiences )
   with
-  | Error _ as err -> err
-  | Ok () ->
+  | (Error _ as err), _ | _, (Error _ as err) -> err
+  | Ok (), Ok () ->
       Ok
         {
           kind = Google;
@@ -155,6 +162,7 @@ let google ~client_id ~client_secret ~redirect_uri
           endpoints;
           require_oidc_id_token = true;
           id_token_policy;
+          trusted_audiences;
           allow_insecure_http_for_tests;
         }
 
@@ -169,20 +177,27 @@ let assoc_str fields k =
 
 let oidc_discover ~net ~clock ?https ~name ~issuer ~client_id ~client_secret
     ~redirect_uri ?(scopes = [ "openid"; "email"; "profile" ])
-    ?(id_token_policy = Jwk_verify.Policy.default)
+    ?(id_token_policy = Jwk_verify.Policy.default) ?(trusted_audiences = [])
     ?(allow_insecure_http_for_tests = false) () =
   let slug = String.lowercase_ascii (String.trim name) in
   let clean_issuer = String.trim issuer in
   let issuer_uri = Uri.of_string clean_issuer in
   if not (is_valid_slug slug) then
     Error (Printf.sprintf "Invalid OIDC provider name slug %S" name)
+  else if slug = "google" || slug = "github" then
+    Error
+      (Printf.sprintf
+         "OIDC provider name %S belongs to a built-in provider. Use another \
+          name, or Provider.%s"
+         slug slug)
   else
     match
-      validate_uri ~allow_http:allow_insecure_http_for_tests ~label:"issuer"
-        issuer_uri
+      ( validate_uri ~allow_http:allow_insecure_http_for_tests ~label:"issuer"
+          issuer_uri,
+        check_trusted_audiences trusted_audiences )
     with
-    | Error _ as err -> err
-    | Ok () -> (
+    | (Error _ as err), _ | _, (Error _ as err) -> err
+    | Ok (), Ok () -> (
         let base =
           if String.ends_with ~suffix:"/" clean_issuer then
             String.sub clean_issuer 0 (String.length clean_issuer - 1)
@@ -271,6 +286,7 @@ let oidc_discover ~net ~clock ?https ~name ~issuer ~client_id ~client_secret
                             endpoints;
                             require_oidc_id_token = true;
                             id_token_policy;
+                            trusted_audiences;
                             allow_insecure_http_for_tests;
                           })
                 | _ ->
@@ -282,7 +298,19 @@ let oidc_discover ~net ~clock ?https ~name ~issuer ~client_id ~client_secret
 let boot_issue ~key ~code ~message : Camavel.Config.Boot_error.t =
   [ { Camavel.Config.Boot_error.key; code; message } ]
 
-let decode_provider ~prefix ~build src =
+let decode_trusted_audiences ~key src =
+  match Camavel.Config.Source.get src key with
+  | None -> Ok []
+  | Some raw ->
+      Trusted_audiences.parse raw
+      |> Result.map_error (fun message ->
+          boot_issue ~key ~code:"invalid_list"
+            ~message:
+              (Printf.sprintf
+                 "%s %s. Use a comma-separated list, or remove the variable" key
+                 message))
+
+let decode_provider ~prefix ~build ~audiences src =
   let open Camavel.Config.Source.Syntax in
   let cid_key = prefix ^ "_CLIENT_ID" in
   let sec_key = prefix ^ "_CLIENT_SECRET" in
@@ -303,27 +331,46 @@ let decode_provider ~prefix ~build src =
   let combined =
     let+ client_id = cid_res
     and+ client_secret = sec_res
-    and+ red_raw = red_res in
-    (client_id, client_secret, Uri.of_string (String.trim red_raw))
+    and+ red_raw = red_res
+    and+ trusted_audiences =
+      audiences ~key:(prefix ^ "_TRUSTED_AUDIENCES") src
+    in
+    ( client_id,
+      client_secret,
+      Uri.of_string (String.trim red_raw),
+      trusted_audiences )
   in
   match combined with
   | Error _ as err -> err
-  | Ok (client_id, client_secret, redirect_uri) -> (
-      match build ~client_id ~client_secret ~redirect_uri () with
+  | Ok (client_id, client_secret, redirect_uri, trusted_audiences) -> (
+      match
+        build ~client_id ~client_secret ~redirect_uri ~trusted_audiences ()
+      with
       | Ok cfg -> Ok cfg
       | Error msg ->
           Error (boot_issue ~key:red_key ~code:"invalid_provider" ~message:msg))
 
 let decode_github src =
   decode_provider ~prefix:"OAUTH_GITHUB"
-    ~build:(fun ~client_id ~client_secret ~redirect_uri () ->
+    ~audiences:(fun ~key src ->
+      match Camavel.Config.Source.get src key with
+      | None -> Ok []
+      | Some _ ->
+          Error
+            (boot_issue ~key ~code:"unsupported"
+               ~message:
+                 (key
+                ^ " has no effect, because GitHub sign-in does not use ID \
+                   tokens. Remove the variable")))
+    ~build:(fun
+        ~client_id ~client_secret ~redirect_uri ~trusted_audiences:_ () ->
       github ~client_id ~client_secret ~redirect_uri ())
     src
 
 let decode_google src =
-  decode_provider ~prefix:"OAUTH_GOOGLE"
-    ~build:(fun ~client_id ~client_secret ~redirect_uri () ->
-      google ~client_id ~client_secret ~redirect_uri ())
+  decode_provider ~prefix:"OAUTH_GOOGLE" ~audiences:decode_trusted_audiences
+    ~build:(fun ~client_id ~client_secret ~redirect_uri ~trusted_audiences () ->
+      google ~client_id ~client_secret ~redirect_uri ~trusted_audiences ())
     src
 
 let pp_config fmt cfg =

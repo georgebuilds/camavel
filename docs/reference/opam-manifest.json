@@ -2026,6 +2026,14 @@
           ]
         },
         {
+          "module": "Camavel_socialite.Provider_names",
+          "mliPath": "packages/camavel_socialite/provider_names.mli",
+          "normalizedSha256": "30c325c49b35db21a5bbb608700b49e2c34cc6dded02c0c7b6eaf604093e1eee",
+          "declarations": [
+            "val claim : Provider.t -> (unit, string) result"
+          ]
+        },
+        {
           "module": "Camavel_socialite.Token",
           "mliPath": "packages/camavel_socialite/token.mli",
           "normalizedSha256": "cad4a20a6f0e2e65de44242abcd0e2209e290add9a0679fb29b375e95845060a",
@@ -2043,6 +2051,17 @@
             "type t = { provider : string; provider_user_id : string; email : string option; email_verified : bool; name : string option; nickname : string option; avatar_url : string option; raw : Yojson.Safe.t; }",
             "val equal : t -> t -> bool",
             "val pp : Format.formatter -> t -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_socialite.User_id",
+          "mliPath": "packages/camavel_socialite/user_id.mli",
+          "normalizedSha256": "5aa3565974ac60779c858da4799d1a399f6cb06b5c314fc30e5e6623d3d4f548",
+          "declarations": [
+            "val of_oidc : (string * Yojson.Safe.t) list -> (string, [ `Missing | `Repeated ]) result",
+            "val of_github : (string * Yojson.Safe.t) list -> string option",
+            "val check_token_response : Yojson.Safe.t -> (unit, string) result",
+            "val check_id_token : Token.t -> userinfo:Yojson.Safe.t -> (unit, string) result"
           ]
         }
       ]
@@ -4345,7 +4364,7 @@
         {
           "module": "Camavel_driver_oauth.Jwk_verify",
           "mliPath": "drivers/oauth/lib/jwk_verify.mli",
-          "normalizedSha256": "f66a87bebaefc0f4d04ad2f8bb31b48c54ba47ba2cb9263b14eda181c0002325",
+          "normalizedSha256": "7fe16d46d009b83c03fb3df0cb1de8d31e646459c64962cc4e25d7c23eb2c095",
           "declarations": [
             "type alg = | RS256 | PS256 | ES256 | ES384 | EdDSA | ML_DSA_44 | ML_DSA_65 | ML_DSA_87",
             "module Policy : sig ... end",
@@ -4353,12 +4372,12 @@
             "type jwk = { kid : string option; alg : alg option; key : [ `Rsa of Mirage_crypto_pk.Rsa.pub | `P256 of Mirage_crypto_ec.P256.Dsa.pub | `P384 of Mirage_crypto_ec.P384.Dsa.pub | `Ed25519 of Mirage_crypto_ec.Ed25519.pub | `Akp of string ]; }",
             "type jwks = jwk list",
             "type verified_claims = { iss : string; sub : string; aud : string list; exp : float; iat : float option; nonce : string option; email : string option; email_verified : bool; name : string option; picture : string option; raw : Yojson.Safe.t; }",
-            "type verify_error = | Malformed_jwt of string | Forbidden_algorithm of string | Unknown_kid of string option | Invalid_signature | Issuer_mismatch of { expected : string; actual : string } | Audience_mismatch of { expected : string; actual : string list } | Azp_mismatch of { expected : string; actual : string option } | Token_expired of { exp : float; now : float } | Token_not_yet_valid of { nbf : float; now : float } | Nonce_mismatch | Missing_claim of string",
+            "type verify_error = | Malformed_jwt of string | Forbidden_algorithm of string | Unknown_kid of string option | Invalid_signature | Issuer_mismatch of { expected : string; actual : string } | Audience_mismatch of { expected : string; actual : string list } | Untrusted_audience | Azp_mismatch of { expected : string; actual : string option } | Token_expired of { exp : float; now : float } | Token_not_yet_valid of { nbf : float; now : float } | Nonce_mismatch | Missing_claim of string",
             "val pp_verify_error : Format.formatter -> verify_error -> unit",
             "module Key_set : sig ... end",
             "val parse_jwks_json : Yojson.Safe.t -> (jwks, string) result",
             "val precheck_token : ?policy:Policy.t -> string -> (unit, verify_error) result",
-            "val verify_id_token : jwks:jwks -> expected_issuer:string -> expected_audience:string -> expected_nonce:string -> now_s:float -> ?clock_skew_s:float -> ?policy:Policy.t -> ?external_verifiers:External_verifier.t list -> string -> (verified_claims, verify_error) result",
+            "val verify_id_token : jwks:jwks -> expected_issuer:string -> expected_audience:string -> expected_nonce:string -> now_s:float -> ?clock_skew_s:float -> ?policy:Policy.t -> ?external_verifiers:External_verifier.t list -> ?trusted_audiences:string list -> string -> (verified_claims, verify_error) result",
             "module For_tests : sig ... end"
           ]
         },
@@ -4415,17 +4434,35 @@
         {
           "module": "Camavel_driver_oauth.Provider",
           "mliPath": "drivers/oauth/lib/provider.mli",
-          "normalizedSha256": "18801a5a379028305c8279bc8fb8f18bf28f19ac4a3a90a1dade8cf891b2316c",
+          "normalizedSha256": "6b960313ab7723ead0b5450ab4f04b96b5a223c4c42ada06095bf867154d2c9c",
           "declarations": [
             "type kind = Github | Google | Oidc of { name : string; issuer : string }",
             "type endpoints = { issuer : string option; authorization_endpoint : Uri.t; token_endpoint : Uri.t; jwks_uri : Uri.t option; userinfo_endpoint : Uri.t option; emails_endpoint : Uri.t option; }",
-            "type config = { kind : kind; provider_id : string; client_id : string; client_secret : Camavel.Secret.t; redirect_uri : Uri.t; scopes : string list; endpoints : endpoints; require_oidc_id_token : bool; id_token_policy : Jwk_verify.Policy.t; allow_insecure_http_for_tests : bool; }",
+            "type config = { kind : kind; provider_id : string; client_id : string; client_secret : Camavel.Secret.t; redirect_uri : Uri.t; scopes : string list; endpoints : endpoints; require_oidc_id_token : bool; id_token_policy : Jwk_verify.Policy.t; trusted_audiences : string list; allow_insecure_http_for_tests : bool; }",
             "val github : client_id:string -> client_secret:Camavel.Secret.t -> redirect_uri:Uri.t -> ?scopes:string list -> ?endpoints:endpoints -> ?allow_insecure_http_for_tests:bool -> unit -> (config, string) result",
-            "val google : client_id:string -> client_secret:Camavel.Secret.t -> redirect_uri:Uri.t -> ?scopes:string list -> ?endpoints:endpoints -> ?id_token_policy:Jwk_verify.Policy.t -> ?allow_insecure_http_for_tests:bool -> unit -> (config, string) result",
-            "val oidc_discover : net:[> `Generic ] Eio.Net.ty Eio.Resource.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> ?https: (Uri.t -> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t -> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t) -> name:string -> issuer:string -> client_id:string -> client_secret:Camavel.Secret.t -> redirect_uri:Uri.t -> ?scopes:string list -> ?id_token_policy:Jwk_verify.Policy.t -> ?allow_insecure_http_for_tests:bool -> unit -> (config, string) result",
+            "val google : client_id:string -> client_secret:Camavel.Secret.t -> redirect_uri:Uri.t -> ?scopes:string list -> ?endpoints:endpoints -> ?id_token_policy:Jwk_verify.Policy.t -> ?trusted_audiences:string list -> ?allow_insecure_http_for_tests:bool -> unit -> (config, string) result",
+            "val oidc_discover : net:[> `Generic ] Eio.Net.ty Eio.Resource.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> ?https: (Uri.t -> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t -> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t) -> name:string -> issuer:string -> client_id:string -> client_secret:Camavel.Secret.t -> redirect_uri:Uri.t -> ?scopes:string list -> ?id_token_policy:Jwk_verify.Policy.t -> ?trusted_audiences:string list -> ?allow_insecure_http_for_tests:bool -> unit -> (config, string) result",
             "val decode_github : Camavel.Config.Source.t -> (config, Camavel.Config.Boot_error.t) result",
             "val decode_google : Camavel.Config.Source.t -> (config, Camavel.Config.Boot_error.t) result",
+            "val decode_trusted_audiences : key:string -> Camavel.Config.Source.t -> (string list, Camavel.Config.Boot_error.t) result",
             "val pp_config : Format.formatter -> config -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_driver_oauth.Provider_names",
+          "mliPath": "drivers/oauth/lib/provider_names.mli",
+          "normalizedSha256": "566fb3a4f37cb38dea698d617dec1e2fb1f3de91e2dc809eee3fc32c1fb624d7",
+          "declarations": [
+            "val claim : Provider.config -> (unit, string) result"
+          ]
+        },
+        {
+          "module": "Camavel_driver_oauth.Trusted_audiences",
+          "mliPath": "drivers/oauth/lib/trusted_audiences.mli",
+          "normalizedSha256": "0f3c7712dde6f0e8d913b2ff1f3748d7083a95f79a09cd93d818b20cd17949c5",
+          "declarations": [
+            "val check : string list -> (unit, string) result",
+            "val parse : string -> (string list, string) result"
           ]
         }
       ]

@@ -98,7 +98,12 @@ val verify_at_step :
     replay. Returns [Some matched_step] on success or [None] otherwise. In the
     rare case that [code] matches several steps in the window, this is the
     latest one, so storing it as the last used step rejects [code] for all of
-    them. *)
+    them, and also every other code of an earlier step. The same digits can
+    match again in a later step outside this window.
+
+    Store the step with one atomic update that accepts a user without a stored
+    step ([NULL] in SQL) as well as a lower one, and sign the user in only when
+    it changed a row. *)
 
 val verify : ?config:config -> secret:secret -> now:Ptime.t -> string -> bool
 (** Equivalent to [Option.is_some (verify_at_step ?config ~secret ~now code)].
@@ -173,7 +178,8 @@ module Enrolment : sig
   (** Checks the first code of a new enrolment, and returns the enrolment to
       store with the time step that the code used. Store that step as the last
       used step. {!verify_at_step} then refuses the code in every step of the
-      window in which it was confirmed.
+      window in which it was confirmed. The same digits can match again in a
+      later step outside this window.
 
       When the offered algorithm is not SHA-1, the code is also checked with
       SHA-1. If only SHA-1 matches, the app ignored the offered algorithm, and
@@ -182,8 +188,9 @@ module Enrolment : sig
       code that matches both is refused, because it does not show which
       algorithm the app uses; ask for a later code.
 
-      Checking two algorithms doubles the number of codes that are accepted, to
-      six with the default window. Limit the attempts for each user.
+      With the default window, two algorithms accept up to six different codes,
+      compared with up to three for one algorithm. Limit the attempts for each
+      user, also for sign-in codes.
 
       Use this only during enrolment. Use {!verify_at_step} for sign-in. *)
 

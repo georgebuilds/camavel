@@ -24,7 +24,8 @@ let exec_ddl pool sql =
         Caqti_request.Infix.((Caqti_type.unit ->. Caqti_type.unit) @@ stmt)
         ())
 
-let handler ~clock ~pool ~client ~rs256_only_client ~ps256_client =
+let handler ~clock ~pool ~client ~rs256_only_client ~ps256_client
+    ~two_audiences_client =
   let next = Atomic.make 1 in
   let uuid () =
     Printf.sprintf "44444444-4444-4444-8444-%012d" (Atomic.fetch_and_add next 1)
@@ -61,7 +62,8 @@ let handler ~clock ~pool ~client ~rs256_only_client ~ps256_client =
               "<p><a href=\"/auth/start\">Sign in</a></p><p><a \
                href=\"/auth/rs256-only/start\">Sign in with RS256 \
                only</a></p><p><a href=\"/auth/ps256/start\">Sign in with \
-               PS256</a></p>"
+               PS256</a></p><p><a href=\"/auth/two-audiences/start\">Sign in \
+               with a trusted audience</a></p>"
         | Some principal ->
             page "Signed in"
               (Printf.sprintf "<p data-testid=\"email\">%s</p>" principal.email)
@@ -78,6 +80,11 @@ let handler ~clock ~pool ~client ~rs256_only_client ~ps256_client =
         Oauth_client.begin_authorization ps256_client ~session ~redirect_to:"/"
           ()
     | GET, "/auth/ps256/callback" -> callback ps256_client ~session req
+    | GET, "/auth/two-audiences/start" ->
+        Oauth_client.begin_authorization two_audiences_client ~session
+          ~redirect_to:"/" ()
+    | GET, "/auth/two-audiences/callback" ->
+        callback two_audiences_client ~session req
     | _ -> Http.Response.empty Http.Status.not_found
 
 let () =
@@ -99,7 +106,7 @@ let () =
     | _ -> failwith "expected a TCP port"
   in
   let origin = Printf.sprintf "http://localhost:%d" port in
-  let client ?id_token_policy ~name path =
+  let client ?id_token_policy ?trusted_audiences ~name path =
     match
       Provider.oidc_discover ~net ~clock ~name
         ~issuer:(Oauth_mock_server.issuer provider)
@@ -107,7 +114,8 @@ let () =
         ~client_secret:
           (Result.get_ok (Camavel.Secret.of_nonempty_token raw_secret))
         ~redirect_uri:(Uri.of_string (origin ^ path))
-        ?id_token_policy ~allow_insecure_http_for_tests:true ()
+        ?id_token_policy ?trusted_audiences ~allow_insecure_http_for_tests:true
+        ()
     with
     | Ok config -> Oauth_client.create ~net ~clock config
     | Error msg -> failwith msg
@@ -121,6 +129,10 @@ let () =
     client ~name:"ps256" "/auth/ps256/callback"
       ~id_token_policy:
         (Result.get_ok (Jwk_verify.Policy.of_algs [ Jwk_verify.PS256 ]))
+  in
+  let two_audiences_client =
+    client ~name:"two-audiences" "/auth/two-audiences/callback"
+      ~trusted_audiences:[ "reports-api" ]
   in
   let client = client ~name:"browser" "/auth/callback" in
   let database = Filename.temp_file "camavel_oauth_browser_" ".sqlite3" in
@@ -161,5 +173,6 @@ let () =
             ~on_ready:(fun () -> Printf.printf "ready %s\n%!" origin)
             (Http.Session_store.Middleware.wrap ~store ~clock
                ~secure_cookies:false
-               (handler ~clock ~pool ~client ~rs256_only_client ~ps256_client));
+               (handler ~clock ~pool ~client ~rs256_only_client ~ps256_client
+                  ~two_audiences_client));
           Oauth_mock_server.close provider))

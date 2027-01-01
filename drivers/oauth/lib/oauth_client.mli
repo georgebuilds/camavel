@@ -57,6 +57,18 @@ val create :
     [Google] or [Oidc] configuration sets [require_oidc_id_token] to [false] and
     has an [id_token_policy] other than the default, which would be ignored.
 
+    Also raises [Invalid_argument] when [trusted_audiences] has an empty or a
+    repeated entry, or is not empty while [require_oidc_id_token] is [false].
+
+    Each [provider_id] belongs to one provider, because accounts are found by it
+    and the subject. Raises [Invalid_argument] when an earlier call in this
+    process used the same [provider_id] with another issuer (or another
+    [userinfo_endpoint] or [token_endpoint], when the configuration does not use
+    ID tokens), or when the configuration of another provider uses ["google"] or
+    ["github"]. The same provider can be used again. The first check leaves out
+    a provider on a loopback address over plain HTTP, which needs
+    [allow_insecure_http_for_tests].
+
     [external_verifiers] (default [[]]) connects ML-DSA implementations that the
     application supplies, see {!Jwk_verify.External_verifier}. A verifier is
     ignored when [id_token_policy] does not list its algorithm. Raises
@@ -89,6 +101,11 @@ val complete_callback :
     whatever the [kind] of the configuration. It then reads the profile from
     [userinfo_endpoint] in the format of GitHub's [/user] response. The presets
     for Google and OIDC set the field to [true].
+
+    [provider_user_id] is the [sub] of the ID token, or the [id] of the
+    response, exactly as the provider sends it. An empty one, or one that is
+    only whitespace, is refused. One that starts or ends with whitespace is
+    logged as the warning [oauth.subject_outer_whitespace], without the value.
 
     The provider's keys are cached for 5 minutes. A token with a new key ID
     requests them again, at most once in 30 seconds for each client, so sign-in

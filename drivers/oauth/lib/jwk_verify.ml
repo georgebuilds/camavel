@@ -115,6 +115,7 @@ type verify_error =
   | Invalid_signature
   | Issuer_mismatch of { expected : string; actual : string }
   | Audience_mismatch of { expected : string; actual : string list }
+  | Untrusted_audience
   | Azp_mismatch of { expected : string; actual : string option }
   | Token_expired of { exp : float; now : float }
   | Token_not_yet_valid of { nbf : float; now : float }
@@ -135,6 +136,11 @@ let pp_verify_error fmt = function
   | Audience_mismatch { expected; actual } ->
       Format.fprintf fmt "JWT audience mismatch: expected %S, got [%s]" expected
         (String.concat ", " actual)
+  | Untrusted_audience ->
+      Format.pp_print_string fmt
+        "JWT names an untrusted audience. If you trust every audience that \
+         this provider adds, list them in its trusted_audiences \
+         (OAUTH_GOOGLE_TRUSTED_AUDIENCES for Provider.decode_google)"
   | Azp_mismatch { expected; actual } ->
       Format.fprintf fmt "JWT azp mismatch: expected %S, got %s" expected
         (Option.value ~default:"<missing>" actual)
@@ -435,23 +441,39 @@ let false_if_refused verify =
   try verify ()
   with Mirage_crypto_pk.Rsa.Insufficient_key | Invalid_argument _ -> false
 
+let declares_or_omits alg (jwk : jwk) =
+  match (jwk.alg, jwk.key) with
+  | Some declared, _ -> declared = alg
+  | None, `Akp _ -> false
+  | None, (`Rsa _ | `P256 _ | `P384 _ | `Ed25519 _) -> true
+
+(* The key set parser checks the sizes too, but a caller can build a [jwk]. The
+   other key types cannot hold a key of a wrong size. *)
+let has_valid_size alg (jwk : jwk) =
+  match jwk.key with
+  | `Rsa pub -> rsa_long_enough pub
+  | `Akp public_key ->
+      Option.fold ~none:false
+        ~some:(fun { public_key_size; _ } ->
+          String.length public_key = public_key_size)
+        (ml_dsa alg)
+  | `P256 _ | `P384 _ | `Ed25519 _ -> true
+
+let can_verify alg jwk =
+  key_fits_alg alg jwk.key && declares_or_omits alg jwk
+  && has_valid_size alg jwk
+
 let verify_with_jwk ?(external_verifiers = []) ~alg ~signing_input ~signature
     (jwk : jwk) =
-  let alg_compatible =
-    match (jwk.alg, jwk.key) with
-    | Some declared, _ -> declared = alg
-    | None, `Akp _ -> false
-    | None, (`Rsa _ | `P256 _ | `P384 _ | `Ed25519 _) -> true
-  in
-  if not alg_compatible then false
+  if not (can_verify alg jwk) then false
   else
     match (alg, jwk.key) with
-    | RS256, `Rsa pub when rsa_long_enough pub ->
+    | RS256, `Rsa pub ->
         false_if_refused (fun () ->
             Mirage_crypto_pk.Rsa.PKCS1.verify
               ~hashp:(function `SHA256 -> true | _ -> false)
               ~key:pub ~signature (`Message signing_input))
-    | PS256, `Rsa pub when rsa_long_enough pub ->
+    | PS256, `Rsa pub ->
         pss_result_fits pub signature
         && false_if_refused (fun () ->
             Pss_sha256.verify ~slen:Digestif.SHA256.digest_size ~key:pub
@@ -474,9 +496,8 @@ let verify_with_jwk ?(external_verifiers = []) ~alg ~signing_input ~signature
           Mirage_crypto_ec.Ed25519.verify ~key:pub signature ~msg:signing_input
     | (ML_DSA_44 | ML_DSA_65 | ML_DSA_87), `Akp public_key -> (
         match (ml_dsa alg, External_verifier.find external_verifiers alg) with
-        | Some { public_key_size; signature_size; _ }, Some verifier ->
-            String.length public_key = public_key_size
-            && String.length signature = signature_size
+        | Some { signature_size; _ }, Some verifier ->
+            String.length signature = signature_size
             && External_verifier.run verifier ~public_key ~signature
                  ~message:signing_input
         | _, None | None, _ -> false)
@@ -551,6 +572,10 @@ let read_token ~policy token =
 let precheck_token ?(policy = Policy.default) token =
   Result.map ignore (read_token ~policy token)
 
+(* RFC 7517 section 4.5 recommends distinct key IDs, so a shared one is rare. The
+   limit bounds the work for one token. *)
+let max_keys_for_kid = 4
+
 let verify_signature ~external_verifiers ~policy ~jwks
     { alg; kid; signing_input; signature; _ } =
   let candidates =
@@ -559,18 +584,27 @@ let verify_signature ~external_verifiers ~policy ~jwks
     | None -> jwks
   in
   if candidates = [] then Error (Unknown_kid kid)
-  else if
-    List.exists
-      (fun jwk ->
-        Option.is_none (excluded_by_policy ~policy jwks jwk)
-        && verify_with_jwk ~external_verifiers ~alg ~signing_input ~signature
-             jwk)
-      candidates
-  then Ok ()
-  else Error Invalid_signature
+  else
+    let usable =
+      List.to_seq candidates
+      |> Seq.filter (fun (jwk : jwk) ->
+          can_verify alg jwk
+          && Option.is_none (excluded_by_policy ~policy jwks jwk))
+    in
+    (* Without a [kid], the token does not select a key, and a provider can have
+       more keys than the limit. *)
+    let tried =
+      if Option.is_some kid then Seq.take max_keys_for_kid usable else usable
+    in
+    if
+      Seq.exists
+        (verify_with_jwk ~external_verifiers ~alg ~signing_input ~signature)
+        tried
+    then Ok ()
+    else Error Invalid_signature
 
-let verify_claims ~expected_issuer ~expected_audience ~expected_nonce ~now_s
-    ~clock_skew_s pay_fields =
+let verify_claims ~expected_issuer ~expected_audience ~trusted_audiences
+    ~expected_nonce ~now_s ~clock_skew_s pay_fields =
   match
     ( assoc_string pay_fields "iss",
       assoc_string pay_fields "sub",
@@ -618,6 +652,14 @@ let verify_claims ~expected_issuer ~expected_audience ~expected_nonce ~now_s
               if not azp_ok then
                 Error
                   (Azp_mismatch { expected = expected_audience; actual = azp })
+              else if
+                (* OpenID Connect Core section 3.1.3.7, step 3. *)
+                not
+                  (List.for_all
+                     (fun audience ->
+                       List.mem audience (expected_audience :: trusted_audiences))
+                     aud)
+              then Error Untrusted_audience
               else if now_s > exp +. clock_skew_s then
                 Error (Token_expired { exp; now = now_s })
               else
@@ -665,7 +707,7 @@ let verify_claims ~expected_issuer ~expected_audience ~expected_nonce ~now_s
 
 let verify_id_token ~jwks ~expected_issuer ~expected_audience ~expected_nonce
     ~now_s ?(clock_skew_s = 60.0) ?(policy = Policy.default)
-    ?(external_verifiers = []) token =
+    ?(external_verifiers = []) ?(trusted_audiences = []) token =
   let* token = read_token ~policy token in
   let* () =
     match ml_dsa token.alg with
@@ -676,8 +718,8 @@ let verify_id_token ~jwks ~expected_issuer ~expected_audience ~expected_nonce
     | Some _ | None -> Ok ()
   in
   let* () = verify_signature ~external_verifiers ~policy ~jwks token in
-  verify_claims ~expected_issuer ~expected_audience ~expected_nonce ~now_s
-    ~clock_skew_s token.claims
+  verify_claims ~expected_issuer ~expected_audience ~trusted_audiences
+    ~expected_nonce ~now_s ~clock_skew_s token.claims
 
 module For_tests = struct
   let verify_signature = verify_with_jwk

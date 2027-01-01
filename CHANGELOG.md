@@ -28,7 +28,7 @@ Camavel follows pre-1.0 Semantic Versioning across all eighteen opam packages, w
 
 - `camavel_driver_oauth` skips a provider key that it cannot use and keeps the provider's other keys available. Before, one malformed RSA, P-256, or Ed25519 key stopped sign-in for the whole provider. The sign-in error names the reason when a token needs a skipped key, or when the provider does not publish any usable key.
 - `camavel_driver_oauth` checks the algorithm of an ID token before it requests the provider's keys, shares one request between concurrent callbacks, and requests the keys again for a new key ID at most once in 30 seconds for each client. Create one `Oauth_client` for each provider and keep it, because the client holds the key cache.
-- `camavel_driver_oauth` depends directly on `mtime` (2.0.0 or later), which `eio` and `caqti` already install. It measures the age of cached keys and the time between key requests, so changes of the system clock do not affect them.
+- `camavel_driver_oauth` depends directly on `mtime` (2.0.0 or later), which `eio` and `caqti` already install. It measures the age of cached keys and the time between key requests, together with the system clock. Time in suspend counts, and setting the system clock back does not extend either time.
 
 ### Fixed
 

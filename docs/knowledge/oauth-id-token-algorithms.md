@@ -36,9 +36,17 @@ A token is refused when its header has any `crit` member or a `kid` that is not 
 - A new `kid` causes a forced request when the keys came from the cache, at most once in 30 seconds for each client. The first rotation after a normal request is therefore found at once.
 - A `kid` that the provider publishes but that cannot be used does not cause a forced request.
 - Concurrent callbacks share one request and its result, including a failure.
-- A request counts when it starts. It is protected from the cancellation of the callback that started it, so its result is always kept. The 10-second timeout limits how long a cancelled callback can stay.
+- A request counts when it starts. It is protected from the cancellation of the callback that started it, so its result is always kept.
+- Each HTTP request has a 10-second timer. It is not a hard limit, because it works through cooperative cancellation. The DNS lookup runs `getaddrinfo` in a system thread that cannot be interrupted, so a slow lookup can hold a callback, or the shutdown of the server, for longer.
 
-The cache age and the 30-second interval use `Mtime_clock`, because a correction of the wall clock must not extend the use of a removed key or allow more requests. Token times use the wall clock. `mtime` is a direct dependency for this reason. Eio has a monotonic clock, but only the application can pass it in.
+The cache age and the 30-second interval use both clocks, and the one that shows more elapsed time decides:
+
+- `Mtime_clock.now` covers a wall clock that is set back, which must not extend the use of a removed key.
+- The wall clock covers suspend. On Linux, `Mtime_clock.now` in `mtime` 2.0.0 to 2.2.0 uses `CLOCK_MONOTONIC`, which stops while the host is suspended.
+
+A wall clock that is set forward can cause an earlier request, which is harmless. One case remains: when the host is suspended and the wall clock is also set back by a similar or larger amount, neither clock shows the time in suspend. A removed key can then stay trusted until the host has run for 5 minutes since the keys were requested.
+
+Token times use only the wall clock. `mtime` is a direct dependency because of these rules. Eio has a monotonic clock, but only the application can pass it in.
 
 The limit is shared by all callbacks of a client. If another unknown key ID used it just before a real rotation, sign-in with the new key fails until the interval ends.
 

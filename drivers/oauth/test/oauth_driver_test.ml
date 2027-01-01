@@ -1349,9 +1349,9 @@ type key_request_test = {
   sign_in :
     ?alg:[ `RS256 | `ES256 | `ES384 | `EdDSA ] -> Oauth_client.t -> string;
       (** ["signed in"] or the error text. *)
-  advance : float -> unit;  (** Lets time pass without moving the wall clock. *)
+  advance : float -> unit;  (** Lets time pass on both clocks. *)
   move_wall_clock : float -> unit;
-      (** Moves the wall clock of the client and the provider. *)
+      (** Moves only the wall clock, for the client and the provider. *)
   limit_sleep : float -> unit;
       (** Makes the client's timeouts at most this long. *)
   requests : string -> int -> unit;
@@ -1430,7 +1430,10 @@ let with_key_requests f () =
       mock;
       client;
       sign_in;
-      advance = move elapsed;
+      advance =
+        (fun seconds ->
+          move elapsed seconds;
+          move wall seconds);
       move_wall_clock = move wall;
       limit_sleep = (fun seconds -> longest_sleep := seconds);
       requests;
@@ -1686,52 +1689,87 @@ let test_cancelled_request_that_fails t =
   check_text "recovered" signed_in (t.sign_in client);
   t.requests "recovered" 1
 
-let test_clock_changes t =
+(* A suspended Linux host and a wall clock that is set forward look the same:
+   only the wall clock moves. *)
+let test_cache_age t =
   let client = t.client () in
-  let warm =
+  let keys =
     Oauth_mock_server.jwks_of_bundle (Oauth_mock_server.signing_keys t.mock)
   in
-  check_text "warm the cache" signed_in (t.sign_in client);
-  t.requests "warm the cache" 1;
-  (* Cache age: only elapsed time counts. *)
-  List.iter
-    (fun seconds ->
-      t.move_wall_clock seconds;
-      check_text "wall clock moved" signed_in (t.sign_in client);
-      t.requests (Printf.sprintf "cache, wall clock %+.0f s" seconds) 0)
-    [ 86_400.0; -172_800.0 ];
-  t.advance 299.0;
-  check_text "before the cache expires" signed_in (t.sign_in client);
-  t.requests "after 299 s" 0;
-  t.advance 2.0;
-  check_text "after the cache expires" signed_in (t.sign_in client);
-  t.requests "after 301 s" 1;
-  (* A wall clock that goes back does not keep a removed key in use. *)
-  t.move_wall_clock (-86_400.0);
-  publish t.mock (List.tl warm);
-  t.advance 301.0;
-  check_text "removed key" (unknown_kid "rsa-v1") (t.sign_in client);
-  t.requests "removed key" 1;
-  (* Spacing of forced requests: the same. *)
-  check_text "forced" (unknown_kid "rsa-v1") (t.sign_in client);
-  t.requests "forced" 1;
-  List.iter
-    (fun seconds ->
-      t.move_wall_clock seconds;
-      check_text "limited" (unknown_kid "rsa-v1") (t.sign_in client);
-      t.requests (Printf.sprintf "limit, wall clock %+.0f s" seconds) 0)
-    [ -2.0; 3600.0; -86_400.0 ];
-  t.advance 29.0;
-  check_text "limited" (unknown_kid "rsa-v1") (t.sign_in client);
-  t.requests "after 29 s" 0;
-  t.advance 2.0;
-  check_text "allowed again" (unknown_kid "rsa-v1") (t.sign_in client);
-  t.requests "after 31 s" 1;
-  (* Token times still use the wall clock: a day of elapsed time does not expire
-     a token that the provider has just issued. *)
+  let removed = unknown_kid "rsa-v1" in
+  (* Caches the key, removes it at the provider, and lets [before] and [after]
+     happen. The key must work until then and not afterwards. *)
+  let check label ~before ~after =
+    Oauth_mock_server.set_jwks t.mock None;
+    t.advance 301.0;
+    check_text (label ^ ": cached") signed_in (t.sign_in client);
+    t.requests (label ^ ": cached") 1;
+    publish t.mock (List.tl keys);
+    before ();
+    check_text (label ^ ": still fresh") signed_in (t.sign_in client);
+    t.requests (label ^ ": still fresh") 0;
+    after ();
+    check_text (label ^ ": expired") removed (t.sign_in client);
+    t.requests (label ^ ": expired") 1
+  in
+  check "normal time"
+    ~before:(fun () -> t.advance 290.0)
+    ~after:(fun () -> t.advance 11.0);
+  check "suspend"
+    ~before:(fun () -> t.move_wall_clock 290.0)
+    ~after:(fun () -> t.move_wall_clock 11.0);
+  check "wall clock set forward" ~before:ignore ~after:(fun () ->
+      t.move_wall_clock 86_400.0);
+  check "wall clock set back"
+    ~before:(fun () ->
+      t.move_wall_clock (-86_400.0);
+      t.advance 290.0)
+    ~after:(fun () -> t.advance 11.0);
+  (* Token times use only the wall clock: a day on the monotonic clock does not
+     expire a token that the provider has just issued. *)
   Oauth_mock_server.set_jwks t.mock None;
+  t.move_wall_clock (-86_400.0);
   t.advance 86_400.0;
   check_text "token times" signed_in (t.sign_in client)
+
+let test_forced_request_interval t =
+  let client = t.client () in
+  let keys =
+    Oauth_mock_server.jwks_of_bundle (Oauth_mock_server.signing_keys t.mock)
+  in
+  publish t.mock (List.tl keys);
+  let sign_in label expected =
+    check_text label (unknown_kid "rsa-v1") (t.sign_in client);
+    t.requests label expected
+  in
+  sign_in "fill the cache" 1;
+  sign_in "first forced request" 1;
+  let check label ~before ~after =
+    before ();
+    sign_in (label ^ ": too soon") 0;
+    after ();
+    sign_in (label ^ ": allowed") 1;
+    sign_in (label ^ ": limited again") 0
+  in
+  check "normal time"
+    ~before:(fun () -> t.advance 20.0)
+    ~after:(fun () -> t.advance 11.0);
+  check "suspend"
+    ~before:(fun () -> t.move_wall_clock 20.0)
+    ~after:(fun () -> t.move_wall_clock 11.0);
+  check "wall clock set forward" ~before:ignore ~after:(fun () ->
+      t.move_wall_clock 120.0);
+  check "wall clock set back"
+    ~before:(fun () ->
+      t.move_wall_clock (-86_400.0);
+      t.advance 20.0)
+    ~after:(fun () -> t.advance 11.0);
+  (* A large step also expires the cache, so it allows a normal request and a
+     forced one. *)
+  t.move_wall_clock 86_400.0;
+  sign_in "large step: expired cache" 1;
+  sign_in "large step: forced" 1;
+  sign_in "large step: limited again" 0
 
 let test_ignored_policy () =
   Eio_main.run @@ fun env ->
@@ -2144,8 +2182,10 @@ let () =
             (with_key_requests test_concurrent_requests);
           Loopback_case.test_case "A cancelled request" `Quick
             (with_key_requests test_cancelled_request);
-          Loopback_case.test_case "Changes of the wall clock" `Quick
-            (with_key_requests test_clock_changes);
+          Loopback_case.test_case "Cache age on both clocks" `Quick
+            (with_key_requests test_cache_age);
+          Loopback_case.test_case "Forced interval on both clocks" `Quick
+            (with_key_requests test_forced_request_interval);
           Loopback_case.test_case "A cancelled request that fails" `Quick
             (with_key_requests test_cancelled_request_that_fails);
         ] );

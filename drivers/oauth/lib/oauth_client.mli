@@ -89,15 +89,24 @@ val complete_callback :
     publishes it. An algorithm that the policy does not allow is refused without
     a request.
 
+    Both times are measured with the monotonic clock and the wall clock, and the
+    clock that shows more elapsed time decides. Time during which the host is
+    suspended therefore counts, and setting the wall clock back does not extend
+    them. Setting it forward can cause an earlier request. One case remains: on
+    Linux, the time of a suspend does not count when the wall clock is also set
+    back by a similar or larger amount.
+
     When the callback is cancelled during a key request, the request still
-    finishes, which takes at most 10 seconds, and its result is kept for other
-    callbacks. *)
+    finishes, and its result is kept for other callbacks. Each HTTP request has
+    a 10-second timer, which is not a hard limit: it stops the request through
+    cooperative cancellation, and a DNS lookup cannot be interrupted. A slow
+    lookup can hold the callback, or the shutdown of the server, for longer. *)
 
 (** {1 Test seams}
 
     Not part of the stable public API. *)
 module For_tests : sig
   val with_monotonic_clock : (unit -> Mtime.t) -> t -> t
-  (** Measures the age of the key cache and the time between key requests with
-      this clock. *)
+  (** Replaces the monotonic clock that measures the age of the key cache and
+      the time between key requests. *)
 end

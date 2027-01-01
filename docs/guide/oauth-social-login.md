@@ -169,6 +169,10 @@ let rotate_session_after_social_login (session : Camavel_http.Session.t)
 
 If a provider signs with a new key before it publishes that key, sign-in can fail for up to about 30 seconds after the key is published. The next sign-in after that time requests the keys again. Providers avoid this when they publish a new key before they use it.
 
+Camavel caches the provider's keys for 5 minutes. Time during which the server is suspended counts, and setting the system clock back does not extend the 5 minutes. One case remains on Linux: when the server is suspended and its clock is also set back by a similar or larger amount, the time in suspend does not count, so a key that the provider removed can stay trusted for longer.
+
+Each HTTP request to the provider has a 10-second timer. It is not a hard limit, because a DNS lookup cannot be interrupted. A slow lookup can hold a sign-in, or the shutdown of the server, for longer.
+
 The provider chooses the ID token algorithm, and Camavel accepts all four by default. The token `alg`, the key type, the curve, and the key's own `alg` must agree. For example, `ES384` requires a P-384 key, and a signature must be the 96-byte `r || s` form that JWS defines, not DER.
 
 ### Limit the algorithms of a provider

@@ -73,14 +73,16 @@ let pp_error fmt = function
   | Userinfo_failed msg ->
       Format.fprintf fmt "OAuth userinfo fetch failed: %s" msg
 
-(* Ages and intervals use the monotonic clock, because a correction of the wall
-   clock must not extend them. Token times use the wall clock. *)
+(* Ages and intervals need both clocks. The monotonic clock stops while a Linux
+   host is suspended, and the wall clock can be set back. *)
+type instant = { monotonic : Mtime.t; wall_s : float }
+
 type key_state = {
-  cached : (Jwk_verify.Key_set.t * Mtime.t) option;
+  cached : (Jwk_verify.Key_set.t * instant) option;
       (** The last key set that could be read, and when it was requested. *)
   finished_requests : int;
   last_result : (Jwk_verify.Key_set.t, string) result;
-  last_forced : Mtime.t option;  (** When the last forced request started. *)
+  last_forced : instant option;  (** When the last forced request started. *)
 }
 
 let key_cache_lifetime = Mtime.Span.(300 * s)
@@ -317,8 +319,15 @@ let update_key_state t f =
   Eio.Mutex.use_rw ~protect:true t.key_state_mu (fun () ->
       t.key_state := f !(t.key_state))
 
+let instant_now t =
+  { monotonic = t.monotonic_now (); wall_s = Eio.Time.now t.clock }
+
+(* The clock that shows more elapsed time decides. A wall clock that was set
+   back shows less, so the monotonic clock then decides alone. *)
 let is_within t span start =
-  Mtime.Span.compare (Mtime.span start (t.monotonic_now ())) span < 0
+  let now = instant_now t in
+  Mtime.Span.compare (Mtime.span start.monotonic now.monotonic) span < 0
+  && now.wall_s -. start.wall_s < Mtime.Span.to_float_ns span /. 1e9
 
 (* Callbacks that need the keys at the same time share one request: a caller
    that waited gets the result of the request that finished meanwhile. [seen] is
@@ -339,9 +348,10 @@ let request_keys t ~seen ~forced jwks_uri =
       Eio.Fiber.check ();
       (* The provider receives the request even when the browser that caused it
        goes away, so the request then still finishes and its result is kept. The
-       timeout in [http_get_json] also applies here. *)
+       timer in [http_get_json] also applies here, but it cannot interrupt a DNS
+       lookup. *)
       Eio.Cancel.protect @@ fun () ->
-      let started = t.monotonic_now () in
+      let started = instant_now t in
       if forced then
         update_key_state t (fun state ->
             { state with last_forced = Some started });

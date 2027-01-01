@@ -8,6 +8,10 @@ type config = {
 }
 
 let default_config = { algorithm = Sha1; digits = 6; period_s = 30; window = 1 }
+
+(* Stored secrets without a recorded configuration depend on these values, so
+   they are written out here and do not follow any default. *)
+let legacy_config = { algorithm = Sha1; digits = 6; period_s = 30; window = 1 }
 let default_secret_bytes = 20
 let default_recovery_code_count = 8
 
@@ -228,8 +232,9 @@ let verify_at_step ?(config = default_config) ?last_used_step ~secret ~now code
       | None -> true
       | Some prev -> Int64.compare step prev > 0
     in
-    if input_valid && eq && fresh && Option.is_none !matched then
-      matched := Some step
+    (* Steps ascend, so this keeps the latest match. A code can be the same in
+       two steps, and the earlier one would leave it valid in the later one. *)
+    if input_valid && eq && fresh then matched := Some step
   done;
   !matched
 
@@ -285,6 +290,111 @@ let otpauth_uri ?(config = default_config) ~issuer ~account ~secret () =
     enc_issuer enc_account b32_secret enc_issuer
     (algorithm_to_string config.algorithm)
     config.digits config.period_s
+
+module Enrolment = struct
+  type t = { secret : secret; config : config }
+
+  type storage_error =
+    [ `Malformed | `Unknown_version | `Unsupported_algorithm | `Out_of_range ]
+
+  let create ?(algorithm = default_config.algorithm)
+      ?(digits = default_config.digits) ?(period_s = default_config.period_s)
+      secret =
+    let config =
+      { algorithm; digits; period_s; window = legacy_config.window }
+    in
+    validate_config config;
+    { secret; config }
+
+  let secret t = t.secret
+  let algorithm t = t.config.algorithm
+  let digits t = t.config.digits
+  let period_s t = t.config.period_s
+
+  let to_storage t =
+    Printf.sprintf "v1:%s:%d:%d:%s"
+      (algorithm_to_string t.config.algorithm)
+      t.config.digits t.config.period_s
+      (secret_to_base32 t.secret)
+
+  let algorithm_of_string = function
+    | "SHA1" -> Ok Sha1
+    | "SHA256" -> Ok Sha256
+    | "SHA512" -> Ok Sha512
+    | _ -> Error `Unsupported_algorithm
+
+  let int_field s = Option.to_result ~none:`Malformed (int_of_string_opt s)
+
+  let secret_field s =
+    Result.map_error (fun _ -> `Malformed) (secret_of_base32 s)
+
+  let is_version s =
+    String.length s > 1
+    && s.[0] = 'v'
+    && is_all_ascii_digits (String.sub s 1 (String.length s - 1))
+
+  let of_storage stored =
+    let ( let* ) = Result.bind in
+    match String.split_on_char ':' stored with
+    | [ bare ] ->
+        let* secret = secret_field bare in
+        Ok { secret; config = legacy_config }
+    | [ "v1"; algorithm; digits; period_s; secret ] -> (
+        let* algorithm = algorithm_of_string algorithm in
+        let* digits = int_field digits in
+        let* period_s = int_field period_s in
+        let* secret = secret_field secret in
+        match create ~algorithm ~digits ~period_s secret with
+        | exception Invalid_argument _ -> Error `Out_of_range
+        (* [int_of_string_opt] and [secret_of_base32] accept other spellings of
+           the same value. Only the form that [to_storage] writes is valid. *)
+        | t when String.equal (to_storage t) stored -> Ok t
+        | _ -> Error `Malformed)
+    | version :: _ when is_version version && version <> "v1" ->
+        Error `Unknown_version
+    | _ -> Error `Malformed
+
+  let storage_error_to_string = function
+    | `Malformed -> "The stored TOTP enrolment is malformed"
+    | `Unknown_version ->
+        "The stored TOTP enrolment has a version that this release does not \
+         support"
+    | `Unsupported_algorithm ->
+        "The stored TOTP enrolment names an unsupported algorithm"
+    | `Out_of_range ->
+        "The stored TOTP enrolment has a digit count or period that is out of \
+         range"
+
+  let pp_storage_error fmt err =
+    Format.pp_print_string fmt (storage_error_to_string err)
+
+  let pp fmt t =
+    Format.fprintf fmt "<TOTP enrolment %s, %d digits, %d s, secret REDACTED>"
+      (algorithm_to_string t.config.algorithm)
+      t.config.digits t.config.period_s
+
+  let otpauth_uri ~issuer ~account t =
+    otpauth_uri ~config:t.config ~issuer ~account ~secret:t.secret ()
+
+  let verify_at_step ?(window = legacy_config.window) ?last_used_step ~now t
+      code =
+    verify_at_step ~config:{ t.config with window } ?last_used_step
+      ~secret:t.secret ~now code
+
+  let confirm ?window ~now t code =
+    let attempt t =
+      Option.map (fun step -> (t, step)) (verify_at_step ?window ~now t code)
+    in
+    match t.config.algorithm with
+    | Sha1 -> attempt t
+    | Sha256 | Sha512 -> (
+        let sha1 = { t with config = { t.config with algorithm = Sha1 } } in
+        match (attempt t, attempt sha1) with
+        | (Some _ as confirmed), None | None, (Some _ as confirmed) -> confirmed
+        (* A code that fits both algorithms does not show which one the
+           authenticator uses. The next code does. *)
+        | Some _, Some _ | None, None -> None)
+end
 
 (* SHA-256 hashed one-time recovery codes *)
 type recovery_code = string

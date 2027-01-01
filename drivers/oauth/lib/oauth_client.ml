@@ -93,6 +93,7 @@ type t = {
   clock : float Eio.Time.clock_ty Eio.Resource.t;
   monotonic_now : unit -> Mtime.t;
   state_ttl_s : int;
+  external_verifiers : Jwk_verify.External_verifier.t list;
   config : Provider.config;
   key_state_mu : Eio.Mutex.t;
   key_state : key_state ref;
@@ -110,7 +111,33 @@ let mode_of_string = function
   | "login" -> Some Login
   | _ -> None
 
-let create ~net ~clock ?https ?(state_ttl_s = 600) config =
+(* Without this check, every sign-in with the algorithm would fail later. *)
+let require_external_verifiers policy verifiers =
+  List.iter
+    (fun (alg, name) ->
+      let connected =
+        List.filter
+          (fun v -> Jwk_verify.External_verifier.alg v = alg)
+          verifiers
+      in
+      if
+        Jwk_verify.Policy.allows policy alg
+        && List.compare_length_with connected 1 <> 0
+      then
+        invalid_arg
+          (Printf.sprintf
+             "Oauth_client.create: id_token_policy lists %s, which needs \
+              exactly one external verifier"
+             name))
+    Jwk_verify.
+      [
+        (ML_DSA_44, "ML-DSA-44");
+        (ML_DSA_65, "ML-DSA-65");
+        (ML_DSA_87, "ML-DSA-87");
+      ]
+
+let create ~net ~clock ?https ?(state_ttl_s = 600) ?(external_verifiers = [])
+    config =
   if state_ttl_s < 30 || state_ttl_s > 3600 then
     invalid_arg "Oauth_client.create: state_ttl_s must be between 30 and 3600";
   (match config.Provider.kind with
@@ -121,6 +148,8 @@ let create ~net ~clock ?https ?(state_ttl_s = 600) config =
         "Oauth_client.create: id_token_policy has no effect when \
          require_oidc_id_token is false"
   | Google | Oidc _ | Github -> ());
+  if config.require_oidc_id_token then
+    require_external_verifiers config.id_token_policy external_verifiers;
   let generic_net = (net :> [ `Generic ] Eio.Net.ty Eio.Resource.t) in
   let client = Cohttp_eio.Client.make ~https generic_net in
   {
@@ -128,6 +157,7 @@ let create ~net ~clock ?https ?(state_ttl_s = 600) config =
     clock;
     monotonic_now = Mtime_clock.now;
     state_ttl_s;
+    external_verifiers;
     config;
     key_state_mu = Eio.Mutex.create ();
     key_state =
@@ -686,6 +716,8 @@ let complete_callback t ~session req =
                                                   ~expected_audience:
                                                     t.config.client_id
                                                   ~expected_nonce ~now_s ~policy
+                                                  ~external_verifiers:
+                                                    t.external_verifiers
                                                   raw_id_tok)
                                       in
                                       match claims_res with

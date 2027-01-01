@@ -79,6 +79,7 @@ const REQUIRED_FILES = [
   'guide/realtime-channels.html',
   'guide/workflows.html',
   'guide/deployment-and-operations.html',
+  'guide/post-quantum-tls.html',
   'guide/upgrading.html',
   'guide/correct-social-accounts.html',
   'concepts/index.html',

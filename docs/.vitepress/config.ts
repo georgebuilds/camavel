@@ -113,6 +113,7 @@ const guides: DefaultTheme.SidebarItem = {
     { text: 'Realtime channels (SSE and WebSockets)', link: '/guide/realtime-channels' },
     { text: 'Durable step workflows', link: '/guide/workflows' },
     { text: 'Deployment and operations', link: '/guide/deployment-and-operations' },
+    { text: 'Post-quantum TLS', link: '/guide/post-quantum-tls' },
     { text: 'Upgrading and dependency pins', link: '/guide/upgrading' },
     { text: 'Correct social sign-in accounts', link: '/guide/correct-social-accounts' },
   ],

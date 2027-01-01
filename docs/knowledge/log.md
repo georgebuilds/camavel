@@ -2,6 +2,7 @@
 
 ## 2026-12-31
 
+- Updated [Production image and starter toolchain](release-toolchain.md) with the network check before the browser sign-in of the Debian image job.
 - Added [TOTP enrolments](totp-enrolments.md) with the recorded algorithm, the permanent legacy configuration, and the SHA-256 confirmation.
 - Updated [OAuth ID token algorithms](oauth-id-token-algorithms.md) with the connection point for an external ML-DSA verifier, the state of ML-DSA, and its review date of 2027-03-31.
 - Updated [OAuth ID token algorithms](oauth-id-token-algorithms.md) with PS256, which needs a policy, and the `Ed25519` name.

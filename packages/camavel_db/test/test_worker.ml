@@ -35,8 +35,8 @@ let insert_raw_job_sqlite_req =
     "INSERT INTO jobs (queue, job_name, payload_version, payload, \
      max_attempts) VALUES (?, ?, ?, ?, ?) RETURNING id"
 
-let insert_raw_job pool ~queue ~job_name ~payload_version ~payload_json
-    ~max_attempts =
+let insert_raw_job ?(notify = true) pool ~queue ~job_name ~payload_version
+    ~payload_json ~max_attempts =
   Result.get_ok
     (Camavel_db.Tx.transaction pool (fun tx ->
          let req =
@@ -52,7 +52,8 @@ let insert_raw_job pool ~queue ~job_name ~payload_version ~payload_json
                payload_json,
                Int32.of_int max_attempts )
          in
-         Camavel_db.Query.notify tx ~channel:"camavel_jobs" ~payload:queue;
+         if notify then
+           Camavel_db.Query.notify tx ~channel:"camavel_jobs" ~payload:queue;
          Ok id))
 
 let steal_lease_pg_req =
@@ -185,6 +186,9 @@ let test_pg_listener_auto_reconnect () =
     Printf.sprintf "listen_reconn_%d_%d" (Unix.getpid ())
       (int_of_float (Unix.gettimeofday () *. 1000.0) mod 100_000)
   in
+  (* NOTIFY reaches every test that uses this database. A queue of its own keeps
+     their jobs from waking this worker. *)
+  let queue = worker_id in
   let listener_app_name = "camavel_listener_" ^ worker_id in
   let captured_admin = ref "" in
   Camavel_test.Db_harness.with_postgres_pool ~max_size:6 ~migrations_dir:mdir
@@ -196,23 +200,35 @@ let test_pg_listener_auto_reconnect () =
       captured_admin := admin_conninfo;
       let clock = Camavel_db.Pool.Internal.clock pool in
       let ready_p, ready_u = Eio.Promise.create () in
-      let warmup_done_p, warmup_done_u = Eio.Promise.create () in
+      let idle_p, idle_u = Eio.Promise.create () in
+      let recovered_p, recovered_u = Eio.Promise.create () in
+      let stop_p, stop_u = Eio.Promise.create () in
+      let warmup_finished = ref false in
       let seen = ref [] in
       let spec =
-        make_string_spec ~name:"test.reconnect_job" (fun _pool v ->
+        make_string_spec ~queue ~name:"test.reconnect_job" (fun _pool v ->
             seen := v :: !seen;
             if
-              String.equal v "warmup-before-drop"
-              && not (Eio.Promise.is_resolved warmup_done_p)
-            then Eio.Promise.resolve warmup_done_u ();
+              String.equal v "recovered-after-drop"
+              && not (Eio.Promise.is_resolved recovered_p)
+            then Eio.Promise.resolve recovered_u ();
             Ok ())
+      in
+      (* The slot is idle after the first claim that follows the warm-up job. *)
+      let observe_claim (event : Camavel_db.Observer.query_event) =
+        if
+          !warmup_finished
+          && String.equal event.query_name "Camavel_db.Jobs.claim_next_pg"
+          && not (Eio.Promise.is_resolved idle_p)
+        then Eio.Promise.resolve idle_u ()
       in
       let reg = Camavel_db.Jobs.Registry.create () in
       Camavel_db.Jobs.Registry.register reg spec;
       let cfg =
-        Camavel_db.Worker.default_config ~worker_id ~queues:[ "default" ]
-          ~concurrency:1 ~max_jobs:2 ~poll_interval_s:10.0
-          ~enable_pg_listen:true ~listen_uri:uri
+        Camavel_db.Worker.default_config ~worker_id ~queues:[ queue ]
+          ~concurrency:1 ~poll_interval_s:120.0 ~enable_pg_listen:true
+          ~listen_uri:uri
+          ~on_job_event:(fun _ -> warmup_finished := true)
           ~on_ready:(fun () ->
             if not (Eio.Promise.is_resolved ready_p) then
               Eio.Promise.resolve ready_u ())
@@ -222,18 +238,30 @@ let test_pg_listener_auto_reconnect () =
       Eio.Switch.run (fun sw ->
           let worker_fiber =
             Eio.Fiber.fork_promise ~sw (fun () ->
-                Camavel_db.Worker.run ~sw ~clock ~pool ~registry:reg ~config:cfg
-                  ())
+                Camavel_db.Observer.with_observer observe_claim (fun () ->
+                    Camavel_db.Worker.run ~stop:stop_p ~sw ~clock ~pool
+                      ~registry:reg ~config:cfg ()))
           in
           Eio.Promise.await ready_p;
           ignore
             (Result.get_ok
                (Camavel_db.Tx.transaction pool (fun tx ->
                     Ok (Camavel_db.Jobs.enqueue tx spec "warmup-before-drop"))));
-          Eio.Promise.await warmup_done_p;
-          Eio.Time.sleep clock 0.05;
-          (* Wait for the old listener to exit before committing the next job.
-             A termination signal alone can race with the job's NOTIFY. *)
+          let within label f =
+            match Eio.Time.with_timeout clock 30.0 (fun () -> Ok (f ())) with
+            | Ok value -> value
+            | Error `Timeout -> Alcotest.fail ("Timed out waiting for " ^ label)
+          in
+          within "an idle worker slot" (fun () -> Eio.Promise.await idle_p);
+          (* Commit the next job without a NOTIFY, as if its notification was
+             lost. The poll timer is too slow to find it, so only the sweep
+             after a reconnection can. *)
+          ignore
+            (insert_raw_job ~notify:false pool ~queue
+               ~job_name:"test.reconnect_job" ~payload_version:1
+               ~payload_json:{|{"v":"recovered-after-drop"}|} ~max_attempts:3);
+          (* Wait for the old backend to exit, so that the later query can only
+             count its replacement. *)
           let term_sql =
             Printf.sprintf
               "SELECT count(*) FILTER (WHERE pg_terminate_backend(pid, \
@@ -250,20 +278,34 @@ let test_pg_listener_auto_reconnect () =
             | Error msg -> Alcotest.fail ("pg_terminate_backend failed: " ^ msg)
           in
           Alcotest.(check int) "terminated 1 listener backend" 1 killed;
-          (* Enqueue job during the disconnect window; reconnect sweep must pick it up *)
-          ignore
-            (Result.get_ok
-               (Camavel_db.Tx.transaction pool (fun tx ->
-                    Ok (Camavel_db.Jobs.enqueue tx spec "recovered-after-drop"))));
-          match
-            Eio.Time.with_timeout clock 5.0 (fun () ->
-                match Eio.Promise.await worker_fiber with
-                | Ok s -> Ok s
-                | Error exn -> raise exn)
-          with
-          | Ok s -> summary_ref := Some s
-          | Error `Timeout ->
-              Alcotest.fail "Timed out waiting for listener auto-reconnect");
+          within "the job after the reconnection" (fun () ->
+              Eio.Promise.await recovered_p);
+          (* A late wakeup can run the job before the reconnection. Stop the
+             worker only after the new backend has run LISTEN. *)
+          let listening_sql =
+            Printf.sprintf
+              "SELECT count(*)::int FROM pg_stat_activity WHERE \
+               application_name = '%s' AND state = 'idle' AND query <> ''"
+              listener_app_name
+          in
+          within "the new listener connection" (fun () ->
+              let rec wait () =
+                match
+                  Camavel_db.Pool.Admin.pg_query_int ~conninfo:admin_conninfo
+                    listening_sql
+                with
+                | Ok 1 -> ()
+                | Ok _ ->
+                    Eio.Time.sleep clock 0.02;
+                    wait ()
+                | Error msg -> Alcotest.fail ("pg_stat_activity failed: " ^ msg)
+              in
+              wait ());
+          Eio.Promise.resolve stop_u ();
+          summary_ref :=
+            Some
+              (within "the worker to stop" (fun () ->
+                   Eio.Promise.await_exn worker_fiber)));
       let s = Option.get !summary_ref in
       Printf.printf "Auto-reconnect summary: reconnects=%d succeeded=%d\n%!"
         s.listen_reconnects s.succeeded;

@@ -259,7 +259,7 @@ Check these points before you connect an implementation:
 
 Then connect it, and list the algorithm in the provider's policy. Both are necessary:
 
-```ocaml check
+```ocaml
 open Camavel_driver_oauth
 
 (* [verify_65] stands for the implementation that you checked. *)
@@ -378,7 +378,7 @@ A record with `require_oidc_id_token = false` and the default policy is accepted
 
 Wrap the function to get its old type back:
 
-```ocaml check
+```ocaml
 open Camavel_driver_oauth
 
 let create ~net ~clock ?https ?state_ttl_s config =

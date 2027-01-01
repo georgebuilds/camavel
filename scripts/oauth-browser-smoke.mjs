@@ -1,4 +1,4 @@
-// Signs in through a real browser with an ES384 ID token. The application runs on
+// Signs in through a real browser with ES384 and PS256 ID tokens. The application runs on
 // localhost and the provider on 127.0.0.1, so the session cookie must survive a
 // cross-site redirect.
 import assert from 'node:assert/strict'
@@ -64,6 +64,26 @@ try {
     assert.notEqual(session(after).value, session(before).value, 'Sign-in must rotate the session')
   })
 
+  // PS256 needs a policy that lists it.
+  await withPage(browser, async (page) => {
+    await reachProvider(page, origin, 'Sign in with PS256')
+    await page.getByRole('link', { name: 'Approve with PS256', exact: true }).click()
+    await heading(page, 'Signed in')
+    assert.equal(page.url(), `${origin}/`)
+    assert.equal(await page.getByTestId('email').textContent(), 'browser-ps256@camavel.test')
+    await page.reload()
+    await heading(page, 'Signed in')
+  })
+
+  await withPage(browser, async (page) => {
+    await reachProvider(page, origin)
+    await page.getByRole('link', { name: 'Approve with PS256', exact: true }).click()
+    await heading(page, 'Sign-in failed')
+    assert.match(await page.getByTestId('error').textContent(), /Forbidden JWT algorithm "PS256"/)
+    await page.goto(origin)
+    await heading(page, 'Signed out')
+  })
+
   await withPage(browser, async (page) => {
     await reachProvider(page, origin)
     await page.getByRole('link', { name: 'Approve with a forged token' }).click()
@@ -96,4 +116,4 @@ try {
     assert.equal(code, 0, `The application stopped with ${signal ?? `exit code ${code}`}`)
   }
 }
-console.log('ES384 browser sign-in passed; a forged token and a disallowed algorithm were refused.')
+console.log('ES384 and PS256 browser sign-in passed; a forged token and disallowed algorithms were refused.')

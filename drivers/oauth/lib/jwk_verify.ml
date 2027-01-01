@@ -1,6 +1,6 @@
-(* MIT License. Pure-OCaml RS256/ES256/ES384/EdDSA JWKS and OIDC ID-token verifier. *)
+(* MIT License. Pure-OCaml RS256/PS256/ES256/ES384/EdDSA JWKS and OIDC ID-token verifier. *)
 
-type alg = RS256 | ES256 | ES384 | EdDSA
+type alg = RS256 | PS256 | ES256 | ES384 | EdDSA
 
 module Policy = struct
   type t = alg list
@@ -100,9 +100,12 @@ let pad_left ~size s =
 
 let alg_of_string = function
   | "RS256" -> Some RS256
+  | "PS256" -> Some PS256
   | "ES256" -> Some ES256
   | "ES384" -> Some ES384
-  | "EdDSA" -> Some EdDSA
+  (* RFC 9864 replaces the name "EdDSA" with "Ed25519". Only Ed25519 keys are
+     supported, so both names mean the same key and signature here. *)
+  | "EdDSA" | "Ed25519" -> Some EdDSA
   | _ -> None
 
 let assoc_string fields key =
@@ -199,13 +202,39 @@ let key_ops_allow_verify ~use fields =
   | Some _ -> false
 
 (* The key type and curve that each algorithm needs (RFC 7518 section 3.1, RFC
-   8037 section 3.1). *)
+   8037 section 3.1, RFC 9864 section 2.2). *)
 let key_fits_alg alg key =
   match (alg, key) with
-  | RS256, `Rsa _ | ES256, `P256 _ | ES384, `P384 _ | EdDSA, `Ed25519 _ -> true
-  | (RS256 | ES256 | ES384 | EdDSA), (`Rsa _ | `P256 _ | `P384 _ | `Ed25519 _)
-    ->
+  | (RS256 | PS256), `Rsa _
+  | ES256, `P256 _
+  | ES384, `P384 _
+  | EdDSA, `Ed25519 _ ->
+      true
+  | ( (RS256 | PS256 | ES256 | ES384 | EdDSA),
+      (`Rsa _ | `P256 _ | `P384 _ | `Ed25519 _) ) ->
       false
+
+(* RFC 8725 section 3.1: a key is used with one algorithm only. An RSA key fits
+   two, so a policy that allows both needs the provider to say which one each key
+   is for. The modulus identifies the key, whatever its [kid]. *)
+let rsa_alg_conflict ~policy (jwks : jwks) (jwk : jwk) =
+  let same_modulus (pub : Mirage_crypto_pk.Rsa.pub) (other : jwk) =
+    match other.key with
+    | `Rsa other -> Z.equal other.n pub.n
+    | `P256 _ | `P384 _ | `Ed25519 _ -> false
+  in
+  match (jwk.key, jwk.alg) with
+  | `Rsa _, None when Policy.(allows policy RS256 && allows policy PS256) ->
+      Some "RSA key without an alg, but the policy allows RS256 and PS256"
+  | `Rsa pub, Some alg
+    when Policy.(allows policy RS256 && allows policy PS256)
+         && List.exists
+              (fun (other : jwk) ->
+                same_modulus pub other
+                && Option.fold ~none:false ~some:(( <> ) alg) other.alg)
+              jwks ->
+      Some "RSA key published for more than one algorithm"
+  | (`Rsa _ | `P256 _ | `P384 _ | `Ed25519 _), _ -> None
 
 module Key_set = struct
   type skipped = { kid : string option; reason : string }
@@ -275,6 +304,17 @@ module Key_set = struct
             Ok { usable; skipped }
         | _ -> Error "JWKS JSON missing 'keys' array")
     | _ -> Error "Expected JSON object for JWKS"
+
+  let for_policy policy { usable; skipped } =
+    let usable, conflicts =
+      List.partition_map
+        (fun (jwk : jwk) ->
+          match rsa_alg_conflict ~policy usable jwk with
+          | None -> Left jwk
+          | Some reason -> Right { kid = jwk.kid; reason })
+        usable
+    in
+    { usable; skipped = skipped @ conflicts }
 end
 
 let parse_jwks_json json =
@@ -286,6 +326,26 @@ let split_ecdsa_signature ~size signature =
   if String.length signature <> 2 * size then None
   else Some (String.sub signature 0 size, String.sub signature size size)
 
+(* RFC 7518 section 3.5: SHA-256 is also the MGF1 hash, and the salt is as long
+   as the hash. Any other salt length is refused. *)
+module Pss_sha256 = Mirage_crypto_pk.Rsa.PSS (Digestif.SHA256)
+
+(* RFC 8017 section 8.1.2: the encoded message has one bit less than the modulus.
+   With a modulus of 8k + 1 bits it is a byte shorter than the signature, and
+   mirage-crypto drops the extra byte of the RSA result without a check. *)
+let pss_result_fits (pub : Mirage_crypto_pk.Rsa.pub) signature =
+  let encoded_bits = Z.numbits pub.n - 1 in
+  encoded_bits mod 8 <> 0
+  || String.length signature = (encoded_bits / 8) + 1
+     && Z.numbits Z.(powm (z_of_big_endian_bytes signature) pub.e pub.n)
+        <= encoded_bits
+
+(* mirage-crypto-pk before 2.3.0 raises [Invalid_argument] for the signature
+   values 0 and 1. *)
+let false_if_refused verify =
+  try verify ()
+  with Mirage_crypto_pk.Rsa.Insufficient_key | Invalid_argument _ -> false
+
 let verify_with_jwk ~alg ~signing_input ~signature (jwk : jwk) =
   let alg_compatible =
     match jwk.alg with None -> true | Some declared -> declared = alg
@@ -293,12 +353,16 @@ let verify_with_jwk ~alg ~signing_input ~signature (jwk : jwk) =
   if not alg_compatible then false
   else
     match (alg, jwk.key) with
-    | RS256, `Rsa pub when rsa_long_enough pub -> (
-        try
-          Mirage_crypto_pk.Rsa.PKCS1.verify
-            ~hashp:(function `SHA256 -> true | _ -> false)
-            ~key:pub ~signature (`Message signing_input)
-        with Mirage_crypto_pk.Rsa.Insufficient_key -> false)
+    | RS256, `Rsa pub when rsa_long_enough pub ->
+        false_if_refused (fun () ->
+            Mirage_crypto_pk.Rsa.PKCS1.verify
+              ~hashp:(function `SHA256 -> true | _ -> false)
+              ~key:pub ~signature (`Message signing_input))
+    | PS256, `Rsa pub when rsa_long_enough pub ->
+        pss_result_fits pub signature
+        && false_if_refused (fun () ->
+            Pss_sha256.verify ~slen:Digestif.SHA256.digest_size ~key:pub
+              ~signature (`Message signing_input))
     | ES256, `P256 pub -> (
         match split_ecdsa_signature ~size:32 signature with
         | None -> false
@@ -315,8 +379,8 @@ let verify_with_jwk ~alg ~signing_input ~signature (jwk : jwk) =
         if String.length signature <> 64 then false
         else
           Mirage_crypto_ec.Ed25519.verify ~key:pub signature ~msg:signing_input
-    | (RS256 | ES256 | ES384 | EdDSA), (`Rsa _ | `P256 _ | `P384 _ | `Ed25519 _)
-      ->
+    | ( (RS256 | PS256 | ES256 | ES384 | EdDSA),
+        (`Rsa _ | `P256 _ | `P384 _ | `Ed25519 _) ) ->
         false
 
 let json_float_opt = function
@@ -385,7 +449,7 @@ let read_token ~policy token =
 let precheck_token ?(policy = Policy.default) token =
   Result.map ignore (read_token ~policy token)
 
-let verify_signature ~jwks { alg; kid; signing_input; signature; _ } =
+let verify_signature ~policy ~jwks { alg; kid; signing_input; signature; _ } =
   let candidates =
     match kid with
     | Some _ -> List.filter (fun (jwk : jwk) -> jwk.kid = kid) jwks
@@ -393,7 +457,11 @@ let verify_signature ~jwks { alg; kid; signing_input; signature; _ } =
   in
   if candidates = [] then Error (Unknown_kid kid)
   else if
-    List.exists (verify_with_jwk ~alg ~signing_input ~signature) candidates
+    List.exists
+      (fun jwk ->
+        Option.is_none (rsa_alg_conflict ~policy jwks jwk)
+        && verify_with_jwk ~alg ~signing_input ~signature jwk)
+      candidates
   then Ok ()
   else Error Invalid_signature
 
@@ -494,7 +562,7 @@ let verify_claims ~expected_issuer ~expected_audience ~expected_nonce ~now_s
 let verify_id_token ~jwks ~expected_issuer ~expected_audience ~expected_nonce
     ~now_s ?(clock_skew_s = 60.0) ?(policy = Policy.default) token =
   let* token = read_token ~policy token in
-  let* () = verify_signature ~jwks token in
+  let* () = verify_signature ~policy ~jwks token in
   verify_claims ~expected_issuer ~expected_audience ~expected_nonce ~now_s
     ~clock_skew_s token.claims
 

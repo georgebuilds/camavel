@@ -1,10 +1,19 @@
 (** Pure-OCaml JWKS parser and OIDC ID-token signature and claim verifier
-    supporting [RS256], [ES256], [ES384], and [EdDSA] while unconditionally
-    rejecting [alg: "none"] and symmetric HMAC confusion attacks. *)
+    supporting [RS256], [PS256], [ES256], [ES384], and [EdDSA] while
+    unconditionally rejecting [alg: "none"] and symmetric HMAC confusion
+    attacks. *)
 
 (** {1 Types and operations} *)
 
-type alg = RS256 | ES256 | ES384 | EdDSA
+type alg =
+  | RS256
+  | PS256
+      (** RSASSA-PSS with SHA-256, MGF1 with SHA-256, and a 32-byte salt. *)
+  | ES256
+  | ES384
+  | EdDSA
+      (** Ed25519. Tokens and keys can name it ["EdDSA"] or, as in RFC 9864,
+          ["Ed25519"]. *)
 
 (** The algorithms that are accepted from one provider. Unsigned and [HS*]
     tokens cannot be allowed, because {!type-alg} does not contain them. *)
@@ -12,11 +21,14 @@ module Policy : sig
   type t
 
   val default : t
-  (** [RS256], [ES256], [ES384], and [EdDSA]. An algorithm that a later release
-      adds is not included automatically. *)
+  (** [RS256], [ES256], [ES384], and [EdDSA]. [PS256] is not included, so a
+      provider that signs with it needs {!of_algs}. An algorithm that a later
+      release adds is not included automatically. *)
 
   val of_algs : alg list -> (t, [ `Empty ]) result
-  (** Accepts only the listed algorithms. *)
+  (** Accepts only the listed algorithms. [EdDSA] covers both of its names. With
+      both [RS256] and [PS256], each RSA key must be bound to one of them, see
+      {!Key_set.for_policy}. *)
 
   val allows : t -> alg -> bool
 
@@ -76,6 +88,18 @@ module Key_set : sig
 
   val of_json : Yojson.Safe.t -> (t, string) result
   (** Like {!parse_jwks_json}, and also reports the skipped keys. *)
+
+  val for_policy : Policy.t -> t -> t
+  (** Skips the RSA keys that {!verify_id_token} does not use with this policy,
+      with a reason. When it allows both [RS256] and [PS256], those are keys
+      without an [alg], and keys with the same modulus that are published for
+      both algorithms, also under different key IDs. Any other policy does not
+      skip a key.
+
+      {!verify_id_token} applies the same rule to the list that it gets, so the
+      error for a token that needs a skipped key depends on that list. It is
+      [Invalid_signature] with the original keys, and [Unknown_kid] with
+      [usable] when no other key there matches the token. *)
 end
 
 val parse_jwks_json : Yojson.Safe.t -> (jwks, string) result
@@ -116,7 +140,11 @@ val verify_id_token :
     ["none"] and [HS*] are always refused. A header with [crit], a [kid] that is
     not a string, and a header or payload that repeats a JSON member are
     [Malformed_jwt]. Then verifies the signature with a JWK whose type fits the
-    algorithm, checks [iss], [aud] (+ [azp] for multi-audience),
+    algorithm. An RSA key that {!Key_set.for_policy} skips does not verify any
+    token. The result is [Unknown_kid] when [jwks] does not contain a key with
+    the token's [kid], or any key for a token without one, and
+    [Invalid_signature] when it contains such keys but none of them verifies the
+    signature. Then checks [iss], [aud] (+ [azp] for multi-audience),
     [exp]/[nbf]/[iat] within [clock_skew_s] (default [60.0]), and validates
     [nonce] via [Eqaf.equal]. *)
 

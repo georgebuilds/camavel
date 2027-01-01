@@ -615,7 +615,7 @@
           },
           {
             "name": "Provider_names",
-            "apiHref": "/api/camavel_socialite/Camavel_socialite/Provider_names/index.html"
+            "apiHref": "/api/camavel_socialite/Camavel_socialite/index.html"
           },
           {
             "name": "Token",
@@ -627,7 +627,7 @@
           },
           {
             "name": "User_id",
-            "apiHref": "/api/camavel_socialite/Camavel_socialite/User_id/index.html"
+            "apiHref": "/api/camavel_socialite/Camavel_socialite/index.html"
           }
         ],
         "executables": []
@@ -1414,11 +1414,11 @@
           },
           {
             "name": "Provider_names",
-            "apiHref": "/api/camavel_driver_oauth/Camavel_driver_oauth/Provider_names/index.html"
+            "apiHref": "/api/camavel_driver_oauth/Camavel_driver_oauth/index.html"
           },
           {
             "name": "Trusted_audiences",
-            "apiHref": "/api/camavel_driver_oauth/Camavel_driver_oauth/Trusted_audiences/index.html"
+            "apiHref": "/api/camavel_driver_oauth/Camavel_driver_oauth/index.html"
           }
         ],
         "executables": []

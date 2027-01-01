@@ -106,6 +106,14 @@ const MODULE_API_OVERRIDES: Record<string, Record<string, string>> = {
     Starter_minimal_bundle: '/api/camavel_cli/Camavel_cli/index.html',
     Starter_react_bundle: '/api/camavel_cli/Camavel_cli/index.html',
   },
+  camavel_driver_oauth: {
+    Provider_names: '/api/camavel_driver_oauth/Camavel_driver_oauth/index.html',
+    Trusted_audiences: '/api/camavel_driver_oauth/Camavel_driver_oauth/index.html',
+  },
+  camavel_socialite: {
+    Provider_names: '/api/camavel_socialite/Camavel_socialite/index.html',
+    User_id: '/api/camavel_socialite/Camavel_socialite/index.html',
+  },
 }
 
 export function resolveModuleApiHref(pkgName: string, modName: string): string {

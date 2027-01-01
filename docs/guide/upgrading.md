@@ -62,7 +62,7 @@ camavel doctor --json
 
 ### Upgrading a `0.3` application to `0.4.0`
 
-**Most applications only change the dependency range.** `0.4.0` does not have a new migration or a new required setting, and the files that `camavel new` generates did not change. Sessions and two-factor authentication secrets from `0.3` stay valid. Only the [account corrections](/guide/correct-social-accounts), which most applications do not need, end sessions.
+**Most applications only change the dependency range.** `0.4.0` does not have a new migration or a new required setting. The only generated file that changed is `compose.prod.yaml`, which has a newer Caddy image. You can [update Caddy](#update-caddy-separately) at another time. Sessions and two-factor authentication secrets from `0.3` stay valid. Only the [account corrections](/guide/correct-social-accounts), which most applications do not need, end sessions.
 
 #### Short check
 
@@ -144,7 +144,7 @@ If your application still has the code of `0.3.0` or `0.3.1`, also make the chan
 
 Two-factor authentication does not need a change. `Totp.Enrolment` is a new and optional way to store the algorithm with the secret. Before you start to use it, read [Record the algorithm of each enrolment](/guide/authentication-and-sessions#record-the-algorithm-of-each-enrolment), because it limits which release you can go back to.
 
-**If you do not use a social sign-in package, you are finished.** Deploy as usual.
+**If you do not use a social sign-in package, you are finished.** Deploy as usual. Then consider [updating Caddy](#update-caddy-separately).
 
 #### Step 2: Correct compile errors (`camavel_driver_oauth`)
 
@@ -224,6 +224,17 @@ Sign-in with Google and GitHub through the built-in configurations usually does 
 Deploy, and then sign in once with each provider, with an account that existed before the upgrade. It must open the same account. If you corrected stored accounts, start only instances with `0.4.0`. Otherwise, instances with `0.3` and `0.4.0` can run at the same time during the deployment.
 
 If you go back to `0.3`, keep the separate provider names, and keep a provider off if you corrected its accounts. Earlier releases do not refuse a shared name, and they shorten user IDs again. See what each procedure says about going back: [provider names](/guide/correct-social-accounts#move-the-rows-to-another-name) and [subject identifiers](/guide/correct-social-accounts#if-you-go-back-to-an-earlier-release).
+
+#### Update Caddy separately
+
+Do this if you deploy with the generated `compose.prod.yaml`. Updating the Camavel packages does not change that file, so your application stays on `caddy:2.9-alpine` until you edit it. `0.4.0` works with both versions. Caddy 2.11 has later security fixes, and it supports [post-quantum key exchange](/guide/post-quantum-tls) with browsers.
+
+Before you change the image, check two things:
+
+- **Large request headers:** Caddy 2.11 limits all headers of a request to 16 KiB in total. Larger requests, for example with many or very large cookies, fail with status `431` or a closed connection.
+- **Header names with `_` or `.`:** Caddy 2.11 removes these request headers before they reach your application. Search your code and your API clients for such names.
+
+Then follow [Update Caddy in an existing application](/cookbook/production-caddy-docker#_6-update-caddy-in-an-existing-application), which has the commands and the settings that change both limits. Do it in a separate deployment, so that you can tell which change caused a problem.
 
 ### Upgrading a `0.3.0` or `0.3.1` application to `0.3.2`
 

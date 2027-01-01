@@ -450,10 +450,10 @@ A record with `require_oidc_id_token = false` and the default policy is accepted
 
 ### Update stored OAuth functions for 0.4.0
 
-`Oauth_client.create` and `Jwk_verify.verify_id_token` have a new optional argument, `?external_verifiers`, and `verify_id_token` also has `?trusted_audiences`. Ordinary calls compile as before. You only need this step when your code does one of the following:
+`Oauth_client.create` and `Jwk_verify.verify_id_token` have a new optional argument, `?external_verifiers`, and `verify_id_token` also has `?policy` and `?trusted_audiences`. `Provider.google` and `Provider.oidc_discover` have two: `?id_token_policy` and `?trusted_audiences`. Ordinary calls compile as before. You only need this step when your code does one of the following:
 
 - It stores one of these functions, or a partial application of it, where the old type is written out, such as in a record field.
-- It checks `Oauth_client` or `Jwk_verify` against a module type with the old signature.
+- It checks `Oauth_client`, `Jwk_verify`, or `Provider` against a module type with the old signature.
 
 Wrap the function to get its old type back:
 
@@ -464,9 +464,19 @@ let create ~net ~clock ?https ?state_ttl_s config =
   Oauth_client.create ~net ~clock ?https ?state_ttl_s config
 
 let verify_id_token ~jwks ~expected_issuer ~expected_audience ~expected_nonce
-    ~now_s ?clock_skew_s ?policy token =
+    ~now_s ?clock_skew_s token =
   Jwk_verify.verify_id_token ~jwks ~expected_issuer ~expected_audience
-    ~expected_nonce ~now_s ?clock_skew_s ?policy token
+    ~expected_nonce ~now_s ?clock_skew_s token
+
+let google ~client_id ~client_secret ~redirect_uri ?scopes ?endpoints
+    ?allow_insecure_http_for_tests () =
+  Provider.google ~client_id ~client_secret ~redirect_uri ?scopes ?endpoints
+    ?allow_insecure_http_for_tests ()
+
+let oidc_discover ~net ~clock ?https ~name ~issuer ~client_id ~client_secret
+    ~redirect_uri ?scopes ?allow_insecure_http_for_tests () =
+  Provider.oidc_discover ~net ~clock ?https ~name ~issuer ~client_id
+    ~client_secret ~redirect_uri ?scopes ?allow_insecure_http_for_tests ()
 ```
 
 For a module type, put the wrapper after an `include` of the module, for example `struct include Oauth_client let create = ... end`.

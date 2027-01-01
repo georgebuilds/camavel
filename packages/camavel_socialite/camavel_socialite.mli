@@ -85,7 +85,13 @@ val create :
     Time is read from [?now] when provided, else [?clock] when provided, else
     [Unix.gettimeofday]. Raises [Invalid_argument] if [state_ttl_s] is outside
     [30..3600], [session_key] is empty, or [user_agent] is empty or contains
-    control characters. *)
+    control characters.
+
+    Each provider ID belongs to one provider, because applications find accounts
+    by it and the user ID. Raises [Invalid_argument] when an earlier call in
+    this process used the same ID with another [userinfo_endpoint]. The same
+    provider can be used again. Plain [http] endpoints, which are only for
+    tests, are left out of this check. *)
 
 val provider : t -> Provider.t
 

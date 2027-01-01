@@ -2939,7 +2939,8 @@ let test_ignored_policy () =
   let oidc =
     {
       google with
-      kind = Oidc { name = "idp"; issuer = "https://accounts.google.com" };
+      kind = Oidc { name = "ignored"; issuer = "https://accounts.google.com" };
+      provider_id = "ignored";
     }
   in
   let create config = ignore (Oauth_client.create ~net ~clock config) in
@@ -2950,18 +2951,127 @@ let test_ignored_policy () =
       create { config with id_token_policy = narrowed };
       (* The default is present in every record, so it does not show that the
          application expects a limit. *)
-      create { config with require_oidc_id_token = false };
-      match
-        create
-          {
-            config with
-            require_oidc_id_token = false;
-            id_token_policy = narrowed;
-          }
-      with
+      let without_id_token =
+        {
+          config with
+          provider_id = config.provider_id ^ "-userinfo";
+          require_oidc_id_token = false;
+        }
+      in
+      create without_id_token;
+      match create { without_id_token with id_token_policy = narrowed } with
       | () -> Alcotest.fail "an ignored policy must be refused"
-      | exception Invalid_argument _ -> ())
+      | exception Invalid_argument message ->
+          check_text "ignored policy"
+            "Oauth_client.create: id_token_policy has no effect when \
+             require_oidc_id_token is false"
+            message)
     [ google; oidc ]
+
+let test_one_provider_for_each_name () =
+  Eio_main.run @@ fun env ->
+  let net = Eio.Stdenv.net env and clock = Eio.Stdenv.clock env in
+  let client_secret = Result.get_ok (Camavel.Secret.of_nonempty_token "s3") in
+  let redirect_uri = Uri.of_string "https://app.test/callback" in
+  let google =
+    Result.get_ok
+      (Provider.google ~client_id:"id" ~client_secret ~redirect_uri ())
+  in
+  let github =
+    Result.get_ok
+      (Provider.github ~client_id:"id" ~client_secret ~redirect_uri ())
+  in
+  let oidc ?(client_id = "id") name issuer : Provider.config =
+    {
+      google with
+      kind = Oidc { name; issuer };
+      provider_id = name;
+      client_id;
+      endpoints = { google.endpoints with issuer = Some issuer };
+    }
+  in
+  let without_id_token name userinfo (config : Provider.config) =
+    {
+      config with
+      provider_id = name;
+      require_oidc_id_token = false;
+      endpoints =
+        {
+          config.endpoints with
+          userinfo_endpoint = Some (Uri.of_string userinfo);
+        };
+    }
+  in
+  let check label expected config =
+    check_text label
+      (if expected = "created" then expected
+       else "Oauth_client.create: provider_id " ^ expected)
+      (match Oauth_client.create ~net ~clock config with
+      | (_ : Oauth_client.t) -> "created"
+      | exception Invalid_argument message -> message)
+  in
+  let used name owner other =
+    Printf.sprintf
+      "%S is already used for %s. Give %s another name, because accounts are \
+       found by this name"
+      name owner other
+  in
+  let one = "https://one.test" and two = "https://two.test" in
+  check "first" "created" (oidc "names-a" one);
+  check "same provider again" "created" (oidc ~client_id:"id2" "names-a" one);
+  check "another issuer" (used "names-a" one two) (oidc "names-a" two);
+  check "the first stays" "created" (oidc "names-a" one);
+  check "another name" "created" (oidc "names-b" two);
+  check "without ID tokens" "created"
+    (without_id_token "names-c" "https://one.test/me" github);
+  check "another UserInfo endpoint"
+    (used "names-c" "https://one.test/me" "https://two.test/me")
+    (without_id_token "names-c" "https://two.test/me" github);
+  check "one provider, with and without ID tokens"
+    (used "names-a" one "https://one.test/me")
+    (without_id_token "names-a" "https://one.test/me" google);
+  List.iter
+    (fun issuer ->
+      check
+        ("test provider " ^ issuer)
+        "created"
+        { (oidc "names-a" issuer) with allow_insecure_http_for_tests = true })
+    [ "http://127.0.0.1:1001"; "http://127.0.0.1:1002" ];
+  check "google" "created" google;
+  check "github" "created" github;
+  check "two presets of one provider" "created"
+    { google with provider_id = "names-google" };
+  List.iter
+    (fun (label, name, config) ->
+      let config = { config with Provider.provider_id = name } in
+      let refused = Printf.sprintf "%S belongs to a built-in provider" name in
+      check label refused config;
+      check
+        (label ^ ", test provider")
+        refused
+        { config with allow_insecure_http_for_tests = true })
+    [
+      ("OIDC as google", "google", oidc "google" one);
+      ("OIDC as github", "github", oidc "github" one);
+      ("Google as github", "github", google);
+      ("GitHub as google", "google", github);
+    ];
+  List.iter
+    (fun (name, preset) ->
+      match
+        Provider.oidc_discover ~net ~clock ~name ~issuer:one ~client_id:"id"
+          ~client_secret ~redirect_uri ()
+      with
+      | Ok _ -> Alcotest.failf "%S belongs to a preset" name
+      | Error message ->
+          check_text
+            (name ^ ": before the discovery request")
+            (Printf.sprintf
+               "OIDC provider name %S belongs to a built-in provider. Use \
+                another name, or Provider.%s"
+               preset preset)
+            message)
+    [ ("google", "google"); ("github", "github"); (" Google ", "google") ]
 
 (* ------------------------------------------------------------------ *)
 (* Suite 3: Account_linking_and_migrations                             *)
@@ -3351,6 +3461,8 @@ let () =
             test_declared_alg_of_a_record;
           Alcotest.test_case "ML-DSA in a policy without a verifier" `Quick
             test_missing_external_verifier;
+          Alcotest.test_case "One provider for each name" `Quick
+            test_one_provider_for_each_name;
           Alcotest.test_case "A policy that would be ignored" `Quick
             test_ignored_policy;
         ] );

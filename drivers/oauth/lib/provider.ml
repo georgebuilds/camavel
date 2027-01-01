@@ -176,6 +176,12 @@ let oidc_discover ~net ~clock ?https ~name ~issuer ~client_id ~client_secret
   let issuer_uri = Uri.of_string clean_issuer in
   if not (is_valid_slug slug) then
     Error (Printf.sprintf "Invalid OIDC provider name slug %S" name)
+  else if slug = "google" || slug = "github" then
+    Error
+      (Printf.sprintf
+         "OIDC provider name %S belongs to a built-in provider. Use another \
+          name, or Provider.%s"
+         slug slug)
   else
     match
       validate_uri ~allow_http:allow_insecure_http_for_tests ~label:"issuer"

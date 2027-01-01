@@ -105,7 +105,7 @@ let validate_extra_params params =
   in
   loop params
 
-let custom ~id ~client_id ~client_secret ~redirect_uri ~authorization_endpoint
+let make ~id ~client_id ~client_secret ~redirect_uri ~authorization_endpoint
     ~token_endpoint ~userinfo_endpoint
     ?(scopes = [ "openid"; "email"; "profile" ]) ?(scope_separator = " ")
     ?(extra_auth_params = []) ?(pkce = true) ?(send_nonce = false)
@@ -168,13 +168,30 @@ let custom ~id ~client_id ~client_secret ~redirect_uri ~authorization_endpoint
     | _, _, _, _, _, Error e ->
         Error e
 
+let custom ~id ~client_id ~client_secret ~redirect_uri ~authorization_endpoint
+    ~token_endpoint ~userinfo_endpoint ?scopes ?scope_separator
+    ?extra_auth_params ?pkce ?send_nonce ?token_auth_method ?userinfo_mode
+    ?allow_insecure_http_for_tests () =
+  match String.trim id with
+  | ("google" | "github") as name ->
+      Error
+        (Printf.sprintf
+           "OAuth provider id %S belongs to a built-in provider. Use another \
+            id, or Provider.%s"
+           name name)
+  | _ ->
+      make ~id ~client_id ~client_secret ~redirect_uri ~authorization_endpoint
+        ~token_endpoint ~userinfo_endpoint ?scopes ?scope_separator
+        ?extra_auth_params ?pkce ?send_nonce ?token_auth_method ?userinfo_mode
+        ?allow_insecure_http_for_tests ()
+
 let google ~client_id ~client_secret ~redirect_uri
     ?(scopes = [ "openid"; "email"; "profile" ]) ?(extra_auth_params = [])
     ?(authorization_endpoint = default_google_authorization_endpoint)
     ?(token_endpoint = default_google_token_endpoint)
     ?(userinfo_endpoint = default_google_userinfo_endpoint)
     ?(allow_insecure_http_for_tests = false) () =
-  custom ~id:"google" ~client_id ~client_secret ~redirect_uri
+  make ~id:"google" ~client_id ~client_secret ~redirect_uri
     ~authorization_endpoint ~token_endpoint ~userinfo_endpoint ~scopes
     ~extra_auth_params ~pkce:true ~send_nonce:true ~token_auth_method:Form_body
     ~userinfo_mode:Standard_oidc ~allow_insecure_http_for_tests ()
@@ -187,7 +204,7 @@ let github ~client_id ~client_secret ~redirect_uri
     ?(emails_endpoint = default_github_emails_endpoint) ?(fetch_emails = true)
     ?(allow_insecure_http_for_tests = false) () =
   let emails_opt = if fetch_emails then Some emails_endpoint else None in
-  custom ~id:"github" ~client_id ~client_secret ~redirect_uri
+  make ~id:"github" ~client_id ~client_secret ~redirect_uri
     ~authorization_endpoint ~token_endpoint ~userinfo_endpoint ~scopes
     ~extra_auth_params ~pkce:true ~send_nonce:false ~token_auth_method:Form_body
     ~userinfo_mode:(Github { emails_endpoint = emails_opt })

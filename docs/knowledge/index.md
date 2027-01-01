@@ -16,6 +16,7 @@ x-knopher:
 
 - [Camavel Facture billing add-on](camavel-facture.md)
 - [OAuth ID token algorithms](oauth-id-token-algorithms.md)
+- [OAuth accounts](oauth-accounts.md)
 - [TOTP enrolments](totp-enrolments.md)
 - [Task scheduling](task-scheduling.md)
 - [Production mail delivery](mail-delivery.md)

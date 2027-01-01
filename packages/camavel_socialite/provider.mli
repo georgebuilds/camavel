@@ -100,7 +100,8 @@ val custom :
   unit ->
   (t, string) result
 (** Constructs a custom OAuth 2.0 / OIDC provider descriptor. [id] must be a
-    lowercase slug matching [[a-z0-9][a-z0-9_-]*] (1..64 bytes). Defaults to
+    lowercase slug matching [[a-z0-9][a-z0-9_-]*] (1..64 bytes), and cannot be
+    ["google"] or ["github"], which belong to the presets. Defaults to
     [pkce = true], [send_nonce = false], [token_auth_method = Form_body],
     [scopes = ["openid"; "email"; "profile"]], [scope_separator = " "], and
     [userinfo_mode = Standard_oidc]. *)

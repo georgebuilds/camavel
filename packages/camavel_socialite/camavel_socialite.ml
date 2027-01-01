@@ -111,6 +111,9 @@ let create ~client ?now ?clock ?(state_ttl_s = default_state_ttl_s)
     invalid_arg
       "Camavel_socialite.create: user_agent must be non-empty without control \
        characters";
+  (match Provider_names.claim provider with
+  | Ok () -> ()
+  | Error message -> invalid_arg ("Camavel_socialite.create: " ^ message));
   let now_fn =
     match (now, clock) with
     | Some f, _ -> f

@@ -595,6 +595,7 @@
           "Camavel_socialite",
           "Pkce",
           "Provider",
+          "Provider_names",
           "Token",
           "User"
         ],
@@ -610,6 +611,10 @@
           {
             "name": "Provider",
             "apiHref": "/api/camavel_socialite/Camavel_socialite/Provider/index.html"
+          },
+          {
+            "name": "Provider_names",
+            "apiHref": "/api/camavel_socialite/Camavel_socialite/Provider_names/index.html"
           },
           {
             "name": "Token",
@@ -1373,7 +1378,8 @@
           "Oauth_client",
           "Oauth_identities",
           "Pkce",
-          "Provider"
+          "Provider",
+          "Provider_names"
         ],
         "moduleLinks": [
           {
@@ -1399,6 +1405,10 @@
           {
             "name": "Provider",
             "apiHref": "/api/camavel_driver_oauth/Camavel_driver_oauth/Provider/index.html"
+          },
+          {
+            "name": "Provider_names",
+            "apiHref": "/api/camavel_driver_oauth/Camavel_driver_oauth/Provider_names/index.html"
           }
         ],
         "executables": []

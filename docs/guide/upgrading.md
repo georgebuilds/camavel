@@ -119,6 +119,27 @@ diff -ru app ../reference/my-app/app
 - **TLS redirects:** Without a canonical host, the plain HTTP listener redirects only to names on the loaded certificates. Other hosts, including requests to an IP address, receive `400`.
 - **Mail inspector:** `/_dev/mail` refuses requests that arrive through a proxy or tunnel unless you pass `~allow_remote_dev:true`.
 
+### Check social sign-in for `0.4.0`
+
+These changes affect applications that use `camavel_driver_oauth` or `camavel_socialite`. The [changelog](https://github.com/georgebuilds/camavel/blob/main/CHANGELOG.md) lists the other changes of `0.4.0`.
+
+#### Provider names
+
+**Who is affected:** applications that use the name `google` or `github` for another provider, or one name for two providers.
+
+**What you see:** the provider constructor returns an error, or `create` raises `Invalid_argument` with both providers in the message. See [Give each provider its own name](/guide/oauth-social-login#give-each-provider-its-own-name) for the cases that Camavel cannot detect.
+
+**What to do:**
+
+- If the provider is Google or GitHub itself, use `Provider.google` or `Provider.github`. The name and the stored accounts stay the same. For GitHub Enterprise next to github.com, give the Enterprise provider its own name.
+- If only one other provider used the name, choose a new name and move its accounts while the application is stopped. For `oauth_identities`:
+
+```sql
+UPDATE oauth_identities SET provider = 'acme' WHERE provider = 'google';
+```
+
+- If two providers used the same name, their accounts are mixed, and the table does not show which provider a row came from. Give one of them a new name. Then compare each `provider_user_id` with the users in both providers, and change `provider` only for the rows that belong to the renamed one. If a subject exists at both providers, two people could have used one account. Review that account before you keep the link.
+
 ## 2. Refreshing switch lockfiles while preserving six-way parity
 
 The Camavel monorepo maintains six switch lockfiles:

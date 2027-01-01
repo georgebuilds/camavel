@@ -760,6 +760,65 @@ let test_error_secret_redaction () =
         (contains_sub ~sub:Secret.redacted msg)
   | _ -> Alcotest.fail "expected Userinfo_failed"
 
+let test_one_provider_for_each_id () =
+  let client = Client.Fake.client (Client.Fake.make ()) in
+  let client_secret = secret_exn "names-secret" in
+  let redirect_uri = Uri.of_string "https://app.example.test/cb" in
+  let custom ?(scheme = "https") ?(client_id = "names") id host =
+    let endpoint path =
+      Uri.of_string (Printf.sprintf "%s://%s/%s" scheme host path)
+    in
+    Socialite.Provider.custom ~id ~client_id ~client_secret ~redirect_uri
+      ~authorization_endpoint:(endpoint "auth")
+      ~token_endpoint:(endpoint "token") ~userinfo_endpoint:(endpoint "me")
+      ~allow_insecure_http_for_tests:(scheme = "http") ()
+  in
+  let create provider =
+    match Socialite.create ~client (Result.get_ok provider) with
+    | (_ : Socialite.t) -> "created"
+    | exception Invalid_argument message -> message
+  in
+  let check label expected provider =
+    Alcotest.(check string) label expected (create provider)
+  in
+  check "first" "created" (custom "names-a" "one.example.test");
+  check "same provider again" "created"
+    (custom ~client_id:"other" "names-a" "one.example.test");
+  check "another provider"
+    "Camavel_socialite.create: provider id \"names-a\" is already used for \
+     https://one.example.test/me. Give https://two.example.test/me another id, \
+     because accounts are found by this id"
+    (custom "names-a" "two.example.test");
+  check "another id" "created" (custom "names-b" "two.example.test");
+  List.iter
+    (fun host ->
+      check ("test provider " ^ host) "created"
+        (custom ~scheme:"http" "names-a" host))
+    [ "127.0.0.1:1001"; "127.0.0.1:1002" ];
+  List.iter
+    (fun id ->
+      match custom id "one.example.test" with
+      | Ok _ -> Alcotest.failf "%S belongs to a preset" id
+      | Error message ->
+          Alcotest.(check bool)
+            (id ^ ": the error says why")
+            true
+            (contains_sub ~sub:"belongs to a built-in provider" message))
+    [ "google"; "github"; " google " ];
+  check "preset" "created"
+    (Socialite.Provider.github ~client_id:"gh" ~client_secret ~redirect_uri ());
+  (* GitHub Enterprise uses the preset with its own endpoints. *)
+  Alcotest.(check bool)
+    "github.com and GitHub Enterprise together" true
+    (String.starts_with
+       ~prefix:"Camavel_socialite.create: provider id \"github\" is already"
+       (create
+          (Socialite.Provider.github ~client_id:"ghe" ~client_secret
+             ~redirect_uri
+             ~userinfo_endpoint:
+               (Uri.of_string "https://ghe.example.test/api/v3/user")
+             ())))
+
 let test_oidc_strict_email_verified () =
   let json_string_true =
     `Assoc
@@ -980,6 +1039,8 @@ let () =
             test_provider_validation_and_redaction;
           Alcotest.test_case "sanitize_redirect_to open-redirect defense" `Quick
             test_sanitize_redirect_to;
+          Alcotest.test_case "One provider for each ID" `Quick
+            test_one_provider_for_each_id;
           Alcotest.test_case "OIDC strict email_verified semantics" `Quick
             test_oidc_strict_email_verified;
           Alcotest.test_case "error messages and create validation" `Quick

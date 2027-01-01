@@ -2026,6 +2026,14 @@
           ]
         },
         {
+          "module": "Camavel_socialite.Provider_names",
+          "mliPath": "packages/camavel_socialite/provider_names.mli",
+          "normalizedSha256": "30c325c49b35db21a5bbb608700b49e2c34cc6dded02c0c7b6eaf604093e1eee",
+          "declarations": [
+            "val claim : Provider.t -> (unit, string) result"
+          ]
+        },
+        {
           "module": "Camavel_socialite.Token",
           "mliPath": "packages/camavel_socialite/token.mli",
           "normalizedSha256": "cad4a20a6f0e2e65de44242abcd0e2209e290add9a0679fb29b375e95845060a",
@@ -4426,6 +4434,14 @@
             "val decode_github : Camavel.Config.Source.t -> (config, Camavel.Config.Boot_error.t) result",
             "val decode_google : Camavel.Config.Source.t -> (config, Camavel.Config.Boot_error.t) result",
             "val pp_config : Format.formatter -> config -> unit"
+          ]
+        },
+        {
+          "module": "Camavel_driver_oauth.Provider_names",
+          "mliPath": "drivers/oauth/lib/provider_names.mli",
+          "normalizedSha256": "566fb3a4f37cb38dea698d617dec1e2fb1f3de91e2dc809eee3fc32c1fb624d7",
+          "declarations": [
+            "val claim : Provider.config -> (unit, string) result"
           ]
         }
       ]

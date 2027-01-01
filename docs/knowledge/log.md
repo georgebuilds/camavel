@@ -1,5 +1,9 @@
 # Activity Log
 
+## 2027-01-01
+
+- Added [OAuth accounts](oauth-accounts.md) with the rule that each provider name belongs to one provider.
+
 ## 2026-12-31
 
 - Updated [Production image and starter toolchain](release-toolchain.md) with the network check before the browser sign-in of the Debian image job.

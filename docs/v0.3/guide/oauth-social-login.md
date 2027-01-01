@@ -117,6 +117,23 @@ let configure_providers () =
   | Error e, _ | _, Error e -> Error e
 ```
 
+### Give each provider its own name
+
+Accounts are found by the provider name (`provider_id`) and the subject. A subject is unique only at its own provider, so two providers with the same name could open the same account. From 0.4.0, Camavel refuses this where it can detect it:
+
+- `Provider.oidc_discover` returns an error for the names `google` and `github`, which belong to the built-in providers. `Camavel_socialite.Provider.custom` does the same.
+- `Oauth_client.create` raises `Invalid_argument` when the process already used the name for another issuer, or for another `userinfo_endpoint` when the configuration does not use ID tokens. It also refuses a record that gives `google` or `github` to another provider. `Camavel_socialite.create` compares the `userinfo_endpoint`.
+
+Create all clients when the application starts, so that it stops there and not during a sign-in. You can create several clients with one name for the same provider. If each of your customers has an own provider, give each one its own name, also when they use separate databases.
+
+Camavel cannot detect these cases, so check them yourself:
+
+- You change the issuer behind an existing name. The stored accounts then belong to the earlier provider. Use a new name instead.
+- Two applications or processes share one database and use one name for different providers.
+- One application uses a name in `camavel_socialite` and in `camavel_driver_oauth` for different providers.
+- A `Custom_fetcher` reads users from another place than the `userinfo_endpoint` of its provider.
+- A configuration sets `allow_insecure_http_for_tests`, or a `camavel_socialite` provider has a plain `http` `userinfo_endpoint`. Test suites often start local providers with the same name, so the comparison leaves these out.
+
 ## Authorization, callback, and takeover-safe linking
 
 1. **Begin authorization:** `Oauth_client.begin_authorization` generates a fresh PKCE S256 verifier/challenge, high-entropy `state`, and OIDC `nonce`, persists them in the browser session with a bounded TTL, sanitizes any `redirect_to` target against open redirects, and returns `302 Found` with `Cache-Control: no-store, private`.

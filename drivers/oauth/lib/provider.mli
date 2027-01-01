@@ -17,7 +17,9 @@ type endpoints = {
 type config = {
   kind : kind;
   provider_id : string;
-      (** Validated lowercase slug, e.g. ["github"], ["google"], ["okta"]. *)
+      (** Validated lowercase slug, e.g. ["github"], ["google"], ["okta"].
+          Accounts are found by this name and the subject, so each name must
+          stay with one provider. See {!Oauth_client.create}. *)
   client_id : string;
   client_secret : Camavel.Secret.t;
   redirect_uri : Uri.t;
@@ -72,7 +74,8 @@ val oidc_discover :
   unit ->
   (config, string) result
 (** Fetches [<issuer>/.well-known/openid-configuration] (bounded to 64 KiB, 10 s
-    timeout) and asserts exact [discovered.issuer = issuer]. [id_token_policy]
+    timeout) and asserts exact [discovered.issuer = issuer]. [name] cannot be
+    ["google"] or ["github"], which belong to the presets. [id_token_policy]
     defaults to {!Jwk_verify.Policy.default}. The algorithms that the discovery
     document advertises do not change it. *)
 

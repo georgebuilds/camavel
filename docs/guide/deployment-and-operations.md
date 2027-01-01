@@ -109,18 +109,7 @@ let verify_direct_tls_https_scheme () =
 
 ### Post-quantum key exchange
 
-Camavel's TLS driver does not support ML-KEM yet. To offer hybrid post-quantum key exchange, put your app behind a proxy that supports X25519MLKEM768. The proxy uses it when the visitor's browser supports it too.
-
-This helps protect traffic recorded today from being decrypted by a future quantum computer. It covers the connection between the browser and the proxy. It does not change your certificate, sign-in or signed data.
-
-To check a site, run this with OpenSSL 3.5 or later:
-
-```bash
-openssl s_client -connect example.com:443 -servername example.com \
-  -groups X25519MLKEM768 </dev/null 2>&1 | grep "Negotiated TLS1.3 group"
-```
-
-A site that supports it prints `Negotiated TLS1.3 group: X25519MLKEM768`.
+Camavel's TLS driver does not support ML-KEM yet, so hybrid post-quantum key exchange needs a proxy that supports X25519MLKEM768. See [Post-quantum TLS](/guide/post-quantum-tls) for what it covers and how to check a site.
 
 ### Outbound HTTP/1.1 client (`Camavel_http.Client`) and system TLS (`Camavel_driver_tls.https_wrapper`)
 

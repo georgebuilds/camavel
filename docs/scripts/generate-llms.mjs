@@ -273,6 +273,12 @@ const SECTIONS = [
           'Three-phase OCaml release image on Debian 13, camavel config:check and healthcheck, graceful draining behind Caddy, and a PostgreSQL 16 to 19 rehearsal.',
       },
       {
+        rel: 'guide/post-quantum-tls.md',
+        title: 'Post-quantum TLS',
+        description:
+          "put Camavel behind a proxy that supports X25519MLKEM768. Camavel's own TLS driver does not support it yet.",
+      },
+      {
         rel: 'guide/upgrading.md',
         title: 'Upgrading and dependency pins',
         description:

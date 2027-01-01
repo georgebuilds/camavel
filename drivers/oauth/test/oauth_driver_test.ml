@@ -2031,6 +2031,58 @@ let test_ml_dsa_needs_policy_and_verifier () =
         [ "none"; "HS256"; "HS384"; "HS512"; "ml-dsa-44"; "HashML-DSA-44" ])
     every_ml_dsa
 
+(* A caller can build keys that the parser would skip. They do not use up the
+   four attempts for one key ID. *)
+let test_limit_ignores_keys_of_wrong_size () =
+  let jwk ?alg key = { Jwk_verify.kid = Some "same"; alg; key } in
+  let kb = Oauth_mock_server.generate_keys () in
+  let short = Mirage_crypto_pk.Rsa.(pub_of_priv (generate ~bits:1024 ())) in
+  let four key = List.init 4 (fun _ -> key) in
+  let good = jwk (`Rsa (Mirage_crypto_pk.Rsa.pub_of_priv kb.rsa_priv)) in
+  let claims = standard_claims in
+  List.iter
+    (fun (name, policy, tok) ->
+      check_accepted
+        (name ^ ": short keys first")
+        (verify ~policy (four (jwk (`Rsa short)) @ [ good ]) tok))
+    [
+      ( "RS256",
+        policy_of [ Jwk_verify.RS256 ],
+        Oauth_mock_server.sign_rs256 ~key:kb.rsa_priv ~kid:"same" claims );
+      ( "PS256",
+        policy_of [ Jwk_verify.PS256 ],
+        Oauth_mock_server.sign_ps256 ~key:kb.rsa_priv ~kid:"same" claims );
+    ];
+  List.iter
+    (fun p ->
+      let calls, verifier = recording_verifier p in
+      let akp raw = jwk ~alg:p.alg (`Akp raw) in
+      let good = akp (ml_dsa_public_key p) in
+      let tok = ml_dsa_token ~kid:(Some "same") p claims in
+      List.iter
+        (fun (label, raw) ->
+          calls := [];
+          check_accepted
+            (p.name ^ ": " ^ label)
+            (verify_ml_dsa [ verifier ] (four (akp raw) @ [ good ]) tok);
+          Alcotest.(check int)
+            (p.name ^ ": " ^ label ^ ", verifier calls")
+            1 (List.length !calls))
+        [
+          ("empty keys first", "");
+          ("short keys first", String.make (p.key_size - 1) 'k');
+          ("long keys first", String.make (p.key_size + 1) 'k');
+        ];
+      calls := [];
+      check_outcome
+        (p.name ^ ": four other keys of the right size first")
+        (Error Jwk_verify.Invalid_signature)
+        (verify_ml_dsa [ verifier ]
+           (four (akp (ml_dsa_public_key ~fill:'k' p)) @ [ good ])
+           tok);
+      Alcotest.(check int) (p.name ^ ": four calls") 4 (List.length !calls))
+    every_ml_dsa
+
 let test_ml_dsa_keys_and_lengths () =
   List.iter
     (fun p ->
@@ -3995,6 +4047,8 @@ let () =
             test_missing_external_verifier;
           Alcotest.test_case "Keys with one key ID" `Quick
             test_keys_with_one_kid;
+          Alcotest.test_case "Keys of a wrong size and the limit" `Quick
+            test_limit_ignores_keys_of_wrong_size;
           Alcotest.test_case "Audiences of an ID token" `Quick test_audiences;
           Alcotest.test_case "Settings for trusted audiences" `Quick
             test_trusted_audience_settings;

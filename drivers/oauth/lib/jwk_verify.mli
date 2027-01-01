@@ -208,8 +208,9 @@ val verify_id_token :
     The result is [Unknown_kid] when [jwks] does not contain a key with the
     token's [kid], or any key for a token without one, and [Invalid_signature]
     when it contains such keys but none of them verifies the signature. When
-    several keys have the token's [kid], the first four that fit the algorithm
-    and the policy are tried, in the order of [jwks]. Then checks [iss], [aud],
+    several keys have the token's [kid], the first four that can verify it are
+    tried, in the order of [jwks]. Keys that do not fit the algorithm or the
+    policy, or that have a wrong size, do not count. Then checks [iss], [aud],
     [azp], [exp]/[nbf]/[iat] within [clock_skew_s] (default [60.0]), and
     validates [nonce] via [Eqaf.equal].
 

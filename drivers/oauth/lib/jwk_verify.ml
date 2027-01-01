@@ -447,17 +447,33 @@ let declares_or_omits alg (jwk : jwk) =
   | None, `Akp _ -> false
   | None, (`Rsa _ | `P256 _ | `P384 _ | `Ed25519 _) -> true
 
+(* The key set parser checks the sizes too, but a caller can build a [jwk]. The
+   other key types cannot hold a key of a wrong size. *)
+let has_valid_size alg (jwk : jwk) =
+  match jwk.key with
+  | `Rsa pub -> rsa_long_enough pub
+  | `Akp public_key ->
+      Option.fold ~none:false
+        ~some:(fun { public_key_size; _ } ->
+          String.length public_key = public_key_size)
+        (ml_dsa alg)
+  | `P256 _ | `P384 _ | `Ed25519 _ -> true
+
+let can_verify alg jwk =
+  key_fits_alg alg jwk.key && declares_or_omits alg jwk
+  && has_valid_size alg jwk
+
 let verify_with_jwk ?(external_verifiers = []) ~alg ~signing_input ~signature
     (jwk : jwk) =
-  if not (declares_or_omits alg jwk) then false
+  if not (can_verify alg jwk) then false
   else
     match (alg, jwk.key) with
-    | RS256, `Rsa pub when rsa_long_enough pub ->
+    | RS256, `Rsa pub ->
         false_if_refused (fun () ->
             Mirage_crypto_pk.Rsa.PKCS1.verify
               ~hashp:(function `SHA256 -> true | _ -> false)
               ~key:pub ~signature (`Message signing_input))
-    | PS256, `Rsa pub when rsa_long_enough pub ->
+    | PS256, `Rsa pub ->
         pss_result_fits pub signature
         && false_if_refused (fun () ->
             Pss_sha256.verify ~slen:Digestif.SHA256.digest_size ~key:pub
@@ -480,9 +496,8 @@ let verify_with_jwk ?(external_verifiers = []) ~alg ~signing_input ~signature
           Mirage_crypto_ec.Ed25519.verify ~key:pub signature ~msg:signing_input
     | (ML_DSA_44 | ML_DSA_65 | ML_DSA_87), `Akp public_key -> (
         match (ml_dsa alg, External_verifier.find external_verifiers alg) with
-        | Some { public_key_size; signature_size; _ }, Some verifier ->
-            String.length public_key = public_key_size
-            && String.length signature = signature_size
+        | Some { signature_size; _ }, Some verifier ->
+            String.length signature = signature_size
             && External_verifier.run verifier ~public_key ~signature
                  ~message:signing_input
         | _, None | None, _ -> false)
@@ -573,7 +588,7 @@ let verify_signature ~external_verifiers ~policy ~jwks
     let usable =
       List.to_seq candidates
       |> Seq.filter (fun (jwk : jwk) ->
-          key_fits_alg alg jwk.key && declares_or_omits alg jwk
+          can_verify alg jwk
           && Option.is_none (excluded_by_policy ~policy jwks jwk))
     in
     (* Without a [kid], the token does not select a key, and a provider can have

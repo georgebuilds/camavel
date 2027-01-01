@@ -68,9 +68,9 @@ A token is refused when its header has any `crit` member or a `kid` that is not 
 
 ## Keys with the same key ID
 
-RFC 7517 section 4.5 recommends distinct key IDs and does not require them. `verify_id_token` tries the keys with the `kid` of the token in the order of the set, and at most four (`max_keys_for_kid`). Only keys that fit the algorithm and that the policy does not exclude count. The limit bounds the work for one token, and Haskavel has the same one. Earlier releases did not have a limit. An invalid signature does not cause a key request, because a token could then cause requests.
+RFC 7517 section 4.5 recommends distinct key IDs and does not require them. `verify_id_token` tries the keys with the `kid` of the token in the order of the set, and at most four (`max_keys_for_kid`). Only keys that can verify count: they fit the algorithm, have a valid size, and are not excluded by the policy. The size is checked before the limit, because a caller can build a list that did not pass the parser. The limit bounds the work for one token, and Haskavel has the same one. Earlier releases did not have a limit. An invalid signature does not cause a key request, because a token could then cause requests.
 
-A token without a `kid` is tried with every key that fits. The limit does not apply, because such a token does not select a key, and a provider with five keys of one type would stop working. The 128 KiB limit for a key set is then the only one. On an Intel N150, the worst case is a set of about 720 P-384 keys, which takes about 1.9 seconds for one token. Only the provider can cause this, because both the keys and the token come from its endpoints, and it can already sign in as any of its users.
+A token without a `kid` is tried with every key that fits. The limit does not apply, because such a token does not select a key, and a provider with five keys of one type would stop working. The 128 KiB limit for a key set is then the only one. We estimate that such a set holds more than 700 P-384 keys, and that they take about 2 seconds for one token on an Intel N150. This is an estimate from the size of one key and the time of one verification, not an upper limit. Only the provider can cause this, because both the keys and the token come from its endpoints, and it can already sign in as any of its users.
 
 ## Key requests
 

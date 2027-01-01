@@ -2,7 +2,7 @@
 
 [camavel_driver_oauth] provides pure-OCaml Eio OAuth2 Authorization Code +
 PKCE S256 login, session-bound constant-time CSRF [state]/[nonce] checks,
-pure-OCaml JWKS ID-token verification ([RS256], [ES256], [ES384], and [EdDSA]), presets
+pure-OCaml JWKS ID-token verification ([RS256], [PS256], [ES256], [ES384], and [EdDSA]), presets
 for GitHub, Google, and generic OIDC Discovery, and takeover-safe account
 linking over the opt-in [oauth_identities] SQL migration. It lives in an
 isolated Dune overlay workspace so minimum starter builds do not pull OAuth or

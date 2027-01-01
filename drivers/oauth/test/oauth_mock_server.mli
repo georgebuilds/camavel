@@ -1,10 +1,11 @@
 (** In-process Eio OAuth2 / OIDC mock provider server supporting PKCE S256
-    validation, RS256/ES256/ES384/EdDSA signing, live JWKS kid rotation, OIDC
-    discovery, an [/authorize] page for browsers, and GitHub /user +
+    validation, RS256/PS256/ES256/ES384/EdDSA signing, live JWKS kid rotation,
+    OIDC discovery, an [/authorize] page for browsers, and GitHub /user +
     /user/emails endpoints. *)
 
 type key_bundle = {
   rsa_kid : string;
+  pss_kid : string;  (** Publishes [rsa_priv] a second time, for [PS256]. *)
   rsa_priv : Mirage_crypto_pk.Rsa.priv;
   ec_kid : string;
   ec_priv : Mirage_crypto_ec.P256.Dsa.priv;
@@ -27,11 +28,31 @@ val p384_jwk :
   Mirage_crypto_ec.P384.Dsa.pub ->
   Yojson.Safe.t
 
+val rsa_jwk :
+  ?alg:string -> kid:string -> Mirage_crypto_pk.Rsa.pub -> Yojson.Safe.t
+
 val jwks_of_bundle : key_bundle -> Yojson.Safe.t list
 val jwks_json_of_keys : key_bundle list -> Yojson.Safe.t
 
 val sign_rs256 :
-  key:Mirage_crypto_pk.Rsa.priv -> kid:string -> Yojson.Safe.t -> string
+  ?alg:string ->
+  key:Mirage_crypto_pk.Rsa.priv ->
+  kid:string ->
+  Yojson.Safe.t ->
+  string
+(** Signs with PKCS #1 v1.5 and SHA-256, whatever name [alg] puts in the header.
+*)
+
+val sign_ps256 :
+  ?alg:string ->
+  ?slen:int ->
+  ?encode:(string -> string) ->
+  key:Mirage_crypto_pk.Rsa.priv ->
+  kid:string ->
+  Yojson.Safe.t ->
+  string
+(** Signs with PSS and SHA-256. [slen] is the salt length, and [encode] changes
+    the signature. *)
 
 val sign_es256 :
   key:Mirage_crypto_ec.P256.Dsa.priv -> kid:string -> Yojson.Safe.t -> string
@@ -47,10 +68,15 @@ val sign_es384 :
     encoding, to build tokens that must be refused. *)
 
 val sign_eddsa :
-  key:Mirage_crypto_ec.Ed25519.priv -> kid:string -> Yojson.Safe.t -> string
+  ?alg:string ->
+  key:Mirage_crypto_ec.Ed25519.priv ->
+  kid:string ->
+  Yojson.Safe.t ->
+  string
 
 val sign_unsigned_alg : alg:string -> ?kid:string -> Yojson.Safe.t -> string
 
+type token_alg = [ `RS256 | `PS256 | `ES256 | `ES384 | `EdDSA | `Ed25519 ]
 type t
 
 val start :
@@ -74,7 +100,7 @@ val register_auth_code :
   sub:string ->
   email:string ->
   email_verified:bool ->
-  ?alg:[ `RS256 | `ES256 | `ES384 | `EdDSA ] ->
+  ?alg:token_alg ->
   unit ->
   unit
 

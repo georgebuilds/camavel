@@ -12,7 +12,7 @@ import { withBase } from 'vitepress'
 Camavel offers two opt-in MIT packages for OAuth 2.0 and OpenID Connect social login. Neither package is bundled into core `camavel`, so applications that do not use OAuth do not pull in social login code or dependencies:
 
 - **`camavel_socialite` (official optional package under `packages/camavel_socialite/`):** Lightweight OAuth 2.0 Authorization Code with RFC 7636 S256 PKCE, session-bound CSRF state, Google OIDC and GitHub OAuth presets, and custom provider extensibility built directly on `Camavel_http.Client` and `Camavel_http.Session` with zero new third-party opam dependencies and deterministic `Camavel_http.Client.Fake` testing.
-- **`camavel_driver_oauth` (isolated driver overlay under `drivers/oauth/`):** Adds pure-OCaml JWKS asymmetric signature verification (`RS256`, `ES256`, `ES384` (from 0.4.0), `EdDSA`), OIDC Discovery, and takeover-safe `oauth_identities` SQL account linking over `Camavel_db`.
+- **`camavel_driver_oauth` (isolated driver overlay under `drivers/oauth/`):** Adds pure-OCaml JWKS asymmetric signature verification (`RS256`, `ES256`, `EdDSA`, and from 0.4.0 `ES384` and `PS256`), OIDC Discovery, and takeover-safe `oauth_identities` SQL account linking over `Camavel_db`.
 
 ## Official optional package (`camavel_socialite`)
 
@@ -55,7 +55,7 @@ Browse the full `camavel_socialite` signatures in the <a :href="withBase('/api/c
 
 ## Isolated JWKS and account-linking driver (`camavel_driver_oauth`)
 
-`camavel_driver_oauth` is an isolated MIT driver overlay under `drivers/oauth/` implementing OAuth 2.0 Authorization Code with PKCE S256, OpenID Connect Discovery, pure-OCaml JWKS signature verification (`RS256`, `ES256`, `ES384` (from 0.4.0), and `EdDSA`), and takeover-safe account linking over `Camavel_db` and `Camavel_http.Session`. It does not depend on OpenSSL, C JWT bindings, or server PPXs, and does not modify the default starter migrations.
+`camavel_driver_oauth` is an isolated MIT driver overlay under `drivers/oauth/` implementing OAuth 2.0 Authorization Code with PKCE S256, OpenID Connect Discovery, pure-OCaml JWKS signature verification (`RS256`, `ES256`, `EdDSA`, and from 0.4.0 `ES384` and `PS256`), and takeover-safe account linking over `Camavel_db` and `Camavel_http.Session`. It does not depend on OpenSSL, C JWT bindings, or server PPXs, and does not modify the default starter migrations.
 
 ## Install and opt-in migration (`camavel_driver_oauth`)
 
@@ -165,7 +165,7 @@ let rotate_session_after_social_login (session : Camavel_http.Session.t)
 
 ## Pure-OCaml JWKS verification
 
-`Jwk_verify` verifies `RS256` (`mirage-crypto-pk` RSA PKCS#1 v1.5 + SHA-256), `ES256` (`mirage-crypto-ec` P-256 ECDSA + SHA-256), `ES384` (from 0.4.0, `mirage-crypto-ec` P-384 ECDSA + SHA-384), and `EdDSA` (`mirage-crypto-ec` Ed25519) purely in OCaml. It rejects `"alg":"none"`, HMAC confusion (`HS256`/`HS384`/`HS512`) against asymmetric JWKS keys, expired or not-yet-valid tokens outside clock skew, audience/issuer/nonce mismatches, and requests the JWKS again when a token has a new `kid` (from 0.4.0, at most once in 30 seconds for each client).
+`Jwk_verify` verifies `RS256` (`mirage-crypto-pk` RSA PKCS#1 v1.5 + SHA-256), `ES256` (`mirage-crypto-ec` P-256 ECDSA + SHA-256), `ES384` (from 0.4.0, `mirage-crypto-ec` P-384 ECDSA + SHA-384), `PS256` (from 0.4.0, `mirage-crypto-pk` RSA-PSS + SHA-256), and `EdDSA` (`mirage-crypto-ec` Ed25519) purely in OCaml. It rejects `"alg":"none"`, HMAC confusion (`HS256`/`HS384`/`HS512`) against asymmetric JWKS keys, expired or not-yet-valid tokens outside clock skew, audience/issuer/nonce mismatches, and requests the JWKS again when a token has a new `kid` (from 0.4.0, at most once in 30 seconds for each client).
 
 If a provider signs with a new key before it publishes that key, sign-in can fail for up to about 30 seconds after the key is published. The next sign-in after that time requests the keys again. Providers avoid this when they publish a new key before they use it.
 
@@ -173,7 +173,9 @@ Camavel caches the provider's keys for 5 minutes. Time during which the server i
 
 Each HTTP request to the provider has a 10-second timer. It is not a hard limit, because a DNS lookup cannot be interrupted. A slow lookup can hold a sign-in, or the shutdown of the server, for longer.
 
-The provider chooses the ID token algorithm, and Camavel accepts all four by default. The token `alg`, the key type, the curve, and the key's own `alg` must agree. For example, `ES384` requires a P-384 key, and a signature must be the 96-byte `r || s` form that JWS defines, not DER.
+The provider chooses the ID token algorithm. Camavel accepts `RS256`, `ES256`, `ES384`, and `EdDSA` by default, and `PS256` only when [a policy lists it](#accept-ps256). The token `alg`, the key type, the curve, and the key's own `alg` must agree. For example, `ES384` requires a P-384 key, and a signature must be the 96-byte `r || s` form that JWS defines, not DER.
+
+From 0.4.0, a token or a key can name EdDSA with an Ed25519 key either `EdDSA` or `Ed25519`, the name that [RFC 9864](https://www.rfc-editor.org/rfc/rfc9864.html) introduces. Camavel treats both as the same algorithm, so a token can use one name and its key the other. `Jwk_verify.EdDSA` in a policy allows both names. Ed448 is not supported.
 
 ### Limit the algorithms of a provider
 
@@ -204,6 +206,23 @@ Your policy only decides what Camavel accepts. The provider decides which algori
 - An algorithm that a later Camavel release adds is not in `Policy.default` unless its changelog entry says so.
 - GitHub sign-in does not use ID tokens, so the policy does not affect it.
 
+### Accept PS256
+
+`PS256` is not in the default policy. A provider that signs with it needs a policy that lists it:
+
+```ocaml
+open Camavel_driver_oauth
+
+let ps256_only =
+  match Jwk_verify.Policy.of_algs [ Jwk_verify.PS256 ] with
+  | Ok policy -> policy
+  | Error `Empty -> failwith "empty policy"
+```
+
+Pass it as `~id_token_policy`, as in the example above. While a provider changes from `RS256` to `PS256`, list both, and remove `RS256` afterwards.
+
+`PS256` and `RS256` use the same kind of RSA key, but a signature for one is refused for the other. A key that declares an `alg` only verifies tokens with that algorithm. A key without an `alg` can verify both, if the policy allows both. The `PS256` salt must be 32 bytes, as RFC 7518 requires. `PS384` and `PS512` are not supported.
+
 ### Tokens and keys that are refused
 
 From 0.4.0, Camavel refuses a token when:
@@ -226,7 +245,7 @@ The provider's other keys stay available. When a token names a key that the prov
 
 ### Providers with short RSA keys
 
-Check the keys in your provider's `jwks_uri` before you upgrade to 0.4.0. RFC 7518 requires at least 2048 bits for `RS256`, and a token signed with a shorter key is now refused.
+Check the keys in your provider's `jwks_uri` before you upgrade to 0.4.0. RFC 7518 requires at least 2048 bits for `RS256` and `PS256`, and a token signed with a shorter key is now refused.
 
 Yahoo is one example. On 2027-01-01 (UTC), some of the RS256 keys in [its key set](https://api.login.yahoo.com/openid/v1/certs) had 1024 bits. The set changes over time. Tokens signed with a 1024-bit key are refused. A token signed with another published key can be accepted when the key meets the requirements above, your policy allows the algorithm, and the token's claims are valid. We do not know which key Yahoo uses for a given application.
 

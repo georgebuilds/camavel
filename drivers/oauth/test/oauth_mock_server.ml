@@ -22,6 +22,7 @@ let big_endian_bytes_of_z z =
 
 type key_bundle = {
   rsa_kid : string;
+  pss_kid : string;
   rsa_priv : Mirage_crypto_pk.Rsa.priv;
   ec_kid : string;
   ec_priv : Mirage_crypto_ec.P256.Dsa.priv;
@@ -48,6 +49,7 @@ let generate_keys ?(suffix = "v1") () =
   let ed_priv, ed_pub = Mirage_crypto_ec.Ed25519.generate () in
   {
     rsa_kid = "rsa-" ^ suffix;
+    pss_kid = "pss-" ^ suffix;
     rsa_priv;
     ec_kid = "ec-" ^ suffix;
     ec_priv;
@@ -73,19 +75,19 @@ let p384_jwk ?(alg = Some "ES384") ?(crv = "P-384") ~kid pub =
      ]
     @ match alg with Some a -> [ ("alg", `String a) ] | None -> [])
 
+let rsa_jwk ?alg ~kid (pub : Mirage_crypto_pk.Rsa.pub) =
+  `Assoc
+    ([
+       ("kty", `String "RSA");
+       ("use", `String "sig");
+       ("kid", `String kid);
+       ("n", `String (b64url (big_endian_bytes_of_z pub.n)));
+       ("e", `String (b64url (big_endian_bytes_of_z pub.e)));
+     ]
+    @ match alg with Some a -> [ ("alg", `String a) ] | None -> [])
+
 let jwks_of_bundle kb =
   let rsa_pub = Mirage_crypto_pk.Rsa.pub_of_priv kb.rsa_priv in
-  let rsa_jwk =
-    `Assoc
-      [
-        ("kty", `String "RSA");
-        ("use", `String "sig");
-        ("alg", `String "RS256");
-        ("kid", `String kb.rsa_kid);
-        ("n", `String (b64url (big_endian_bytes_of_z rsa_pub.n)));
-        ("e", `String (b64url (big_endian_bytes_of_z rsa_pub.e)));
-      ]
-  in
   let ec_octets =
     Mirage_crypto_ec.P256.Dsa.pub_to_octets ~compress:false kb.ec_pub
   in
@@ -115,59 +117,51 @@ let jwks_of_bundle kb =
         ("x", `String (b64url ed_octets));
       ]
   in
-  [ rsa_jwk; ec_jwk; p384_jwk ~kid:kb.p384_kid kb.p384_pub; ed_jwk ]
+  [
+    rsa_jwk ~alg:"RS256" ~kid:kb.rsa_kid rsa_pub;
+    ec_jwk;
+    p384_jwk ~kid:kb.p384_kid kb.p384_pub;
+    ed_jwk;
+    rsa_jwk ~alg:"PS256" ~kid:kb.pss_kid rsa_pub;
+  ]
 
 let jwks_json_of_keys bundles =
   `Assoc [ ("keys", `List (List.concat_map jwks_of_bundle bundles)) ]
 
-let sign_rs256 ~key ~kid payload =
-  let header =
-    `Assoc
-      [ ("alg", `String "RS256"); ("typ", `String "JWT"); ("kid", `String kid) ]
-  in
-  let h_b64 = b64url (Yojson.Safe.to_string header) in
-  let p_b64 = b64url (Yojson.Safe.to_string payload) in
-  let signing_input = h_b64 ^ "." ^ p_b64 in
-  let sig_raw =
-    Mirage_crypto_pk.Rsa.PKCS1.sign ~hash:`SHA256 ~key (`Message signing_input)
-  in
-  signing_input ^ "." ^ b64url sig_raw
-
-let sign_es256 ~key ~kid payload =
-  let header =
-    `Assoc
-      [ ("alg", `String "ES256"); ("typ", `String "JWT"); ("kid", `String kid) ]
-  in
-  let h_b64 = b64url (Yojson.Safe.to_string header) in
-  let p_b64 = b64url (Yojson.Safe.to_string payload) in
-  let signing_input = h_b64 ^ "." ^ p_b64 in
-  let digest = Digestif.SHA256.(digest_string signing_input |> to_raw_string) in
-  let r, s = Mirage_crypto_ec.P256.Dsa.sign ~key digest in
-  signing_input ^ "." ^ b64url (r ^ s)
-
-let sign_es384 ?(alg = "ES384") ?(encode = fun (r, s) -> r ^ s) ~key ~kid
-    payload =
+let sign_jws ~alg ~kid payload sign =
   let header =
     `Assoc
       [ ("alg", `String alg); ("typ", `String "JWT"); ("kid", `String kid) ]
   in
-  let h_b64 = b64url (Yojson.Safe.to_string header) in
-  let p_b64 = b64url (Yojson.Safe.to_string payload) in
-  let signing_input = h_b64 ^ "." ^ p_b64 in
-  let digest = Digestif.SHA384.(digest_string signing_input |> to_raw_string) in
-  signing_input ^ "."
-  ^ b64url (encode (Mirage_crypto_ec.P384.Dsa.sign ~key digest))
+  let encode json = b64url (Yojson.Safe.to_string json) in
+  let signing_input = encode header ^ "." ^ encode payload in
+  signing_input ^ "." ^ b64url (sign signing_input)
 
-let sign_eddsa ~key ~kid payload =
-  let header =
-    `Assoc
-      [ ("alg", `String "EdDSA"); ("typ", `String "JWT"); ("kid", `String kid) ]
-  in
-  let h_b64 = b64url (Yojson.Safe.to_string header) in
-  let p_b64 = b64url (Yojson.Safe.to_string payload) in
-  let signing_input = h_b64 ^ "." ^ p_b64 in
-  let sig_raw = Mirage_crypto_ec.Ed25519.sign ~key signing_input in
-  signing_input ^ "." ^ b64url sig_raw
+let sign_rs256 ?(alg = "RS256") ~key ~kid payload =
+  sign_jws ~alg ~kid payload (fun input ->
+      Mirage_crypto_pk.Rsa.PKCS1.sign ~hash:`SHA256 ~key (`Message input))
+
+module Pss = Mirage_crypto_pk.Rsa.PSS (Digestif.SHA256)
+
+let sign_ps256 ?(alg = "PS256") ?(slen = 32) ?(encode = Fun.id) ~key ~kid
+    payload =
+  sign_jws ~alg ~kid payload (fun input ->
+      encode (Pss.sign ~slen ~key (`Message input)))
+
+let sign_es256 ~key ~kid payload =
+  sign_jws ~alg:"ES256" ~kid payload (fun input ->
+      let digest = Digestif.SHA256.(digest_string input |> to_raw_string) in
+      let r, s = Mirage_crypto_ec.P256.Dsa.sign ~key digest in
+      r ^ s)
+
+let sign_es384 ?(alg = "ES384") ?(encode = fun (r, s) -> r ^ s) ~key ~kid
+    payload =
+  sign_jws ~alg ~kid payload (fun input ->
+      let digest = Digestif.SHA384.(digest_string input |> to_raw_string) in
+      encode (Mirage_crypto_ec.P384.Dsa.sign ~key digest))
+
+let sign_eddsa ?(alg = "EdDSA") ~key ~kid payload =
+  sign_jws ~alg ~kid payload (Mirage_crypto_ec.Ed25519.sign ~key)
 
 let sign_unsigned_alg ~alg ?kid payload =
   let hdr_fields =
@@ -178,13 +172,15 @@ let sign_unsigned_alg ~alg ?kid payload =
   let p_b64 = b64url (Yojson.Safe.to_string payload) in
   h_b64 ^ "." ^ p_b64 ^ "." ^ b64url "fake-hmac-or-none-sig"
 
+type token_alg = [ `RS256 | `PS256 | `ES256 | `ES384 | `EdDSA | `Ed25519 ]
+
 type code_record = {
   code_challenge : string;
   nonce : string;
   sub : string;
   email : string;
   email_verified : bool;
-  alg : [ `RS256 | `ES256 | `ES384 | `EdDSA ];
+  alg : token_alg;
   forged : bool;
 }
 
@@ -265,7 +261,8 @@ let start ~sw ~net ~clock ~client_id ~client_secret () =
                  `List
                    (List.map
                       (fun alg -> `String alg)
-                      [ "RS256"; "ES256"; "ES384"; "EdDSA" ]) );
+                      [ "RS256"; "PS256"; "ES256"; "ES384"; "EdDSA"; "Ed25519" ])
+               );
              ])
     | Camavel_http.Method.GET, "/.well-known/jwks.json" ->
         Atomic.incr t.jwks_requests;
@@ -295,6 +292,7 @@ let start ~sw ~net ~clock ~client_id ~client_secret () =
         Camavel_http.Response.html Camavel_http.Status.ok
           ("<!doctype html><title>Test provider</title><h1>Test provider</h1>"
          ^ link "Approve" "approve"
+          ^ link "Approve with PS256" "ps256"
           ^ link "Approve with a forged token" "forge")
     | Camavel_http.Method.GET, "/approve" -> (
         let get = Camavel_http.Request.query_param req in
@@ -303,15 +301,19 @@ let start ~sw ~net ~clock ~client_id ~client_secret () =
         with
         | Some redirect_uri, Some state, Some nonce, Some code_challenge ->
             let code = Pkce.random_token ~bytes:16 () in
+            let alg, user =
+              if get "decision" = Some "ps256" then (`PS256, "browser-ps256")
+              else (`ES384, "browser")
+            in
             Stdlib.Mutex.protect t.mu (fun () ->
                 Hashtbl.replace t.codes code
                   {
                     code_challenge;
                     nonce;
-                    sub = "browser-user";
-                    email = "browser@camavel.test";
+                    sub = user ^ "-user";
+                    email = user ^ "@camavel.test";
                     email_verified = true;
-                    alg = `ES384;
+                    alg;
                     forged = get "decision" = Some "forge";
                   });
             Camavel_http.Response.redirect ~status:Camavel_http.Status.found
@@ -375,6 +377,9 @@ let start ~sw ~net ~clock ~client_id ~client_secret () =
                     | `RS256 ->
                         sign_rs256 ~key:active.rsa_priv ~kid:active.rsa_kid
                           claims
+                    | `PS256 ->
+                        sign_ps256 ~key:active.rsa_priv ~kid:active.pss_kid
+                          claims
                     | `ES256 ->
                         sign_es256 ~key:active.ec_priv ~kid:active.ec_kid claims
                     | `ES384 ->
@@ -386,6 +391,9 @@ let start ~sw ~net ~clock ~client_id ~client_secret () =
                         sign_es384 ~key ~kid:active.p384_kid claims
                     | `EdDSA ->
                         sign_eddsa ~key:active.ed_priv ~kid:active.ed_kid claims
+                    | `Ed25519 ->
+                        sign_eddsa ~alg:"Ed25519" ~key:active.ed_priv
+                          ~kid:active.ed_kid claims
                   in
                   Camavel_http.Response.json Camavel_http.Status.ok
                     (`Assoc

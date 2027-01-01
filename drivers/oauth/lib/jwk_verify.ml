@@ -1,6 +1,6 @@
-(* MIT License. Pure-OCaml RS256/ES256/ES384/EdDSA JWKS and OIDC ID-token verifier. *)
+(* MIT License. Pure-OCaml RS256/PS256/ES256/ES384/EdDSA JWKS and OIDC ID-token verifier. *)
 
-type alg = RS256 | ES256 | ES384 | EdDSA
+type alg = RS256 | PS256 | ES256 | ES384 | EdDSA
 
 module Policy = struct
   type t = alg list
@@ -100,9 +100,12 @@ let pad_left ~size s =
 
 let alg_of_string = function
   | "RS256" -> Some RS256
+  | "PS256" -> Some PS256
   | "ES256" -> Some ES256
   | "ES384" -> Some ES384
-  | "EdDSA" -> Some EdDSA
+  (* RFC 9864 replaces the name "EdDSA" with "Ed25519". Only Ed25519 keys are
+     supported, so both names mean the same key and signature here. *)
+  | "EdDSA" | "Ed25519" -> Some EdDSA
   | _ -> None
 
 let assoc_string fields key =
@@ -199,12 +202,16 @@ let key_ops_allow_verify ~use fields =
   | Some _ -> false
 
 (* The key type and curve that each algorithm needs (RFC 7518 section 3.1, RFC
-   8037 section 3.1). *)
+   8037 section 3.1, RFC 9864 section 2.2). *)
 let key_fits_alg alg key =
   match (alg, key) with
-  | RS256, `Rsa _ | ES256, `P256 _ | ES384, `P384 _ | EdDSA, `Ed25519 _ -> true
-  | (RS256 | ES256 | ES384 | EdDSA), (`Rsa _ | `P256 _ | `P384 _ | `Ed25519 _)
-    ->
+  | (RS256 | PS256), `Rsa _
+  | ES256, `P256 _
+  | ES384, `P384 _
+  | EdDSA, `Ed25519 _ ->
+      true
+  | ( (RS256 | PS256 | ES256 | ES384 | EdDSA),
+      (`Rsa _ | `P256 _ | `P384 _ | `Ed25519 _) ) ->
       false
 
 module Key_set = struct
@@ -286,6 +293,10 @@ let split_ecdsa_signature ~size signature =
   if String.length signature <> 2 * size then None
   else Some (String.sub signature 0 size, String.sub signature size size)
 
+(* RFC 7518 section 3.5: SHA-256 is also the MGF1 hash, and the salt is as long
+   as the hash. Any other salt length is refused. *)
+module Pss_sha256 = Mirage_crypto_pk.Rsa.PSS (Digestif.SHA256)
+
 let verify_with_jwk ~alg ~signing_input ~signature (jwk : jwk) =
   let alg_compatible =
     match jwk.alg with None -> true | Some declared -> declared = alg
@@ -298,6 +309,11 @@ let verify_with_jwk ~alg ~signing_input ~signature (jwk : jwk) =
           Mirage_crypto_pk.Rsa.PKCS1.verify
             ~hashp:(function `SHA256 -> true | _ -> false)
             ~key:pub ~signature (`Message signing_input)
+        with Mirage_crypto_pk.Rsa.Insufficient_key -> false)
+    | PS256, `Rsa pub when rsa_long_enough pub -> (
+        try
+          Pss_sha256.verify ~slen:Digestif.SHA256.digest_size ~key:pub
+            ~signature (`Message signing_input)
         with Mirage_crypto_pk.Rsa.Insufficient_key -> false)
     | ES256, `P256 pub -> (
         match split_ecdsa_signature ~size:32 signature with
@@ -315,8 +331,8 @@ let verify_with_jwk ~alg ~signing_input ~signature (jwk : jwk) =
         if String.length signature <> 64 then false
         else
           Mirage_crypto_ec.Ed25519.verify ~key:pub signature ~msg:signing_input
-    | (RS256 | ES256 | ES384 | EdDSA), (`Rsa _ | `P256 _ | `P384 _ | `Ed25519 _)
-      ->
+    | ( (RS256 | PS256 | ES256 | ES384 | EdDSA),
+        (`Rsa _ | `P256 _ | `P384 _ | `Ed25519 _) ) ->
         false
 
 let json_float_opt = function

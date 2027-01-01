@@ -1,10 +1,19 @@
 (** Pure-OCaml JWKS parser and OIDC ID-token signature and claim verifier
-    supporting [RS256], [ES256], [ES384], and [EdDSA] while unconditionally
-    rejecting [alg: "none"] and symmetric HMAC confusion attacks. *)
+    supporting [RS256], [PS256], [ES256], [ES384], and [EdDSA] while
+    unconditionally rejecting [alg: "none"] and symmetric HMAC confusion
+    attacks. *)
 
 (** {1 Types and operations} *)
 
-type alg = RS256 | ES256 | ES384 | EdDSA
+type alg =
+  | RS256
+  | PS256
+      (** RSASSA-PSS with SHA-256, MGF1 with SHA-256, and a 32-byte salt. *)
+  | ES256
+  | ES384
+  | EdDSA
+      (** Ed25519. Tokens and keys can name it ["EdDSA"] or, as in RFC 9864,
+          ["Ed25519"]. *)
 
 (** The algorithms that are accepted from one provider. Unsigned and [HS*]
     tokens cannot be allowed, because {!type-alg} does not contain them. *)
@@ -12,11 +21,12 @@ module Policy : sig
   type t
 
   val default : t
-  (** [RS256], [ES256], [ES384], and [EdDSA]. An algorithm that a later release
-      adds is not included automatically. *)
+  (** [RS256], [ES256], [ES384], and [EdDSA]. [PS256] is not included, so a
+      provider that signs with it needs {!of_algs}. An algorithm that a later
+      release adds is not included automatically. *)
 
   val of_algs : alg list -> (t, [ `Empty ]) result
-  (** Accepts only the listed algorithms. *)
+  (** Accepts only the listed algorithms. [EdDSA] covers both of its names. *)
 
   val allows : t -> alg -> bool
 

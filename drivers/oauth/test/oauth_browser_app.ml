@@ -24,7 +24,7 @@ let exec_ddl pool sql =
         Caqti_request.Infix.((Caqti_type.unit ->. Caqti_type.unit) @@ stmt)
         ())
 
-let handler ~clock ~pool ~client ~rs256_only_client =
+let handler ~clock ~pool ~client ~rs256_only_client ~ps256_client =
   let next = Atomic.make 1 in
   let uuid () =
     Printf.sprintf "44444444-4444-4444-8444-%012d" (Atomic.fetch_and_add next 1)
@@ -59,7 +59,9 @@ let handler ~clock ~pool ~client ~rs256_only_client =
         | None ->
             page "Signed out"
               "<p><a href=\"/auth/start\">Sign in</a></p><p><a \
-               href=\"/auth/rs256-only/start\">Sign in with RS256 only</a></p>"
+               href=\"/auth/rs256-only/start\">Sign in with RS256 \
+               only</a></p><p><a href=\"/auth/ps256/start\">Sign in with \
+               PS256</a></p>"
         | Some principal ->
             page "Signed in"
               (Printf.sprintf "<p data-testid=\"email\">%s</p>" principal.email)
@@ -72,6 +74,10 @@ let handler ~clock ~pool ~client ~rs256_only_client =
           ~redirect_to:"/" ()
     | GET, "/auth/rs256-only/callback" ->
         callback rs256_only_client ~session req
+    | GET, "/auth/ps256/start" ->
+        Oauth_client.begin_authorization ps256_client ~session ~redirect_to:"/"
+          ()
+    | GET, "/auth/ps256/callback" -> callback ps256_client ~session req
     | _ -> Http.Response.empty Http.Status.not_found
 
 let () =
@@ -110,6 +116,11 @@ let () =
     client ~name:"rs256-only" "/auth/rs256-only/callback"
       ~id_token_policy:
         (Result.get_ok (Jwk_verify.Policy.of_algs [ Jwk_verify.RS256 ]))
+  in
+  let ps256_client =
+    client ~name:"ps256" "/auth/ps256/callback"
+      ~id_token_policy:
+        (Result.get_ok (Jwk_verify.Policy.of_algs [ Jwk_verify.PS256 ]))
   in
   let client = client ~name:"browser" "/auth/callback" in
   let database = Filename.temp_file "camavel_oauth_browser_" ".sqlite3" in
@@ -150,5 +161,5 @@ let () =
             ~on_ready:(fun () -> Printf.printf "ready %s\n%!" origin)
             (Http.Session_store.Middleware.wrap ~store ~clock
                ~secure_cookies:false
-               (handler ~clock ~pool ~client ~rs256_only_client));
+               (handler ~clock ~pool ~client ~rs256_only_client ~ps256_client));
           Oauth_mock_server.close provider))

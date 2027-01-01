@@ -39,7 +39,11 @@
  (modules :standard \ oauth_mock_server oauth_browser_app)
  (package camavel_driver_oauth)
  (modes byte exe)
- (deps oauth_driver_test.bc oauth_driver_test.exe es384_wycheproof.json)
+ (deps
+  oauth_driver_test.bc
+  oauth_driver_test.exe
+  es384_wycheproof.json
+  rsa_wycheproof.json)
  (action
   (run
    /bin/sh

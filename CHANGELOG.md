@@ -14,6 +14,11 @@ Camavel follows pre-1.0 Semantic Versioning across all eighteen opam packages, w
 
 - `camavel_driver_oauth` verifies `ES384` ID tokens with P-384 keys, so sign-in keeps working when a provider moves away from P-256. The accepted algorithms are now `RS256`, `ES256`, `ES384`, and `EdDSA`.
 
+### Fixed
+
+- `camavel_driver_tls` requires `tls` and `tls-eio` 2.1.1 or later. It does not build with the older versions that its package file allowed.
+- Package tests that need IP sockets are skipped where the build sandbox denies them, such as opam's on macOS, and the SMTP and TLS driver tests do not depend on how the machine resolves `localhost`.
+
 ## [0.3.2] - 2026-12-30
 
 ### Upgrade

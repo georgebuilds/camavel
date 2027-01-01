@@ -59,7 +59,14 @@
  (modules test_graceful_drain)
  (package camavel_http)
  (modes exe)
- (libraries camavel_http eio eio_main unix yojson alcotest))
+ (libraries
+  camavel_test_support
+  camavel_http
+  eio
+  eio_main
+  unix
+  yojson
+  alcotest))
 
 (test
  (name test_rate_limit)
@@ -96,6 +103,7 @@
  (package camavel_http)
  (modes exe)
  (libraries
+  camavel_test_support
   camavel_http
   camavel_shared
   eio
@@ -113,6 +121,7 @@
  (package camavel_http)
  (modes exe)
  (libraries
+  camavel_test_support
   camavel_http
   camavel_shared
   eio
@@ -157,6 +166,7 @@
  (package camavel_http)
  (modes exe)
  (libraries
+  camavel_test_support
   camavel_http
   camavel_shared
   cstruct

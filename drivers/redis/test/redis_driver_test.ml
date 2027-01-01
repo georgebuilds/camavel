@@ -966,35 +966,36 @@ let () =
         [
           Alcotest.test_case "500 QCheck2 RESP3 round-trips and safety bounds"
             `Quick test_resp3_qcheck_and_bounds;
-          Alcotest.test_case
+          Loopback_case.test_case
             "Secret redaction, TLS fail-closed, AUTH, and 20-fiber pool stress"
             `Quick test_config_redaction_tls_and_pool;
-          Alcotest.test_case "cancelled command releases the pool slot" `Quick
-            test_cancelled_command_releases_pool;
-          Alcotest.test_case "cancelled pool waiter does not poison pool mutex"
-            `Quick test_cancelled_pool_waiter_does_not_poison_mutex;
+          Loopback_case.test_case "cancelled command releases the pool slot"
+            `Quick test_cancelled_command_releases_pool;
+          Loopback_case.test_case
+            "cancelled pool waiter does not poison pool mutex" `Quick
+            test_cancelled_pool_waiter_does_not_poison_mutex;
         ] );
       ( "Cache_and_sessions",
         [
-          Alcotest.test_case
+          Loopback_case.test_case
             "Redis_cache + Redis_session_store SHA-256 keys, rotation, and \
              revocation"
             `Quick test_cache_and_sessions;
         ] );
       ( "Rate_limit_broker_and_wakeup",
         [
-          Alcotest.test_case
+          Loopback_case.test_case
             "Lua EVALSHA rate limit, multi-hub Redis_broker fanout, and \
              Redis_wakeup"
             `Quick test_rate_limit_broker_and_wakeup;
-          Alcotest.test_case "Subscriber slow and failing callbacks" `Quick
+          Loopback_case.test_case "Subscriber slow and failing callbacks" `Quick
             test_subscriber_survives_slow_and_failing_callbacks;
-          Alcotest.test_case "Subscriber heartbeat" `Quick
+          Loopback_case.test_case "Subscriber heartbeat" `Quick
             test_subscriber_heartbeat;
-          Alcotest.test_case
+          Loopback_case.test_case
             "Subscriber close during reconnect never fires on_reconnect" `Quick
             test_subscriber_close_during_reconnect;
-          Alcotest.test_case
+          Loopback_case.test_case
             "tls_upgrader exception and cancellation close raw_flow" `Quick
             test_tls_upgrader_exception_and_cancel_closes_raw_flow;
           Alcotest.test_case "Optional live REDIS_URL smoke test" `Quick

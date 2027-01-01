@@ -977,7 +977,7 @@ let () =
         ] );
       ( "http_integration",
         [
-          Alcotest.test_case
+          Loopback_case.test_case
             "Loopback HTTP/1.1 GET, HEAD, ETag/304, 206 ranges, 416, \
              traversal, keep-alive"
             `Quick test_http_integration_ranges_etag_head_and_keepalive;

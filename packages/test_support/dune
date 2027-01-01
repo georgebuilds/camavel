@@ -1,0 +1,7 @@
+; Shared by the tests of several packages, so it does not belong to one of them.
+; Each driver keeps its own copy because the drivers are released separately.
+
+(library
+ (name camavel_test_support)
+ (wrapped false)
+ (libraries unix alcotest))

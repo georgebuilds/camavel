@@ -34,6 +34,8 @@ Run the zero-Docker test suite (unit, property, cram CLI, and SQLite 3 WAL parit
 dune runtest
 ```
 
+Declare a test that binds or connects to a loopback address with `Loopback_case.test_case` instead of `Alcotest.test_case`. The case is then skipped where a package build sandbox denies IP sockets, such as opam's on macOS. Do not resolve `localhost` in a test, because some build environments cannot: use the loopback address, or `Eio_mock.Net` when the name matters. Drivers are released separately, so each one keeps a copy of `packages/test_support/loopback_case.ml`.
+
 Run live integration tests, migration drift checks, and `db:check` with PostgreSQL 16 or 19 running on `DATABASE_URL`:
 
 ```bash

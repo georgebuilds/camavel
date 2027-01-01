@@ -767,15 +767,22 @@ let test_outbound_client_tls () =
         Http.Response.text Http.Status.ok ("echo:" ^ body)
     | _ -> Http.Response.text Http.Status.not_found "not found"
   in
-  let localhost_ip =
-    match Eio.Net.getaddrinfo_stream net "localhost" with
-    | `Tcp (ip, _) :: _ -> ip
-    | _ -> Eio.Net.Ipaddr.V4.loopback
+  let loopback port = `Tcp (Eio.Net.Ipaddr.V4.loopback, port) in
+  (* Resolves every name to the loopback address, because a build environment may
+     not resolve localhost. Certificates are still checked against the name. *)
+  let resolving_net ~sw port =
+    let mock = Eio_mock.Net.make "resolver" in
+    let more_than_enough = 16 in
+    Eio_mock.Net.on_getaddrinfo mock
+      (List.init more_than_enough (fun _ -> `Return [ loopback port ]));
+    Eio_mock.Net.on_connect mock
+      (List.init more_than_enough (fun _ ->
+           `Run (fun () -> Eio.Net.connect ~sw net (loopback port))));
+    mock
   in
   let start_tls_server ~sw ~tls_cfg fn =
     let sock =
-      Eio.Net.listen net ~sw ~reuse_addr:true ~backlog:16
-        (`Tcp (localhost_ip, 0))
+      Eio.Net.listen net ~sw ~reuse_addr:true ~backlog:16 (loopback 0)
     in
     let port = port_of_listening_socket sock in
     let stop, wake_stop = Eio.Promise.create () in
@@ -796,6 +803,7 @@ let test_outbound_client_tls () =
   in
   Eio.Switch.run @@ fun sw ->
   start_tls_server ~sw ~tls_cfg:tls_config (fun port ->
+      let net = resolving_net ~sw port in
       (* 2. Trusted CA via of_ca_pem + Camavel_http.Client GET + POST form *)
       let client_tls = Result.get_ok (Client_tls.of_ca_pem ca_pem) in
       let https = Client_tls.https_wrapper client_tls in
@@ -873,6 +881,7 @@ let test_outbound_client_tls () =
     }
   in
   start_tls_server ~sw ~tls_cfg:wrong_tls_cfg (fun port ->
+      let net = resolving_net ~sw port in
       let client_tls = Result.get_ok (Client_tls.of_ca_pem ca_pem) in
       let client =
         Http.Client.make ~net ~clock
@@ -1077,14 +1086,14 @@ let () =
     [
       ( "protocol_and_sni",
         [
-          Alcotest.test_case
+          Loopback_case.test_case
             "TLS 1.3, TLS 1.2, ALPN http/1.1, SNI routing, and downgrade \
              rejection"
             `Quick test_tls13_tls12_alpn_sni_and_downgrade;
         ] );
       ( "sighup_reload",
         [
-          Alcotest.test_case
+          Loopback_case.test_case
             "atomic SIGHUP cert reload (0 dropped) and invalid-cert rollback"
             `Quick test_sighup_hot_reload_and_rollback;
           Alcotest.test_case
@@ -1093,21 +1102,21 @@ let () =
         ] );
       ( "redirect_hsts_preflight",
         [
-          Alcotest.test_case
+          Loopback_case.test_case
             "HTTP 308 redirect, Host rejection, HSTS, Secure cookies, and \
              Preflight.verify"
             `Quick test_http_redirect_hsts_cookies_and_preflight;
-          Alcotest.test_case
+          Loopback_case.test_case
             "IPv6 Host lowercasing, strict port validation, and bracketed bind"
             `Quick test_ipv6_redirect_and_bind;
         ] );
       ( "outbound_client_tls",
         [
-          Alcotest.test_case
+          Loopback_case.test_case
             "outbound https_wrapper with Camavel_http.Client, ca-certs, \
              ephemeral CA, untrusted CA, and hostname mismatch"
             `Quick test_outbound_client_tls;
-          Alcotest.test_case
+          Loopback_case.test_case
             "SMTP and Redis upgrader verifies the chain and the host name"
             `Quick test_upgrader_verifies_chain_and_host;
         ] );

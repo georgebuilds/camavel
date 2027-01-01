@@ -167,9 +167,73 @@ jobs:
           opam exec -- python3 scripts/verify-opam-release.py --selftest --json > /tmp/opam-release-selftest.json || { cat /tmp/opam-release-selftest.json; exit 1; }
           opam exec -- python3 scripts/verify-opam-release.py --lint-warnings=+all --json > /tmp/opam-release-verify.json || { cat /tmp/opam-release-verify.json; exit 1; }
 
+      # opam's macOS sandbox uses the same network rules when it builds a package.
+      - name: Run HTTP, Inertia, and driver tests with IP sockets denied (macOS)
+        if: needs.select-suite.outputs.suite == 'full' && (runner.os == 'macOS')
+        env:
+          SANDBOX: (version 1)(allow default)(deny network*)(allow network* (remote unix))
+        run: |
+          opam exec -- dune build --profile ci @install
+          opam exec -- sandbox-exec -p "$SANDBOX" dune build --profile ci --force @packages/camavel_http/runtest @packages/camavel_inertia/runtest
+          OCAMLPATH="$PWD/_build/install/default/lib" opam exec -- sandbox-exec -p "$SANDBOX" dune build --profile ci --workspace "$PWD/dune-workspace.drivers" --root drivers @runtest
+
       - name: Trim Dune cache
         if: needs.select-suite.outputs.suite == 'full' && always()
         run: opam exec -- dune cache trim --size=500MB || true
+
+  lower-bounds:
+    needs: select-suite
+    if: needs.select-suite.outputs.suite == 'full'
+    name: Build ${{ matrix.set }} packages with the oldest allowed dependencies (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Solved separately, because the bounds of one set can hide a bound that is
+        # too low in the other. camavel_facture conflicts with older tls versions.
+        include:
+          - set: core
+            files: "*.opam"
+            build: --root .
+          - set: driver
+            files: drivers/*/*.opam
+            build: --root drivers
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install native C libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bubblewrap pkg-config libpq-dev libsqlite3-dev libargon2-dev libffi-dev libgmp-dev
+
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.5.2"
+          cache: false
+          opam-pin: false
+
+      - name: Install the oldest allowed dependencies
+        env:
+          # The solver settings that opam-repository's CI uses for its lower-bounds jobs.
+          OPAMEXTERNALSOLVER: builtin-0install
+          OPAMCRITERIA: +removed,+count[version-lag,solution]
+          OPAMFIXUPCRITERIA: +removed,+count[version-lag,solution]
+          OPAMUPGRADECRITERIA: +removed,+count[version-lag,solution]
+        run: |
+          for file in *.opam drivers/*/*.opam; do
+            opam pin add --no-action --yes --kind=path "$(basename "$file" .opam)" "$(dirname "$file")"
+          done
+          # The glob is unquoted on purpose.
+          opam install --deps-only --assume-depexts --yes $(basename -s .opam ${{ matrix.files }})
+          opam list --columns=name,version
+
+      # For the drivers, the previous step also installed the core packages they need.
+      - name: Build the packages
+        run: opam exec -- dune build --profile release ${{ matrix.build }} @install
 
   s3-driver-overlay:
     needs: select-suite

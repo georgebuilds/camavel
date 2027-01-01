@@ -26,7 +26,9 @@ module Policy : sig
       release adds is not included automatically. *)
 
   val of_algs : alg list -> (t, [ `Empty ]) result
-  (** Accepts only the listed algorithms. [EdDSA] covers both of its names. *)
+  (** Accepts only the listed algorithms. [EdDSA] covers both of its names. With
+      both [RS256] and [PS256], each RSA key must be bound to one of them, see
+      {!Key_set.for_policy}. *)
 
   val allows : t -> alg -> bool
 
@@ -86,6 +88,13 @@ module Key_set : sig
 
   val of_json : Yojson.Safe.t -> (t, string) result
   (** Like {!parse_jwks_json}, and also reports the skipped keys. *)
+
+  val for_policy : Policy.t -> t -> t
+  (** Skips the RSA keys that {!verify_id_token} does not use with this policy,
+      with a reason. When it allows both [RS256] and [PS256], those are keys
+      without an [alg], and keys with the same modulus that are published for
+      both algorithms, also under different key IDs. Any other policy does not
+      skip a key. *)
 end
 
 val parse_jwks_json : Yojson.Safe.t -> (jwks, string) result
@@ -126,9 +135,10 @@ val verify_id_token :
     ["none"] and [HS*] are always refused. A header with [crit], a [kid] that is
     not a string, and a header or payload that repeats a JSON member are
     [Malformed_jwt]. Then verifies the signature with a JWK whose type fits the
-    algorithm, checks [iss], [aud] (+ [azp] for multi-audience),
-    [exp]/[nbf]/[iat] within [clock_skew_s] (default [60.0]), and validates
-    [nonce] via [Eqaf.equal]. *)
+    algorithm. An RSA key that {!Key_set.for_policy} skips does not verify any
+    token, so the result is [Invalid_signature]. Then checks [iss], [aud] (+
+    [azp] for multi-audience), [exp]/[nbf]/[iat] within [clock_skew_s] (default
+    [60.0]), and validates [nonce] via [Eqaf.equal]. *)
 
 (** {1 Test seams}
 

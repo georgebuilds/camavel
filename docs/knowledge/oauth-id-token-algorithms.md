@@ -11,9 +11,13 @@ tags: ["camavel", "oauth", "oidc", "jwks", "security"]
 
 A key and a token match only when the token `alg`, the key type, the curve, and the `alg` of the JWK (when it is present) agree. ECDSA signatures must be the fixed-length `r || s` form of RFC 7518 section 3.4. DER signatures are refused.
 
-`PS256` uses SHA-256 for the message and for MGF1, and a salt of exactly 32 bytes (RFC 7518 section 3.5). `RS256` and `PS256` share the RSA key type, so the `alg` of the JWK is the only thing that binds an RSA key to one of them. A JWK without `alg` can verify both when the policy allows both. Each signature format is still refused under the other name.
+`PS256` uses SHA-256 for the message and for MGF1, and a salt of exactly 32 bytes (RFC 7518 section 3.5). Each signature format is refused under the other name. mirage-crypto does not check the width of the RSA result for a modulus of 8k + 1 bits, such as 2049, so `Jwk_verify` checks it first (RFC 8017 section 8.1.2).
 
-`Ed25519` is the RFC 9864 name for `EdDSA` with an Ed25519 key. Both names read as the `EdDSA` constructor, so a policy, a JWK, and a token can each use either name. A second constructor would let a provider's change of name stop sign-in without a security benefit, because Ed448 keys are not supported and the old name is therefore not ambiguous here.
+`RS256` and `PS256` share the RSA key type, and RFC 8725 section 3.1 requires one algorithm for each key. When a policy allows both, `Key_set.for_policy` therefore skips an RSA key without an `alg`, and a key whose modulus is published for both algorithms under any `kid`. `verify_id_token` applies the same rule, because a caller can pass records that did not come from the parser. A policy with one of the two algorithms, including the default, binds every RSA key by itself and does not skip any. A provider that changes the algorithm needs a separate key with its own `kid`.
+
+`mirage-crypto-pk` before 2.3.0 raises `Invalid_argument` for the signature values 0 and 1. The driver treats that as an invalid signature, so its lower bound can stay at 2.0.0.
+
+`Ed25519` is the RFC 9864 name for `EdDSA` with an Ed25519 key. Both names read as the `EdDSA` constructor, so a token and its JWK can each use either name, and the one `Jwk_verify.EdDSA` entry in a policy covers both. A second constructor would let a provider's change of name stop sign-in without a security benefit, because Ed448 keys are not supported and the old name is therefore not ambiguous here.
 
 ## Policy
 

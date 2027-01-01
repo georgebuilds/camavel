@@ -219,9 +219,24 @@ let ps256_only =
   | Error `Empty -> failwith "empty policy"
 ```
 
-Pass it as `~id_token_policy`, as in the example above. While a provider changes from `RS256` to `PS256`, list both, and remove `RS256` afterwards.
+Pass it as `~id_token_policy`, as in the example above.
 
-`PS256` and `RS256` use the same kind of RSA key, but a signature for one is refused for the other. A key that declares an `alg` only verifies tokens with that algorithm. A key without an `alg` can verify both, if the policy allows both. The `PS256` salt must be 32 bytes, as RFC 7518 requires. `PS384` and `PS512` are not supported.
+`PS256` and `RS256` use the same kind of RSA key, but a signature for one is refused for the other. A key that declares an `alg` only verifies tokens with that algorithm: an `RS256` token that names a `PS256` key fails with `Id_token_verification_failed Invalid_signature`. The `PS256` salt must be 32 bytes, as RFC 7518 requires. `PS384` and `PS512` are not supported.
+
+#### Change a provider from RS256 to PS256
+
+[RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.1) requires that a key is used with one algorithm only. When a policy allows both `RS256` and `PS256`, Camavel therefore does not use:
+
+- an RSA key that does not declare an `alg`;
+- an RSA key that the provider publishes for both algorithms, also when the two entries have different key IDs.
+
+Sign-in with such a key fails with `Token_exchange_failed` and the reason. To change the algorithm:
+
+1. Let the provider publish a separate RSA key for `PS256`, with its own `kid` and `"alg": "PS256"`. The `RS256` key must declare `"alg": "RS256"`.
+2. List both algorithms in the policy, and deploy it before the provider signs with `PS256`.
+3. Remove `RS256` from the policy when the provider does not sign with it any more.
+
+A policy with only one of the two algorithms does not have these requirements. The default policy is one of them, because it does not contain `PS256`.
 
 ### Tokens and keys that are refused
 
@@ -239,7 +254,8 @@ It does not use a provider key that:
 - has a `key_ops` that is not a list of strings, repeats a value, or does not contain `verify`;
 - has the `use` value `sig` together with an encryption or key agreement operation in `key_ops`, such as `encrypt` or `deriveKey`;
 - has a `kid` that is not a string;
-- declares an `alg` that is unsupported or does not fit the key type and curve.
+- declares an `alg` that is unsupported or does not fit the key type and curve;
+- is an RSA key that is not bound to one algorithm, when the policy allows [both `RS256` and `PS256`](#change-a-provider-from-rs256-to-ps256).
 
 The provider's other keys stay available. When a token names a key that the provider publishes but Camavel cannot use, sign-in fails with `Token_exchange_failed` and the reason, for example `RSA key shorter than 2048 bits`. When none of the keys can be used, the error says so and lists the reasons. Camavel caches keys for 5 minutes, so a key that the provider corrects under the same `kid` is used after that time at the latest.
 

@@ -362,9 +362,10 @@ let request_keys t ~seen ~forced jwks_uri =
           ]
       in
       let result =
-        Result.bind
-          (http_get_json t ~headers jwks_uri)
-          Jwk_verify.Key_set.of_json
+        Result.bind (http_get_json t ~headers jwks_uri) (fun json ->
+            Jwk_verify.Key_set.of_json json
+            |> Result.map
+                 (Jwk_verify.Key_set.for_policy t.config.id_token_policy))
       in
       update_key_state t (fun state ->
           {

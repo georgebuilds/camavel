@@ -556,7 +556,7 @@ let signers kb =
     ( PS256,
       "PS256",
       kb.pss_kid,
-      fun claims -> sign_ps256 ~key:kb.rsa_priv ~kid:kb.pss_kid claims );
+      fun claims -> sign_ps256 ~key:kb.pss_priv ~kid:kb.pss_kid claims );
   ]
 
 let every_algorithm = policy_of [ RS256; PS256; ES256; ES384; EdDSA ]
@@ -1130,45 +1130,37 @@ let test_ps256_rejections () =
   let declared alg = rsa_jwk ~alg ~kid pub and untyped = rsa_jwk ~kid pub in
   let ps256 = sign_ps256 ~key ~kid standard_claims in
   let rs256 = sign_rs256 ~key ~kid standard_claims in
+  let only alg = policy_of [ alg ] in
   let both = policy_of [ Jwk_verify.RS256; PS256 ] in
-  let check label keys tok expected =
-    let actual = verify ~policy:both (parse_keys keys) tok in
+  let check ?(policy = only Jwk_verify.PS256) label keys tok expected =
+    let actual = verify ~policy (parse_keys keys) tok in
     match expected with
     | `Accepted -> check_accepted label actual
     | `Refused ->
         check_outcome label (Error Jwk_verify.Invalid_signature) actual
   in
-  (* One RSA key, and a policy that allows both RSA algorithms *)
   check "PS256, key without alg" [ untyped ] ps256 `Accepted;
-  check "RS256, key without alg" [ untyped ] rs256 `Accepted;
-  check "PS256, key for PS256" [ declared "PS256" ] ps256 `Accepted;
-  check "PS256, key for RS256" [ declared "RS256" ] ps256 `Refused;
-  check "RS256, key for PS256" [ declared "PS256" ] rs256 `Refused;
+  check "RS256, key without alg" [ untyped ] rs256 `Accepted
+    ~policy:(only Jwk_verify.RS256);
+  check "PS256, key for PS256" [ declared "PS256" ] ps256 `Accepted ~policy:both;
+  check "RS256, key for RS256" [ declared "RS256" ] rs256 `Accepted ~policy:both;
+  check "PS256, key for RS256" [ declared "RS256" ] ps256 `Refused ~policy:both;
+  check "RS256, key for PS256" [ declared "PS256" ] rs256 `Refused ~policy:both;
   List.iter
     (fun (label, jwk) ->
-      check
-        ("PS256 header, PKCS #1 v1.5 signature, " ^ label)
-        [ jwk ]
-        (sign_rs256 ~alg:"PS256" ~key ~kid standard_claims)
-        `Refused;
-      check
-        ("RS256 header, PSS signature, " ^ label)
-        [ jwk ]
-        (sign_ps256 ~alg:"RS256" ~key ~kid standard_claims)
-        `Refused)
+      let check_header alg tok =
+        List.iter
+          (fun policy -> check ~policy label [ jwk ] tok `Refused)
+          [ only alg; both ]
+      in
+      check_header Jwk_verify.PS256
+        (sign_rs256 ~alg:"PS256" ~key ~kid standard_claims);
+      check_header Jwk_verify.RS256
+        (sign_ps256 ~alg:"RS256" ~key ~kid standard_claims))
     [
-      ("key without alg", untyped);
-      ("key for RS256", declared "RS256");
-      ("key for PS256", declared "PS256");
-    ];
-  (* A provider can publish one kid for both algorithms. *)
-  List.iter
-    (fun keys ->
-      check "PS256, two keys with one kid" keys ps256 `Accepted;
-      check "RS256, two keys with one kid" keys rs256 `Accepted)
-    [
-      [ declared "RS256"; declared "PS256" ];
-      [ declared "PS256"; declared "RS256" ];
+      ("signature of the other format, key without alg", untyped);
+      ("signature of the other format, key for RS256", declared "RS256");
+      ("signature of the other format, key for PS256", declared "PS256");
     ];
   (* Encoding. A 2048-bit key leaves room for at most 222 bytes of salt. *)
   List.iter
@@ -1218,8 +1210,182 @@ let test_ps256_rejections () =
     (fun alg ->
       refused
         (alg ^ " header, PSS signature")
-        (sign_ps256 ~alg ~key ~kid:kb.pss_kid standard_claims))
+        (sign_ps256 ~alg ~key:kb.pss_priv ~kid:kb.pss_kid standard_claims))
     [ "ES256"; "ES384"; "EdDSA"; "Ed25519" ]
+
+let big_endian ~size z =
+  let bits = Z.to_bits z in
+  String.init size (fun i ->
+      let j = size - 1 - i in
+      if j < String.length bits then bits.[j] else '\x00')
+
+(* With a 2049-bit modulus the signature is a byte longer than the encoded
+   message, so the RSA result can be too large for it. *)
+let test_pss_result_width () =
+  ignore (Oauth_mock_server.generate_keys ());
+  let limit = Z.(shift_left one 2048) in
+  (* A modulus far above the limit, so that the loop below ends quickly. *)
+  let rec generate () =
+    let key = Mirage_crypto_pk.Rsa.generate ~bits:2049 () in
+    if Z.(gt key.n (limit + shift_left one 2047)) then key else generate ()
+  in
+  let key = generate () in
+  let pub = Mirage_crypto_pk.Rsa.pub_of_priv key in
+  let message = "signing input" in
+  let module Pss = Mirage_crypto_pk.Rsa.PSS (Digestif.SHA256) in
+  let sign_raw encoded = big_endian ~size:257 Z.(powm encoded key.d key.n) in
+  let rec encoded_message suitable =
+    let signature = Pss.sign ~key (`Message message) in
+    let value =
+      String.fold_left
+        (fun acc c -> Z.(add (shift_left acc 8) (of_int (Char.code c))))
+        Z.zero signature
+    in
+    let encoded = Z.(powm value pub.e pub.n) in
+    if suitable encoded then encoded else encoded_message suitable
+  in
+  let verify signature =
+    Jwk_verify.For_tests.verify_signature ~alg:Jwk_verify.PS256
+      ~signing_input:message ~signature
+      { kid = None; alg = None; key = `Rsa pub }
+  in
+  (* The widest value that fits has all 2048 bits. *)
+  let signature = sign_raw (encoded_message (fun e -> Z.numbits e = 2048)) in
+  Alcotest.(check bool) "a full encoded message" true (verify signature);
+  let encoded = encoded_message (fun e -> Z.(lt (e + limit) pub.n)) in
+  Alcotest.(check bool) "a smaller one" true (verify (sign_raw encoded));
+  Alcotest.(check bool)
+    "the same bytes after a leading 1" false
+    (verify (sign_raw Z.(encoded + limit)));
+  Alcotest.(check bool)
+    "without the first byte" false
+    (verify (String.sub signature 1 256));
+  Alcotest.(check bool) "with one more byte" false (verify ("\x00" ^ signature))
+
+(* mirage-crypto-pk before 2.3.0 raises for 0 and 1 instead of refusing them. *)
+let test_small_rsa_signatures () =
+  let kb = Oauth_mock_server.generate_keys () in
+  let pub = Mirage_crypto_pk.Rsa.pub_of_priv kb.rsa_priv in
+  List.iter
+    (fun (alg, name) ->
+      List.iter
+        (fun value ->
+          Alcotest.(check bool)
+            (Printf.sprintf "%s signature %d" name value)
+            false
+            (Jwk_verify.For_tests.verify_signature ~alg ~signing_input:"input"
+               ~signature:(big_endian ~size:256 (Z.of_int value))
+               { kid = None; alg = None; key = `Rsa pub }))
+        [ 0; 1; 2 ])
+    [ (Jwk_verify.RS256, "RS256"); (PS256, "PS256") ]
+
+let no_alg_reason =
+  "RSA key without an alg, but the policy allows RS256 and PS256"
+
+let two_algs_reason = "RSA key published for more than one algorithm"
+
+let test_one_algorithm_for_each_rsa_key () =
+  let open Oauth_mock_server in
+  let kb = generate_keys () in
+  let pub = Mirage_crypto_pk.Rsa.pub_of_priv in
+  let jwk ?alg kid key = rsa_jwk ?alg ~kid (pub key) in
+  let rs256 kid = sign_rs256 ~key:kb.rsa_priv ~kid standard_claims in
+  let ps256 ?(key = kb.rsa_priv) kid = sign_ps256 ~key ~kid standard_claims in
+  let both = policy_of [ Jwk_verify.RS256; PS256 ] in
+  (* [usable] are the key IDs that stay, and [reasons] belong to the others. *)
+  let check label ?(policy = both) keys ~usable ~reasons tokens =
+    let set =
+      Result.get_ok
+        (Jwk_verify.Key_set.of_json (`Assoc [ ("keys", `List keys) ]))
+    in
+    let limited = Jwk_verify.Key_set.for_policy policy set in
+    Alcotest.(check (list (option string)))
+      (label ^ ": usable")
+      (List.map Option.some usable)
+      (List.map (fun (k : Jwk_verify.jwk) -> k.kid) limited.usable);
+    Alcotest.(check (list (pair (option string) string)))
+      (label ^ ": skipped")
+      (List.map (fun (kid, reason) -> (Some kid, reason)) reasons)
+      (List.map
+         (fun (s : Jwk_verify.Key_set.skipped) -> (s.kid, s.reason))
+         limited.skipped);
+    (* The records go straight to the verifier here, which must decide alike. *)
+    List.iter
+      (fun (name, tok, accepted) ->
+        let label = label ^ ": " ^ name in
+        let actual = verify ~policy set.usable tok in
+        if accepted then check_accepted label actual
+        else check_outcome label (Error Jwk_verify.Invalid_signature) actual)
+      tokens
+  in
+  check "no alg"
+    [ jwk "a" kb.rsa_priv ]
+    ~usable:[]
+    ~reasons:[ ("a", no_alg_reason) ]
+    [ ("RS256", rs256 "a", false); ("PS256", ps256 "a", false) ];
+  List.iter
+    (fun (first, second) ->
+      check "one key, two IDs"
+        [ jwk ~alg:first "a" kb.rsa_priv; jwk ~alg:second "b" kb.rsa_priv ]
+        ~usable:[]
+        ~reasons:[ ("a", two_algs_reason); ("b", two_algs_reason) ]
+        [
+          ("RS256 a", rs256 "a", false);
+          ("RS256 b", rs256 "b", false);
+          ("PS256 a", ps256 "a", false);
+          ("PS256 b", ps256 "b", false);
+        ];
+      check "one key, one ID"
+        [ jwk ~alg:first "a" kb.rsa_priv; jwk ~alg:second "a" kb.rsa_priv ]
+        ~usable:[]
+        ~reasons:[ ("a", two_algs_reason); ("a", two_algs_reason) ]
+        [ ("RS256", rs256 "a", false); ("PS256", ps256 "a", false) ])
+    [ ("RS256", "PS256"); ("PS256", "RS256") ];
+  (* Another entry of the same key that does not name an algorithm does not
+     conflict. It is skipped alone. *)
+  check "declared once"
+    [ jwk ~alg:"PS256" "a" kb.rsa_priv; jwk "b" kb.rsa_priv ]
+    ~usable:[ "a" ]
+    ~reasons:[ ("b", no_alg_reason) ]
+    [ ("PS256 a", ps256 "a", true); ("PS256 b", ps256 "b", false) ];
+  check "declared twice alike"
+    [ jwk ~alg:"RS256" "a" kb.rsa_priv; jwk ~alg:"RS256" "b" kb.rsa_priv ]
+    ~usable:[ "a"; "b" ] ~reasons:[]
+    [ ("RS256 a", rs256 "a", true); ("RS256 b", rs256 "b", true) ];
+  (* Separate keys are the supported way to change the algorithm. *)
+  List.iter
+    (fun second ->
+      check "two keys"
+        [
+          jwk ~alg:"RS256" "a" kb.rsa_priv; jwk ~alg:"PS256" second kb.pss_priv;
+        ]
+        ~usable:[ "a"; second ] ~reasons:[]
+        [
+          ("RS256", rs256 "a", true);
+          ("PS256", ps256 ~key:kb.pss_priv second, true);
+        ])
+    [ "b"; "a" ];
+  (* A policy with one RSA algorithm binds every key by itself. *)
+  List.iter
+    (fun (label, policy, allowed_rs256) ->
+      let tokens kid =
+        if allowed_rs256 then [ ("RS256", rs256 kid, true) ]
+        else [ ("PS256", ps256 kid, true) ]
+      in
+      check (label ^ ", no alg") ~policy
+        [ jwk "a" kb.rsa_priv ]
+        ~usable:[ "a" ] ~reasons:[] (tokens "a");
+      check
+        (label ^ ", one key for both")
+        ~policy
+        [ jwk ~alg:"RS256" "a" kb.rsa_priv; jwk ~alg:"PS256" "b" kb.rsa_priv ]
+        ~usable:[ "a"; "b" ] ~reasons:[]
+        (tokens (if allowed_rs256 then "a" else "b")))
+    [
+      ("default policy", Jwk_verify.Policy.default, true);
+      ("RS256 policy", policy_of [ Jwk_verify.RS256 ], true);
+      ("PS256 policy", policy_of [ Jwk_verify.PS256; ES256 ], false);
+    ]
 
 let test_ed25519_name () =
   let open Oauth_mock_server in
@@ -1730,6 +1896,43 @@ let publish mock keys =
 
 let unknown_kid kid =
   Printf.sprintf "OIDC ID-token verification failed: Unknown JWK kid %S" kid
+
+let test_rsa_keys_for_both_algorithms t =
+  let client =
+    t.client ~id_token_policy:(policy_of [ Jwk_verify.RS256; PS256 ]) ()
+  in
+  let keys = Oauth_mock_server.signing_keys t.mock in
+  let jwk ?alg kid key =
+    Oauth_mock_server.rsa_jwk ?alg ~kid (Mirage_crypto_pk.Rsa.pub_of_priv key)
+  in
+  let refused kid reason =
+    Printf.sprintf
+      "OAuth token exchange failed: The provider publishes signing key %S, but \
+       Camavel cannot use it (%s)"
+      kid reason
+  in
+  check_text "RS256 with separate keys" signed_in (t.sign_in client);
+  check_text "PS256 with separate keys" signed_in (t.sign_in ~alg:`PS256 client);
+  t.requests "separate keys" 1;
+  let good = List.nth (Oauth_mock_server.jwks_of_bundle keys) 1 in
+  List.iter
+    (fun (label, jwks, reason) ->
+      publish t.mock (good :: jwks);
+      t.advance 301.0;
+      check_text label (refused keys.rsa_kid reason) (t.sign_in client);
+      t.requests label 1;
+      (* The key is published, so another request would not help. *)
+      check_text label (refused keys.rsa_kid reason) (t.sign_in client);
+      t.requests (label ^ " again") 0)
+    [
+      ("no alg", [ jwk keys.rsa_kid keys.rsa_priv ], no_alg_reason);
+      ( "one key under two IDs",
+        [
+          jwk ~alg:"RS256" keys.rsa_kid keys.rsa_priv;
+          jwk ~alg:"PS256" "other" keys.rsa_priv;
+        ],
+        two_algs_reason );
+    ]
 
 let test_forbidden_token_needs_no_keys t =
   let client = t.client ~id_token_policy:(policy_of [ Jwk_verify.ES384 ]) () in
@@ -2433,6 +2636,12 @@ let () =
             test_rsa_published_vectors;
           Alcotest.test_case "PS256 and RS256 are not interchangeable" `Quick
             test_ps256_rejections;
+          Alcotest.test_case "PSS result wider than the encoded message" `Quick
+            test_pss_result_width;
+          Alcotest.test_case "RSA signature values 0 and 1" `Quick
+            test_small_rsa_signatures;
+          Alcotest.test_case "One algorithm for each RSA key" `Quick
+            test_one_algorithm_for_each_rsa_key;
           Alcotest.test_case "Ed25519 and EdDSA name the same algorithm" `Quick
             test_ed25519_name;
         ] );
@@ -2460,6 +2669,9 @@ let () =
         [
           Loopback_case.test_case "A forbidden token needs no keys" `Quick
             (with_key_requests test_forbidden_token_needs_no_keys);
+          Loopback_case.test_case "RSA keys when both algorithms are allowed"
+            `Quick
+            (with_key_requests test_rsa_keys_for_both_algorithms);
           Loopback_case.test_case "A key set without usable keys" `Quick
             (with_key_requests test_no_usable_keys);
           Loopback_case.test_case "A published key that cannot be used" `Quick

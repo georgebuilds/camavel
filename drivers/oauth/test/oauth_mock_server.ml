@@ -22,8 +22,9 @@ let big_endian_bytes_of_z z =
 
 type key_bundle = {
   rsa_kid : string;
-  pss_kid : string;
   rsa_priv : Mirage_crypto_pk.Rsa.priv;
+  pss_kid : string;
+  pss_priv : Mirage_crypto_pk.Rsa.priv;
   ec_kid : string;
   ec_priv : Mirage_crypto_ec.P256.Dsa.priv;
   ec_pub : Mirage_crypto_ec.P256.Dsa.pub;
@@ -44,13 +45,15 @@ let ensure_rng () =
 let generate_keys ?(suffix = "v1") () =
   ensure_rng ();
   let rsa_priv = Mirage_crypto_pk.Rsa.generate ~bits:2048 () in
+  let pss_priv = Mirage_crypto_pk.Rsa.generate ~bits:2048 () in
   let ec_priv, ec_pub = Mirage_crypto_ec.P256.Dsa.generate () in
   let p384_priv, p384_pub = Mirage_crypto_ec.P384.Dsa.generate () in
   let ed_priv, ed_pub = Mirage_crypto_ec.Ed25519.generate () in
   {
     rsa_kid = "rsa-" ^ suffix;
-    pss_kid = "pss-" ^ suffix;
     rsa_priv;
+    pss_kid = "pss-" ^ suffix;
+    pss_priv;
     ec_kid = "ec-" ^ suffix;
     ec_priv;
     ec_pub;
@@ -87,7 +90,6 @@ let rsa_jwk ?alg ~kid (pub : Mirage_crypto_pk.Rsa.pub) =
     @ match alg with Some a -> [ ("alg", `String a) ] | None -> [])
 
 let jwks_of_bundle kb =
-  let rsa_pub = Mirage_crypto_pk.Rsa.pub_of_priv kb.rsa_priv in
   let ec_octets =
     Mirage_crypto_ec.P256.Dsa.pub_to_octets ~compress:false kb.ec_pub
   in
@@ -118,11 +120,13 @@ let jwks_of_bundle kb =
       ]
   in
   [
-    rsa_jwk ~alg:"RS256" ~kid:kb.rsa_kid rsa_pub;
+    rsa_jwk ~alg:"RS256" ~kid:kb.rsa_kid
+      (Mirage_crypto_pk.Rsa.pub_of_priv kb.rsa_priv);
     ec_jwk;
     p384_jwk ~kid:kb.p384_kid kb.p384_pub;
     ed_jwk;
-    rsa_jwk ~alg:"PS256" ~kid:kb.pss_kid rsa_pub;
+    rsa_jwk ~alg:"PS256" ~kid:kb.pss_kid
+      (Mirage_crypto_pk.Rsa.pub_of_priv kb.pss_priv);
   ]
 
 let jwks_json_of_keys bundles =
@@ -378,7 +382,7 @@ let start ~sw ~net ~clock ~client_id ~client_secret () =
                         sign_rs256 ~key:active.rsa_priv ~kid:active.rsa_kid
                           claims
                     | `PS256 ->
-                        sign_ps256 ~key:active.rsa_priv ~kid:active.pss_kid
+                        sign_ps256 ~key:active.pss_priv ~kid:active.pss_kid
                           claims
                     | `ES256 ->
                         sign_es256 ~key:active.ec_priv ~kid:active.ec_kid claims

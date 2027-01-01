@@ -21,7 +21,7 @@ Camavel follows pre-1.0 Semantic Versioning across all eighteen opam packages, w
 ### Added
 
 - `camavel_driver_oauth` verifies `ES384` ID tokens with P-384 keys, so sign-in keeps working when a provider moves away from P-256. The algorithms accepted by default are now `RS256`, `ES256`, `ES384`, and `EdDSA`.
-- `camavel_driver_oauth` verifies `PS256` ID tokens when the provider's `id_token_policy` lists `Jwk_verify.PS256`. It is not in the default policy. See [Accept PS256](docs/guide/oauth-social-login.md#accept-ps256).
+- `camavel_driver_oauth` verifies `PS256` ID tokens when the provider's `id_token_policy` lists `Jwk_verify.PS256`. It is not in the default policy. When a policy lists both `RS256` and `PS256`, each RSA key must declare its `alg`, and one key cannot be published for both. `Jwk_verify.Key_set.for_policy` reports the keys that this excludes. See [Accept PS256](docs/guide/oauth-social-login.md#accept-ps256).
 - `camavel_driver_oauth` accepts `Ed25519`, the RFC 9864 name for `EdDSA` with an Ed25519 key, in tokens and provider keys. Both names mean the same algorithm, also in a policy.
 - `Provider.google` and `Provider.oidc_discover` accept `?id_token_policy`, which limits the ID token algorithms of one provider. Without it, all four default algorithms stay accepted. See [Limit the algorithms of a provider](docs/guide/oauth-social-login.md#limit-the-algorithms-of-a-provider).
 - `Jwk_verify.Key_set.of_json` reports why each provider key was skipped, and `Jwk_verify.precheck_token` makes the token checks that do not need a key.

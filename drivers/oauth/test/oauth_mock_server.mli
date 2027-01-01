@@ -5,8 +5,9 @@
 
 type key_bundle = {
   rsa_kid : string;
-  pss_kid : string;  (** Publishes [rsa_priv] a second time, for [PS256]. *)
   rsa_priv : Mirage_crypto_pk.Rsa.priv;
+  pss_kid : string;
+  pss_priv : Mirage_crypto_pk.Rsa.priv;  (** For [PS256]. *)
   ec_kid : string;
   ec_priv : Mirage_crypto_ec.P256.Dsa.priv;
   ec_pub : Mirage_crypto_ec.P256.Dsa.pub;

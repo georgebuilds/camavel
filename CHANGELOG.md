@@ -39,6 +39,7 @@ Camavel follows pre-1.0 Semantic Versioning across all eighteen opam packages, w
 
 ### Changed
 
+- The bundled `compose.prod.yaml` uses `caddy:2.11-alpine` instead of `caddy:2.9-alpine`, so new applications support X25519MLKEM768 key exchange between the browser and Caddy. Existing applications keep their image until you change it. Caddy 2.11 limits request headers to 16 KiB and removes those with `_` or `.` in the name. See [Update Caddy in an existing application](docs/cookbook/production-caddy-docker.md#6-update-caddy-in-an-existing-application).
 - `camavel_driver_oauth` skips a provider key that it cannot use and keeps the provider's other keys available. Before, one malformed RSA, P-256, or Ed25519 key stopped sign-in for the whole provider. The sign-in error names the reason when a token needs a skipped key, or when the provider does not publish any usable key.
 - `camavel_driver_oauth` checks the algorithm of an ID token before it requests the provider's keys, shares one request between concurrent callbacks, and requests the keys again for a new key ID at most once in 30 seconds for each client. Create one `Oauth_client` for each provider and keep it, because the client holds the key cache.
 - `camavel_socialite` depends directly on `logs` (0.7.0 or later), which `camavel_http` already installs through `camavel_db`.

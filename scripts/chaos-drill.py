@@ -383,7 +383,7 @@ services:
       - chaos_internal
 
   caddy:
-    image: caddy:2.9-alpine
+    image: caddy:2.11-alpine
     depends_on:
       web_blue:
         condition: service_started
@@ -1128,7 +1128,7 @@ services:
       - chaos_internal
 
   caddy:
-    image: caddy:2.9-alpine
+    image: caddy:2.11-alpine
     depends_on:
       web:
         condition: service_started

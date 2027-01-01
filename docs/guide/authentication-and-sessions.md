@@ -262,7 +262,15 @@ If you encrypted the raw bytes from `Totp.secret_to_raw_bytes`, do not look at t
 
 A writer that replaces the secret in an existing row must always set the column too. The old release does not do this, so insert a new row for each enrolment while it can still run.
 
-If you then convert the earlier rows, change the secret and the format in one statement that applies only if the row still has the encrypted value that you read. Keep the same secret bytes, the original algorithm, digits, and period, and the last used step. Without a format column, you can only convert all rows while sign-in and enrolment are stopped, before the first row is written in the new form.
+If you then convert the earlier rows, change the secret and the format in one statement that applies only if the row still has the format and the encrypted value that you read. Otherwise, the conversion could overwrite a secret that the user replaced in the meantime. For example, with the columns `secret_format` and `secret`:
+
+```sql
+UPDATE totp_enrolments
+SET secret = :converted, secret_format = 'v1'
+WHERE id = :id AND secret_format = 'raw' AND secret = :read_value;
+```
+
+If it does not change a row, read the row again and do not write the earlier value. Keep the same secret bytes, the original algorithm, digits, and period, and the last used step. Without a format column, you can only convert all rows while sign-in and enrolment are stopped, before the first row is written in the new form.
 
 ### Offer SHA-256
 

@@ -11,7 +11,7 @@ tags: ["camavel", "authentication", "totp", "security"]
 
 - `Totp.legacy_config` (SHA-1, 6 digits, 30 seconds, window 1) is the meaning of a stored secret without a configuration. It is written out separately from `Totp.default_config`. Neither may change: applications omit `?config` when they verify a stored secret, so another default would stop those users from signing in.
 - `of_storage` reads a Base32 secret alone as `legacy_config`, so rows that used the default settings do not need a migration. A secret alone does not show its settings, so an application that used others must keep its own reader for those rows or rewrite them in the `v1` form. Base32 does not contain `:`, so the two forms cannot be confused.
-- Raw secret bytes need a format column. They can start with `v1:`, so their content does not show the format. The guide describes the rollout.
+- Raw secret bytes need a format column. They can start with `v1:`, so their content does not show the format. A writer that replaces a secret sets the column in the same statement. A conversion of earlier rows compares the format and the ciphertext that it read, so that it cannot overwrite a secret that was replaced in the meantime. The guide describes the rollout.
 - `of_storage` accepts only the exact text that `to_storage` writes for `v1`. Errors are fixed values without any part of the stored text, because it contains the secret.
 - A reader from before 0.4.0 cannot read `v1`. After the first `v1` row is written, every release must have the new reader, also one that is rolled back to.
 - `of_storage` does not check the length of a secret, because a limit would lock out users with a short imported one. `generate_secret` creates at least 16 bytes.

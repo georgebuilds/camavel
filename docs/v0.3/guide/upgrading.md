@@ -140,20 +140,48 @@ Code that matches every case of `Jwk_verify.verify_error` needs a new case, for 
 
 **What you see:** the provider constructor returns an error, or `create` raises `Invalid_argument` with both providers in the message. See [Give each provider its own name](/v0.3/guide/oauth-social-login#give-each-provider-its-own-name) for the cases that Camavel cannot detect.
 
-**What to do:**
+**What to do:** if the provider is Google or GitHub itself, use `Provider.google` or `Provider.github`. The name stays the same. Every other provider needs its own name, also GitHub Enterprise next to github.com. Then correct the stored accounts. `oauth_identities` does not contain the issuer, so first decide which case you have.
 
-- If the provider is Google or GitHub itself, use `Provider.google` or `Provider.github`. The name and the stored accounts stay the same. For GitHub Enterprise next to github.com, give the Enterprise provider its own name.
-- If only one other provider used the name, choose a new name and move its accounts while the application is stopped. For `oauth_identities`:
+Stop all instances of the application before you change the rows, so that a sign-in that is still in progress cannot write one. Start only instances with the new names afterwards.
+
+##### The name always belonged to one provider
+
+Use this case only if you know that the name had the same issuer on every instance, for the whole time. Then all rows belong to that provider, and you can move them to its new name:
 
 ```sql
-UPDATE oauth_identities SET provider = 'acme' WHERE provider = 'google';
+UPDATE oauth_identities SET provider = 'acme'
+WHERE provider = 'google'
+  AND NOT EXISTS (SELECT 1 FROM oauth_identities WHERE provider = 'acme');
 ```
 
-- If two providers used the same name, their accounts are mixed, and the table does not show which provider a row came from. Give one of them a new name. Then compare each `provider_user_id` with the users in both providers, and change `provider` only for the rows that belong to the renamed one. If a subject exists at both providers, two people could have used one account. Review that account before you keep the link.
+If it does not change any row although there are accounts, the new name already has rows. Choose another name.
 
-::: danger Move the accounts before you start the application with the new name
-Accounts stay under the old name until you change `provider`. If `google` was the name of another provider and you then configure the real Google, a Google user whose ID equals a stored one signs in to the account of another person. The same applies to each name that you give to a different provider. Stop social sign-in, change the rows, and then start the application with the new names.
-:::
+##### The name belonged to two providers, or you are not sure
+
+The same subject can exist at both providers, and both people could then use one account. A row does not show who that was. The date, the email address, and a list of the provider's users cannot prove it either. This also applies if you now remove one of the two providers.
+
+Disable all rows with that name, and end the sessions of their users. The first statement is for the `sessions` table of the starters:
+
+```sql
+BEGIN;
+DELETE FROM sessions WHERE user_id IN
+  (SELECT user_id FROM oauth_identities WHERE provider = 'google');
+UPDATE oauth_identities SET provider = 'disabled-google'
+WHERE provider = 'google';
+COMMIT;
+```
+
+Never give a provider the name `disabled-google`. The users keep their accounts, but must prove their identity in another way and link the provider again:
+
+1. The user signs in with a password, or resets it with a link to the verified email address of the account. This also works for an account that was created by social sign-in.
+2. The user links the provider with `Link_existing_account`.
+3. You delete the disabled row of that user.
+
+With `Auto_link_verified_only`, a provider sign-in with the same verified email address links the account without the first step. Use `Require_explicit_link` until the disabled rows are gone, unless you trust the email addresses of each provider.
+
+Enable a row again only with a record from the time of the link that names the issuer, the subject, and the account, for example in an audit log. If two people used one account, decide with its owner what happens to the data.
+
+If you go back to an earlier release, keep social sign-in with these providers off. With the old names, it would mix the accounts again.
 
 #### Keys with the same key ID
 
@@ -173,13 +201,16 @@ Accounts stay under the old name until you change `provider`. If `google` was th
 **What you see:** earlier releases stored the ID without the outer whitespace, and now the exact value is used. An affected user gets a new, empty account, or an error that asks them to sign in first because the email address exists. The log has a warning for each such sign-in. It names the provider and does not contain the ID. If the two `sub` values are different, or the ID token cannot be read, sign-in fails with `Userinfo_failed`. Tests that use a made-up `id_token` need one with a matching `sub`.
 
 ::: danger An account with a shortened ID can open for another person
-The stored ID can be the exact ID of a different user of the provider. For example, an account stored as `4711` for the user ` 4711` opens for the user `4711`. Earlier releases had the same problem, and the upgrade does not correct the stored rows. If your provider has IDs with outer whitespace, get the exact IDs from its user list, and correct the accounts while the application is stopped, before you start `0.4.0`.
+The stored ID can be the exact ID of a different user. For example, an account stored as `4711` for the user ` 4711` opens for the user `4711`. The warning in the log appears only when the user ` 4711` signs in, which can be later. Check the provider before you start `0.4.0`, and keep it off until its accounts are correct.
 :::
 
-**How to find an affected account:** the stored rows do not show that an ID was shortened, so the user list of the provider is the only way before the upgrade. After the upgrade, this query lists the new identities together with the earlier account. It is for PostgreSQL:
+**How to find an affected account:** the stored rows do not show that an ID was shortened. Look in the user list of the provider for IDs with outer whitespace. If there are none, and there were none before, you do not need to do anything. Otherwise, look for the shortened form of each one in `provider_user_id`.
+
+If `0.4.0` has already run with the provider, this query also lists the new identities together with the earlier account. It is for PostgreSQL:
 
 ```sql
-SELECT fresh.provider, fresh.user_id AS new_user, earlier.user_id AS earlier_user
+SELECT fresh.provider, fresh.id AS new_identity, fresh.user_id AS new_user,
+       earlier.id AS earlier_identity, earlier.user_id AS earlier_user
 FROM oauth_identities AS fresh
 LEFT JOIN oauth_identities AS earlier
   ON earlier.provider = fresh.provider
@@ -187,26 +218,31 @@ LEFT JOIN oauth_identities AS earlier
 WHERE fresh.provider_user_id <> trim(fresh.provider_user_id, E' \t\n\f\r');
 ```
 
-For SQLite, replace `E' \t\n\f\r'` with `' ' || char(9, 10, 12, 13)`. If an application uses `camavel_socialite`, use its own table. An identity without an earlier account does not need a correction.
-
-A user whose sign-in was refused is not in the result. When the log has a warning, look for IDs with outer whitespace in the user list of the provider, and compare them with the stored ones.
+For SQLite, replace `E' \t\n\f\r'` with `' ' || char(9, 10, 12, 13)`. If an application uses `camavel_socialite`, use its own table. An identity without an earlier account does not need a correction. A user whose sign-in was refused is not in the result.
 
 **How to correct it:**
 
-1. Check in the user list of the provider that only one user has this ID when you ignore outer whitespace. If there are two, both could have used the earlier account. Decide who owns it before you continue.
-2. If the user has a new account, move the data that you want to keep to the earlier one.
-3. Give the earlier identity the exact ID, in one transaction. The first statement removes the new identity, if there is one:
+1. Stop all instances of the application, so that a sign-in that is still in progress, or an earlier release, cannot read or write a row.
+2. For each affected row, check that the provider has, and had, only one user with this ID when you ignore outer whitespace. If there is or was another one, or you cannot find out, the row does not show whose account it is. Change its `provider` to a name that you never use, such as `disabled-acme`, and let the user prove their identity as described in [Provider names](#the-name-belonged-to-two-providers-or-you-are-not-sure).
+3. If the user has a new account, move the data that you want to keep to the earlier one.
+4. Give the earlier identity the exact ID, in one transaction. Leave out the `DELETE` if there is not a new identity:
 
 ```sql
 BEGIN;
 DELETE FROM oauth_identities
-WHERE provider = 'acme' AND provider_user_id = ' 4711';
+WHERE id = '<new identity>'
+  AND provider = 'acme' AND provider_user_id = ' 4711';
 UPDATE oauth_identities SET provider_user_id = ' 4711'
-WHERE provider = 'acme' AND provider_user_id = '4711';
+WHERE id = '<earlier identity>'
+  AND provider = 'acme' AND provider_user_id = '4711';
 COMMIT;
 ```
 
-If you go back to an earlier release, it looks for the shortened ID again and does not find a corrected row.
+Each statement must change exactly one row. If not, use `ROLLBACK` instead of `COMMIT`, and read the rows again.
+
+5. Start only instances with `0.4.0`.
+
+**If you go back to an earlier release:** keep the provider off. An earlier release shortens the ID again, so the user ` 4711` would not find the corrected row, and could open the account of the user `4711`.
 
 ## 2. Refreshing switch lockfiles while preserving six-way parity
 

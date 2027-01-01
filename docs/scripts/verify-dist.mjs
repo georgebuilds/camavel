@@ -80,6 +80,7 @@ const REQUIRED_FILES = [
   'guide/workflows.html',
   'guide/deployment-and-operations.html',
   'guide/upgrading.html',
+  'guide/correct-social-accounts.html',
   'concepts/index.html',
   'concepts/eio-env-and-tx.html',
   'concepts/architecture.html',

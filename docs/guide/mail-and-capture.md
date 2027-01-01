@@ -153,8 +153,8 @@ To send through an SMTP relay with verified TLS:
 2. Add `camavel_driver_smtp` and `camavel_driver_tls` to the `libraries` in `app/dune`, and to the `depends` of your package in `dune-project`:
 
    ```dune
-   (camavel_driver_smtp (and (>= 0.3.0) (< 0.4.0)))
-   (camavel_driver_tls (and (>= 0.3.0) (< 0.4.0)))
+   (camavel_driver_smtp (and (>= 0.4.0) (< 0.5.0)))
+   (camavel_driver_tls (and (>= 0.4.0) (< 0.5.0)))
    ```
 
 3. Replace `app/mail/mail_transport.ml`. The web server, the worker, and the scheduler all use this function:

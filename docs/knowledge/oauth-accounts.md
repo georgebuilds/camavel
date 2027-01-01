@@ -16,7 +16,7 @@ A subject is a case-sensitive string, and OpenID Connect Core section 5.3.2 requ
 - A subject that is only whitespace is refused like an empty one. A provider does not identify a person with it, and earlier releases refused it in both places.
 - Outer whitespace is accepted, because the specification allows it. It causes a warning without the value, so that an operator can find accounts that an earlier release stored without the whitespace. There is not a fallback to the trimmed value, because it would again join two users.
 - `camavel_driver_oauth` takes the OIDC user from the ID token alone, so it does not have two subjects to compare. Without ID tokens it reads `id` from the UserInfo response.
-- `camavel_socialite` takes the user from the UserInfo response. With `Standard_oidc`, it compares `sub` with the ID token when there is one, without verifying the signature: the token comes from the token endpoint over TLS (section 3.1.3.7, step 6). An unreadable token is refused, because the comparison is mandatory. So is an `id_token` member that is empty, `null`, or not a string. `Token.t` cannot tell it from a missing one, so `exchange_code` checks the response first.
+- `camavel_socialite` takes the user from the UserInfo response. With `Standard_oidc`, it compares `sub` with the ID token when there is one, without verifying the signature: the token comes from the token endpoint over TLS (section 3.1.3.7, step 6). A token without a single, readable string `sub` is refused, because the comparison is mandatory. So is an `id_token` member that is empty, `null`, or not a string. `Token.t` cannot tell it from a missing one, so `exchange_code` checks the response first.
 - Both subjects must be strings that are not repeated. Readers disagree about which of two equal names counts. Without an ID token, `camavel_socialite` accepts a whole number for `sub`, for compatibility with providers that only have a UserInfo endpoint. GitHub IDs have their own reader and did not change.
 - `camavel_socialite` needs `logs` as a direct dependency for the warning. `camavel_db` already installs it, so the set of installed packages did not change.
 
@@ -31,7 +31,7 @@ A subject is a case-sensitive string, and OpenID Connect Core section 5.3.2 requ
 
 ## Accounts stored by earlier releases
 
-Camavel cannot correct these rows, because the table does not show which ones are wrong. The upgrade page has the steps.
+Camavel cannot correct these rows, because the table does not show which ones are wrong. `docs/guide/correct-social-accounts.md` has the steps. Its SQLite scripts start with `.bail on`, and the command keeps `-bail`, because without either one SQLite continues after an error and can store a part of the changes.
 
 - Rows under a name that two providers used can belong to either one. Dates, email addresses, user lists, and old sign-in logs do not prove which. A subject is unique only within its issuer, and a log shows the account that the lookup opened, not its owner. Such rows are disabled with an unused provider name, and are not enabled again. The person proves control of the account and of the provider user, and links them with a new row. Rows can be moved to a new name only when the name had one issuer for the whole time.
 - The new name must be unused, in every configuration and in the table. Otherwise the rows would open accounts for the users of an active provider.

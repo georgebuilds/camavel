@@ -595,10 +595,8 @@
           "Camavel_socialite",
           "Pkce",
           "Provider",
-          "Provider_names",
           "Token",
-          "User",
-          "User_id"
+          "User"
         ],
         "moduleLinks": [
           {
@@ -614,20 +612,12 @@
             "apiHref": "/api/camavel_socialite/Camavel_socialite/Provider/index.html"
           },
           {
-            "name": "Provider_names",
-            "apiHref": "/api/camavel_socialite/Camavel_socialite/index.html"
-          },
-          {
             "name": "Token",
             "apiHref": "/api/camavel_socialite/Camavel_socialite/Token/index.html"
           },
           {
             "name": "User",
             "apiHref": "/api/camavel_socialite/Camavel_socialite/User/index.html"
-          },
-          {
-            "name": "User_id",
-            "apiHref": "/api/camavel_socialite/Camavel_socialite/index.html"
           }
         ],
         "executables": []
@@ -1383,9 +1373,7 @@
           "Oauth_client",
           "Oauth_identities",
           "Pkce",
-          "Provider",
-          "Provider_names",
-          "Trusted_audiences"
+          "Provider"
         ],
         "moduleLinks": [
           {
@@ -1411,14 +1399,6 @@
           {
             "name": "Provider",
             "apiHref": "/api/camavel_driver_oauth/Camavel_driver_oauth/Provider/index.html"
-          },
-          {
-            "name": "Provider_names",
-            "apiHref": "/api/camavel_driver_oauth/Camavel_driver_oauth/index.html"
-          },
-          {
-            "name": "Trusted_audiences",
-            "apiHref": "/api/camavel_driver_oauth/Camavel_driver_oauth/index.html"
           }
         ],
         "executables": []

@@ -278,6 +278,12 @@ const SECTIONS = [
         description:
           'Application upgrade checklists, six-way .opam.locked parity refresh, lockstep OCaml and Melange compiler upgrades, migration/contract verification, and annotated release tag cutting.',
       },
+      {
+        rel: 'guide/correct-social-accounts.md',
+        title: 'Correct social sign-in accounts',
+        description:
+          'For upgrades to 0.4.0 only: move, disable, or correct stored social sign-in accounts after a shared provider name or a shortened user ID, with PostgreSQL and SQLite scripts.',
+      },
     ],
   },
   {

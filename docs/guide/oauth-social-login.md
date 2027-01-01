@@ -20,7 +20,7 @@ Add `camavel_socialite` explicitly to your application's `dune-project` and `dun
 
 - **Session-bound CSPRNG state and S256 PKCE:** `Camavel_socialite.redirect` and `Camavel_socialite.authorization_url` generate a 256-bit CSPRNG `state`, RFC 7636 S256 `code_verifier`/`code_challenge` (and OIDC `nonce` for Google), sanitize any `redirect_to` target against open redirects, persist the pending state in `Camavel_http.Session.t`, and emit `302 Found` with `Cache-Control: no-store, private`.
 - **Single-use callback consumption and exchange:** `Camavel_socialite.handle_callback` (or the composable `verify_callback` / `exchange_code` / `fetch_user` steps) removes pending state from the session before making any outbound HTTP request, verifies provider ID, TTL window, and constant-time `Eqaf.equal` state equality, exchanges `code` + `code_verifier` via `Camavel_http.Client.post_form`, and fetches normalized `Camavel_socialite.User.t` profile claims via `Camavel_http.Client.get ~bearer_token`.
-- **Exact user IDs (from 0.4.0):** `provider_user_id` is the provider's value, unchanged. A value that is empty or only whitespace is refused. When a `Standard_oidc` provider also sends an ID token, the `sub` of both must be equal. Otherwise, or when the ID token cannot be read, the result is `Userinfo_failed`. The signature of this ID token is not verified, and results of `Custom_parser` and `Custom_fetcher` are not compared.
+- **Exact user IDs (from 0.4.0):** `provider_user_id` is the provider's value, unchanged. A value that is empty or only whitespace is refused. When a `Standard_oidc` provider also sends an ID token, the `sub` of both must be equal. Otherwise, or when Camavel cannot read a single string `sub` from the ID token, the result is `Userinfo_failed`. The signature of this ID token is not verified, and results of `Custom_parser` and `Custom_fetcher` are not compared.
 - **Built-in presets and custom providers:** Use `Provider.google` (Google OIDC userinfo), `Provider.github` (GitHub `/user` plus `/user/emails` verified primary email lookup), or `Provider.custom` (supporting both `Form_body` and `Basic_auth` token authentication, `Custom_parser`, and `Custom_fetcher`).
 - **Deterministic testing with `Camavel_http.Client.Fake`:** Inject `Camavel_http.Client.Fake.client fake` in tests to stub token and userinfo endpoints without network I/O, or wire `Camavel_http.Client.make ~net ~clock ~https:(Camavel_driver_tls.https_wrapper ()) ()` in production.
 
@@ -128,11 +128,11 @@ From 0.4.0, Camavel uses the subject (`provider_user_id`) exactly as the provide
 `camavel_socialite` does not verify ID tokens, but with `Standard_oidc` it compares the subject of the `userinfo_endpoint` with the ID token when the provider sends one:
 
 - Both must have one `sub`, and both values must be the same string. A repeated `sub` is refused, also without an ID token.
-- An ID token that is present but empty, `null`, not a string, or not readable is refused. A missing one is accepted, and the user then comes from the `userinfo_endpoint` alone.
+- An `id_token` that is empty, `null`, or not a string is refused, and so is one from which Camavel cannot read a single string `sub`. A missing one is accepted, and the user then comes from the `userinfo_endpoint` alone.
 - Without an ID token, a `sub` that is a whole number is accepted. OpenID Connect requires a string, so this is only for compatibility with providers that do not follow it. GitHub IDs are whole numbers and do not change.
 - `Custom_parser` and `Custom_fetcher` results are not compared.
 
-Ask the provider to correct subjects with outer whitespace. If the person had an account before the upgrade, see [Subject identifiers](/guide/upgrading#subject-identifiers).
+Ask the provider to correct subjects with outer whitespace. If the person had an account before the upgrade, see [Subject identifiers](/guide/correct-social-accounts#subject-identifiers).
 
 ### Give each provider its own name
 
@@ -152,7 +152,7 @@ Camavel cannot detect these cases, so check them yourself:
 - A `Custom_fetcher` reads users from another place than the `userinfo_endpoint` of its provider.
 - A provider on `localhost`, `127.0.0.1`, or `::1` uses plain `http`, which needs `allow_insecure_http_for_tests`. Test suites often start local providers with the same name, so the comparison leaves these out. A local callback address alone does not turn the check off.
 
-The names are remembered only until the process ends. After a restart, Camavel accepts a name for a different provider, but the stored accounts still belong to the earlier one. Before you use a name for another provider, follow [the steps on the upgrade page](/guide/upgrading#provider-names).
+The names are remembered only until the process ends. After a restart, Camavel accepts a name for a different provider, but the stored accounts still belong to the earlier one. Before you use a name for another provider, follow [the steps on the upgrade page](/guide/correct-social-accounts#provider-names).
 
 ## Authorization, callback, and takeover-safe linking
 

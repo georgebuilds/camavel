@@ -15,7 +15,7 @@ An MIT-licensed, Laravel-inspired full-stack web framework for OCaml.
 
 Camavel pairs familiar full-stack web ergonomics with OCaml 5.5 and direct-style Eio concurrency: access-indexed GADT routes, dual-mode `camavel_shared` contracts driving Yojson codecs, deterministic TypeScript declarations, and Melange React builds, cancellation-safe single-connection `Camavel_db.Tx.t` transactions over Caqti 3.1, dual SQLite 3.35+ and PostgreSQL 16 and 19 support with live `db:check` and `migrate:check-drift`, Inertia v3 + Vue 3 and Melange + React alongside zero-PPX `Camavel_html` + HTMX, and a port-holding `camavel dev` hot-reload supervisor.
 
-> **Release `v0.3.2`:** Camavel targets OCaml `5.5` and Dune `3.25`. See the [package reference](docs/reference/packages.md) for the eighteen-package inventory and packaging checks, and the [upgrade guide](docs/guide/upgrading.md) for application dependency bounds.
+> **Release `v0.4.0`:** Camavel targets OCaml `5.5` and Dune `3.25`. See the [package reference](docs/reference/packages.md) for the eighteen-package inventory and packaging checks, and the [upgrade guide](docs/guide/upgrading.md) for application dependency bounds.
 >
 > **Documentation:** [https://georgebuilds.github.io/camavel/](https://georgebuilds.github.io/camavel/)
 

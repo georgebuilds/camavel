@@ -264,6 +264,8 @@ let http_get_json t ~headers uri =
   | Error `Timeout -> Error "Provider HTTP request timed out"
   | Ok r -> r
 
+let user_agent = "Camavel-OAuth/" ^ Camavel.Version.current
+
 let http_post_form_json t ~uri form_pairs =
   let encoded =
     Uri.encoded_of_query (List.map (fun (k, v) -> (k, [ v ])) form_pairs)
@@ -273,7 +275,7 @@ let http_post_form_json t ~uri form_pairs =
       [
         ("Content-Type", "application/x-www-form-urlencoded");
         ("Accept", "application/json");
-        ("User-Agent", "Camavel-OAuth/0.1");
+        ("User-Agent", user_agent);
       ]
   in
   let res =
@@ -399,9 +401,7 @@ let request_keys t ~seen ~forced jwks_uri =
             { state with last_forced = Some started });
       let headers =
         Http.Header.of_list
-          [
-            ("Accept", "application/json"); ("User-Agent", "Camavel-OAuth/0.1");
-          ]
+          [ ("Accept", "application/json"); ("User-Agent", user_agent) ]
       in
       let result =
         Result.bind (http_get_json t ~headers jwks_uri) (fun json ->
@@ -496,7 +496,7 @@ let fetch_github_profile t ~tokens =
         ( "Authorization",
           "Bearer " ^ Camavel.Secret.expose_for_crypto tokens.access_token );
         ("Accept", "application/json");
-        ("User-Agent", "Camavel-OAuth/0.1");
+        ("User-Agent", user_agent);
       ]
   in
   match t.config.endpoints.userinfo_endpoint with

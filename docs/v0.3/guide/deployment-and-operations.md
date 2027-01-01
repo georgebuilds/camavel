@@ -107,21 +107,6 @@ let verify_direct_tls_https_scheme () =
   resolved.scheme = Camavel_http.Trusted_proxy.Https
 ```
 
-### Post-quantum key exchange
-
-Camavel's TLS driver does not support ML-KEM yet. To offer hybrid post-quantum key exchange, put your app behind a proxy that supports X25519MLKEM768. The proxy uses it when the visitor's browser supports it too.
-
-This helps protect traffic recorded today from being decrypted by a future quantum computer. It covers the connection between the browser and the proxy. It does not change your certificate, sign-in or signed data.
-
-To check a site, run this with OpenSSL 3.5 or later:
-
-```bash
-openssl s_client -connect example.com:443 -servername example.com \
-  -groups X25519MLKEM768 </dev/null 2>&1 | grep "Negotiated TLS1.3 group"
-```
-
-A site that supports it prints `Negotiated TLS1.3 group: X25519MLKEM768`.
-
 ### Outbound HTTP/1.1 client (`Camavel_http.Client`) and system TLS (`Camavel_driver_tls.https_wrapper`)
 
 Use `Camavel_http.Client` for outbound HTTP/1.1 requests (`request`, `get`, `head`, `delete`, `post_json`, `put_json`, `patch_json`, `post_form`, and `post_multipart`) with per-request Eio timeout deadlines, streaming response body byte ceilings (`max_response_bytes`), and automatic `Secret.t` token redaction across all error values. When a client has a `base_url`, it sends its default credentials (`bearer_token`, `basic_auth`, `secret_headers`, and default `Authorization`, `Proxy-Authorization`, and `Cookie` headers) only to the scheme, host, and port of that URL. Pass credentials on the individual request when you call another origin. A client without a `base_url` sends its defaults with every request.

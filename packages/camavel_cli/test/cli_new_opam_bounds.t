@@ -22,8 +22,8 @@ Tests that camavel new emits (generate_opam_files true), bounded framework SemVe
   >         if app == "minimal-bounds-app":
   >             assert addon not in dp and addon not in opam
   >         else:
-  >             assert f"({addon} (and (>= 0.3.0) (< 0.4.0)))" in dp, (app, addon)
-  >             assert f'"{addon}" {{>= "0.3.0" & < "0.4.0"}}' in opam, (app, addon)
+  >             assert f"({addon} (and (>= 0.4.0) (< 0.5.0)))" in dp, (app, addon)
+  >             assert f'"{addon}" {{>= "0.4.0" & < "0.5.0"}}' in opam, (app, addon)
   >     for pkg in [
   >         "camavel",
   >         "camavel_shared",
@@ -33,15 +33,15 @@ Tests that camavel new emits (generate_opam_files true), bounded framework SemVe
   >         "camavel_html",
   >         "camavel_inertia",
   >     ]:
-  >         assert f"({pkg} (and (>= 0.3.0) (< 0.4.0)))" in dp, f"{app}: missing bound for {pkg}"
-  >         assert f'"{pkg}" {{>= "0.3.0" & < "0.4.0"}}' in opam, f"{app}: missing opam bound for {pkg}"
-  >     assert '(camavel_test (and :with-test (>= 0.3.0) (< 0.4.0)))' in dp
-  >     assert '"camavel_test" {with-test & >= "0.3.0" & < "0.4.0"}' in opam
+  >         assert f"({pkg} (and (>= 0.4.0) (< 0.5.0)))" in dp, f"{app}: missing bound for {pkg}"
+  >         assert f'"{pkg}" {{>= "0.4.0" & < "0.5.0"}}' in opam, f"{app}: missing opam bound for {pkg}"
+  >     assert '(camavel_test (and :with-test (>= 0.4.0) (< 0.5.0)))' in dp
+  >     assert '"camavel_test" {with-test & >= "0.4.0" & < "0.5.0"}' in opam
   >     assert '"dune" {>= "3.25" & < "4.0"}' in opam
   >     assert '"ocaml" {>= "5.5.0" & < "5.6.0"}' in opam
   >     if is_melange:
-  >         assert '(camavel_inertia_melange (and (>= 0.3.0) (< 0.4.0)))' in dp
-  >         assert '"camavel_inertia_melange" {>= "0.3.0" & < "0.4.0"}' in opam
+  >         assert '(camavel_inertia_melange (and (>= 0.4.0) (< 0.5.0)))' in dp
+  >         assert '"camavel_inertia_melange" {>= "0.4.0" & < "0.5.0"}' in opam
   >         assert '"melange" {>= "7.0.1-55" & < "7.1.0"}' in opam
   >         assert '"reason-react" {>= "0.17.0" & < "0.18.0"}' in opam
   >         assert '"reason-react-ppx" {>= "0.17.0" & < "0.18.0"}' in opam

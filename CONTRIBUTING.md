@@ -70,7 +70,7 @@ ODOC_WARN_ERROR=true dune build @install @doc
 OCAMLPATH="$PWD/_build/install/default/lib" ODOC_WARN_ERROR=true dune build --workspace "$PWD/dune-workspace.drivers" --root drivers @doc
 npm --prefix docs ci
 npm --prefix docs run sync:odoc -- --json
-npm --prefix docs run snapshot -- --version v0.3 --check --json
+npm --prefix docs run snapshot -- --version v0.4 --check --json
 DOCS_ORIGIN=https://georgebuilds.github.io npm --prefix docs run build && npm --prefix docs run verify:dist
 node docs/scripts/selftest-doc-tooling.mjs --json
 npm --prefix docs run verify:snippets -- --json
@@ -79,7 +79,7 @@ npm --prefix docs run verify:snippets -- --json
 ## Documentation snapshots and compiled snippet fences
 
 - Run `npm --prefix docs run sync:odoc` after `ODOC_WARN_ERROR=true dune build @doc` to stage themed `odoc` HTML pages and `manifest.json` into gitignored `docs/public/api/`.
-- Freeze minor-version prose snapshots under `docs/v0.3/` with `npm --prefix docs run snapshot -- --version v0.3`, and check for drift with `npm --prefix docs run snapshot -- --version v0.3 --check --json`.
+- Freeze minor-version prose snapshots under `docs/v0.4/` with `npm --prefix docs run snapshot -- --version v0.4`, and check for drift with `npm --prefix docs run snapshot -- --version v0.4 --check --json`.
 - Tag verifiable code blocks in `docs/` with `ocaml check`, `ocaml check compile-fail`, `ts check`, `vue check`, `ocaml melange-check`, or `mlx check`. `npm --prefix docs run verify:snippets` compiles all three surfaces in isolated `$TMPDIR` workspaces without mutating `starter/` and reports exact 1-based Markdown file and line diagnostics.
 
 ## Opam packaging, lockfile parity, and `.mli` baseline workflow

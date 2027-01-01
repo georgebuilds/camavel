@@ -1327,20 +1327,21 @@ let test_policy_in_sign_in () =
 (* Suite: Key requests                                                 *)
 (* ------------------------------------------------------------------ *)
 
-(* The real clock moved by an offset, so that a test can pass the refresh limit
-   and the cache lifetime without waiting. *)
-let shifted_clock (clock : float Eio.Time.clock_ty Eio.Resource.t) =
-  let offset = ref 0.0 in
+(* The real clock moved by [offset] seconds, with sleeps of at most
+   [longest_sleep] seconds. *)
+let shifted_clock ~offset ?(longest_sleep = ref infinity)
+    (clock : float Eio.Time.clock_ty Eio.Resource.t) =
   let module Shifted = struct
     type t = unit
     type time = float
 
     let now () = Eio.Time.now clock +. !offset
-    let sleep_until () time = Eio.Time.sleep_until clock (time -. !offset)
+
+    let sleep_until () time =
+      Eio.Time.sleep clock (Float.min !longest_sleep (time -. now ()))
   end in
   let handler = Eio.Time.Pi.clock (module Shifted) in
-  ( (Eio.Resource.T ((), handler) : float Eio.Time.clock_ty Eio.Resource.t),
-    fun seconds -> offset := !offset +. seconds )
+  (Eio.Resource.T ((), handler) : float Eio.Time.clock_ty Eio.Resource.t)
 
 type key_request_test = {
   mock : Oauth_mock_server.t;
@@ -1348,7 +1349,11 @@ type key_request_test = {
   sign_in :
     ?alg:[ `RS256 | `ES256 | `ES384 | `EdDSA ] -> Oauth_client.t -> string;
       (** ["signed in"] or the error text. *)
-  advance : float -> unit;
+  advance : float -> unit;  (** Lets time pass without moving the wall clock. *)
+  move_wall_clock : float -> unit;
+      (** Moves the wall clock of the client and the provider. *)
+  limit_sleep : float -> unit;
+      (** Makes the client's timeouts at most this long. *)
   requests : string -> int -> unit;
       (** Checks how many JWKS requests were made since the last check. *)
 }
@@ -1357,13 +1362,22 @@ let with_key_requests f () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let net = Eio.Stdenv.net env in
-  let real_clock = Eio.Stdenv.clock env in
-  let clock, advance =
-    shifted_clock (real_clock :> float Eio.Time.clock_ty Eio.Resource.t)
+  let real_clock =
+    (Eio.Stdenv.clock env :> float Eio.Time.clock_ty Eio.Resource.t)
   in
+  let wall = ref 0.0 and elapsed = ref 0.0 and longest_sleep = ref infinity in
+  let clock = shifted_clock ~offset:wall ~longest_sleep real_clock in
+  let provider_clock = shifted_clock ~offset:wall real_clock in
+  let monotonic_now () =
+    Mtime.Span.of_float_ns (!elapsed *. 1e9)
+    |> Option.get
+    |> Mtime.add_span (Mtime_clock.now ())
+    |> Option.get
+  in
+  let move by seconds = by := !by +. seconds in
   let client_id = "keys-client" and raw_secret = "keys-client-secret" in
   let mock =
-    Oauth_mock_server.start ~sw ~net ~clock:real_clock ~client_id
+    Oauth_mock_server.start ~sw ~net ~clock:provider_clock ~client_id
       ~client_secret:raw_secret ()
   in
   let client ?id_token_policy () =
@@ -1376,6 +1390,7 @@ let with_key_requests f () =
       ?id_token_policy ~allow_insecure_http_for_tests:true ()
     |> Result.get_ok
     |> Oauth_client.create ~net ~clock
+    |> Oauth_client.For_tests.with_monotonic_clock monotonic_now
   in
   let codes = ref 0 in
   let sign_in ?(alg = `RS256) client =
@@ -1410,7 +1425,16 @@ let with_key_requests f () =
     Alcotest.(check int) (label ^ ": JWKS requests") expected (total - !seen);
     seen := total
   in
-  f { mock; client; sign_in; advance; requests }
+  f
+    {
+      mock;
+      client;
+      sign_in;
+      advance = move elapsed;
+      move_wall_clock = move wall;
+      limit_sleep = (fun seconds -> longest_sleep := seconds);
+      requests;
+    }
 
 let check_text = Alcotest.(check string)
 let signed_in = "signed in"
@@ -1581,19 +1605,133 @@ let test_concurrent_requests t =
   check_text "repaired" signed_in (t.sign_in client);
   t.requests "repaired" 1
 
-let test_cancelled_request t =
-  let client = t.client () in
+(* Starts a sign-in and cancels it when the provider has received its JWKS
+   request, as when the browser goes away. [meanwhile] runs next to it. *)
+let cancelled_sign_in ?(meanwhile = ignore) t client =
   let before = Oauth_mock_server.jwks_requests t.mock in
-  (* The browser goes away while the keys are being requested. *)
-  Eio.Fiber.first
-    (fun () -> ignore (t.sign_in client))
+  let wait_for_request () =
+    while Oauth_mock_server.jwks_requests t.mock = before do
+      Eio.Fiber.yield ()
+    done
+  in
+  let completed = ref false in
+  Eio.Fiber.both
     (fun () ->
-      while Oauth_mock_server.jwks_requests t.mock = before do
-        Eio.Fiber.yield ()
-      done);
-  t.requests "cancelled" 1;
-  check_text "next callback" signed_in (t.sign_in client);
-  t.requests "next callback" 1
+      Eio.Fiber.first
+        (fun () ->
+          ignore (t.sign_in client);
+          completed := true)
+        wait_for_request)
+    (fun () ->
+      wait_for_request ();
+      meanwhile ());
+  Alcotest.(check bool) "the first sign-in was cancelled" false !completed
+
+let test_cancelled_request t =
+  (* Cold cache: the result is kept although nobody waited for it. *)
+  let client = t.client () in
+  cancelled_sign_in t client;
+  check_text "after a cold request" signed_in (t.sign_in client);
+  t.requests "cold cache" 1;
+  (* Forced requests count towards the limit when they start. *)
+  Oauth_mock_server.rotate_keys t.mock;
+  let old_keys =
+    Oauth_mock_server.jwks_of_bundle (Oauth_mock_server.generate_keys ())
+  in
+  publish t.mock old_keys;
+  cancelled_sign_in t client;
+  t.requests "first forced request" 1;
+  List.iter
+    (fun _ ->
+      check_text "within the limit" (unknown_kid "rsa-v2") (t.sign_in client))
+    [ 1; 2 ];
+  t.requests "within the limit" 0;
+  Oauth_mock_server.set_jwks t.mock None;
+  t.advance 31.0;
+  (* A waiting callback gets the result of the request that was cancelled. *)
+  cancelled_sign_in t client ~meanwhile:(fun () ->
+      check_text "waiting" signed_in (t.sign_in client));
+  check_text "later" signed_in (t.sign_in client);
+  t.requests "shared with a waiting callback" 1
+
+let test_cancelled_request_that_fails t =
+  let client = t.client () in
+  check_text "warm the cache" signed_in (t.sign_in client);
+  t.requests "warm the cache" 1;
+  let fails label error =
+    t.advance 31.0;
+    cancelled_sign_in t client ~meanwhile:(fun () ->
+        check_text (label ^ ", waiting")
+          ("OAuth token exchange failed: " ^ error)
+          (t.sign_in client));
+    t.requests label 1;
+    check_text (label ^ ", later") (unknown_kid "rsa-v2") (t.sign_in client);
+    t.requests (label ^ ", later") 0
+  in
+  Oauth_mock_server.rotate_keys t.mock;
+  Oauth_mock_server.set_jwks t.mock (Some `Null);
+  fails "broken key set" "Expected JSON object for JWKS";
+  (* The timeout still ends a request whose callback was cancelled. *)
+  Oauth_mock_server.set_jwks_delay t.mock 5.0;
+  t.limit_sleep 0.3;
+  let started = Unix.gettimeofday () in
+  fails "no answer" "Provider HTTP request timed out";
+  Alcotest.(check bool)
+    "the timeout applies" true
+    (Unix.gettimeofday () -. started < 3.0);
+  t.limit_sleep infinity;
+  Oauth_mock_server.set_jwks_delay t.mock 0.0;
+  Oauth_mock_server.set_jwks t.mock None;
+  t.advance 31.0;
+  check_text "recovered" signed_in (t.sign_in client);
+  t.requests "recovered" 1
+
+let test_clock_changes t =
+  let client = t.client () in
+  let warm =
+    Oauth_mock_server.jwks_of_bundle (Oauth_mock_server.signing_keys t.mock)
+  in
+  check_text "warm the cache" signed_in (t.sign_in client);
+  t.requests "warm the cache" 1;
+  (* Cache age: only elapsed time counts. *)
+  List.iter
+    (fun seconds ->
+      t.move_wall_clock seconds;
+      check_text "wall clock moved" signed_in (t.sign_in client);
+      t.requests (Printf.sprintf "cache, wall clock %+.0f s" seconds) 0)
+    [ 86_400.0; -172_800.0 ];
+  t.advance 299.0;
+  check_text "before the cache expires" signed_in (t.sign_in client);
+  t.requests "after 299 s" 0;
+  t.advance 2.0;
+  check_text "after the cache expires" signed_in (t.sign_in client);
+  t.requests "after 301 s" 1;
+  (* A wall clock that goes back does not keep a removed key in use. *)
+  t.move_wall_clock (-86_400.0);
+  publish t.mock (List.tl warm);
+  t.advance 301.0;
+  check_text "removed key" (unknown_kid "rsa-v1") (t.sign_in client);
+  t.requests "removed key" 1;
+  (* Spacing of forced requests: the same. *)
+  check_text "forced" (unknown_kid "rsa-v1") (t.sign_in client);
+  t.requests "forced" 1;
+  List.iter
+    (fun seconds ->
+      t.move_wall_clock seconds;
+      check_text "limited" (unknown_kid "rsa-v1") (t.sign_in client);
+      t.requests (Printf.sprintf "limit, wall clock %+.0f s" seconds) 0)
+    [ -2.0; 3600.0; -86_400.0 ];
+  t.advance 29.0;
+  check_text "limited" (unknown_kid "rsa-v1") (t.sign_in client);
+  t.requests "after 29 s" 0;
+  t.advance 2.0;
+  check_text "allowed again" (unknown_kid "rsa-v1") (t.sign_in client);
+  t.requests "after 31 s" 1;
+  (* Token times still use the wall clock: a day of elapsed time does not expire
+     a token that the provider has just issued. *)
+  Oauth_mock_server.set_jwks t.mock None;
+  t.advance 86_400.0;
+  check_text "token times" signed_in (t.sign_in client)
 
 let test_ignored_policy () =
   Eio_main.run @@ fun env ->
@@ -2006,6 +2144,10 @@ let () =
             (with_key_requests test_concurrent_requests);
           Loopback_case.test_case "A cancelled request" `Quick
             (with_key_requests test_cancelled_request);
+          Loopback_case.test_case "Changes of the wall clock" `Quick
+            (with_key_requests test_clock_changes);
+          Loopback_case.test_case "A cancelled request that fails" `Quick
+            (with_key_requests test_cancelled_request_that_fails);
         ] );
       ( "Provider_flows_and_csrf",
         [

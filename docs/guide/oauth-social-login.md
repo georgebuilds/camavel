@@ -112,7 +112,7 @@ let configure_providers () =
   match (github, google) with
   | Ok gh, Ok gg ->
       let redacted = Format.asprintf "%a" Provider.pp_config gh in
-      assert (not (String.contains redacted 's'));
+      assert (not (String.includes ~affix:"gh-client-secret" redacted));
       Ok (gh, gg)
   | Error e, _ | _, Error e -> Error e
 ```
@@ -167,6 +167,8 @@ let rotate_session_after_social_login (session : Camavel_http.Session.t)
 
 `Jwk_verify` verifies `RS256` (`mirage-crypto-pk` RSA PKCS#1 v1.5 + SHA-256), `ES256` (`mirage-crypto-ec` P-256 ECDSA + SHA-256), `ES384` (from 0.4.0, `mirage-crypto-ec` P-384 ECDSA + SHA-384), and `EdDSA` (`mirage-crypto-ec` Ed25519) purely in OCaml. It rejects `"alg":"none"`, HMAC confusion (`HS256`/`HS384`/`HS512`) against asymmetric JWKS keys, expired or not-yet-valid tokens outside clock skew, audience/issuer/nonce mismatches, and requests the JWKS again when a token has a new `kid` (from 0.4.0, at most once in 30 seconds for each client).
 
+If a provider signs with a new key before it publishes that key, sign-in can fail for up to about 30 seconds after the key is published. The next sign-in after that time requests the keys again. Providers avoid this when they publish a new key before they use it.
+
 The provider chooses the ID token algorithm, and Camavel accepts all four by default. The token `alg`, the key type, the curve, and the key's own `alg` must agree. For example, `ES384` requires a P-384 key, and a signature must be the 96-byte `r || s` form that JWS defines, not DER.
 
 ### Limit the algorithms of a provider
@@ -204,7 +206,7 @@ From 0.4.0, Camavel refuses a token when:
 
 - its header has a `crit` member. Camavel does not implement any critical extension, so every value is refused, including an empty list.
 - its `kid` is not a string.
-- its header or its payload repeats a JSON member.
+- its header or its payload repeats a JSON member. Only top-level members are checked. If your application reads custom claims that contain objects, from `Jwk_verify.verified_claims.raw`, check those objects for repeated members yourself.
 
 It does not use a provider key that:
 
@@ -222,7 +224,7 @@ The provider's other keys stay available. When a token names a key that the prov
 
 Check the keys in your provider's `jwks_uri` before you upgrade to 0.4.0. RFC 7518 requires at least 2048 bits for `RS256`, and a token signed with a shorter key is now refused.
 
-Yahoo is one example. On 2027-01-01 (UTC), [its key set](https://api.login.yahoo.com/openid/v1/certs) contained five RS256 keys, four with 1024 bits and one with 2048 bits, and two ES256 keys. Tokens signed with one of the 1024-bit keys are refused. Tokens signed with the other keys are accepted. We do not know which key Yahoo uses for a given application.
+Yahoo is one example. On 2027-01-01 (UTC), some of the RS256 keys in [its key set](https://api.login.yahoo.com/openid/v1/certs) had 1024 bits. The set changes over time. Tokens signed with a 1024-bit key are refused. A token signed with another published key can be accepted when the key meets the requirements above, your policy allows the algorithm, and the token's claims are valid. We do not know which key Yahoo uses for a given application.
 
 If your provider signs with a short key, ask it to use a longer RSA key or another accepted algorithm for your client. A change to `id_token_policy` does not change what the provider sends.
 
@@ -249,5 +251,9 @@ let config ~client_secret ~redirect_uri ~endpoints : Provider.config =
 ```
 
 `Oauth_client.create` raises `Invalid_argument` when a `Google` or `Oidc` record sets `require_oidc_id_token = false` and also limits `id_token_policy`, because that policy would have no effect.
+
+::: warning
+A record with `require_oidc_id_token = false` and the default policy is accepted, also for the kinds `Google` and `Oidc`. Camavel then does not verify an ID token. It reads the profile from `userinfo_endpoint` and expects the format of GitHub's `/user` response. Use this only for an OAuth provider that does not issue ID tokens.
+:::
 
 Browse the full module signatures in the <a :href="withBase('/api/camavel_driver_oauth/index.html')" target="_self"><code>camavel_driver_oauth</code> API reference</a>.

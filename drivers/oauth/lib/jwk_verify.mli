@@ -95,7 +95,7 @@ val parse_jwks_json : Yojson.Safe.t -> (jwks, string) result
     Returns [Error] only when the document does not contain a [keys] array or
     repeats a member. The list can be empty. *)
 
-val check_token : ?policy:Policy.t -> string -> (unit, verify_error) result
+val precheck_token : ?policy:Policy.t -> string -> (unit, verify_error) result
 (** Makes the checks of {!verify_id_token} that do not need a key: the encoding,
     repeated JSON members, [policy], [crit], and the type of [kid]. It does
     {e not} verify the signature or the claims, so [Ok ()] does not mean that

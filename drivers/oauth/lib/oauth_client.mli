@@ -74,9 +74,30 @@ val complete_callback :
   (profile * mode * string option, error) result
 (** Atomically removes pending state from [session] BEFORE calling the token
     endpoint (preventing replay), checks TTL and [Eqaf.equal state], exchanges
-    [code] + [code_verifier], validates JWKS ID token (Google/OIDC) or fetches
-    GitHub user + verified primary email, and returns normalized [profile].
+    [code] + [code_verifier], validates JWKS ID token (Google/OIDC presets) or
+    fetches GitHub user + verified primary email, and returns normalized
+    [profile].
+
+    When [require_oidc_id_token] is [false], it does {e not} verify an ID token,
+    whatever the [kind] of the configuration. It then reads the profile from
+    [userinfo_endpoint] in the format of GitHub's [/user] response. The presets
+    for Google and OIDC set the field to [true].
 
     The provider's keys are cached for 5 minutes. A token with a new key ID
-    requests them again, at most once in 30 seconds for each client. An
-    algorithm that the policy does not allow is refused without a request. *)
+    requests them again, at most once in 30 seconds for each client, so sign-in
+    can fail for about that long when a provider signs with a key before it
+    publishes it. An algorithm that the policy does not allow is refused without
+    a request.
+
+    When the callback is cancelled during a key request, the request still
+    finishes, which takes at most 10 seconds, and its result is kept for other
+    callbacks. *)
+
+(** {1 Test seams}
+
+    Not part of the stable public API. *)
+module For_tests : sig
+  val with_monotonic_clock : (unit -> Mtime.t) -> t -> t
+  (** Measures the age of the key cache and the time between key requests with
+      this clock. *)
+end

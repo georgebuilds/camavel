@@ -197,6 +197,7 @@ type t = {
   keys_ref : key_bundle list ref;
   jwks_override : Yojson.Safe.t option ref;
   jwks_requests : int Atomic.t;
+  jwks_delay_s : float Atomic.t;
   codes : (string, code_record) Hashtbl.t;
   github_emails : (string * bool * bool) list ref;
   stop_u : unit Eio.Promise.u;
@@ -234,6 +235,7 @@ let start ~sw ~net ~clock ~client_id ~client_secret () =
       keys_ref = ref [ initial_keys ];
       jwks_override = ref None;
       jwks_requests = Atomic.make 0;
+      jwks_delay_s = Atomic.make 0.05;
       codes = Hashtbl.create 16;
       github_emails =
         ref
@@ -274,7 +276,7 @@ let start ~sw ~net ~clock ~client_id ~client_secret () =
               | None -> jwks_json_of_keys !(t.keys_ref))
         in
         (* Long enough for concurrent callbacks to overlap. *)
-        Eio.Time.sleep t.clock 0.05;
+        Eio.Time.sleep t.clock (Atomic.get t.jwks_delay_s);
         Camavel_http.Response.json Camavel_http.Status.ok json
     | Camavel_http.Method.GET, "/authorize" ->
         (* A page with links, so a browser test crosses sites by user action. *)
@@ -466,6 +468,7 @@ let register_auth_code t ~code ~code_challenge ~nonce ~sub ~email
         })
 
 let jwks_requests t = Atomic.get t.jwks_requests
+let set_jwks_delay t seconds = Atomic.set t.jwks_delay_s seconds
 
 let set_jwks t json =
   Stdlib.Mutex.protect t.mu (fun () -> t.jwks_override := json)

@@ -4343,7 +4343,7 @@
         {
           "module": "Camavel_driver_oauth.Jwk_verify",
           "mliPath": "drivers/oauth/lib/jwk_verify.mli",
-          "normalizedSha256": "a246c31f826e8b92b8bbc280607f88d1781d5e1b940d0eb884805c0ea2e10fdb",
+          "normalizedSha256": "3e2a4b2a61b186d75107bfbde7fc91e238f5e85056c11c2802608be434b624ed",
           "declarations": [
             "type alg = RS256 | ES256 | ES384 | EdDSA",
             "module Policy : sig ... end",
@@ -4354,7 +4354,7 @@
             "val pp_verify_error : Format.formatter -> verify_error -> unit",
             "module Key_set : sig ... end",
             "val parse_jwks_json : Yojson.Safe.t -> (jwks, string) result",
-            "val check_token : ?policy:Policy.t -> string -> (unit, verify_error) result",
+            "val precheck_token : ?policy:Policy.t -> string -> (unit, verify_error) result",
             "val verify_id_token : jwks:jwks -> expected_issuer:string -> expected_audience:string -> expected_nonce:string -> now_s:float -> ?clock_skew_s:float -> ?policy:Policy.t -> string -> (verified_claims, verify_error) result",
             "module For_tests : sig ... end"
           ]
@@ -4362,7 +4362,7 @@
         {
           "module": "Camavel_driver_oauth.Oauth_client",
           "mliPath": "drivers/oauth/lib/oauth_client.mli",
-          "normalizedSha256": "1be2c262d072785d80700d8f1f5cca495bfdb4d77334355477c8169ae7f23656",
+          "normalizedSha256": "f0109a0c5868ffab5044b8ac0d7fcc87a87dd8d50e46fb9b5d00399deec607e7",
           "declarations": [
             "type mode = Login | Link_existing_account",
             "type token_set = { access_token : Camavel.Secret.t; token_type : string; expires_in_s : int option; refresh_token : Camavel.Secret.t option; id_token : Camavel.Secret.t option; scope : string option; }",
@@ -4374,7 +4374,8 @@
             "type t",
             "val create : net:[> `Generic ] Eio.Net.ty Eio.Resource.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> ?https: (Uri.t -> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t -> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t) -> ?state_ttl_s:int -> Provider.config -> t",
             "val begin_authorization : t -> session:Camavel_http.Session.t -> ?mode:mode -> ?redirect_to:string -> unit -> Camavel_http.Response.t",
-            "val complete_callback : t -> session:Camavel_http.Session.t -> Camavel_http.Request.t -> (profile * mode * string option, error) result"
+            "val complete_callback : t -> session:Camavel_http.Session.t -> Camavel_http.Request.t -> (profile * mode * string option, error) result",
+            "module For_tests : sig ... end"
           ]
         },
         {

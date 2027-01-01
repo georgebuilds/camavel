@@ -18,7 +18,7 @@ A key and a token match only when the token `alg`, the key type, the curve, and 
 - `Policy.default` contains all four algorithms and is written out by hand. Adding an algorithm to the `alg` type does not add it to the default, so each addition is a separate decision with a changelog entry.
 - Discovery metadata (`id_token_signing_alg_values_supported`) is not read. It must not widen a policy. Narrowing by it was left out because a provider that advertises incorrectly would stop working without a configuration change.
 - A policy refusal reuses `Forbidden_algorithm`, and the header refusals below reuse `Malformed_jwt`, so `verify_error` did not change.
-- `Oauth_client.create` refuses a `Google` or `Oidc` record that turns off ID token verification and limits the policy. A record with the default policy is still accepted, because the field is mandatory and the default does not show that a limit was expected. Applications can use such a record for an OAuth provider without ID tokens.
+- `Oauth_client.create` refuses a `Google` or `Oidc` record that turns off ID token verification and limits the policy. A record with the default policy is still accepted, because the field is mandatory and the default does not show that a limit was expected. Applications can use such a record for an OAuth provider without ID tokens. The callback then reads UserInfo in GitHub's format and does not verify an ID token.
 
 ## Refused tokens and skipped keys
 
@@ -32,10 +32,15 @@ A token is refused when its header has any `crit` member or a `kid` that is not 
 
 `Oauth_client` caches the keys for 5 minutes. These rules limit the requests:
 
-- A token that fails `Jwk_verify.check_token` does not cause a request.
+- A token that fails `Jwk_verify.precheck_token` does not cause a request.
 - A new `kid` causes a forced request when the keys came from the cache, at most once in 30 seconds for each client. The first rotation after a normal request is therefore found at once.
 - A `kid` that the provider publishes but that cannot be used does not cause a forced request.
 - Concurrent callbacks share one request and its result, including a failure.
+- A request counts when it starts. It is protected from the cancellation of the callback that started it, so its result is always kept. The 10-second timeout limits how long a cancelled callback can stay.
+
+The cache age and the 30-second interval use `Mtime_clock`, because a correction of the wall clock must not extend the use of a removed key or allow more requests. Token times use the wall clock. `mtime` is a direct dependency for this reason. Eio has a monotonic clock, but only the application can pass it in.
+
+The limit is shared by all callbacks of a client. If another unknown key ID used it just before a real rotation, sign-in with the new key fails until the interval ends.
 
 The client holds this state, so an application must keep one client for each provider.
 

@@ -22,12 +22,13 @@ Camavel follows pre-1.0 Semantic Versioning across all eighteen opam packages, w
 
 - `camavel_driver_oauth` verifies `ES384` ID tokens with P-384 keys, so sign-in keeps working when a provider moves away from P-256. The accepted algorithms are now `RS256`, `ES256`, `ES384`, and `EdDSA`.
 - `Provider.google` and `Provider.oidc_discover` accept `?id_token_policy`, which limits the ID token algorithms of one provider. Without it, all four stay accepted. See [Limit the algorithms of a provider](docs/guide/oauth-social-login.md#limit-the-algorithms-of-a-provider).
-- `Jwk_verify.Key_set.of_json` reports why each provider key was skipped, and `Jwk_verify.check_token` makes the token checks that do not need a key.
+- `Jwk_verify.Key_set.of_json` reports why each provider key was skipped, and `Jwk_verify.precheck_token` makes the token checks that do not need a key.
 
 ### Changed
 
 - `camavel_driver_oauth` skips a provider key that it cannot use and keeps the provider's other keys available. Before, one malformed RSA, P-256, or Ed25519 key stopped sign-in for the whole provider. The sign-in error names the reason when a token needs a skipped key, or when the provider does not publish any usable key.
 - `camavel_driver_oauth` checks the algorithm of an ID token before it requests the provider's keys, shares one request between concurrent callbacks, and requests the keys again for a new key ID at most once in 30 seconds for each client. Create one `Oauth_client` for each provider and keep it, because the client holds the key cache.
+- `camavel_driver_oauth` depends directly on `mtime` (2.0.0 or later), which `eio` and `caqti` already install. It measures the age of cached keys and the time between key requests, so changes of the system clock do not affect them.
 
 ### Fixed
 

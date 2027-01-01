@@ -73,20 +73,23 @@ let pp_error fmt = function
   | Userinfo_failed msg ->
       Format.fprintf fmt "OAuth userinfo fetch failed: %s" msg
 
+(* Ages and intervals use the monotonic clock, because a correction of the wall
+   clock must not extend them. Token times use the wall clock. *)
 type key_state = {
-  cached : (Jwk_verify.Key_set.t * float) option;
+  cached : (Jwk_verify.Key_set.t * Mtime.t) option;
       (** The last key set that could be read, and when it was requested. *)
   finished_requests : int;
   last_result : (Jwk_verify.Key_set.t, string) result;
-  last_forced_s : float option;
+  last_forced : Mtime.t option;  (** When the last forced request started. *)
 }
 
-let key_cache_lifetime_s = 300.0
-let forced_request_interval_s = 30.0
+let key_cache_lifetime = Mtime.Span.(300 * s)
+let forced_request_interval = Mtime.Span.(30 * s)
 
 type t = {
   client : Cohttp_eio.Client.t;
   clock : float Eio.Time.clock_ty Eio.Resource.t;
+  monotonic_now : unit -> Mtime.t;
   state_ttl_s : int;
   config : Provider.config;
   key_state_mu : Eio.Mutex.t;
@@ -121,6 +124,7 @@ let create ~net ~clock ?https ?(state_ttl_s = 600) config =
   {
     client;
     clock;
+    monotonic_now = Mtime_clock.now;
     state_ttl_s;
     config;
     key_state_mu = Eio.Mutex.create ();
@@ -130,7 +134,7 @@ let create ~net ~clock ?https ?(state_ttl_s = 600) config =
           cached = None;
           finished_requests = 0;
           last_result = Error "The provider's keys were not requested yet";
-          last_forced_s = None;
+          last_forced = None;
         };
     key_request_mu = Eio.Mutex.create ();
   }
@@ -309,41 +313,64 @@ let parse_token_set = function
 let read_key_state t =
   Eio.Mutex.use_ro t.key_state_mu (fun () -> !(t.key_state))
 
+let update_key_state t f =
+  Eio.Mutex.use_rw ~protect:true t.key_state_mu (fun () ->
+      t.key_state := f !(t.key_state))
+
+let is_within t span start =
+  Mtime.Span.compare (Mtime.span start (t.monotonic_now ())) span < 0
+
 (* Callbacks that need the keys at the same time share one request: a caller
    that waited gets the result of the request that finished meanwhile. [seen] is
    the number of finished requests that the caller already knows about. Returns
    [None] when a forced request comes too soon after the last one. *)
 let request_keys t ~seen ~forced jwks_uri =
-  Eio.Mutex.use_ro t.key_request_mu @@ fun () ->
-  let state = read_key_state t in
-  let now_s = Eio.Time.now t.clock in
-  let too_soon =
-    match state.last_forced_s with
-    | Some last -> now_s >= last && now_s -. last < forced_request_interval_s
-    | None -> false
-  in
-  if state.finished_requests <> seen then Some state.last_result
-  else if forced && too_soon then None
-  else
-    let headers =
-      Http.Header.of_list
-        [ ("Accept", "application/json"); ("User-Agent", "Camavel-OAuth/0.1") ]
-    in
-    let result =
-      Result.bind (http_get_json t ~headers jwks_uri) Jwk_verify.Key_set.of_json
-    in
-    Eio.Mutex.use_rw ~protect:true t.key_state_mu (fun () ->
-        t.key_state :=
+  let answer =
+    Eio.Mutex.use_ro t.key_request_mu @@ fun () ->
+    let state = read_key_state t in
+    if state.finished_requests <> seen then Some state.last_result
+    else if
+      forced
+      && Option.fold ~none:false
+           ~some:(is_within t forced_request_interval)
+           state.last_forced
+    then None
+    else (
+      Eio.Fiber.check ();
+      (* The provider receives the request even when the browser that caused it
+       goes away, so the request then still finishes and its result is kept. The
+       timeout in [http_get_json] also applies here. *)
+      Eio.Cancel.protect @@ fun () ->
+      let started = t.monotonic_now () in
+      if forced then
+        update_key_state t (fun state ->
+            { state with last_forced = Some started });
+      let headers =
+        Http.Header.of_list
+          [
+            ("Accept", "application/json"); ("User-Agent", "Camavel-OAuth/0.1");
+          ]
+      in
+      let result =
+        Result.bind
+          (http_get_json t ~headers jwks_uri)
+          Jwk_verify.Key_set.of_json
+      in
+      update_key_state t (fun state ->
           {
+            state with
             cached =
               (match result with
-              | Ok keys -> Some (keys, now_s)
+              | Ok keys -> Some (keys, started)
               | Error _ -> state.cached);
             finished_requests = state.finished_requests + 1;
             last_result = result;
-            last_forced_s = (if forced then Some now_s else state.last_forced_s);
           });
-    Some result
+      Some result)
+  in
+  (* A cancelled callback stops here, after it has left the lock. *)
+  Eio.Fiber.check ();
+  answer
 
 let skip_reason (keys : Jwk_verify.Key_set.t) kid =
   List.find_map
@@ -396,8 +423,7 @@ let verify_with_provider_keys t ~jwks_uri verify =
     | Error msg -> Error (Token_exchange_failed msg)
   in
   match state.cached with
-  | Some (keys, requested_at_s)
-    when Eio.Time.now t.clock -. requested_at_s < key_cache_lifetime_s -> (
+  | Some (keys, requested) when is_within t key_cache_lifetime requested -> (
       match verify_keys keys with
       | Error (Jwk_verify.Unknown_kid kid) as outcome
         when Option.is_none (skip_reason keys kid) -> (
@@ -635,7 +661,7 @@ let complete_callback t ~session req =
                                       let policy = t.config.id_token_policy in
                                       let claims_res =
                                         match
-                                          Jwk_verify.check_token ~policy
+                                          Jwk_verify.precheck_token ~policy
                                             raw_id_tok
                                         with
                                         | Error err ->
@@ -672,3 +698,7 @@ let complete_callback t ~session req =
                                   | Error _ as err -> err
                                   | Ok prof -> Ok (prof, mode, redirect_to))))))
           ))
+
+module For_tests = struct
+  let with_monotonic_clock monotonic_now t = { t with monotonic_now }
+end

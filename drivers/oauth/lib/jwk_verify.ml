@@ -382,7 +382,7 @@ let read_token ~policy token =
             | Some _ | None -> Error (Forbidden_algorithm name)))
   | _ -> malformed "JWT must consist of exactly 3 dot-separated parts"
 
-let check_token ?(policy = Policy.default) token =
+let precheck_token ?(policy = Policy.default) token =
   Result.map ignore (read_token ~policy token)
 
 let verify_signature ~jwks { alg; kid; signing_input; signature; _ } =

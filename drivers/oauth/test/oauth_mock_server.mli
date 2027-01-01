@@ -86,6 +86,9 @@ val signing_keys : t -> key_bundle
 val set_jwks : t -> Yojson.Safe.t option -> unit
 (** Publishes this document instead of the signing keys. *)
 
+val set_jwks_delay : t -> float -> unit
+(** How many seconds the JWKS response takes. The default is 0.05. *)
+
 val jwks_requests : t -> int
 (** How often the JWKS was requested. *)
 

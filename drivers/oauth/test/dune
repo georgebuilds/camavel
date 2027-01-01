@@ -73,6 +73,8 @@
   digestif.c
   base64
   eqaf
+  mtime
+  mtime.clock.os
   ptime
   uri
   yojson

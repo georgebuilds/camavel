@@ -637,6 +637,26 @@ def check_sync(
                 )
             )
 
+    # camavel_socialite does not depend on camavel, so its User-Agent repeats
+    # the version.
+    socialite_ml = repo / "packages" / "camavel_socialite" / "camavel_socialite.ml"
+    if socialite_ml.is_file() and release_version:
+        m_ua = re.search(
+            r'let\s+default_user_agent\s*=\s*"Camavel-Socialite/([^"]+)"',
+            socialite_ml.read_text(encoding="utf-8"),
+        )
+        found_ua = m_ua.group(1) if m_ua else None
+        if found_ua != release_version:
+            findings.append(
+                Finding(
+                    "sync",
+                    "user_agent_version_mismatch",
+                    "camavel_socialite",
+                    _rel(repo, socialite_ml),
+                    f"packages/camavel_socialite/camavel_socialite.ml User-Agent version {found_ua!r} does not match dune-project version {release_version!r}",
+                )
+            )
+
     # Generate .opam.generated in an isolated build directory per dune-project without mutating the repo
     by_dp: Dict[Path, List[PackageInfo]] = defaultdict(list)
     for pkg in pkgs:

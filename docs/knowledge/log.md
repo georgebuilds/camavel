@@ -2,6 +2,9 @@
 
 ## 2027-01-01
 
+- Prepared v0.4.0 with the social sign-in and TOTP changes of #84 to #90. Applications change their dependency range to `>= 0.4.0` and `< 0.5.0`.
+- Updated [OAuth accounts](oauth-accounts.md) with the page that has the correction scripts.
+- Updated [Production image and starter toolchain](release-toolchain.md) with the places that contain the release version.
 - Updated [TOTP enrolments](totp-enrolments.md) with the update for the used step, raw-byte secrets, and exact limits for replay and accepted codes.
 - Updated [OAuth accounts](oauth-accounts.md) with exact subjects, and with the rules for the correction of stored accounts, the source behind a provider name, and the accepted forms of an ID token and a subject.
 - Updated [OAuth ID token algorithms](oauth-id-token-algorithms.md) with the limit of four keys that share a key ID, and with the entries that count for the rule of one algorithm for each RSA key.

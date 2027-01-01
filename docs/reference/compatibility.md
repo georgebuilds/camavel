@@ -16,7 +16,7 @@ Camavel pins and tests an OCaml 5, Dune, Melange, database, and Node.js toolchai
 
 | Component | Pinned CI / lock version | Declared opam / CLI bound | Support tier and authoritative source |
 | --- | --- | --- | --- |
-| Framework release | `{{ pins.releaseVersion }}` (tag `{{ pins.releaseTag }}`) | `= version` (internal) / `>= 0.3.0 & < 0.4.0` (apps) | Tier 1 (CI) · `dune-project`, `drivers/*/dune-project`, `CHANGELOG.md` |
+| Framework release | `{{ pins.releaseVersion }}` (tag `{{ pins.releaseTag }}`) | `= version` (internal) / `>= 0.4.0 & < 0.5.0` (apps) | Tier 1 (CI) · `dune-project`, `drivers/*/dune-project`, `CHANGELOG.md` |
 | OCaml compiler | `{{ pins.ocaml }}` (`ocaml-base-compiler`) | `>= 5.5.0` (`>= 5.5.0 & < 5.6.0` on `camavel_inertia_melange`) | Tier 1 (CI) · `camavel.opam.locked`, `.github/workflows/ci.yml`, `Dockerfile` |
 | Dune & `dune-rpc` | `{{ pins.dune }}` (`(lang dune {{ pins.duneLang }})`) | `>= 3.25` (`camavel doctor`: `3.25.x`) | Tier 1 (CI) · `dune-project`, `camavel.opam.locked` |
 | Melange & React | `melange {{ pins.melange }}`, `reason-react {{ pins.reasonReact }}` | `>= 7.0.1-55`, `>= 0.17.0` (`depopts: ["melange"]` on `camavel_shared` and `camavel`) | Tier 1 (CI) · `camavel_inertia_melange.opam`, `camavel.opam.locked` |
@@ -111,7 +111,7 @@ Every library compilation unit across all {{ workspace.packages.length }} packag
 | --- | --- | --- |
 | Bug fixes, security patches, internal refactors that do not change public `.mli` signatures | Patch (`0.1.0` to `0.1.1`) | Safe drop-in upgrade inside `>= 0.1.0 & < 0.2.0`; `opam-manifest.json` does not lose declarations. |
 | Additive `.mli` functions, optional parameters, or new modules | Patch or minor (`0.1.x` / `0.2.0` / `0.3.0`) | Recorded in `CHANGELOG.md` and refreshed via `python3 scripts/check-opam-matrix.py --write-baseline`. |
-| Breaking `.mli` signature changes, removed functions, or OCaml/Eio/Caqti minor bumps | Minor (`0.1.x` to `0.2.0`, `0.2.x` to `0.3.0`) | Documented with migration steps in `CHANGELOG.md` and [Upgrading and dependency pins](/guide/upgrading). |
+| Breaking `.mli` signature changes, removed functions, or OCaml/Eio/Caqti minor bumps | Minor (`0.1.x` to `0.2.0`, `0.2.x` to `0.3.0`, `0.3.x` to `0.4.0`) | Documented with migration steps in `CHANGELOG.md` and [Upgrading and dependency pins](/guide/upgrading). |
 | Internal linker shims (`Camavel_db.Pg_bytecode_shim`, `Camavel.Argon2_preload`) | Internal implementation detail | Linked automatically by `camavel_db` and `camavel`; application code should not call shim internals directly. |
 
 ### Optional driver workspace isolation
@@ -137,13 +137,14 @@ python3 scripts/check-opam-matrix.py --json
 
 ### Pre-tag versus post-tag `camavel new` workflows
 
-`camavel new` scaffolds `(generate_opam_files true)`, bounded `>= 0.3.0 & < 0.4.0` framework dependencies, and an `opam lint`-clean `<app>.opam` manifest in both default Vue 3 and `--melange` modes:
+`camavel new` scaffolds `(generate_opam_files true)`, bounded `>= 0.4.0 & < 0.5.0` framework dependencies, and an `opam lint`-clean `<app>.opam` manifest in both default Vue 3 and `--melange` modes:
 
 - **Before opam-repository publication (local monorepo development):** Pass `--framework-path /path/to/camavel` so `camavel new` symlinks `vendor/camavel` and builds directly against the local checkout.
-- **After cutting an annotated Git release tag (`{{ pins.releaseTag }}`) or opam-repository release:** Omit `--framework-path` and install the framework packages from opam or a Git tag pin:
+- **After cutting an annotated Git release tag (`{{ pins.releaseTag }}`) or opam-repository release:** Omit `--framework-path` and install the framework packages from opam or a Git tag pin. `--recursive` also pins the five drivers. Run the last command in the directory of the application:
 
-```bash
-opam pin add https://github.com/georgebuilds/camavel.git#{{ pins.releaseTag }} --no-action
+```bash-vue
+opam pin add --recursive --no-action "git+https://github.com/georgebuilds/camavel.git#{{ pins.releaseTag }}"
+opam install camavel_cli
 opam install . --deps-only --with-test --yes
 ```
 

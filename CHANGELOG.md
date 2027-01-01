@@ -4,52 +4,84 @@ All notable changes to Camavel are documented in this file.
 
 Camavel follows pre-1.0 Semantic Versioning across all eighteen opam packages, with public `.mli` interfaces tracked in `docs/reference/opam-manifest.json`.
 
-## [Unreleased]
+## [0.4.0] - YYYY-MM-DD
 
 ### Upgrade
 
-- **OAuth driver types:** `Jwk_verify.alg` has the new constructors `ES384`, `PS256`, `ML_DSA_44`, `ML_DSA_65`, and `ML_DSA_87`, and `Jwk_verify.jwk` keys can be `` `P384 `` or `` `Akp ``. `Jwk_verify.verify_error` has the new constructor `Untrusted_audience`, which does not carry any data. Code that matches one of these types exhaustively needs the new cases. For `verify_error`, add `| Untrusted_audience -> ...`.
-- **OAuth driver functions:** `Oauth_client.create` and `Jwk_verify.verify_id_token` have a new optional argument, `?external_verifiers`, and `verify_id_token` also has `?policy` and `?trusted_audiences`. `Provider.google` and `Provider.oidc_discover` have the new optional arguments `?id_token_policy` and `?trusted_audiences`. Ordinary calls do not change. Code that stores one of these functions, or a partial application of it, under its old type does not compile, and neither does code that checks the module against its old signature. They need a small wrapper. See [Update stored OAuth functions for 0.4.0](docs/guide/oauth-social-login.md#update-stored-oauth-functions-for-0-4-0).
-- **OAuth key lists:** `Jwk_verify.parse_jwks_json` and `Key_set.of_json` now return a provider's valid ML-DSA keys. `Key_set.for_policy` removes those that the policy does not allow, and `Oauth_client` applies it.
-- **OAuth provider configuration:** `Provider.config` has the new fields `id_token_policy` and `trusted_audiences`. Code that builds the record itself must set them, for example to `Jwk_verify.Policy.default` and `[]`. Ordinary calls of `Provider.github`, `google`, `oidc_discover`, and the `decode_*` functions do not change, but the types of `google` and `oidc_discover` do: see **OAuth driver functions** above. See [Update a configuration record for 0.4.0](docs/guide/oauth-social-login.md#update-a-configuration-record-for-0-4-0). `Oauth_client.create` refuses a Google or OIDC record that turns off `require_oidc_id_token` and also limits this policy.
-- **ID tokens with several audiences:** `camavel_driver_oauth` refuses an ID token that names an audience other than your client ID, unless you list it in the provider's `trusted_audiences`. Before, such a token was accepted when its `azp` claim was your client ID. Tokens that name only your client ID are not affected. See [ID tokens with several audiences](docs/guide/upgrading.md#id-tokens-with-several-audiences).
-- **Provider names:** `camavel_driver_oauth` and `camavel_socialite` refuse one provider name for two providers, and the names `google` and `github` for any other provider. Before, a user of one provider could reach the account of a user of the other one. The constructor returns an error, or `create` raises `Invalid_argument`. See [Provider names](docs/guide/upgrading.md#provider-names).
-- **Subject identifiers:** `camavel_driver_oauth` and `camavel_socialite` use the user ID from a `userinfo_endpoint` exactly as the provider sends it. Before, they removed whitespace at its start and end, so two users could reach one account. An ID that is only whitespace stays refused, and one with outer whitespace is logged as a warning without the value. See [Subject identifiers](docs/guide/upgrading.md#subject-identifiers) to find and correct an affected account.
-- **Keys with one ID:** when a provider publishes several keys with the same `kid`, `camavel_driver_oauth` tries at most four usable keys that fit the algorithm of the token. Before, it tried all of them. Providers that give each key its own ID are not affected, and neither are tokens without a `kid`. See [Keys with the same key ID](docs/guide/oauth-social-login.md#keys-with-the-same-key-id).
-- **UserInfo and ID token:** `camavel_socialite` refuses a `Standard_oidc` sign-in when the provider also sends an ID token that cannot be read, or whose `sub` is not exactly the same string as in the UserInfo response. It also refuses an `id_token` that is empty, `null`, or not a string (`Token_exchange_failed`), and a UserInfo response that repeats `sub`. A provider that does not send an ID token can still use a whole number for `sub`. See [Subjects are compared exactly](docs/guide/oauth-social-login.md#subjects-are-compared-exactly).
-- **Sign-in now refuses these inputs**, which earlier releases accepted:
-  - ID tokens signed with an RSA key shorter than 2048 bits. The provider must sign with a longer key. Some providers still publish short keys, for example [Yahoo](docs/guide/oauth-social-login.md#providers-with-short-rsa-keys), so check yours before you upgrade.
-  - ID tokens with a `crit` header, including an empty or malformed one. Camavel does not implement any critical extension.
-  - ID tokens whose `kid` header is not a string, including `null`.
-  - ID tokens whose header or payload repeats a JSON member.
-  - ID tokens signed with a provider key that repeats a JSON member, whose own `kid` is not a string, or whose `key_ops` is malformed, repeats a value, does not contain `verify`, or contradicts `"use": "sig"`.
-  - A JWKS document that repeats a member.
+Change the application dependency range to `>= 0.4.0` and `< 0.5.0`. Most applications do not need anything else: this release does not have a new migration or a new required setting, only the version ranges in `dune-project` and `<app>.opam` and the Caddy image in `compose.prod.yaml` changed in the generated files, and existing sessions and two-factor authentication secrets stay valid. Applications that use or used `camavel_driver_oauth` or `camavel_socialite` must also check these points before they deploy. Start with the [short check](https://georgebuilds.github.io/camavel/guide/upgrading.html#short-check) of the upgrade page.
+
+- **Provider names (both packages):** give each provider its own name, and use `google` and `github` only for the built-in providers. If a name was ever used by another provider or issuer, also one that you removed, [correct the stored accounts](https://georgebuilds.github.io/camavel/guide/correct-social-accounts.html#provider-names) before you start `0.4.0`, because a user of one provider could reach the account of a user of the other one.
+- **User IDs from a `userinfo_endpoint` (both packages):** if IDs at your provider can start or end with whitespace, [correct the stored accounts](https://georgebuilds.github.io/camavel/guide/correct-social-accounts.html#subject-identifiers) first. Earlier releases removed the whitespace, so two users could reach one account. Both corrections end the sessions of the affected accounts. If two people could have opened an account, also [hold all access to it](https://georgebuilds.github.io/camavel/guide/correct-social-accounts.html#hold-the-affected-accounts) until its owner is proven.
+- **ID tokens with several audiences (`camavel_driver_oauth`):** list each audience that you trust next to your client ID in `trusted_audiences`. See [ID tokens with several audiences](https://georgebuilds.github.io/camavel/guide/upgrading.html#id-tokens-with-several-audiences).
+- **Short RSA keys (`camavel_driver_oauth`):** check that your provider signs with at least 2048 bits. Some providers still publish shorter keys, for example [Yahoo](https://georgebuilds.github.io/camavel/guide/oauth-social-login.html#providers-with-short-rsa-keys).
+- **Code that uses the types of `camavel_driver_oauth`:** add the new cases and record fields under **Breaking changes**.
+
+Applications that use the generated `compose.prod.yaml` keep Caddy 2.9 until you change the image to `caddy:2.11-alpine` yourself. This is recommended, but `0.4.0` does not require it. Caddy 2.11 has a default limit of 16 KiB for the headers of a request, so larger requests can fail, and it removes request headers with `_` or `.` in the name, so check these first. See [Update Caddy in an existing application](https://georgebuilds.github.io/camavel/cookbook/production-caddy-docker.html#_6-update-caddy-in-an-existing-application).
+
+### Breaking changes
+
+Types and functions of `camavel_driver_oauth`:
+
+- `Jwk_verify.verify_error` has the new constructor `Untrusted_audience`, without data. `Jwk_verify.alg` has `ES384`, `PS256`, `ML_DSA_44`, `ML_DSA_65`, and `ML_DSA_87`, and `Jwk_verify.jwk` keys can be `` `P384 `` or `` `Akp ``. Code that matches one of these types exhaustively needs the new cases.
+- `Provider.config` has the new fields `id_token_policy` and `trusted_audiences`. Code that builds the record must set them, for example to `Jwk_verify.Policy.default` and `[]`. See [Update a configuration record](https://georgebuilds.github.io/camavel/guide/oauth-social-login.html#update-a-configuration-record-for-0-4-0).
+- `Oauth_client.create`, `Jwk_verify.verify_id_token`, `Provider.google`, and `Provider.oidc_discover` have new optional arguments. Ordinary calls do not change. Code that stores one of them, or a partial application of it, under its old type does not compile, and neither does code that checks the module against its old signature. They need a small wrapper. See [Update stored OAuth functions](https://georgebuilds.github.io/camavel/guide/oauth-social-login.html#update-stored-oauth-functions-for-0-4-0).
+- `Oauth_client.create` refuses a Google or OIDC record that turns off `require_oidc_id_token` and also limits `id_token_policy` or sets `trusted_audiences`.
+- `Jwk_verify.parse_jwks_json` also returns a provider's valid ML-DSA keys. `Jwk_verify.Key_set.for_policy` removes the keys that a policy does not allow, and `Oauth_client` applies it.
+
+Sign-in with `camavel_driver_oauth` and `camavel_socialite`:
+
+- One name for two providers, and the names `google` and `github` for any other provider, are refused. The provider constructor returns an error, or `create` raises `Invalid_argument`. Where Camavel does not verify an ID token, which includes all of `camavel_socialite`, two token endpoint URLs count as two providers. See [Provider names](https://georgebuilds.github.io/camavel/guide/upgrading.html#provider-names).
+- The user ID from a `userinfo_endpoint` is used exactly as the provider sends it. An ID that is only whitespace stays refused, and one with outer whitespace is logged as a warning without the value. See [Subject identifiers](https://georgebuilds.github.io/camavel/guide/upgrading.html#subject-identifiers).
+
+Sign-in with `camavel_socialite` and a `Standard_oidc` provider:
+
+- When the provider also sends an ID token, Camavel must be able to read a single string `sub` from it, and the UserInfo response must have exactly the same one. Otherwise sign-in fails with `Userinfo_failed`. A UserInfo response that repeats `sub` is always refused. Without an ID token, `sub` can still be a whole number. See [Subjects are compared exactly](https://georgebuilds.github.io/camavel/guide/oauth-social-login.html#subjects-are-compared-exactly).
+- An `id_token` that is empty, `null`, or not a string is refused with `Token_exchange_failed`.
+
+Sign-in with `camavel_driver_oauth` refuses these ID tokens, which earlier releases accepted:
+
+- Tokens that name an audience other than your client ID, unless it is in `trusted_audiences`. Before, an `azp` claim with your client ID was sufficient.
+- Tokens signed with an RSA key shorter than 2048 bits.
+- Tokens with a `crit` header, including an empty or malformed one. Camavel does not implement any critical extension.
+- Tokens whose `kid` header is not a string, including `null`.
+- Tokens whose header or payload repeats a JSON member.
+- Tokens signed with a provider key that repeats a JSON member, whose own `kid` is not a string, or whose `key_ops` is malformed, repeats a value, does not contain `verify`, or contradicts `"use": "sig"`. A JWKS document that repeats a member is refused completely.
+- Tokens that only the fifth or a later usable key with the same `kid` can verify. Camavel tries at most four. Tokens without a `kid` are not affected. See [Keys with the same key ID](https://georgebuilds.github.io/camavel/guide/oauth-social-login.html#keys-with-the-same-key-id).
 
 ### Added
 
-- `camavel_driver_oauth` verifies `ES384` ID tokens with P-384 keys, so sign-in keeps working when a provider moves away from P-256. The algorithms accepted by default are now `RS256`, `ES256`, `ES384`, and `EdDSA`.
-- `camavel_driver_oauth` verifies `PS256` ID tokens when the provider's `id_token_policy` lists `Jwk_verify.PS256`. It is not in the default policy. When a policy lists both `RS256` and `PS256`, each RSA key must declare its `alg`, and one key cannot be published for both. `Jwk_verify.Key_set.for_policy` reports the keys that this excludes. See [Accept PS256](docs/guide/oauth-social-login.md#accept-ps256).
-- `camavel_driver_oauth` accepts `Ed25519`, the RFC 9864 name for `EdDSA` with an Ed25519 key, in tokens and provider keys. Both names mean the same algorithm, also in a policy.
-- `camavel_driver_oauth` has a connection point for an ML-DSA verifier that the application supplies (`Jwk_verify.External_verifier`, `Oauth_client.create ?external_verifiers`), for providers that sign ID tokens with `ML-DSA-44`, `ML-DSA-65`, or `ML-DSA-87`. Camavel does not contain an ML-DSA implementation and has not verified any. The provider's `id_token_policy` must also list the algorithm, and the default policy does not. See [Connect an ML-DSA verifier](docs/guide/oauth-social-login.md#connect-an-ml-dsa-verifier).
-- `Provider.google` and `Provider.oidc_discover` accept `?id_token_policy`, which limits the ID token algorithms of one provider. Without it, all four default algorithms stay accepted. See [Limit the algorithms of a provider](docs/guide/oauth-social-login.md#limit-the-algorithms-of-a-provider).
-- `Provider.google` and `Provider.oidc_discover` accept `?trusted_audiences`, and `Provider.decode_google` reads `OAUTH_GOOGLE_TRUSTED_AUDIENCES`. `Provider.decode_trusted_audiences` reads the variable of another provider. See [Trust another audience](docs/guide/oauth-social-login.md#trust-another-audience).
+ID token algorithms in `camavel_driver_oauth`:
+
+- `ES384` with P-384 keys is accepted by default, next to `RS256`, `ES256`, and `EdDSA`, so sign-in keeps working when a provider moves away from P-256.
+- `PS256` is accepted when the provider's `id_token_policy` lists it. When a policy lists both `RS256` and `PS256`, each RSA key must declare its `alg`, and one key cannot be published for both. `Key_set.for_policy` reports the keys that this excludes. See [Accept PS256](https://georgebuilds.github.io/camavel/guide/oauth-social-login.html#accept-ps256).
+- `Ed25519`, the RFC 9864 name for `EdDSA` with an Ed25519 key, is accepted in tokens and provider keys. Both names mean the same algorithm, also in a policy.
+- `Provider.google` and `Provider.oidc_discover` accept `?id_token_policy`, which limits the algorithms of one provider. Without it, all four default algorithms are accepted. See [Limit the algorithms of a provider](https://georgebuilds.github.io/camavel/guide/oauth-social-login.html#limit-the-algorithms-of-a-provider).
+- An application can connect its own ML-DSA verifier (`Jwk_verify.External_verifier`, `Oauth_client.create ?external_verifiers`) for providers that sign ID tokens with `ML-DSA-44`, `ML-DSA-65`, or `ML-DSA-87`. This is a connection point only: Camavel does not contain an ML-DSA implementation and has not verified any. The provider's `id_token_policy` must also list the algorithm, and the default policy does not. See [Connect an ML-DSA verifier](https://georgebuilds.github.io/camavel/guide/oauth-social-login.html#connect-an-ml-dsa-verifier).
+
+Other additions:
+
+- `Provider.google` and `Provider.oidc_discover` accept `?trusted_audiences`, and `Provider.decode_google` reads `OAUTH_GOOGLE_TRUSTED_AUDIENCES`. `Provider.decode_trusted_audiences` reads the variable of another provider. See [Trust another audience](https://georgebuilds.github.io/camavel/guide/oauth-social-login.html#trust-another-audience).
 - `Jwk_verify.Key_set.of_json` reports why each provider key was skipped, and `Jwk_verify.precheck_token` makes the token checks that do not need a key.
-- `Camavel.Auth.Totp.Enrolment` stores the algorithm, digits, and period of an authenticator app together with its secret, in the same text column. It also reads a secret that is stored alone, as SHA-1 with 6 digits and 30 seconds. If your application stored Base32 text and used these defaults, you do not need a migration. Otherwise keep the settings or the format for the existing rows: see [Secrets with other settings](docs/guide/authentication-and-sessions.md#secrets-with-other-settings) and [Secrets stored as raw bytes](docs/guide/authentication-and-sessions.md#secrets-stored-as-raw-bytes). SHA-1 stays the default. `Enrolment.confirm` lets an application offer SHA-256 and records SHA-1 when the user's app ignores it. See [Record the algorithm of each enrolment](docs/guide/authentication-and-sessions.md#record-the-algorithm-of-each-enrolment).
-- `Camavel.Auth.Totp.legacy_config` is the permanent configuration of a stored secret that does not record one.
+- `Camavel.Auth.Totp.Enrolment` stores the algorithm, digits, and period of an authenticator app together with its secret, in the same text column. It also reads a secret that is stored alone as Base32 text, as SHA-1 with 6 digits and 30 seconds (`Totp.legacy_config`), so applications with these defaults do not need a migration. For other rows, see [Secrets with other settings](https://georgebuilds.github.io/camavel/guide/authentication-and-sessions.html#secrets-with-other-settings) and [Secrets stored as raw bytes](https://georgebuilds.github.io/camavel/guide/authentication-and-sessions.html#secrets-stored-as-raw-bytes).
+- `Totp.Enrolment.confirm` lets an application offer SHA-256, and records SHA-1 when the user's app ignores it. SHA-1 stays the default. See [Record the algorithm of each enrolment](https://georgebuilds.github.io/camavel/guide/authentication-and-sessions.html#record-the-algorithm-of-each-enrolment).
 
 ### Changed
 
-- The bundled `compose.prod.yaml` uses `caddy:2.11-alpine` instead of `caddy:2.9-alpine`, so new applications support X25519MLKEM768 key exchange between the browser and Caddy. Existing applications keep their image until you change it. Caddy 2.11 limits request headers to 16 KiB and removes those with `_` or `.` in the name. See [Update Caddy in an existing application](docs/cookbook/production-caddy-docker.md#6-update-caddy-in-an-existing-application).
+- The bundled `compose.prod.yaml` uses `caddy:2.11-alpine` instead of `caddy:2.9-alpine`, so applications that `camavel new` generates support X25519MLKEM768 key exchange between the browser and Caddy. Clients without it still connect. This does not change certificates, sign-in, or signed data. Existing applications keep their image, see **Upgrade**.
 - `camavel_driver_oauth` skips a provider key that it cannot use and keeps the provider's other keys available. Before, one malformed RSA, P-256, or Ed25519 key stopped sign-in for the whole provider. The sign-in error names the reason when a token needs a skipped key, or when the provider does not publish any usable key.
-- `camavel_driver_oauth` checks the algorithm of an ID token before it requests the provider's keys, shares one request between concurrent callbacks, and requests the keys again for a new key ID at most once in 30 seconds for each client. Create one `Oauth_client` for each provider and keep it, because the client holds the key cache.
-- `camavel_socialite` depends directly on `logs` (0.7.0 or later), which `camavel_http` already installs through `camavel_db`.
-- `camavel_driver_oauth` depends directly on `mtime` (2.0.0 or later), which `eio` and `caqti` already install. It measures the age of cached keys and the time between key requests, together with the system clock. Time in suspend counts, and setting the system clock back does not extend either time.
+- `camavel_driver_oauth` checks the algorithm of an ID token before it requests the provider's keys, shares one request between concurrent callbacks, and requests the keys again for a new key ID at most once in 30 seconds for each client. Create one `Oauth_client` for each provider and keep it, because the client holds the key cache. The age of the keys is measured with `mtime` together with the system clock, so time in suspend counts, and setting the system clock back does not extend it.
 - `Camavel.Auth.Totp.verify_at_step` returns the latest matching time step when a code is the same in several steps of the window. Before, it returned the earliest, so a stored step could leave the code valid once more. For the same arguments, it accepts the same codes as before. After you store the later step, the codes of all earlier steps are refused.
+- `camavel_driver_oauth` depends directly on `mtime` (2.0.0 or later), and `camavel_socialite` on `logs` (0.7.0 or later). Other dependencies of Camavel already install both.
+- Requests to sign-in providers name the release in `User-Agent`, as `Camavel-OAuth/0.4.0` and `Camavel-Socialite/0.4.0`. Before, both said `0.1`.
 
 ### Fixed
 
 - `camavel_driver_tls` requires `tls` and `tls-eio` 2.1.1 or later. It does not build with the older versions that its package file allowed.
 - Package tests that need IP sockets are skipped where the build sandbox denies them, such as opam's on macOS, and the SMTP and TLS driver tests do not depend on how the machine resolves `localhost`.
+
+### Packages
+
+This release provides the eighteen MIT-licensed opam packages in six GitHub release archives. The five production drivers have independent archives.
 
 ## [0.3.2] - 2026-12-30
 

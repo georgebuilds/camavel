@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "current": "v0.3",
-  "latestLabel": "v0.3 (latest)",
+  "current": "v0.4",
+  "latestLabel": "v0.4 (latest)",
   "snapshots": [
     {
       "version": "v0.1",
@@ -25,6 +25,15 @@
       "version": "v0.3",
       "label": "v0.3",
       "pathPrefix": "/v0.3/",
+      "status": "beta",
+      "ocaml": "5.5.2",
+      "dune": "3.25.0",
+      "melange": "7.0.1-55"
+    },
+    {
+      "version": "v0.4",
+      "label": "v0.4",
+      "pathPrefix": "/v0.4/",
       "status": "beta",
       "ocaml": "5.5.2",
       "dune": "3.25.0",

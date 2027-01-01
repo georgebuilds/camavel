@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      rollback_commit:
+        description: "Only to go back to an earlier site: full SHA of an earlier commit on main"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -19,15 +24,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # This runs before any checkout, cache, or build of the requested commit.
+  preflight:
+    name: Check the requested commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Accept only an earlier commit of main for a rollback
+        if: inputs.rollback_commit != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ROLLBACK: ${{ inputs.rollback_commit }}
+        run: |
+          set -euo pipefail
+          stop() { echo "::error::$1"; exit 1; }
+          [[ "$ROLLBACK" =~ ^[0-9a-f]{40}$ ]] || stop "rollback_commit must be a full commit SHA"
+          [ "$GITHUB_REF" = refs/heads/main ] || stop "Start a rollback on main"
+          [ "$GITHUB_RUN_ATTEMPT" = 1 ] || stop "Start a new rollback instead of repeating an old one"
+          relation=$(gh api "repos/$GITHUB_REPOSITORY/compare/$ROLLBACK...main" --jq .status)
+          case "$relation" in ahead|identical) ;; *) stop "$ROLLBACK is not on main" ;; esac
+
   build:
     name: Build and verify docs
+    needs: preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
+    outputs:
+      released: ${{ steps.release.outputs.released }}
+      version: ${{ steps.release.outputs.version }}
+      commit: ${{ steps.release.outputs.commit }}
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.rollback_commit }}
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           persist-credentials: false
 
@@ -111,26 +144,53 @@ jobs:
         if: steps.select.outputs.suite != 'guide'
         run: npm --prefix docs ci
 
-      - name: Sync odoc into docs/public/api, verify v0.3 snapshot, and build VitePress site
+      - name: Sync odoc into docs/public/api, verify the current snapshot, and build VitePress site
         if: steps.select.outputs.suite != 'guide'
         env:
           DOCS_ORIGIN: https://georgebuilds.github.io
         run: |
           set -euo pipefail
           node docs/scripts/sync-odoc.mjs --json > /dev/null
-          node docs/scripts/snapshot-version.mjs --version v0.3 --check --json
+          minor=$(sed -nE 's/^\(version ([0-9]+\.[0-9]+)\..*\)$/\1/p' dune-project)
+          node docs/scripts/snapshot-version.mjs --version "v$minor" --check --json
           npm --prefix docs run build
 
       - name: Verify base-path links, /camavel/api/ odoc graph, versioned canonicals, llms.txt, and search index
         if: steps.select.outputs.suite != 'guide'
         run: npm --prefix docs run verify:dist
 
-      - name: Configure GitHub Pages
+      # The pages tell readers to install the version in dune-project. After a version
+      # bump, keep the earlier site until that release is public, then run this workflow.
+      - name: Check that the documented release is public
+        id: release
         if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^\(version ([^)]+)\)$/\1/p' dune-project)
+          test -n "$version"
+          commit=$(git rev-parse HEAD)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          printf '{"version":"%s","commit":"%s"}\n' "$version" "$commit" > docs/.vitepress/dist/deployment.json
+          status=$(curl --silent --show-error --retry 3 --output /dev/null --write-out '%{http_code}' \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/v$version")
+          case "$status" in
+            200) echo "released=true" >> "$GITHUB_OUTPUT" ;;
+            404)
+              echo "released=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::v$version is not released yet, so the site is not deployed. Run this workflow on main after the release." ;;
+            *) echo "::error::Unexpected status $status"; exit 1 ;;
+          esac
+
+      - name: Configure GitHub Pages
+        if: steps.release.outputs.released == 'true'
         uses: actions/configure-pages@v6
 
       - name: Upload GitHub Pages artifact
-        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        if: steps.release.outputs.released == 'true'
         uses: actions/upload-pages-artifact@v5
         with:
           path: docs/.vitepress/dist
@@ -138,18 +198,41 @@ jobs:
   deploy:
     name: Deploy to GitHub Pages
     needs: build
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: needs.build.outputs.released == 'true'
     runs-on: ubuntu-24.04
     concurrency:
       group: pages
       cancel-in-progress: false
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # A rerun keeps its old commit and the results of the build job, so check again.
+      - name: Check that this commit and its release are still the right ones
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+          VERSION: ${{ needs.build.outputs.version }}
+          ROLLBACK: ${{ inputs.rollback_commit }}
+        run: |
+          set -euo pipefail
+          stop() { echo "::error::$1"; exit 1; }
+          if [ -n "$ROLLBACK" ]; then
+            [ "$ROLLBACK" = "$COMMIT" ] || stop "rollback_commit must be a full commit SHA"
+            [ "$GITHUB_RUN_ATTEMPT" = 1 ] || stop "Start a new rollback instead of repeating an old one"
+            relation=$(gh api "repos/$GITHUB_REPOSITORY/compare/$COMMIT...main" --jq .status)
+            case "$relation" in ahead|identical) ;; *) stop "$COMMIT is not on main" ;; esac
+          else
+            current=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+            [ "$current" = "$COMMIT" ] || stop "main is now $current, so $COMMIT is not deployed. Run this workflow on main"
+          fi
+          draft=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$VERSION" --jq .draft) || stop "v$VERSION does not have a public release"
+          [ "$draft" = false ] || stop "v$VERSION is still a draft"
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5

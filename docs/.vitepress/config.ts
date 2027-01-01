@@ -34,8 +34,8 @@ const versionsConfig: VersionsRegistry = existsSync(versionsPath)
   ? (JSON.parse(readFileSync(versionsPath, 'utf8')) as VersionsRegistry)
   : {
       schemaVersion: 1,
-      current: 'v0.3',
-      latestLabel: 'v0.3 (latest)',
+      current: 'v0.4',
+      latestLabel: 'v0.4 (latest)',
       snapshots: [],
     }
 const passerbyBeaconUrl = passerbyConfig.beaconUrl.trim()
@@ -115,6 +115,7 @@ const guides: DefaultTheme.SidebarItem = {
     { text: 'Deployment and operations', link: '/guide/deployment-and-operations' },
     { text: 'Post-quantum TLS', link: '/guide/post-quantum-tls' },
     { text: 'Upgrading and dependency pins', link: '/guide/upgrading' },
+    { text: 'Correct social sign-in accounts', link: '/guide/correct-social-accounts' },
   ],
 }
 

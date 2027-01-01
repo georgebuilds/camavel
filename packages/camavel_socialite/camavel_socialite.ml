@@ -77,7 +77,7 @@ type t = {
 
 let default_state_ttl_s = 600
 let default_session_key = "_camavel_socialite.pending"
-let default_user_agent = "Camavel-Socialite/0.1"
+let default_user_agent = "Camavel-Socialite/0.4.0"
 
 let has_control_chars s =
   let len = String.length s in

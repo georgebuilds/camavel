@@ -632,7 +632,7 @@ jobs:
 
           (
             node docs/scripts/sync-odoc.mjs --json > /dev/null
-            node docs/scripts/snapshot-version.mjs --version v0.3 --check --json
+            node docs/scripts/snapshot-version.mjs --version v0.4 --check --json
             npm --prefix docs run build
             npm --prefix docs run verify:dist
             opam exec -- node docs/scripts/selftest-doc-tooling.mjs --json

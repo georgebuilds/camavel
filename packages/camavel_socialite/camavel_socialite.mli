@@ -60,7 +60,7 @@ val default_session_key : string
 (** Default session storage key (["_camavel_socialite.pending"]). *)
 
 val default_user_agent : string
-(** Default outbound [User-Agent] header (["Camavel-Socialite/0.1"]). *)
+(** Default outbound [User-Agent] header (["Camavel-Socialite/0.4.0"]). *)
 
 val sanitize_redirect_to : string -> string option
 (** Sanitizes an intended post-login redirect target against open redirects.
@@ -155,10 +155,10 @@ val fetch_user : t -> Token.t -> (User.t, error) result
 
     With [Standard_oidc], the [sub] of the response must be exactly the [sub] of
     the ID token when the provider sent one, and both must be strings that are
-    not repeated. Otherwise, or when the ID token cannot be read, the result is
-    [Userinfo_failed]. Without an ID token, [sub] can also be a whole number.
-    The signature of the ID token is not verified. [Custom_parser] and
-    [Custom_fetcher] results are not compared.
+    not repeated. Otherwise, or when the ID token does not have a single,
+    readable string [sub], the result is [Userinfo_failed]. Without an ID token,
+    [sub] can also be a whole number. The signature of the ID token is not
+    verified. [Custom_parser] and [Custom_fetcher] results are not compared.
 
     The user ID is used exactly as the provider sends it. With [Standard_oidc]
     and [Github], one that starts or ends with whitespace causes a warning on

@@ -259,15 +259,21 @@ Check these points before you connect an implementation:
 
 Then connect it, and list the algorithm in the provider's policy. Both are necessary:
 
-```ocaml
+```ocaml check
 open Camavel_driver_oauth
 
-(* [My_ml_dsa.verify_65] stands for the implementation that you checked. *)
-let ml_dsa_65 =
+(* [verify_65] stands for the implementation that you checked. *)
+let ml_dsa_65
+    ~(verify_65 :
+       context:string ->
+       public_key:string ->
+       signature:string ->
+       string ->
+       bool) =
   match
     Jwk_verify.External_verifier.make ~alg:"ML-DSA-65"
       ~verify:(fun ~public_key ~signature ~message ->
-        My_ml_dsa.verify_65 ~context:"" ~public_key ~signature message)
+        verify_65 ~context:"" ~public_key ~signature message)
   with
   | Ok verifier -> verifier
   | Error (`Reserved_algorithm | `Unsupported_algorithm) ->
@@ -279,16 +285,18 @@ let policy =
   | Error `Empty -> failwith "empty policy"
 
 (* [config] was made with [~id_token_policy:policy]. *)
-let client ~net ~clock ~https config =
-  Oauth_client.create ~net ~clock ~https ~external_verifiers:[ ml_dsa_65 ]
+let client ~net ~clock ~https ~verify_65 config =
+  Oauth_client.create ~net ~clock ~https
+    ~external_verifiers:[ ml_dsa_65 ~verify_65 ]
     config
 ```
 
 - A verifier without a policy that lists its algorithm does not have an effect.
-- `Oauth_client.create` raises `Invalid_argument` when the policy lists an ML-DSA algorithm that does not have exactly one verifier.
+- When the configuration requires an ID token (`require_oidc_id_token`), `Oauth_client.create` raises `Invalid_argument` if the policy lists an ML-DSA algorithm that does not have exactly one verifier.
+- If you call `Jwk_verify.verify_id_token` yourself, an ML-DSA token is `Forbidden_algorithm` unless the policy lists its algorithm and exactly one verifier is connected for it. Other tokens do not need a verifier.
 - `External_verifier.make` refuses every other name, including `none`, `HS256`, and the algorithms that Camavel verifies itself. A connected verifier only gets tokens and keys of its own algorithm.
 
-Camavel does everything except the signature calculation. It reads the key (type `AKP`), requires a matching `alg`, and checks the exact lengths before it calls your function:
+Your function does the complete FIPS 204 signature verification. That includes decoding the public key and the signature, and refusing those that FIPS 204 does not allow. Camavel checks the structure of the token and the key (type `AKP`), the matching `alg`, and the claims. It also checks these exact lengths before it calls your function:
 
 | Algorithm | Public key | Signature |
 |---|---|---|
@@ -296,7 +304,7 @@ Camavel does everything except the signature calculation. It reads the key (type
 | `ML-DSA-65` | 1952 bytes | 3309 bytes |
 | `ML-DSA-87` | 2592 bytes | 4627 bytes |
 
-All other token, key, and claim checks on this page also apply. An exception from your function counts as an invalid signature, and Camavel does not report it, so log it in the function if you need it. Cancellation is not affected.
+All other token, key, and claim checks on this page also apply. An exception from your function counts as an invalid signature, and Camavel does not report it, so log it in the function if you need it. Cancellation, `Out_of_memory`, `Stack_overflow`, and `Sys.Break` are raised again, because they do not say anything about the signature.
 
 This only changes which ID token signatures an application can accept. It does not change TLS, sessions, or any other cryptography in Camavel, and a policy that also lists another algorithm still accepts that one.
 
@@ -360,5 +368,28 @@ let config ~client_secret ~redirect_uri ~endpoints : Provider.config =
 ::: warning
 A record with `require_oidc_id_token = false` and the default policy is accepted, also for the kinds `Google` and `Oidc`. Camavel then does not verify an ID token. It reads the profile from `userinfo_endpoint` and expects the format of GitHub's `/user` response. Use this only for an OAuth provider that does not issue ID tokens.
 :::
+
+### Update stored OAuth functions for 0.4.0
+
+`Oauth_client.create` and `Jwk_verify.verify_id_token` have a new optional argument, `?external_verifiers`. Ordinary calls compile as before. You only need this step when your code does one of the following:
+
+- It stores one of these functions, or a partial application of it, where the old type is written out, such as in a record field.
+- It checks `Oauth_client` or `Jwk_verify` against a module type with the old signature.
+
+Wrap the function to get its old type back:
+
+```ocaml check
+open Camavel_driver_oauth
+
+let create ~net ~clock ?https ?state_ttl_s config =
+  Oauth_client.create ~net ~clock ?https ?state_ttl_s config
+
+let verify_id_token ~jwks ~expected_issuer ~expected_audience ~expected_nonce
+    ~now_s ?clock_skew_s ?policy token =
+  Jwk_verify.verify_id_token ~jwks ~expected_issuer ~expected_audience
+    ~expected_nonce ~now_s ?clock_skew_s ?policy token
+```
+
+For a module type, put the wrapper after an `include` of the module, for example `struct include Oauth_client let create = ... end`.
 
 Browse the full module signatures in the <a :href="withBase('/api/camavel_driver_oauth/index.html')" target="_self"><code>camavel_driver_oauth</code> API reference</a>.

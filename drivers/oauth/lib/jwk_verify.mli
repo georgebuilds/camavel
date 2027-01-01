@@ -58,15 +58,20 @@ module External_verifier : sig
       that Camavel verifies itself are [`Reserved_algorithm]. Any other name is
       [`Unsupported_algorithm].
 
-      [verify] must be the pure ML-DSA of FIPS 204 (algorithm 3, not HashML-DSA)
-      with an empty context string, as RFC 9964 section 5 requires. It gets raw
+      [verify] must do the complete signature verification of pure ML-DSA in
+      FIPS 204 (algorithm 3, not HashML-DSA) with an empty context string, as
+      RFC 9964 section 5 requires. That includes decoding the public key and the
+      signature, and refusing those that FIPS 204 does not allow. It gets raw
       bytes: [public_key] and [signature] without base64url, both already with
       the exact length for [alg], and [message], which is the encoded header, a
       dot, and the encoded payload of the token. It must return [true] only for
       a valid signature.
 
-      An exception from [verify] counts as an invalid signature and is not
-      reported, except for [Eio.Cancel.Cancelled], which is raised again.
+      [Eio.Cancel.Cancelled], [Out_of_memory], [Stack_overflow], and [Sys.Break]
+      from [verify] are raised again with their backtrace, and no other key is
+      tried. Any other exception counts as an invalid signature and is not
+      reported.
+
       [verify] can run in several callbacks at the same time.
 
       A verifier does not have an effect until the policy of the provider also
@@ -138,10 +143,13 @@ module Key_set : sig
         RSA keys with the same modulus that are published for both algorithms,
         also under different key IDs.
 
-      {!verify_id_token} applies the same rule to the list that it gets, so the
-      error for a token that needs a skipped key depends on that list. It is
-      [Invalid_signature] with the original keys, and [Unknown_kid] with
-      [usable] when no other key there matches the token. *)
+      {!verify_id_token} applies the same rule to the list that it gets. It
+      checks the token's algorithm first, so a token whose algorithm the policy
+      does not allow, or an ML-DSA token without exactly one verifier, is
+      [Forbidden_algorithm] with any list. Only for a token that passes these
+      checks does the error depend on the list. When the token needs a skipped
+      key, it is [Invalid_signature] with the original keys, and [Unknown_kid]
+      with [usable] when no other key there matches the token. *)
 end
 
 val parse_jwks_json : Yojson.Safe.t -> (jwks, string) result
@@ -159,6 +167,10 @@ val parse_jwks_json : Yojson.Safe.t -> (jwks, string) result
       curve;
     - ML-DSA keys (type ["AKP"]) without an [alg], with a [priv] member, or
       whose [pub] does not have the exact length for the [alg].
+
+    The list contains valid ML-DSA keys as [`Akp], also when the application
+    does not use ML-DSA. {!Key_set.for_policy} removes the keys that a policy
+    does not allow, and {!verify_id_token} does not use them.
 
     Returns [Error] only when the document does not contain a [keys] array or
     repeats a member. The list can be empty. *)

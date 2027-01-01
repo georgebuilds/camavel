@@ -32,12 +32,14 @@ A key and a token match only when the token `alg`, the key type, the curve, and 
 
 Camavel does not contain an ML-DSA implementation. `Jwk_verify.External_verifier` lets an application supply one for `ML-DSA-44`, `ML-DSA-65`, or `ML-DSA-87` (RFC 9964), through `Oauth_client.create ?external_verifiers` or `verify_id_token ?external_verifiers`. Camavel has not verified any implementation.
 
-- The policy must also list the algorithm. A verifier alone does not have an effect, and `Policy.default` does not contain ML-DSA. `Oauth_client.create` refuses a policy that lists ML-DSA without exactly one verifier, because every sign-in with it would fail.
-- `verify_id_token` returns `Forbidden_algorithm` before key selection when a listed algorithm does not have exactly one verifier. Two verifiers could disagree, so neither is used.
+- The policy must also list the algorithm. A verifier alone does not have an effect, and `Policy.default` does not contain ML-DSA. When the configuration requires an ID token, `Oauth_client.create` refuses a policy that lists ML-DSA without exactly one verifier, because every sign-in with it would fail.
+- `verify_id_token` returns `Forbidden_algorithm` for an ML-DSA token before key selection when the policy does not list its algorithm, or when it does not have exactly one verifier. Errors that depend on the keys come only after these checks. Two verifiers could disagree, so neither is used.
 - `External_verifier.make` refuses `none`, `HS*`, and the built-in algorithms, so a verifier cannot replace a built-in check.
 - `Jwk_verify` reads the `AKP` key, requires its `alg`, refuses `priv`, and checks the FIPS 204 lengths of the key and the signature. It checks the key length again at verification, because `jwk` is a public type.
-- An exception counts as an invalid signature. `Eio.Cancel.Cancelled` is raised again.
-- `Key_set.for_policy` skips ML-DSA keys whose algorithm the policy does not allow. A provider that adds such keys therefore does not change the errors of clients that do not use them.
+- The application's function does the complete FIPS 204 verification, including decoding and refusing keys and signatures. Camavel checks the JOSE structure, the algorithm, the lengths, and the claims.
+- An exception counts as an invalid signature. `Eio.Cancel.Cancelled`, `Out_of_memory`, `Stack_overflow`, and `Sys.Break` are raised again with their backtrace. As a failed signature, they would look like a sign-in error, and the next key would be tried.
+- `parse_jwks_json` and `Key_set.of_json` return valid ML-DSA keys for every caller. `Key_set.for_policy` skips those whose algorithm the policy does not allow, and `Oauth_client` applies it. Sign-in works as before for clients without ML-DSA, but the reason for such a key changed: when an error names it, it says that the policy does not allow the algorithm. Before, it said that the algorithm is unsupported.
+- `?external_verifiers` is an optional argument of the existing functions. This changes their types, so code that stores them under the old type or checks the old module signature needs a wrapper. Separate functions would have avoided that, but would have left two entry points for the same check.
 
 The state on 2026-12-31:
 

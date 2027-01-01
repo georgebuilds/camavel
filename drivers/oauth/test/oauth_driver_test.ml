@@ -1883,13 +1883,7 @@ let test_external_verifier_exceptions () =
       check_outcome (Printexc.to_string exn)
         (Error Jwk_verify.Invalid_signature)
         (verify_ml_dsa [ raising exn ] jwks tok))
-    [
-      Failure "broken";
-      Invalid_argument "length";
-      Not_found;
-      Stack_overflow;
-      Eio.Time.Timeout;
-    ];
+    [ Failure "broken"; Invalid_argument "length"; Not_found; Eio.Time.Timeout ];
   (* One key that the implementation cannot read does not hide the next one. *)
   let bad = ml_dsa_public_key ~fill:'b' p in
   let picky =
@@ -1903,9 +1897,39 @@ let test_external_verifier_exceptions () =
     (verify_ml_dsa [ picky ]
        (parse_keys [ akp_jwk ~public_key:bad p; akp_jwk p ])
        tok);
-  Alcotest.check_raises "cancellation is raised again"
-    (Eio.Cancel.Cancelled Exit) (fun () ->
-      ignore (verify_ml_dsa [ raising (Eio.Cancel.Cancelled Exit) ] jwks tok));
+  (* These are not results of the verification. The next key is not tried, and
+     the backtrace still starts in the verifier. *)
+  let record = Printexc.backtrace_status () in
+  Printexc.record_backtrace true;
+  Fun.protect
+    ~finally:(fun () -> Printexc.record_backtrace record)
+    (fun () ->
+      List.iter
+        (fun exn ->
+          let label = Printexc.to_string exn in
+          let calls = ref 0 in
+          let failing =
+            external_verifier p.name (fun ~public_key ~signature:_ ~message:_ ->
+                incr calls;
+                if String.equal public_key bad then raise exn else true)
+          in
+          let two_keys = parse_keys [ akp_jwk ~public_key:bad p; akp_jwk p ] in
+          match verify_ml_dsa [ failing ] two_keys tok with
+          | Ok _ | Error _ -> Alcotest.fail (label ^ " is not raised again")
+          | exception raised ->
+              let backtrace = Printexc.get_raw_backtrace () in
+              Alcotest.(check bool) label true (raised == exn);
+              Alcotest.(check int) (label ^ ": one call") 1 !calls;
+              let origin =
+                Option.bind (Printexc.backtrace_slots backtrace) (fun slots ->
+                    Option.map
+                      (fun (l : Printexc.location) ->
+                        Filename.basename l.filename)
+                      (Printexc.Slot.location slots.(0)))
+              in
+              Alcotest.(check (option string))
+                (label ^ ": backtrace") (Some "oauth_driver_test.ml") origin)
+        [ Eio.Cancel.Cancelled Exit; Out_of_memory; Stack_overflow; Sys.Break ]);
   Eio_main.run @@ fun _ ->
   let started, start = Eio.Promise.create () in
   let continued = ref false in
@@ -2815,6 +2839,20 @@ let test_ml_dsa_sign_in t =
        ~alg:(`Signed_by (ml_dsa_token ~kid:(Some "next") ~public_key:next p))
        connected);
   t.requests "a new key ID" 1;
+  (* The callback does not turn a resource failure into a sign-in error. *)
+  let exhausted =
+    t.client ~id_token_policy:policy
+      ~external_verifiers:
+        [
+          external_verifier p.name (fun ~public_key:_ ~signature:_ ~message:_ ->
+              raise Out_of_memory);
+        ]
+      ()
+  in
+  publish t.mock (akp_jwk p :: built_in);
+  Alcotest.check_raises "a resource failure" Out_of_memory (fun () ->
+      ignore (t.sign_in ~alg exhausted));
+  t.requests "a resource failure" 1;
   let count = List.length !calls in
   (* Connected, but not in the policy: refused without a key request. *)
   let default = client ~id_token_policy:Jwk_verify.Policy.default () in

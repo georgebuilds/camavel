@@ -69,11 +69,15 @@ module External_verifier = struct
     | [ verifier ] -> Some verifier
     | [] | _ :: _ :: _ -> None
 
-  (* An exception must not accept a token or end the request. Cancellation is not
-     a result of the verification. *)
+  (* An exception must not accept a token or end the request. Cancellation, an
+     interrupt, and exhausted memory or stack are not results of the
+     verification, and trying the next key could hide them. *)
   let run t ~public_key ~signature ~message =
     try t.verify ~public_key ~signature ~message with
-    | Eio.Cancel.Cancelled _ as exn -> raise exn
+    | (Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as
+      exn ->
+        let backtrace = Printexc.get_raw_backtrace () in
+        Printexc.raise_with_backtrace exn backtrace
     | _ -> false
 end
 

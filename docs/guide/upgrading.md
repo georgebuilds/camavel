@@ -62,9 +62,11 @@ camavel doctor --json
 
 ### Upgrading a `0.3` application to `0.4.0`
 
-**Most applications only change the dependency range.** `0.4.0` does not have a new migration or a new required setting, and the files that `camavel new` generates did not change. Sessions and two-factor authentication secrets from `0.3` stay valid.
+**Most applications only change the dependency range.** `0.4.0` does not have a new migration or a new required setting, and the files that `camavel new` generates did not change. Sessions and two-factor authentication secrets from `0.3` stay valid. Only the [account corrections](/guide/correct-social-accounts), which most applications do not need, end sessions.
 
-Find out whether your application uses a social sign-in package:
+#### Short check
+
+Search for a social sign-in package:
 
 ```bash
 grep -rnE "camavel_(driver_oauth|socialite)" --include=dune --include=dune-project \
@@ -73,9 +75,16 @@ grep -rnE "camavel_(driver_oauth|socialite)" --include=dune --include=dune-proje
 
 | Result | What you need |
 | --- | --- |
-| Nothing is found | [Step 1](#step-1-change-the-range-and-build) only. Then deploy. |
+| Nothing is found, and the application never used one of these packages | [Step 1](#step-1-change-the-range-and-build) only. Then deploy. |
 | `camavel_socialite` | Step 1, and [Provider names](#provider-names) and [Subject identifiers](#subject-identifiers) in step 3 |
 | `camavel_driver_oauth` | All steps |
+
+If you use one of these packages, or used one before with the same database, also answer these two questions for every provider. Look at the whole history of the database, not only at the current configuration:
+
+1. **Did another provider or issuer ever use this provider name?** Include providers that you removed, an issuer URL that you changed, names that are set in code, and other applications with the same database. If the answer is yes, or if you do not know, follow [Provider names](/guide/correct-social-accounts#provider-names).
+2. **Could a user ID from its `userinfo_endpoint` ever start or end with whitespace?** Google and GitHub do not send such IDs. For another provider, only its documentation, its operator, or a complete list of its users, including deleted ones, can show that the answer is no. An incomplete list does not. If the answer is yes, or if you do not know, follow [Subject identifiers](/guide/correct-social-accounts#subject-identifiers).
+
+Keep sign-in with a provider off until you have both answers. If both procedures apply, keep it off until both are finished.
 
 If your application still has the code of `0.3.0` or `0.3.1`, also make the changes for [`0.3.2`](#upgrading-a-0-3-0-or-0-3-1-application-to-0-3-2), which are required in production. You can install `0.4.0` directly and make both sets of changes together.
 
@@ -84,11 +93,12 @@ If your application still has the code of `0.3.0` or `0.3.1`, also make the chan
 1. In `dune-project`, change the range of each `camavel*` package from `(>= 0.3.0) (< 0.4.0)` to `(>= 0.4.0) (< 0.5.0)`:
 
    ```bash
-   sed -i.bak 's/(>= 0\.3\.[0-9]*) (< 0\.4\.0)/(>= 0.4.0) (< 0.5.0)/' dune-project
+   sed -E -i.bak 's/\((camavel[a-z0-9_]*) \(and (:with-test )?\(>= 0\.3\.[0-9]+\) \(< 0\.4\.0\)\)/(\1 (and \2(>= 0.4.0) (< 0.5.0))/g' dune-project
    diff dune-project.bak dune-project
+   grep -n camavel dune-project
    ```
 
-   Check in the output that only `camavel*` lines changed. Then delete `dune-project.bak`.
+   The command changes only ranges that are written like in a generated application, and it does not change other packages. Check in the last output that every `camavel*` package has the new range, and edit the others by hand. Then delete `dune-project.bak`.
 2. Look for `0.4.0` in the list of versions:
 
    ```bash
@@ -147,7 +157,7 @@ Ordinary calls compile as before. You need a change only in these cases:
 
 #### Step 3: Check each provider before you deploy
 
-Sign-in with Google and GitHub through the built-in configurations usually does not need a change, if your application uses the names `google` and `github` only for them. Check the following points for every other provider.
+Sign-in with Google and GitHub through the built-in configurations usually does not need a change, if your application has always used the names `google` and `github` only for them. Check the following points for every other provider.
 
 ##### Provider names
 
@@ -155,6 +165,7 @@ Sign-in with Google and GitHub through the built-in configurations usually does 
 
 - the name `google` or `github` for another provider, for example `github` for GitHub Enterprise;
 - one name for two providers;
+- a name that another provider or issuer used at any earlier time, also if the configuration is correct today. Camavel cannot detect this, and it does not show an error;
 - one name for one provider with two different token endpoint URLs. Examples are a second client with an alternate host, and a configuration reload in a running process that changes the URL. This applies to `camavel_socialite`, and to `camavel_driver_oauth` for configurations that do not use ID tokens, such as GitHub. Camavel compares the URLs, so it treats these as two providers.
 
 **What you see:** the provider constructor returns an error, or `create` raises `Invalid_argument` with both providers in the message. If your application creates its clients at startup, it does not start. See [Give each provider its own name](/guide/oauth-social-login#give-each-provider-its-own-name) for the cases that Camavel cannot detect.
@@ -162,8 +173,8 @@ Sign-in with Google and GitHub through the built-in configurations usually does 
 **What to do:**
 
 - **Google or GitHub itself under another configuration:** use `Provider.google` or `Provider.github`. The name stays the same.
-- **One provider with two token endpoint URLs:** use the same URL for every client with this name. If the URL must change, restart the process instead of reloading the configuration. The stored accounts are correct, so you do not need to change them.
-- **Every other case:** give each provider its own name. Then [correct the stored accounts](/guide/correct-social-accounts#provider-names) before you start `0.4.0`.
+- **One provider with two token endpoint URLs:** use the same URL for every client with this name. If the URL must change, restart the process instead of reloading the configuration. If this was always the same provider, the stored accounts are correct, and you do not need to change them.
+- **Every other case, also an earlier use of the name:** give each provider its own name. Then [correct the stored accounts](/guide/correct-social-accounts#provider-names) before you start `0.4.0`.
 
 ##### Subject identifiers
 
@@ -180,7 +191,7 @@ Sign-in with Google and GitHub through the built-in configurations usually does 
 
 **What to do:**
 
-- Ask the provider, or look in its user list, whether IDs with outer whitespace exist or existed. If they do, an account can open for another person. Keep this provider off, and [correct the accounts](/guide/correct-social-accounts#subject-identifiers) before you start `0.4.0`.
+- Answer question 2 of the [short check](#short-check). If IDs with outer whitespace exist or existed, or if you cannot find out, an account can open for another person. Keep this provider off, and [correct the accounts](/guide/correct-social-accounts#subject-identifiers) before you start `0.4.0`.
 - If your provider sends an empty or `null` `id_token` because it does not support ID tokens, use `Custom_parser`.
 - Tests that use a made-up `id_token` need one with a matching `sub`.
 
@@ -211,6 +222,8 @@ Sign-in with Google and GitHub through the built-in configurations usually does 
 #### Step 4: Deploy and sign in once
 
 Deploy, and then sign in once with each provider, with an account that existed before the upgrade. It must open the same account. If you corrected stored accounts, start only instances with `0.4.0`. Otherwise, instances with `0.3` and `0.4.0` can run at the same time during the deployment.
+
+If you go back to `0.3`, keep the separate provider names, and keep a provider off if you corrected its accounts. Earlier releases do not refuse a shared name, and they shorten user IDs again. See what each procedure says about going back: [provider names](/guide/correct-social-accounts#move-the-rows-to-another-name) and [subject identifiers](/guide/correct-social-accounts#if-you-go-back-to-an-earlier-release).
 
 ### Upgrading a `0.3.0` or `0.3.1` application to `0.3.2`
 
@@ -385,3 +398,4 @@ git tag -a vX.Y.Z -m "Release vX.Y.Z"
 7. Verify `git describe --exact-match --tags` prints `vX.Y.Z` before pushing the tag or opening an opam-repository pull request.
 
 8. Generate the six release archives and eighteen opam entries from the verified annotated tag with `python3 scripts/verify-opam-release.py --from-tag --out-dir /tmp/camavel-opam-release --json`. This embeds the tagged commit in the core archive and validates the generated package entries against their archive checksums.
+9. Create the GitHub release as a draft, compare its assets with the archives, and then publish it. The documentation site is not deployed from `main` while the version in `dune-project` does not have a public release, so run the workflow "Docs and GitHub Pages" on `main` after you publish.

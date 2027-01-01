@@ -5,10 +5,12 @@ description: "Move, disable, and correct stored social sign-in accounts after an
 
 # Correct social sign-in accounts
 
-Most applications do not need this page. Use it only when [the upgrade to `0.4.0`](/guide/upgrading#upgrading-a-0-3-application-to-0-4-0) sends you here, because one of these is true:
+Most applications do not need this page. Use it only when [the upgrade to `0.4.0`](/guide/upgrading#upgrading-a-0-3-application-to-0-4-0) sends you here, because one of these is true, now or at any earlier time:
 
-- One provider name was used for two providers, or `google` or `github` was used for another provider. Start with [Provider names](#provider-names).
+- One provider name was used for two providers or issuers, or `google` or `github` was used for another provider. Start with [Provider names](#provider-names).
 - A user ID from a `userinfo_endpoint` starts or ends with whitespace. Start with [Subject identifiers](#subject-identifiers).
+
+**If both apply to a provider,** do [Provider names](#provider-names) first, and then [Subject identifiers](#subject-identifiers) with the new name. Rows that you disabled in the first procedure do not need the second one. Keep sign-in with this provider off until both are finished.
 
 The scripts use `oauth_identities`, the table of `camavel_driver_oauth`, and the `users` and `sessions` tables of the starters. `camavel_socialite` does not have a table. If your application stores its accounts in another table, change the names in the scripts.
 
@@ -96,7 +98,7 @@ If a check fails, the program reports a failed `CHECK` constraint, and the datab
 5. [End the sessions](#end-the-sessions) that are not in the `sessions` table.
 6. Check that `SELECT count(*) FROM oauth_identities WHERE provider = 'google'` returns `0`. Then start only instances with the new names.
 
-If you go back to an earlier release, keep social sign-in with these providers off. With the old names, it would mix the accounts again. A restart is not a correction either: Camavel remembers names only until the process ends, and the stored rows do not change.
+If you go back to an earlier release, keep the new names and keep social sign-in with these providers off. With the old names, it would mix the accounts again. A restart is not a correction either: Camavel remembers names only until the process ends, and the stored rows do not change.
 
 ## End the sessions
 
@@ -132,7 +134,7 @@ The stored ID can be the exact ID of a different user. For example, an account s
 
 ### Find an affected account
 
-The stored rows do not show that an ID was shortened. Look in the user list of the provider for IDs with outer whitespace. If there are none, and there were none before, you do not need to do anything. Otherwise, look for the shortened form of each one in `provider_user_id`.
+The stored rows do not show that an ID was shortened. Look in the user list of the provider for IDs with outer whitespace. If the list is complete, also for deleted users, and has never had such an ID, you do not need to do anything. An incomplete list does not show this. If you cannot find out, treat all rows of this provider as uncertain, and disable them in step 2 below. Otherwise, look for the shortened form of each one in `provider_user_id`.
 
 If `0.4.0` has already run with the provider, this query also lists the new identities together with the earlier account:
 
@@ -246,4 +248,6 @@ COMMIT;
 5. [End the sessions](#end-the-sessions) that are not in the `sessions` table. This also applies to accounts whose owner you know, because another person could have used the shortened ID before.
 6. Start only instances with `0.4.0`.
 
-**If you go back to an earlier release:** keep the provider off. An earlier release shortens the ID again, so the user ` 4711` would not find the corrected row, and could open the account of the user `4711`.
+### If you go back to an earlier release
+
+Keep the provider off. An earlier release shortens the ID again, so the user ` 4711` would not find the corrected row, and could open the account of the user `4711`.

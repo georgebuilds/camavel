@@ -395,9 +395,11 @@ The provider's other keys stay available. When a token names a key that the prov
 
 ### Keys with the same key ID
 
-[RFC 7517](https://www.rfc-editor.org/rfc/rfc7517.html#section-4.5) recommends a different `kid` for each key, but does not require it. When several keys have the `kid` of a token, Camavel tries each one that fits the algorithm, and accepts the token if one of them verifies it. It does not try keys with another `kid`. For a token without a `kid`, it tries all keys that fit.
+[RFC 7517](https://www.rfc-editor.org/rfc/rfc7517.html#section-4.5) recommends a different `kid` for each key, but does not require it. When several keys have the `kid` of a token, Camavel tries each usable one that fits the algorithm, in the order of the key set, and accepts the token if one of them verifies it. It does not try keys with another `kid`.
 
-The number of keys is limited by the size of the key set: a response from `jwks_uri` above 128 KiB (131,072 bytes) is refused. If you call `Jwk_verify.verify_id_token` with your own keys, limit their number yourself.
+- It tries at most four keys for one `kid`. Keys that it does not use, and keys that do not fit the algorithm, do not count. If a provider publishes more usable keys than that with one `kid`, tokens signed by the later ones are refused with `Invalid JWT signature`.
+- For a token without a `kid`, it tries all keys that fit. Their number is limited only by the size of the key set: a response from `jwks_uri` above 128 KiB (131,072 bytes) is refused.
+- An invalid signature does not cause a new request for the keys. If a provider replaces a key but keeps its `kid`, sign-in can fail until the cached keys are 5 minutes old.
 
 ### Providers with short RSA keys
 

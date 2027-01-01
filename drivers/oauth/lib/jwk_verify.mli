@@ -207,9 +207,11 @@ val verify_id_token :
     algorithm. A key that {!Key_set.for_policy} skips does not verify any token.
     The result is [Unknown_kid] when [jwks] does not contain a key with the
     token's [kid], or any key for a token without one, and [Invalid_signature]
-    when it contains such keys but none of them verifies the signature. Then
-    checks [iss], [aud], [azp], [exp]/[nbf]/[iat] within [clock_skew_s] (default
-    [60.0]), and validates [nonce] via [Eqaf.equal].
+    when it contains such keys but none of them verifies the signature. When
+    several keys have the token's [kid], the first four that fit the algorithm
+    and the policy are tried, in the order of [jwks]. Then checks [iss], [aud],
+    [azp], [exp]/[nbf]/[iat] within [clock_skew_s] (default [60.0]), and
+    validates [nonce] via [Eqaf.equal].
 
     [aud] must contain [expected_audience], and every other value must be in
     [trusted_audiences] (default [[]]), compared exactly. A token with several

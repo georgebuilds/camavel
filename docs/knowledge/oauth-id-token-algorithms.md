@@ -68,9 +68,9 @@ A token is refused when its header has any `crit` member or a `kid` that is not 
 
 ## Keys with the same key ID
 
-RFC 7517 section 4.5 recommends distinct key IDs and does not require them. `verify_id_token` tries every key with the `kid` of the token that fits its algorithm, in any order. A token without a `kid` is tried with every key that fits.
+RFC 7517 section 4.5 recommends distinct key IDs and does not require them. `verify_id_token` tries the keys with the `kid` of the token in the order of the set, and at most four (`max_keys_for_kid`). Only keys that fit the algorithm and that the policy does not exclude count. The limit bounds the work for one token, and Haskavel has the same one. Earlier releases did not have a limit. An invalid signature does not cause a key request, because a token could then cause requests.
 
-The 128 KiB limit for a key set also limits the attempts. On an Intel N150, the worst case is a set of about 720 P-384 keys, which takes about 1.9 seconds for one token. About 940 P-256 keys take 0.8 seconds, and RSA and Ed25519 sets less than 0.2 seconds. Only the provider can cause this, because both the keys and the token come from its endpoints, and it can already sign in as any of its users. A lower limit on the number was therefore not added.
+A token without a `kid` is tried with every key that fits. The limit does not apply, because such a token does not select a key, and a provider with five keys of one type would stop working. The 128 KiB limit for a key set is then the only one. On an Intel N150, the worst case is a set of about 720 P-384 keys, which takes about 1.9 seconds for one token. Only the provider can cause this, because both the keys and the token come from its endpoints, and it can already sign in as any of its users.
 
 ## Key requests
 

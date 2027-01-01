@@ -1642,7 +1642,59 @@ let test_keys_with_one_kid () =
   check_outcome "another ID" (Error Jwk_verify.Invalid_signature)
     (verify
        (parse [ rename "same" other_rsa; rename "another" own_rsa ])
-       (rs256 kb.rsa_priv))
+       (rs256 kb.rsa_priv));
+  (* At most four keys that fit are tried, in the order of the key set. *)
+  let own = key_of kb "EC" "P-256" in
+  let others =
+    List.init 4 (fun _ ->
+        let _, pub = Mirage_crypto_ec.P256.Dsa.generate () in
+        let raw = Mirage_crypto_ec.P256.Dsa.pub_to_octets pub in
+        own
+        |> with_field "x" (`String (b64url (String.sub raw 1 32)))
+        |> with_field "y" (`String (b64url (String.sub raw 33 32))))
+  in
+  let three = List.tl others in
+  let signed kid = sign_es256 ~key:kb.ec_priv ~kid claims in
+  let same jwks = parse (List.map (rename "same") jwks) in
+  check_accepted "the fourth key"
+    (verify (same (three @ [ own ])) (signed "same"));
+  check_outcome "the fifth key" (Error Jwk_verify.Invalid_signature)
+    (verify (same (others @ [ own ])) (signed "same"));
+  let without_alg = function
+    | `Assoc fields -> `Assoc (List.remove_assoc "alg" fields)
+    | jwk -> jwk
+  in
+  let not_counted =
+    List.map (with_field "use" (`String "enc")) others
+    @ List.map (with_field "alg" (`String "ES384")) others
+    @ List.init 4 (fun _ -> without_alg own_rsa)
+    @ List.init 4 (fun _ -> without_alg (key_of kb "EC" "P-384"))
+  in
+  check_accepted "keys that do not fit are not counted"
+    (verify (same (not_counted @ three @ [ own ])) (signed "same"));
+  check_accepted "keys with another ID are not counted"
+    (verify
+       (parse (List.map (rename "another") others @ [ rename "same" own ]))
+       (signed "same"));
+  let both = policy_of [ Jwk_verify.RS256; PS256; ES256 ] in
+  check_accepted "RSA keys that the policy excludes are not counted"
+    (verify ~policy:both
+       (same (List.init 4 (fun _ -> without_alg own_rsa) @ [ other_rsa ]))
+       (rs256 other.rsa_priv));
+  check_accepted "RSA keys for another algorithm are not counted"
+    (verify
+       (same
+          (List.init 4 (fun _ -> with_field "alg" (`String "PS256") own_rsa)
+          @ [ other_rsa ]))
+       (rs256 other.rsa_priv));
+  let header = b64url {|{"alg":"ES256"}|} in
+  let signing_input = header ^ "." ^ b64url (Yojson.Safe.to_string claims) in
+  let r, s =
+    Mirage_crypto_ec.P256.Dsa.sign ~key:kb.ec_priv
+      Digestif.SHA256.(digest_string signing_input |> to_raw_string)
+  in
+  check_accepted "a token without a key ID is tried with every key that fits"
+    (verify (same (others @ [ own ])) (signing_input ^ "." ^ b64url (r ^ s)))
 
 let test_ed25519_name () =
   let open Oauth_mock_server in

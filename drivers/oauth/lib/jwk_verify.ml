@@ -441,15 +441,15 @@ let false_if_refused verify =
   try verify ()
   with Mirage_crypto_pk.Rsa.Insufficient_key | Invalid_argument _ -> false
 
+let declares_or_omits alg (jwk : jwk) =
+  match (jwk.alg, jwk.key) with
+  | Some declared, _ -> declared = alg
+  | None, `Akp _ -> false
+  | None, (`Rsa _ | `P256 _ | `P384 _ | `Ed25519 _) -> true
+
 let verify_with_jwk ?(external_verifiers = []) ~alg ~signing_input ~signature
     (jwk : jwk) =
-  let alg_compatible =
-    match (jwk.alg, jwk.key) with
-    | Some declared, _ -> declared = alg
-    | None, `Akp _ -> false
-    | None, (`Rsa _ | `P256 _ | `P384 _ | `Ed25519 _) -> true
-  in
-  if not alg_compatible then false
+  if not (declares_or_omits alg jwk) then false
   else
     match (alg, jwk.key) with
     | RS256, `Rsa pub when rsa_long_enough pub ->
@@ -557,6 +557,10 @@ let read_token ~policy token =
 let precheck_token ?(policy = Policy.default) token =
   Result.map ignore (read_token ~policy token)
 
+(* RFC 7517 section 4.5 recommends distinct key IDs, so a shared one is rare. The
+   limit bounds the work for one token. *)
+let max_keys_for_kid = 4
+
 let verify_signature ~external_verifiers ~policy ~jwks
     { alg; kid; signing_input; signature; _ } =
   let candidates =
@@ -565,15 +569,24 @@ let verify_signature ~external_verifiers ~policy ~jwks
     | None -> jwks
   in
   if candidates = [] then Error (Unknown_kid kid)
-  else if
-    List.exists
-      (fun jwk ->
-        Option.is_none (excluded_by_policy ~policy jwks jwk)
-        && verify_with_jwk ~external_verifiers ~alg ~signing_input ~signature
-             jwk)
-      candidates
-  then Ok ()
-  else Error Invalid_signature
+  else
+    let usable =
+      List.to_seq candidates
+      |> Seq.filter (fun (jwk : jwk) ->
+          key_fits_alg alg jwk.key && declares_or_omits alg jwk
+          && Option.is_none (excluded_by_policy ~policy jwks jwk))
+    in
+    (* Without a [kid], the token does not select a key, and a provider can have
+       more keys than the limit. *)
+    let tried =
+      if Option.is_some kid then Seq.take max_keys_for_kid usable else usable
+    in
+    if
+      Seq.exists
+        (verify_with_jwk ~external_verifiers ~alg ~signing_input ~signature)
+        tried
+    then Ok ()
+    else Error Invalid_signature
 
 let verify_claims ~expected_issuer ~expected_audience ~trusted_audiences
     ~expected_nonce ~now_s ~clock_skew_s pay_fields =

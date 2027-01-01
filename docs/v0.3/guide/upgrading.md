@@ -151,6 +151,14 @@ UPDATE oauth_identities SET provider = 'acme' WHERE provider = 'google';
 
 - If two providers used the same name, their accounts are mixed, and the table does not show which provider a row came from. Give one of them a new name. Then compare each `provider_user_id` with the users in both providers, and change `provider` only for the rows that belong to the renamed one. If a subject exists at both providers, two people could have used one account. Review that account before you keep the link.
 
+#### Keys with the same key ID
+
+**Who is affected:** applications that use `camavel_driver_oauth` with a provider that publishes more than four usable keys of one type with the same `kid`. We do not know of such a provider.
+
+**What you see:** sign-in fails with `Id_token_verification_failed Invalid_signature` when one of the later keys signed the token.
+
+**What to do:** look at the key set of your provider. If it has such keys, ask the provider to give each key its own `kid`. See [Keys with the same key ID](/v0.3/guide/oauth-social-login#keys-with-the-same-key-id).
+
 #### Subject identifiers
 
 **Who is affected:**

@@ -133,3 +133,6 @@ val jwks_requests : t -> int
 
 val set_github_emails : t -> (string * bool * bool) list -> unit
 val close : t -> unit
+
+val set_github_id : t -> Yojson.Safe.t -> unit
+(** The [id] in the [/user] response. *)

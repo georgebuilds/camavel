@@ -2052,6 +2052,15 @@
             "val equal : t -> t -> bool",
             "val pp : Format.formatter -> t -> unit"
           ]
+        },
+        {
+          "module": "Camavel_socialite.User_id",
+          "mliPath": "packages/camavel_socialite/user_id.mli",
+          "normalizedSha256": "715aa09e8a042d6a5c4ac0b9e3324e2f2365eabfdec42cfc5fbc2afc1e1da550",
+          "declarations": [
+            "val of_claim : (string * Yojson.Safe.t) list -> string -> string option",
+            "val check_id_token : Token.t -> user_id:string -> (unit, string) result"
+          ]
         }
       ]
     },

@@ -182,6 +182,161 @@ let test_sanitize_redirect_to () =
     "reject empty" None
     (Socialite.sanitize_redirect_to "")
 
+let id_token_of claims =
+  let encode text =
+    Base64.encode_string ~pad:false ~alphabet:Base64.uri_safe_alphabet text
+  in
+  String.concat "."
+    [
+      encode {|{"alg":"RS256"}|};
+      encode (Yojson.Safe.to_string claims);
+      encode "signature";
+    ]
+
+let with_warnings f =
+  let warnings = ref [] in
+  let previous = Logs.reporter () in
+  Logs.set_reporter
+    {
+      report =
+        (fun src level ~over k message ->
+          message @@ fun ?header:_ ?tags:_ fmt ->
+          Format.kasprintf
+            (fun text ->
+              if level = Logs.Warning then
+                warnings := (Logs.Src.name src, text) :: !warnings;
+              over ();
+              k ())
+            fmt);
+    };
+  Fun.protect ~finally:(fun () -> Logs.set_reporter previous) @@ fun () ->
+  let result = f () in
+  (result, List.rev !warnings)
+
+let test_exact_user_ids () =
+  let client_secret = secret_exn "ids-secret" in
+  let redirect_uri = Uri.of_string "https://app.example.test/cb" in
+  let google =
+    Result.get_ok
+      (Socialite.Provider.google ~client_id:"g" ~client_secret ~redirect_uri ())
+  in
+  let github =
+    Result.get_ok
+      (Socialite.Provider.github ~client_id:"g" ~client_secret ~redirect_uri
+         ~fetch_emails:false ())
+  in
+  (* ["user <id>"] or the error, and the number of warnings. *)
+  let fetch provider claim ?id_token user_id =
+    let fake = Client.Fake.make () in
+    Client.Fake.stub fake ~meth:Http.Method.GET
+      ~url_exact:(Uri.to_string (Socialite.Provider.userinfo_endpoint provider))
+      (fun _ ->
+        Client.Fake.Respond
+          (Client.Fake.json_response (`Assoc [ (claim, user_id) ])));
+    let tokens =
+      Socialite.Token.of_yojson
+        (`Assoc
+           (("access_token", `String "access-token-value")
+           ::
+           (match id_token with
+           | None -> []
+           | Some token -> [ ("id_token", `String token) ])))
+      |> Result.get_ok
+    in
+    let result, warnings =
+      with_warnings @@ fun () ->
+      Socialite.fetch_user
+        (Socialite.create ~client:(Client.Fake.client fake) provider)
+        tokens
+    in
+    List.iter
+      (fun (src, text) ->
+        Alcotest.(check string) "log source" "camavel.socialite" src;
+        List.iter
+          (fun part ->
+            Alcotest.(check bool)
+              ("the warning contains " ^ part)
+              true
+              (contains_sub ~sub:part text))
+          [ Socialite.Provider.id provider; "Subject identifiers" ];
+        Alcotest.(check bool)
+          "the warning does not contain the ID" false
+          (contains_sub ~sub:"uid-7" text))
+      warnings;
+    ( (match result with
+      | Ok user -> Printf.sprintf "user %S" user.provider_user_id
+      | Error err -> Socialite.error_to_string err),
+      List.length warnings )
+  in
+  let check label expected actual =
+    Alcotest.(check (pair string int)) label expected actual
+  in
+  let token sub = id_token_of (`Assoc [ ("sub", sub) ]) in
+  let text s = `String s in
+  let oidc ?id_token sub = fetch google "sub" ?id_token sub in
+  let failed message = ("OAuth userinfo fetch failed: " ^ message, 0) in
+  let blank =
+    failed "google userinfo response has a missing, empty, or blank 'sub' claim"
+  in
+  check "plain" ("user \"uid-7\"", 0) (oidc (text "uid-7"));
+  check "plain, same ID token" ("user \"uid-7\"", 0)
+    (oidc (text "uid-7") ~id_token:(token (text "uid-7")));
+  check "a number" ("user \"7\"", 0)
+    (oidc (`Int 7) ~id_token:(token (text "7")));
+  check "inner space" ("user \"uid-7 b\"", 0) (oidc (text "uid-7 b"));
+  List.iter
+    (fun id ->
+      let accepted = (Printf.sprintf "user %S" id, 1) in
+      check "outer whitespace" accepted (oidc (text id));
+      check "outer whitespace, same ID token" accepted
+        (oidc (text id) ~id_token:(token (text id)));
+      check "outer whitespace, GitHub format" accepted
+        (fetch github "id" (text id)))
+    [ " uid-7"; "uid-7 "; "\tuid-7\n" ];
+  List.iter
+    (fun id ->
+      check (Printf.sprintf "blank %S" id) blank (oidc (text id));
+      check
+        (Printf.sprintf "blank %S, GitHub format" id)
+        (failed
+           "GitHub /user response has a missing, empty, or blank 'id' field")
+        (fetch github "id" (text id)))
+    [ ""; " "; "\t\n" ];
+  let different =
+    failed
+      "The userinfo response is for another user than the ID token: the 'sub' \
+       claims are different"
+  in
+  List.iter
+    (fun (userinfo, id_token) ->
+      check
+        (Printf.sprintf "%S and %S" userinfo id_token)
+        different
+        (oidc (text userinfo) ~id_token:(token (text id_token))))
+    [
+      ("uid-7", "uid-8");
+      ("uid-7 ", "uid-7");
+      ("uid-7", " uid-7");
+      ("uid-7", "UID-7");
+    ];
+  let unreadable =
+    failed
+      "The provider sent an ID token without a readable 'sub' claim, so the \
+       userinfo response cannot be compared with it"
+  in
+  List.iter
+    (fun (label, id_token) ->
+      check label unreadable (oidc (text "uid-7") ~id_token))
+    [
+      ("not a token", "opaque");
+      ("five parts", "a.b.c.d.e");
+      ("not Base64", "e30.!!.sig");
+      ("not JSON", "e30.YWJj.sig");
+      ("not an object", "e30.W10.sig");
+      ("without sub", id_token_of (`Assoc []));
+      ("blank sub", token (text " "));
+    ]
+
 let test_google_end_to_end_with_client_fake () =
   let now_ref = ref 1_700_000_000.0 in
   let fake = Client.Fake.make () in
@@ -276,7 +431,10 @@ let test_google_end_to_end_with_client_fake () =
                 ("token_type", `String "Bearer");
                 ("expires_in", `Int 3599);
                 ("refresh_token", `String "1//fake_refresh_token");
-                ("id_token", `String "eyJ.fake.idtoken");
+                ( "id_token",
+                  `String
+                    (id_token_of (`Assoc [ ("sub", `String "109876543210") ]))
+                );
                 ("scope", `String "openid email profile");
               ])));
 
@@ -1041,6 +1199,7 @@ let () =
             test_sanitize_redirect_to;
           Alcotest.test_case "One provider for each ID" `Quick
             test_one_provider_for_each_id;
+          Alcotest.test_case "Exact user IDs" `Quick test_exact_user_ids;
           Alcotest.test_case "OIDC strict email_verified semantics" `Quick
             test_oidc_strict_email_verified;
           Alcotest.test_case "error messages and create validation" `Quick

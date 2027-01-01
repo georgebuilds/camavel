@@ -9,6 +9,16 @@ tags: ["camavel", "oauth", "oidc", "security"]
 
 `oauth_identities` finds an account by provider name and subject. It does not store the issuer. OpenID Connect Core section 2 makes a subject unique only within its issuer, so a name must stay with one provider. `camavel_socialite` does not store accounts, but its `User.t` has the same two values.
 
+## Subjects
+
+A subject is a case-sensitive string, and OpenID Connect Core section 5.3.2 requires an exact comparison of the UserInfo response with the ID token. Subjects are therefore never trimmed.
+
+- A subject that is only whitespace is refused like an empty one. A provider does not identify a person with it, and earlier releases refused it in both places.
+- Outer whitespace is accepted, because the specification allows it. It causes a warning without the value, so that an operator can find accounts that an earlier release stored without the whitespace. There is not a fallback to the trimmed value, because it would again join two users.
+- `camavel_driver_oauth` takes the OIDC user from the ID token alone, so it does not have two subjects to compare. Without ID tokens it reads `id` from the UserInfo response.
+- `camavel_socialite` takes the user from the UserInfo response. With `Standard_oidc`, it compares `sub` with the ID token when there is one, without verifying the signature: the token comes from the token endpoint over TLS (section 3.1.3.7, step 6). An unreadable token is refused, because the comparison is mandatory.
+- `camavel_socialite` needs `logs` as a direct dependency for the warning. `camavel_db` already installs it, so the set of installed packages did not change.
+
 ## Provider names
 
 - `Provider.oidc_discover` and `Camavel_socialite.Provider.custom` refuse `google` and `github`. `Oauth_client.create` refuses them in a record of another kind.

@@ -597,7 +597,8 @@
           "Provider",
           "Provider_names",
           "Token",
-          "User"
+          "User",
+          "User_id"
         ],
         "moduleLinks": [
           {
@@ -623,6 +624,10 @@
           {
             "name": "User",
             "apiHref": "/api/camavel_socialite/Camavel_socialite/User/index.html"
+          },
+          {
+            "name": "User_id",
+            "apiHref": "/api/camavel_socialite/Camavel_socialite/User_id/index.html"
           }
         ],
         "executables": []

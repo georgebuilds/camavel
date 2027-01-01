@@ -125,10 +125,10 @@ val userinfo_mode : t -> userinfo_mode
 
 val parse_oidc_userinfo :
   provider:string -> Yojson.Safe.t -> (User.t, string) result
-(** Parses a standard OpenID Connect userinfo JSON object ([sub], optional
-    [email], strict boolean [email_verified], [name] or
-    [given_name]/[family_name], [preferred_username]/[nickname], and [picture]).
-*)
+(** Parses a standard OpenID Connect userinfo JSON object ([sub], which is kept
+    exactly as it is and must not be empty or only whitespace, optional [email],
+    strict boolean [email_verified], [name] or [given_name]/[family_name],
+    [preferred_username]/[nickname], and [picture]). *)
 
 val parse_github_user :
   provider:string ->
@@ -137,7 +137,9 @@ val parse_github_user :
   (User.t, string) result
 (** Parses a GitHub [/user] JSON object and optional [/user/emails] JSON array.
     Sets [email_verified = true] only when [/user/emails] contains a verified
-    email record; never trusts [/user.email] as verified on its own. *)
+    email record; never trusts [/user.email] as verified on its own. Keeps [id]
+    exactly as it is, and refuses an empty one or one that is only whitespace.
+*)
 
 val pp : Format.formatter -> t -> unit
 (** Pretty-prints provider configuration while always redacting [client_secret].

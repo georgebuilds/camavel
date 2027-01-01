@@ -210,6 +210,7 @@ type t = {
   jwks_delay_s : float Atomic.t;
   codes : (string, code_record) Hashtbl.t;
   github_emails : (string * bool * bool) list ref;
+  github_id : Yojson.Safe.t ref;
   stop_u : unit Eio.Promise.u;
   stop_once : bool Atomic.t;
 }
@@ -254,6 +255,7 @@ let start ~sw ~net ~clock ~client_id ~client_secret () =
             ("unverified@camavel.test", true, false);
             ("mona@camavel.test", true, true);
           ];
+      github_id = ref (`Int 987654);
       stop_u;
       stop_once = Atomic.make false;
     }
@@ -443,7 +445,7 @@ let start ~sw ~net ~clock ~client_id ~client_secret () =
             Camavel_http.Response.json Camavel_http.Status.ok
               (`Assoc
                  [
-                   ("id", `Int 987654);
+                   ("id", Stdlib.Mutex.protect t.mu (fun () -> !(t.github_id)));
                    ("login", `String "octocat");
                    ("name", `String "Mona Octocat");
                    ("avatar_url", `String "https://avatars.camavel.test/987654");
@@ -519,3 +521,5 @@ let rotate_keys ?(suffix = "v2") t =
 
 let set_github_emails t list =
   Stdlib.Mutex.protect t.mu (fun () -> t.github_emails := list)
+
+let set_github_id t id = Stdlib.Mutex.protect t.mu (fun () -> t.github_id := id)

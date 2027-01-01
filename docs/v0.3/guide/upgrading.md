@@ -151,6 +151,45 @@ UPDATE oauth_identities SET provider = 'acme' WHERE provider = 'google';
 
 - If two providers used the same name, their accounts are mixed, and the table does not show which provider a row came from. Give one of them a new name. Then compare each `provider_user_id` with the users in both providers, and change `provider` only for the rows that belong to the renamed one. If a subject exists at both providers, two people could have used one account. Review that account before you keep the link.
 
+#### Subject identifiers
+
+**Who is affected:**
+
+- Users whose ID from a `userinfo_endpoint` starts or ends with a space or a line break. Google and GitHub do not send such IDs. With `camavel_driver_oauth`, this is only possible for a configuration with `require_oidc_id_token = false`.
+- Applications that use `camavel_socialite` with a `Standard_oidc` provider, including Google, that sends an ID token. Its `sub` must now be equal to the `sub` of the UserInfo response.
+
+**What you see:** earlier releases stored the ID without the outer whitespace, and now the exact value is used. An affected user gets a new, empty account, or an error that asks them to sign in first because the email address exists. The log has a warning for each such sign-in. It names the provider and does not contain the ID. If the two `sub` values are different, or the ID token cannot be read, sign-in fails with `Userinfo_failed`. Tests that use a made-up `id_token` need one with a matching `sub`.
+
+**How to find an affected account:** after the upgrade, this query lists the new identities together with the earlier account. It is for PostgreSQL:
+
+```sql
+SELECT fresh.provider, fresh.user_id AS new_user, earlier.user_id AS earlier_user
+FROM oauth_identities AS fresh
+LEFT JOIN oauth_identities AS earlier
+  ON earlier.provider = fresh.provider
+ AND earlier.provider_user_id = trim(fresh.provider_user_id, E' \t\n\f\r')
+WHERE fresh.provider_user_id <> trim(fresh.provider_user_id, E' \t\n\f\r');
+```
+
+For SQLite, replace `E' \t\n\f\r'` with `' ' || char(9, 10, 12, 13)`. If an application uses `camavel_socialite`, use its own table. An identity without an earlier account does not need a correction.
+
+A user whose sign-in was refused is not in the result. The earlier rows alone do not show who is affected either, because the whitespace is missing there. When the log has a warning, look for IDs with outer whitespace in the user list of the provider, and compare them with the stored ones.
+
+**How to correct it:**
+
+1. Check in the user list of the provider that only one user has this ID when you ignore outer whitespace. If there are two, both could have used the earlier account. Decide who owns it before you continue.
+2. If the user has a new account, move the data that you want to keep to the earlier one.
+3. Give the earlier identity the exact ID, in one transaction. The first statement removes the new identity, if there is one:
+
+```sql
+BEGIN;
+DELETE FROM oauth_identities
+WHERE provider = 'acme' AND provider_user_id = ' 4711';
+UPDATE oauth_identities SET provider_user_id = ' 4711'
+WHERE provider = 'acme' AND provider_user_id = '4711';
+COMMIT;
+```
+
 ## 2. Refreshing switch lockfiles while preserving six-way parity
 
 The Camavel monorepo maintains six switch lockfiles:

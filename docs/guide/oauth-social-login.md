@@ -16,10 +16,11 @@ Camavel offers two opt-in MIT packages for OAuth 2.0 and OpenID Connect social l
 
 ## Official optional package (`camavel_socialite`)
 
-Add `camavel_socialite` explicitly to your application's `dune-project` and `dune` `(libraries ...)` stanza when you need OAuth 2.0 social login. Because `camavel_socialite` depends only on `camavel_http` and packages already locked in `camavel.opam.locked`, it adds zero new third-party opam dependencies while keeping core `camavel` and starter apps completely free of OAuth code.
+Add `camavel_socialite` explicitly to your application's `dune-project` and `dune` `(libraries ...)` stanza when you need OAuth 2.0 social login. Because `camavel_socialite` depends only on `camavel_http` and packages already locked in `camavel.opam.locked`, it does not install any other third-party opam package while keeping core `camavel` and starter apps completely free of OAuth code.
 
 - **Session-bound CSPRNG state and S256 PKCE:** `Camavel_socialite.redirect` and `Camavel_socialite.authorization_url` generate a 256-bit CSPRNG `state`, RFC 7636 S256 `code_verifier`/`code_challenge` (and OIDC `nonce` for Google), sanitize any `redirect_to` target against open redirects, persist the pending state in `Camavel_http.Session.t`, and emit `302 Found` with `Cache-Control: no-store, private`.
 - **Single-use callback consumption and exchange:** `Camavel_socialite.handle_callback` (or the composable `verify_callback` / `exchange_code` / `fetch_user` steps) removes pending state from the session before making any outbound HTTP request, verifies provider ID, TTL window, and constant-time `Eqaf.equal` state equality, exchanges `code` + `code_verifier` via `Camavel_http.Client.post_form`, and fetches normalized `Camavel_socialite.User.t` profile claims via `Camavel_http.Client.get ~bearer_token`.
+- **Exact user IDs (from 0.4.0):** `provider_user_id` is the provider's value, unchanged. A value that is empty or only whitespace is refused. When a `Standard_oidc` provider also sends an ID token, the `sub` of both must be equal. Otherwise, or when the ID token cannot be read, the result is `Userinfo_failed`. The signature of this ID token is not verified, and results of `Custom_parser` and `Custom_fetcher` are not compared.
 - **Built-in presets and custom providers:** Use `Provider.google` (Google OIDC userinfo), `Provider.github` (GitHub `/user` plus `/user/emails` verified primary email lookup), or `Provider.custom` (supporting both `Form_body` and `Basic_auth` token authentication, `Custom_parser`, and `Custom_fetcher`).
 - **Deterministic testing with `Camavel_http.Client.Fake`:** Inject `Camavel_http.Client.Fake.client fake` in tests to stub token and userinfo endpoints without network I/O, or wire `Camavel_http.Client.make ~net ~clock ~https:(Camavel_driver_tls.https_wrapper ()) ()` in production.
 
@@ -116,6 +117,15 @@ let configure_providers () =
       Ok (gh, gg)
   | Error e, _ | _, Error e -> Error e
 ```
+
+### Subjects are compared exactly
+
+From 0.4.0, Camavel uses the subject (`provider_user_id`) exactly as the provider sends it, from an ID token and from a `userinfo_endpoint`. Earlier releases removed spaces and line breaks at the start and end of a value from a `userinfo_endpoint`, so two users of the provider could reach one account.
+
+- An empty subject, or one that is only whitespace, is refused.
+- A subject that starts or ends with whitespace is accepted and logged as a warning. The warning names the provider and does not contain the subject. Look for the event `oauth.subject_outer_whitespace` (`camavel_driver_oauth`) or the component `camavel.socialite`.
+
+Ask the provider to correct such subjects. If the person had an account before the upgrade, see [Subject identifiers](/guide/upgrading#subject-identifiers).
 
 ### Give each provider its own name
 

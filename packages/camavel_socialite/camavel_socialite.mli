@@ -147,7 +147,17 @@ val exchange_code :
 val fetch_user : t -> Token.t -> (User.t, error) result
 (** Fetches and normalizes the provider user profile using
     [Camavel_http.Client.get ~bearer_token:tokens.access_token], scrubbing
-    [access_token] and [client_secret] from all error messages. *)
+    [access_token] and [client_secret] from all error messages.
+
+    With [Standard_oidc], the [sub] of the response must be exactly the [sub] of
+    the ID token when the provider sent one. Otherwise, or when the ID token
+    cannot be read, the result is [Userinfo_failed]. The signature of the ID
+    token is not verified. [Custom_parser] and [Custom_fetcher] results are not
+    compared.
+
+    The user ID is used exactly as the provider sends it. With [Standard_oidc]
+    and [Github], one that starts or ends with whitespace causes a warning on
+    the log source [camavel.socialite], without the value. *)
 
 val handle_callback :
   t ->

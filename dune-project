@@ -181,6 +181,7 @@
   (digestif (>= 1.2.0))
   (base64 (>= 3.5.0))
   (eqaf (>= 0.9))
+  (logs (>= 0.7.0))
   (mirage-crypto-rng (>= 2.0.0))
   (eio_main (and :with-test (>= 1.6)))
   (alcotest (and :with-test (>= 1.8.0)))

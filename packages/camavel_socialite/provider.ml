@@ -232,24 +232,14 @@ let assoc_nonempty_str fields key =
       if String.length trimmed > 0 then Some trimmed else None
   | _ -> None
 
-let assoc_id_str fields key =
-  match List.assoc_opt key fields with
-  | Some (`String s) ->
-      let trimmed = String.trim s in
-      if String.length trimmed > 0 then Some trimmed else None
-  | Some (`Int n) -> Some (string_of_int n)
-  | Some (`Intlit s) ->
-      let trimmed = String.trim s in
-      if String.length trimmed > 0 then Some trimmed else None
-  | _ -> None
-
 let parse_oidc_userinfo ~provider raw =
   match raw with
   | `Assoc fields -> (
-      match assoc_id_str fields "sub" with
+      match User_id.of_claim fields "sub" with
       | None ->
           Error
-            (Printf.sprintf "%s userinfo response missing required 'sub' claim"
+            (Printf.sprintf
+               "%s userinfo response has a missing, empty, or blank 'sub' claim"
                provider)
       | Some provider_user_id ->
           let email = assoc_nonempty_str fields "email" in
@@ -340,8 +330,10 @@ let resolve_github_emails ~fallback_email = function
 let parse_github_user ~provider ?emails_json raw =
   match raw with
   | `Assoc fields -> (
-      match assoc_id_str fields "id" with
-      | None -> Error "GitHub /user response missing required 'id' field"
+      match User_id.of_claim fields "id" with
+      | None ->
+          Error
+            "GitHub /user response has a missing, empty, or blank 'id' field"
       | Some provider_user_id ->
           let nickname = assoc_nonempty_str fields "login" in
           let name =

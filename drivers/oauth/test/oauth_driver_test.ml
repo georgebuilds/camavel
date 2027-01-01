@@ -2537,6 +2537,10 @@ type key_request_test = {
     Oauth_client.t ->
     string;
       (** ["signed in"] or the error text. *)
+  profile :
+    sub:string -> Oauth_client.t -> (Oauth_client.profile, string) result;
+  userinfo_client : unit -> Oauth_client.t;
+      (** Reads the user from [/user] and does not use ID tokens. *)
   advance : float -> unit;  (** Lets time pass on both clocks. *)
   move_wall_clock : float -> unit;
       (** Moves only the wall clock, for the client and the provider. *)
@@ -2568,7 +2572,7 @@ let with_key_requests f () =
     Oauth_mock_server.start ~sw ~net ~clock:provider_clock ~client_id
       ~client_secret:raw_secret ()
   in
-  let client ?id_token_policy ?external_verifiers ?trusted_audiences () =
+  let config ?id_token_policy ?trusted_audiences () =
     Provider.oidc_discover ~net ~clock ~name:"idp"
       ~issuer:(Oauth_mock_server.issuer mock)
       ~client_id
@@ -2577,11 +2581,31 @@ let with_key_requests f () =
       ~redirect_uri:(Uri.of_string "http://127.0.0.1/auth/callback")
       ?id_token_policy ?trusted_audiences ~allow_insecure_http_for_tests:true ()
     |> Result.get_ok
+  in
+  let userinfo_client () =
+    let config = config () in
+    let endpoint path =
+      Some (Uri.of_string (Oauth_mock_server.base_url mock ^ path))
+    in
+    Oauth_client.create ~net ~clock
+      {
+        config with
+        require_oidc_id_token = false;
+        endpoints =
+          {
+            config.endpoints with
+            userinfo_endpoint = endpoint "/user";
+            emails_endpoint = endpoint "/user/emails";
+          };
+      }
+  in
+  let client ?id_token_policy ?external_verifiers ?trusted_audiences () =
+    config ?id_token_policy ?trusted_audiences ()
     |> Oauth_client.create ~net ~clock ?external_verifiers
     |> Oauth_client.For_tests.with_monotonic_clock monotonic_now
   in
   let codes = ref 0 in
-  let sign_in ?(alg = `RS256) ?extra_audience client =
+  let complete ?(alg = `RS256) ?extra_audience ?(sub = "keys-user") client =
     let session =
       Camavel_http.Session_store.Driver.fresh_at ~now_s:(Eio.Time.now clock)
     in
@@ -2594,9 +2618,9 @@ let with_key_requests f () =
     let code = Printf.sprintf "keys_code_%d" !codes in
     Oauth_mock_server.register_auth_code mock ~code
       ~code_challenge:(extract_query_param location "code_challenge")
-      ~nonce:(extract_query_param location "nonce")
-      ~sub:"keys-user" ~email:"keys@camavel.test" ~email_verified:true ~alg
-      ?extra_audience ();
+      ~nonce:(Option.value ~default:"" (Uri.get_query_param location "nonce"))
+      ~sub ~email:"keys@camavel.test" ~email_verified:true ~alg ?extra_audience
+      ();
     match
       Oauth_client.complete_callback client ~session
         (Camavel_http.Request.make ~meth:GET
@@ -2605,8 +2629,13 @@ let with_key_requests f () =
                 (Uri.pct_encode (extract_query_param location "state")))
            ())
     with
+    | Ok (profile, _, _) -> Ok profile
+    | Error err -> Error (Format.asprintf "%a" Oauth_client.pp_error err)
+  in
+  let sign_in ?alg ?extra_audience client =
+    match complete ?alg ?extra_audience client with
     | Ok _ -> "signed in"
-    | Error err -> Format.asprintf "%a" Oauth_client.pp_error err
+    | Error message -> message
   in
   let seen = ref 0 in
   let requests label expected =
@@ -2619,6 +2648,8 @@ let with_key_requests f () =
       mock;
       client;
       sign_in;
+      profile = (fun ~sub client -> complete ~sub client);
+      userinfo_client;
       advance =
         (fun seconds ->
           move elapsed seconds;
@@ -2659,6 +2690,90 @@ let test_audiences_in_sign_in t =
     (t.sign_in ~extra_audience:"reports-api" default);
   check_text "trusting, second audience" signed_in
     (t.sign_in ~extra_audience:"reports-api" trusting)
+
+let test_exact_subjects t =
+  let lines = ref [] in
+  let previous = Logs.reporter () in
+  Logs.set_reporter
+    {
+      report =
+        (fun _ level ~over k message ->
+          message @@ fun ?header:_ ?tags fmt ->
+          Format.kasprintf
+            (fun text ->
+              let tag def = Option.bind tags (Logs.Tag.find def) in
+              let module Log = Camavel.Telemetry.Log in
+              if level = Logs.Warning then
+                lines :=
+                  ( tag Log.event_tag,
+                    text
+                    ^ Option.fold ~none:""
+                        ~some:(fun f -> Yojson.Safe.to_string (`Assoc f))
+                        (tag Log.fields_tag) )
+                  :: !lines;
+              over ();
+              k ())
+            fmt);
+    };
+  Fun.protect ~finally:(fun () -> Logs.set_reporter previous) @@ fun () ->
+  let check label ~warnings expected actual =
+    Alcotest.(check (result string string))
+      label expected
+      (Result.map (fun (p : Oauth_client.profile) -> p.provider_user_id) actual);
+    Alcotest.(check int) (label ^ ": warnings") warnings (List.length !lines);
+    List.iter
+      (fun (event, text) ->
+        Alcotest.(check (option string))
+          (label ^ ": event") (Some "oauth.subject_outer_whitespace") event;
+        List.iter
+          (fun (part, expected) ->
+            Alcotest.(check bool)
+              (label ^ ": the warning contains " ^ part)
+              expected
+              (contains_sub ~haystack:text ~needle:part))
+          [
+            ({|"provider":"idp"|}, true);
+            ("Subject identifiers", true);
+            ("uid-7", false);
+          ])
+      !lines;
+    lines := []
+  in
+  let id_token = t.client () and userinfo = t.userinfo_client () in
+  let from_userinfo id =
+    Oauth_mock_server.set_github_id t.mock id;
+    t.profile ~sub:"unused" userinfo
+  in
+  check "ID token" ~warnings:0 (Ok "uid-7") (t.profile ~sub:"uid-7" id_token);
+  check "UserInfo" ~warnings:0 (Ok "uid-7") (from_userinfo (`String "uid-7"));
+  check "UserInfo number" ~warnings:0 (Ok "7") (from_userinfo (`Int 7));
+  List.iter
+    (fun id ->
+      check
+        (Printf.sprintf "ID token %S" id)
+        ~warnings:1 (Ok id)
+        (t.profile ~sub:id id_token);
+      check
+        (Printf.sprintf "UserInfo %S" id)
+        ~warnings:1 (Ok id)
+        (from_userinfo (`String id)))
+    [ " uid-7"; "uid-7 "; "\tuid-7\n" ];
+  List.iter
+    (fun id ->
+      check
+        (Printf.sprintf "ID token %S" id)
+        ~warnings:0
+        (Error
+           {|OIDC ID-token verification failed: JWT missing required claim "sub"|})
+        (t.profile ~sub:id id_token);
+      check
+        (Printf.sprintf "UserInfo %S" id)
+        ~warnings:0
+        (Error
+           "OAuth userinfo fetch failed: GitHub /user response has a missing, \
+            empty, or blank id")
+        (from_userinfo (`String id)))
+    [ ""; " "; "\t\n" ]
 
 let test_rsa_keys_for_both_algorithms t =
   let client =
@@ -3686,6 +3801,8 @@ let () =
             (with_key_requests test_forbidden_token_needs_no_keys);
           Loopback_case.test_case "Audiences of an ID token" `Quick
             (with_key_requests test_audiences_in_sign_in);
+          Loopback_case.test_case "Exact subjects" `Quick
+            (with_key_requests test_exact_subjects);
           Loopback_case.test_case "RSA keys when both algorithms are allowed"
             `Quick
             (with_key_requests test_rsa_keys_for_both_algorithms);

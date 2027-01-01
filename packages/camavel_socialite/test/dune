@@ -6,7 +6,9 @@
   camavel_http
   eio
   eio_main
+  logs
   uri
   yojson
+  base64
   alcotest
   qcheck-core))

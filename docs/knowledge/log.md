@@ -2,6 +2,7 @@
 
 ## 2027-01-01
 
+- Updated [OAuth accounts](oauth-accounts.md) with exact subjects.
 - Updated [OAuth ID token algorithms](oauth-id-token-algorithms.md) with the trusted audiences of a provider.
 - Added [OAuth accounts](oauth-accounts.md) with the rule that each provider name belongs to one provider.
 

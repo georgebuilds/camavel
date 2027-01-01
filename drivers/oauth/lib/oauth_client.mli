@@ -101,6 +101,11 @@ val complete_callback :
     [userinfo_endpoint] in the format of GitHub's [/user] response. The presets
     for Google and OIDC set the field to [true].
 
+    [provider_user_id] is the [sub] of the ID token, or the [id] of the
+    response, exactly as the provider sends it. An empty one, or one that is
+    only whitespace, is refused. One that starts or ends with whitespace is
+    logged as the warning [oauth.subject_outer_whitespace], without the value.
+
     The provider's keys are cached for 5 minutes. A token with a new key ID
     requests them again, at most once in 30 seconds for each client, so sign-in
     can fail for about that long when a provider signs with a key before it

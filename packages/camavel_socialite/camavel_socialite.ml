@@ -488,6 +488,19 @@ let get_userinfo_json t ~tokens ~label uri =
                     (Camavel_http.Client.error_to_string err)))
         | Ok json -> Ok json)
 
+let log_src = Logs.Src.create "camavel.socialite" ~doc:"Camavel social sign-in"
+
+let warn_outer_whitespace (user : User.t) =
+  if String.trim user.provider_user_id <> user.provider_user_id then
+    Logs.warn ~src:log_src (fun log ->
+        log
+          "The provider %S sent a user ID that starts or ends with whitespace. \
+           It is used unchanged. Releases before 0.4.0 removed the whitespace \
+           from IDs in userinfo responses, so an account that was linked \
+           before may not be found. See \"Subject identifiers\" on the Camavel \
+           upgrade page."
+          user.provider)
+
 let fetch_user t (tokens : Token.t) =
   let secrets = [ tokens.access_token; Provider.client_secret t.provider ] in
   let provider_id = Provider.id t.provider in
@@ -499,8 +512,16 @@ let fetch_user t (tokens : Token.t) =
       with
       | Error _ as err -> err
       | Ok json -> (
-          match Provider.parse_oidc_userinfo ~provider:provider_id json with
-          | Ok user -> Ok user
+          match
+            Result.bind
+              (Provider.parse_oidc_userinfo ~provider:provider_id json)
+              (fun user ->
+                User_id.check_id_token tokens ~user_id:user.provider_user_id
+                |> Result.map (fun () -> user))
+          with
+          | Ok user ->
+              warn_outer_whitespace user;
+              Ok user
           | Error msg ->
               Error (Userinfo_failed (Camavel_http.Client.redact ~secrets msg)))
       )
@@ -526,7 +547,9 @@ let fetch_user t (tokens : Token.t) =
                 Provider.parse_github_user ~provider:provider_id ?emails_json
                   user_json
               with
-              | Ok user -> Ok user
+              | Ok user ->
+                  warn_outer_whitespace user;
+                  Ok user
               | Error msg ->
                   Error
                     (Userinfo_failed (Camavel_http.Client.redact ~secrets msg)))

@@ -115,6 +115,7 @@ type verify_error =
   | Invalid_signature
   | Issuer_mismatch of { expected : string; actual : string }
   | Audience_mismatch of { expected : string; actual : string list }
+  | Untrusted_audience
   | Azp_mismatch of { expected : string; actual : string option }
   | Token_expired of { exp : float; now : float }
   | Token_not_yet_valid of { nbf : float; now : float }
@@ -135,6 +136,11 @@ let pp_verify_error fmt = function
   | Audience_mismatch { expected; actual } ->
       Format.fprintf fmt "JWT audience mismatch: expected %S, got [%s]" expected
         (String.concat ", " actual)
+  | Untrusted_audience ->
+      Format.pp_print_string fmt
+        "JWT names an untrusted audience. If you trust every audience that \
+         this provider adds, list them in its trusted_audiences \
+         (OAUTH_GOOGLE_TRUSTED_AUDIENCES for Provider.decode_google)"
   | Azp_mismatch { expected; actual } ->
       Format.fprintf fmt "JWT azp mismatch: expected %S, got %s" expected
         (Option.value ~default:"<missing>" actual)
@@ -569,8 +575,8 @@ let verify_signature ~external_verifiers ~policy ~jwks
   then Ok ()
   else Error Invalid_signature
 
-let verify_claims ~expected_issuer ~expected_audience ~expected_nonce ~now_s
-    ~clock_skew_s pay_fields =
+let verify_claims ~expected_issuer ~expected_audience ~trusted_audiences
+    ~expected_nonce ~now_s ~clock_skew_s pay_fields =
   match
     ( assoc_string pay_fields "iss",
       assoc_string pay_fields "sub",
@@ -618,6 +624,14 @@ let verify_claims ~expected_issuer ~expected_audience ~expected_nonce ~now_s
               if not azp_ok then
                 Error
                   (Azp_mismatch { expected = expected_audience; actual = azp })
+              else if
+                (* OpenID Connect Core section 3.1.3.7, step 3. *)
+                not
+                  (List.for_all
+                     (fun audience ->
+                       List.mem audience (expected_audience :: trusted_audiences))
+                     aud)
+              then Error Untrusted_audience
               else if now_s > exp +. clock_skew_s then
                 Error (Token_expired { exp; now = now_s })
               else
@@ -665,7 +679,7 @@ let verify_claims ~expected_issuer ~expected_audience ~expected_nonce ~now_s
 
 let verify_id_token ~jwks ~expected_issuer ~expected_audience ~expected_nonce
     ~now_s ?(clock_skew_s = 60.0) ?(policy = Policy.default)
-    ?(external_verifiers = []) token =
+    ?(external_verifiers = []) ?(trusted_audiences = []) token =
   let* token = read_token ~policy token in
   let* () =
     match ml_dsa token.alg with
@@ -676,8 +690,8 @@ let verify_id_token ~jwks ~expected_issuer ~expected_audience ~expected_nonce
     | Some _ | None -> Ok ()
   in
   let* () = verify_signature ~external_verifiers ~policy ~jwks token in
-  verify_claims ~expected_issuer ~expected_audience ~expected_nonce ~now_s
-    ~clock_skew_s token.claims
+  verify_claims ~expected_issuer ~expected_audience ~trusted_audiences
+    ~expected_nonce ~now_s ~clock_skew_s token.claims
 
 module For_tests = struct
   let verify_signature = verify_with_jwk

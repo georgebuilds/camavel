@@ -124,6 +124,16 @@ diff -ru app ../reference/my-app/app
 
 These changes affect applications that use `camavel_driver_oauth` or `camavel_socialite`. The [changelog](https://github.com/georgebuilds/camavel/blob/main/CHANGELOG.md) lists the other changes of `0.4.0`.
 
+#### ID tokens with several audiences
+
+**Who is affected:** applications that use `camavel_driver_oauth` with a provider whose ID tokens name other audiences next to your client ID. Most providers do not do this. `camavel_socialite` is not affected.
+
+**What you see:** sign-in fails with `Id_token_verification_failed Untrusted_audience`. The message says that the token names an untrusted audience. Earlier releases accepted such a token when its `azp` claim was your client ID.
+
+**What to do:** before you upgrade, decode the payload of an ID token from each provider and look at `aud`. If it lists other values, and you trust them, add them to `~trusted_audiences` or `OAUTH_GOOGLE_TRUSTED_AUDIENCES`. See [Trust another audience](/v0.3/guide/oauth-social-login#trust-another-audience). If you do not know a value, ask your provider why it is there before you list it.
+
+Code that matches every case of `Jwk_verify.verify_error` needs a new case, for example `| Untrusted_audience -> ...`. Code that builds a `Provider.config` record needs the field `trusted_audiences = []`.
+
 #### Provider names
 
 **Who is affected:** applications that use the name `google` or `github` for another provider, or one name for two providers.

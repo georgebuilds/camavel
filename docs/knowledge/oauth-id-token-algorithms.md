@@ -25,8 +25,17 @@ A key and a token match only when the token `alg`, the key type, the curve, and 
 
 - `Policy.default` contains `RS256`, `ES256`, `ES384`, and `EdDSA`, and is written out by hand. `PS256` is left out, so a provider has to opt in. Adding an algorithm to the `alg` type does not add it to the default, so each addition is a separate decision with a changelog entry.
 - Discovery metadata (`id_token_signing_alg_values_supported`) is not read. It must not widen a policy. Narrowing by it was left out because a provider that advertises incorrectly would stop working without a configuration change.
-- A policy refusal reuses `Forbidden_algorithm`, and the header refusals below reuse `Malformed_jwt`, so `verify_error` did not change.
+- A policy refusal reuses `Forbidden_algorithm`, and the header refusals below reuse `Malformed_jwt`, so they did not need a new case in `verify_error`.
 - `Oauth_client.create` refuses a `Google` or `Oidc` record that turns off ID token verification and limits the policy. A record with the default policy is still accepted, because the field is mandatory and the default does not show that a limit was expected. Applications can use such a record for an OAuth provider without ID tokens. The callback then reads UserInfo in GitHub's format and does not verify an ID token.
+
+## Audiences
+
+`aud` must contain the client ID, and every other value must be in `Provider.config.trusted_audiences`, which is empty by default (OpenID Connect Core section 3.1.3.7, step 3). An `azp` of the client ID alone is not sufficient, because it shows who asked for the token and not who else receives it.
+
+- The `azp` checks did not change and come first. A token that was refused before therefore keeps its error, and only a newly refused token gives `Untrusted_audience`.
+- `Untrusted_audience` does not carry the audience, so token content does not reach a log through it. It is a new constructor, because `Audience_mismatch` means that the client ID is missing, and `Malformed_jwt` would be wrong for a well-formed token.
+- An empty or repeated entry is refused in code and in a variable, and a blank variable is refused as well. A list that would be ignored is also refused: with `require_oidc_id_token = false`, or as `OAUTH_GITHUB_TRUSTED_AUDIENCES`.
+- Camavel does not decode a generic OIDC provider from variables, so `Provider.decode_trusted_audiences` is public for applications that do.
 
 ## ML-DSA connection point
 
@@ -87,4 +96,4 @@ ES384 lets providers leave P-256, whose approval for new signatures ends after 2
 
 `PS256` does not last longer than `RS256` in those timelines. It is for providers that offer or require it.
 
-`drivers/oauth/test/es384_wycheproof.json` and `rsa_wycheproof.json` hold published Wycheproof vectors. `ml_dsa_rfc9964.json` holds the three JOSE examples of RFC 9964. The tests compare the bytes that a verifier receives with the values in the RFC, and use a fake signature for the other cases, so they do not test an ML-DSA implementation. The RSA file covers PS256 with 2048, 3072, and 4096-bit keys, other salt lengths and hashes, and valid RS256 signatures with 3072 and 4096-bit keys. `scripts/oauth-browser-smoke.mjs` signs in through Chromium with ES384 and PS256 against a provider on another site, and checks that a forged token and an algorithm outside the policy are refused. It uses a browser because tests that only inspect headers do not show how a browser treats the session cookie.
+`drivers/oauth/test/es384_wycheproof.json` and `rsa_wycheproof.json` hold published Wycheproof vectors. `ml_dsa_rfc9964.json` holds the three JOSE examples of RFC 9964. The tests compare the bytes that a verifier receives with the values in the RFC, and use a fake signature for the other cases, so they do not test an ML-DSA implementation. The RSA file covers PS256 with 2048, 3072, and 4096-bit keys, other salt lengths and hashes, and valid RS256 signatures with 3072 and 4096-bit keys. `scripts/oauth-browser-smoke.mjs` signs in through Chromium with ES384 and PS256 against a provider on another site, and checks that a forged token, an algorithm outside the policy, and an untrusted audience are refused. It also signs in with a token for a trusted second audience. It uses a browser because tests that only inspect headers do not show how a browser treats the session cookie.

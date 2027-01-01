@@ -148,6 +148,15 @@ let create ~net ~clock ?https ?(state_ttl_s = 600) ?(external_verifiers = [])
         "Oauth_client.create: id_token_policy has no effect when \
          require_oidc_id_token is false"
   | Google | Oidc _ | Github -> ());
+  (match Trusted_audiences.check config.trusted_audiences with
+  | Ok () when config.require_oidc_id_token || config.trusted_audiences = [] ->
+      ()
+  | Ok () ->
+      invalid_arg
+        "Oauth_client.create: trusted_audiences has no effect when \
+         require_oidc_id_token is false"
+  | Error message ->
+      invalid_arg ("Oauth_client.create: trusted_audiences " ^ message));
   if config.require_oidc_id_token then
     require_external_verifiers config.id_token_policy external_verifiers;
   (match Provider_names.claim config with
@@ -721,6 +730,8 @@ let complete_callback t ~session req =
                                                   ~expected_nonce ~now_s ~policy
                                                   ~external_verifiers:
                                                     t.external_verifiers
+                                                  ~trusted_audiences:
+                                                    t.config.trusted_audiences
                                                   raw_id_tok)
                                       in
                                       match claims_res with

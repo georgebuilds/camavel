@@ -111,8 +111,11 @@ val register_auth_code :
   email:string ->
   email_verified:bool ->
   ?alg:token_alg ->
+  ?extra_audience:string ->
   unit ->
   unit
+(** [extra_audience] makes [aud] a list of the client ID and this value, and
+    adds [azp]. *)
 
 val rotate_keys : ?suffix:string -> t -> unit
 

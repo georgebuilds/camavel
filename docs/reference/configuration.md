@@ -120,6 +120,17 @@ These variables are decoded only when an application explicitly opts into the is
 | `MAIL_HTTP_MESSAGE_STREAM` | No | `outbound` | Postmark message stream identifier. |
 | `MAIL_HTTP_TIMEOUT_S` | No | `15.0` | Positive finite request timeout in seconds. |
 
+### Social sign-in (`Camavel_driver_oauth.Provider.decode_google`, `decode_github`)
+
+| Variable | Required | Default | Notes |
+| --- | --- | --- | --- |
+| `OAUTH_GOOGLE_CLIENT_ID` / `OAUTH_GITHUB_CLIENT_ID` | Yes | None | Client ID from the provider. |
+| `OAUTH_GOOGLE_CLIENT_SECRET` / `OAUTH_GITHUB_CLIENT_SECRET` | Yes | None | Wrapped in `Camavel.Secret.t`. |
+| `OAUTH_GOOGLE_REDIRECT_URI` / `OAUTH_GITHUB_REDIRECT_URI` | Yes | None | `https://` callback URL. |
+| `OAUTH_GOOGLE_TRUSTED_AUDIENCES` | No | Unset | From 0.4.0. Comma-separated audiences that an ID token may name next to your client ID. A blank value, an empty entry, or a repeated entry is an error. See [Trust another audience](/guide/oauth-social-login#trust-another-audience). |
+
+`OAUTH_GITHUB_TRUSTED_AUDIENCES` is an error, because GitHub sign-in does not use ID tokens.
+
 ### Pure-OCaml in-app TLS (`Camavel_driver_tls.Tls_config.of_env`)
 
 | Variable | Required | Default | Notes |

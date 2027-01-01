@@ -223,6 +223,37 @@ Your policy only decides what Camavel accepts. The provider decides which algori
 - An algorithm that a later Camavel release adds is not in `Policy.default` unless its changelog entry says so.
 - GitHub sign-in does not use ID tokens, so the policy does not affect it.
 
+### Trust another audience
+
+The `aud` claim of an ID token lists the applications that the token is for. From 0.4.0, Camavel accepts a token only when `aud` contains your client ID and every other value is an audience that you trust, as [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation) requires. The list of trusted audiences is empty by default. Most providers put only your client ID in `aud`, and you do not need to change anything for them.
+
+If your provider adds other audiences, such as an API that belongs to you, list them for that provider:
+
+```ocaml
+open Camavel_driver_oauth
+
+let discover ~net ~clock ~https ~client_secret ~redirect_uri =
+  Provider.oidc_discover ~net ~clock ~https ~name:"acme"
+    ~issuer:"https://id.acme.example"
+    ~client_id:"client-id"
+    ~client_secret
+    ~redirect_uri
+    ~trusted_audiences:[ "https://api.example.com" ] ()
+```
+
+- `Provider.google` takes the same argument. `Provider.decode_google` reads `OAUTH_GOOGLE_TRUSTED_AUDIENCES`, for example `OAUTH_GOOGLE_TRUSTED_AUDIENCES=first-audience,second-audience`.
+- For another provider, `Provider.decode_trusted_audiences ~key:"OAUTH_ACME_TRUSTED_AUDIENCES"` reads a variable with the same rules.
+- A blank value, an empty entry, or a repeated entry is an error at startup. Remove the variable if you do not trust any other audience.
+- The values are compared exactly, including upper and lower case. You do not need to list your own client ID.
+- A token with several audiences must also have an `azp` claim with your client ID, as before.
+- `OAUTH_GITHUB_TRUSTED_AUDIENCES` is an error, because GitHub sign-in does not use ID tokens.
+
+Trust an audience only if you know who runs it. Every application in `aud` receives a token that is also valid for yours.
+
+A refused token gives `Id_token_verification_failed Untrusted_audience`. The error does not contain the audience. To find it, look at the client settings of your provider, or decode a token of a test account.
+
+`camavel_socialite` does not verify ID tokens. It reads the user from the `userinfo_endpoint`, so this setting does not exist there.
+
 ### Accept PS256
 
 `PS256` is not in the default policy. A provider that signs with it needs a policy that lists it:
@@ -360,7 +391,7 @@ If your provider signs with a short key, ask it to use a longer RSA key or anoth
 
 ### Update a configuration record for 0.4.0
 
-`Provider.config` has a new `id_token_policy` field. You only need this step when your code builds the record itself instead of calling `Provider.google`, `Provider.github`, or `Provider.oidc_discover`:
+`Provider.config` has two new fields, `id_token_policy` and `trusted_audiences`. You only need this step when your code builds the record itself instead of calling `Provider.google`, `Provider.github`, or `Provider.oidc_discover`:
 
 ```ocaml
 open Camavel_driver_oauth
@@ -376,11 +407,12 @@ let config ~client_secret ~redirect_uri ~endpoints : Provider.config =
     endpoints;
     require_oidc_id_token = true;
     id_token_policy = Jwk_verify.Policy.default; (* new in 0.4.0 *)
+    trusted_audiences = []; (* new in 0.4.0 *)
     allow_insecure_http_for_tests = false;
   }
 ```
 
-`Oauth_client.create` raises `Invalid_argument` when a `Google` or `Oidc` record sets `require_oidc_id_token = false` and also limits `id_token_policy`, because that policy would have no effect.
+`Oauth_client.create` raises `Invalid_argument` when a `Google` or `Oidc` record sets `require_oidc_id_token = false` and also limits `id_token_policy`, because that policy would have no effect. It does the same when `trusted_audiences` is not empty.
 
 ::: warning
 A record with `require_oidc_id_token = false` and the default policy is accepted, also for the kinds `Google` and `Oidc`. Camavel then does not verify an ID token. It reads the profile from `userinfo_endpoint` and expects the format of GitHub's `/user` response. Use this only for an OAuth provider that does not issue ID tokens.
@@ -388,7 +420,7 @@ A record with `require_oidc_id_token = false` and the default policy is accepted
 
 ### Update stored OAuth functions for 0.4.0
 
-`Oauth_client.create` and `Jwk_verify.verify_id_token` have a new optional argument, `?external_verifiers`. Ordinary calls compile as before. You only need this step when your code does one of the following:
+`Oauth_client.create` and `Jwk_verify.verify_id_token` have a new optional argument, `?external_verifiers`, and `verify_id_token` also has `?trusted_audiences`. Ordinary calls compile as before. You only need this step when your code does one of the following:
 
 - It stores one of these functions, or a partial application of it, where the old type is written out, such as in a record field.
 - It checks `Oauth_client` or `Jwk_verify` against a module type with the old signature.

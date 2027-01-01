@@ -1379,7 +1379,8 @@
           "Oauth_identities",
           "Pkce",
           "Provider",
-          "Provider_names"
+          "Provider_names",
+          "Trusted_audiences"
         ],
         "moduleLinks": [
           {
@@ -1409,6 +1410,10 @@
           {
             "name": "Provider_names",
             "apiHref": "/api/camavel_driver_oauth/Camavel_driver_oauth/Provider_names/index.html"
+          },
+          {
+            "name": "Trusted_audiences",
+            "apiHref": "/api/camavel_driver_oauth/Camavel_driver_oauth/Trusted_audiences/index.html"
           }
         ],
         "executables": []

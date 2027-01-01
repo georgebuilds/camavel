@@ -57,6 +57,9 @@ val create :
     [Google] or [Oidc] configuration sets [require_oidc_id_token] to [false] and
     has an [id_token_policy] other than the default, which would be ignored.
 
+    Also raises [Invalid_argument] when [trusted_audiences] has an empty or a
+    repeated entry, or is not empty while [require_oidc_id_token] is [false].
+
     Each [provider_id] belongs to one provider, because accounts are found by it
     and the subject. Raises [Invalid_argument] when an earlier call in this
     process used the same [provider_id] with another issuer (or another

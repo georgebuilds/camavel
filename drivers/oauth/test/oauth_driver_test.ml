@@ -519,10 +519,10 @@ let standard_claims =
       ("nonce", `String "nonce-xyz");
     ]
 
-let verify ?policy jwks tok =
+let verify ?policy ?trusted_audiences jwks tok =
   Jwk_verify.verify_id_token ~jwks ~expected_issuer:"https://idp.camavel.test"
     ~expected_audience:"client-abc" ~expected_nonce:"nonce-xyz" ~now_s ?policy
-    tok
+    ?trusted_audiences tok
 
 let outcome = function
   | Ok (_ : Jwk_verify.verified_claims) -> "accepted"
@@ -1386,6 +1386,192 @@ let test_one_algorithm_for_each_rsa_key () =
       ("RS256 policy", policy_of [ Jwk_verify.RS256 ], true);
       ("PS256 policy", policy_of [ Jwk_verify.PS256; ES256 ], false);
     ]
+
+let test_audiences () =
+  let open Oauth_mock_server in
+  let kb = generate_keys () in
+  let jwks =
+    Result.get_ok (Jwk_verify.parse_jwks_json (jwks_json_of_keys [ kb ]))
+  in
+  let token aud azp =
+    sign_rs256 ~key:kb.rsa_priv ~kid:kb.rsa_kid
+      (standard_claims |> with_field "aud" aud
+      |>
+      match azp with
+      | None -> Fun.id
+      | Some azp -> with_field "azp" (`String azp))
+  in
+  let own = `String "client-abc" and other name = `String name in
+  let ours = Some "client-abc" in
+  let wrong_azp actual =
+    Error (Jwk_verify.Azp_mismatch { expected = "client-abc"; actual })
+  in
+  let missing actual =
+    Error (Jwk_verify.Audience_mismatch { expected = "client-abc"; actual })
+  in
+  let untrusted = Error Jwk_verify.Untrusted_audience in
+  let check label ?(trusted = []) aud azp expected =
+    let actual =
+      verify jwks (token aud azp)
+        ?trusted_audiences:(if trusted = [] then None else Some trusted)
+    in
+    match expected with
+    | `Accepted -> check_accepted label actual
+    | `Refused expected -> check_outcome label expected actual
+  in
+  (* One audience works as before, with and without the setting. *)
+  List.iter
+    (fun trusted ->
+      check "one" ~trusted own None `Accepted;
+      check "one in a list" ~trusted (`List [ own ]) None `Accepted;
+      check "one with azp" ~trusted own ours `Accepted;
+      check "one with another azp" ~trusted own (Some "api")
+        (`Refused (wrong_azp (Some "api")));
+      check "only a trusted one" ~trusted (other "api") None
+        (`Refused (missing [ "api" ]));
+      check "an empty list" ~trusted (`List []) ours (`Refused (missing [])))
+    [ []; [ "api" ] ];
+  let two = `List [ own; other "api" ] in
+  check "two, not listed" two ours (`Refused untrusted);
+  (* These were refused before the setting existed, and keep their error. *)
+  check "two, not listed, no azp" two None (`Refused (wrong_azp None));
+  check "two, not listed, another azp" two (Some "api")
+    (`Refused (wrong_azp (Some "api")));
+  check "two, listed" ~trusted:[ "api" ] two ours `Accepted;
+  check "two, other order" ~trusted:[ "api" ]
+    (`List [ other "api"; own ])
+    ours `Accepted;
+  check "two, listed, no azp" ~trusted:[ "api" ] two None
+    (`Refused (wrong_azp None));
+  check "two, listed, another azp" ~trusted:[ "api" ] two (Some "api")
+    (`Refused (wrong_azp (Some "api")));
+  check "three, one not listed" ~trusted:[ "api" ]
+    (`List [ own; other "api"; other "app" ])
+    ours (`Refused untrusted);
+  check "three, all listed" ~trusted:[ "app"; "api" ]
+    (`List [ own; other "api"; other "app" ])
+    ours `Accepted;
+  List.iter
+    (fun name ->
+      check
+        (Printf.sprintf "not exactly the listed one: %S" name)
+        ~trusted:[ "api" ]
+        (`List [ own; other name ])
+        ours (`Refused untrusted))
+    [ "API"; " api"; "api "; "ap"; "api2"; "" ];
+  let message = outcome untrusted in
+  List.iter
+    (fun part ->
+      Alcotest.(check bool)
+        ("the refusal names " ^ part)
+        true
+        (contains_sub ~haystack:message ~needle:part))
+    [ "untrusted audience"; "trusted_audiences"; "OAUTH_GOOGLE_TRUSTED_AUD" ]
+
+let test_trusted_audience_settings () =
+  Eio_main.run @@ fun env ->
+  let net = Eio.Stdenv.net env and clock = Eio.Stdenv.clock env in
+  let client_secret = Result.get_ok (Camavel.Secret.of_nonempty_token "s3") in
+  let redirect_uri = Uri.of_string "https://app.test/callback" in
+  let google trusted_audiences =
+    Provider.google ~client_id:"id" ~client_secret ~redirect_uri
+      ~trusted_audiences ()
+  in
+  let settings = function
+    | Ok (config : Provider.config) ->
+        String.concat "|" ("ok" :: config.trusted_audiences)
+    | Error message -> message
+  in
+  let text = Alcotest.(check string) in
+  text "default" "ok"
+    (settings (Provider.google ~client_id:"id" ~client_secret ~redirect_uri ()));
+  text "github" "ok"
+    (settings (Provider.github ~client_id:"id" ~client_secret ~redirect_uri ()));
+  text "two" "ok|a|b" (settings (google [ "a"; "b" ]));
+  let empty = "trusted_audiences has an empty entry" in
+  let repeated = "trusted_audiences repeats an entry" in
+  let valid = Result.get_ok (google []) in
+  List.iter
+    (fun (trusted_audiences, message) ->
+      text message message (settings (google trusted_audiences));
+      text
+        (message ^ ", before the discovery request")
+        message
+        (settings
+           (Provider.oidc_discover ~net ~clock ~name:"audiences"
+              ~issuer:"https://idp.invalid" ~client_id:"id" ~client_secret
+              ~redirect_uri ~trusted_audiences ()));
+      match
+        Oauth_client.create ~net ~clock { valid with trusted_audiences }
+      with
+      | (_ : Oauth_client.t) -> Alcotest.fail (message ^ ": expected a refusal")
+      | exception Invalid_argument actual ->
+          text (message ^ ", record") ("Oauth_client.create: " ^ message) actual)
+    [ ([ "" ], empty); ([ "a"; " " ], empty); ([ "a"; "b"; "a" ], repeated) ];
+  (match
+     Oauth_client.create ~net ~clock
+       { valid with trusted_audiences = [ "a" ]; require_oidc_id_token = false }
+   with
+  | (_ : Oauth_client.t) -> Alcotest.fail "an ignored list must be refused"
+  | exception Invalid_argument actual ->
+      text "ignored list"
+        "Oauth_client.create: trusted_audiences has no effect when \
+         require_oidc_id_token is false"
+        actual);
+  let decode decoder prefix value =
+    Camavel.Config.Source.of_assoc
+      ([
+         (prefix ^ "_CLIENT_ID", "id");
+         (prefix ^ "_CLIENT_SECRET", "s3");
+         (prefix ^ "_REDIRECT_URI", "https://app.test/callback");
+       ]
+      @
+      match value with
+      | None -> []
+      | Some value -> [ (prefix ^ "_TRUSTED_AUDIENCES", value) ])
+    |> decoder
+    |> function
+    | Ok config -> settings (Ok config)
+    | Error [ (issue : Camavel.Config.Boot_error.issue) ] ->
+        issue.key ^ ": " ^ issue.message
+    | Error _ -> Alcotest.fail "expected one issue"
+  in
+  let google = decode Provider.decode_google "OAUTH_GOOGLE" in
+  let refused problem =
+    "OAUTH_GOOGLE_TRUSTED_AUDIENCES: OAUTH_GOOGLE_TRUSTED_AUDIENCES " ^ problem
+    ^ ". Use a comma-separated list, or remove the variable"
+  in
+  List.iter
+    (fun (value, expected) ->
+      text
+        (Option.fold ~none:"not set" ~some:(Printf.sprintf "%S") value)
+        expected (google value))
+    [
+      (None, "ok");
+      (Some "api", "ok|api");
+      (Some " api , https://b.test/x ", "ok|api|https://b.test/x");
+      (Some "", refused "is blank");
+      (Some "  ", refused "is blank");
+      (Some "api,", refused "has an empty entry");
+      (Some "api, ,b", refused "has an empty entry");
+      (Some "api,b, api", refused "repeats an entry");
+    ];
+  let github = decode Provider.decode_github "OAUTH_GITHUB" in
+  text "github, not set" "ok" (github None);
+  List.iter
+    (fun value ->
+      text "github"
+        "OAUTH_GITHUB_TRUSTED_AUDIENCES: OAUTH_GITHUB_TRUSTED_AUDIENCES has no \
+         effect, because GitHub sign-in does not use ID tokens. Remove the \
+         variable"
+        (github (Some value)))
+    [ "api"; "" ];
+  Alcotest.(check (result (list string) reject))
+    "another provider"
+    (Ok [ "a"; "b" ])
+    (Provider.decode_trusted_audiences ~key:"OAUTH_OKTA_TRUSTED_AUDIENCES"
+       (Camavel.Config.Source.of_assoc
+          [ ("OAUTH_OKTA_TRUSTED_AUDIENCES", "a,b") ]))
 
 let test_ed25519_name () =
   let open Oauth_mock_server in
@@ -2342,9 +2528,14 @@ type key_request_test = {
   client :
     ?id_token_policy:Jwk_verify.Policy.t ->
     ?external_verifiers:Jwk_verify.External_verifier.t list ->
+    ?trusted_audiences:string list ->
     unit ->
     Oauth_client.t;
-  sign_in : ?alg:Oauth_mock_server.token_alg -> Oauth_client.t -> string;
+  sign_in :
+    ?alg:Oauth_mock_server.token_alg ->
+    ?extra_audience:string ->
+    Oauth_client.t ->
+    string;
       (** ["signed in"] or the error text. *)
   advance : float -> unit;  (** Lets time pass on both clocks. *)
   move_wall_clock : float -> unit;
@@ -2377,20 +2568,20 @@ let with_key_requests f () =
     Oauth_mock_server.start ~sw ~net ~clock:provider_clock ~client_id
       ~client_secret:raw_secret ()
   in
-  let client ?id_token_policy ?external_verifiers () =
+  let client ?id_token_policy ?external_verifiers ?trusted_audiences () =
     Provider.oidc_discover ~net ~clock ~name:"idp"
       ~issuer:(Oauth_mock_server.issuer mock)
       ~client_id
       ~client_secret:
         (Result.get_ok (Camavel.Secret.of_nonempty_token raw_secret))
       ~redirect_uri:(Uri.of_string "http://127.0.0.1/auth/callback")
-      ?id_token_policy ~allow_insecure_http_for_tests:true ()
+      ?id_token_policy ?trusted_audiences ~allow_insecure_http_for_tests:true ()
     |> Result.get_ok
     |> Oauth_client.create ~net ~clock ?external_verifiers
     |> Oauth_client.For_tests.with_monotonic_clock monotonic_now
   in
   let codes = ref 0 in
-  let sign_in ?(alg = `RS256) client =
+  let sign_in ?(alg = `RS256) ?extra_audience client =
     let session =
       Camavel_http.Session_store.Driver.fresh_at ~now_s:(Eio.Time.now clock)
     in
@@ -2404,7 +2595,8 @@ let with_key_requests f () =
     Oauth_mock_server.register_auth_code mock ~code
       ~code_challenge:(extract_query_param location "code_challenge")
       ~nonce:(extract_query_param location "nonce")
-      ~sub:"keys-user" ~email:"keys@camavel.test" ~email_verified:true ~alg ();
+      ~sub:"keys-user" ~email:"keys@camavel.test" ~email_verified:true ~alg
+      ?extra_audience ();
     match
       Oauth_client.complete_callback client ~session
         (Camavel_http.Request.make ~meth:GET
@@ -2448,6 +2640,25 @@ let publish mock keys =
 
 let unknown_kid kid =
   Printf.sprintf "OIDC ID-token verification failed: Unknown JWK kid %S" kid
+
+let test_audiences_in_sign_in t =
+  let default = t.client () in
+  let trusting = t.client ~trusted_audiences:[ "reports-api" ] () in
+  List.iter
+    (fun (label, client) ->
+      check_text (label ^ ", one audience") signed_in (t.sign_in client);
+      check_text
+        (label ^ ", unknown audience")
+        ("OIDC ID-token verification failed: "
+        ^ outcome (Error Jwk_verify.Untrusted_audience))
+        (t.sign_in ~extra_audience:"unknown" client))
+    [ ("default", default); ("trusting", trusting) ];
+  check_text "default, second audience"
+    ("OIDC ID-token verification failed: "
+    ^ outcome (Error Jwk_verify.Untrusted_audience))
+    (t.sign_in ~extra_audience:"reports-api" default);
+  check_text "trusting, second audience" signed_in
+    (t.sign_in ~extra_audience:"reports-api" trusting)
 
 let test_rsa_keys_for_both_algorithms t =
   let client =
@@ -3461,6 +3672,9 @@ let () =
             test_declared_alg_of_a_record;
           Alcotest.test_case "ML-DSA in a policy without a verifier" `Quick
             test_missing_external_verifier;
+          Alcotest.test_case "Audiences of an ID token" `Quick test_audiences;
+          Alcotest.test_case "Settings for trusted audiences" `Quick
+            test_trusted_audience_settings;
           Alcotest.test_case "One provider for each name" `Quick
             test_one_provider_for_each_name;
           Alcotest.test_case "A policy that would be ignored" `Quick
@@ -3470,6 +3684,8 @@ let () =
         [
           Loopback_case.test_case "A forbidden token needs no keys" `Quick
             (with_key_requests test_forbidden_token_needs_no_keys);
+          Loopback_case.test_case "Audiences of an ID token" `Quick
+            (with_key_requests test_audiences_in_sign_in);
           Loopback_case.test_case "RSA keys when both algorithms are allowed"
             `Quick
             (with_key_requests test_rsa_keys_for_both_algorithms);

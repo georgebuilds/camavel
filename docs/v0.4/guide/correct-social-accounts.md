@@ -114,15 +114,24 @@ Then look at what a wrong sign-in could have changed in each of these accounts: 
 
 ## Enable a disabled account again
 
-The users keep their accounts, but must prove that they own both the account and the provider user:
+This applies to every account that a shared name or a shortened ID could open. If you corrected its row instead of disabling it, do only steps 1 and 2. The users keep their accounts, but must prove that they own both the account and the provider user.
 
-1. The user signs in with a password, or resets it with a link to the verified email address of the account. This also works for an account that was created by social sign-in. If the email address or the password changed while the name was shared, check first who changed it.
-2. The user links the provider with `Link_existing_account`, under its new name.
-3. You delete the disabled row of that user.
+::: danger The current email address and password of the account are not a proof
+A person who reached the account through a wrong sign-in could have changed both, and the new address can be verified. This is also true if the provider checks email addresses reliably: it then confirms the address of the wrong person. Do not link an affected account because of its email address.
+:::
+
+Before you turn social sign-in on again, use `Require_explicit_link` for **every** provider, and keep it until all affected accounts are finished. With `Auto_link_verified_only`, a sign-in with the same verified email address links the account without these steps. With `camavel_socialite`, your own code links accounts, so make sure that it does not use the email address for these accounts.
+
+Then do this for each affected account:
+
+1. **You verify the account.** Compare its email address and password hash with a backup from before the name was shared or the wrong sign-in was possible. If you do not have such a backup, or if one of them changed, or if the account was created later, treat both as unproven.
+2. **You verify the owner.** If the email address and the password did not change, a sign-in with that password, or a reset through that address, is sufficient. Otherwise, ask for a proof that does not come from the account or from the provider sign-in, such as an invoice, a contract, or a contact address that you stored in another system. Then set the verified email address and a new password, and end the sessions of the account again. If there is no such proof, leave the account disabled.
+3. **The user links the provider** with `Link_existing_account`, under its new name, while signed in to the verified account.
+4. **You delete the disabled row** of that user.
 
 Do not move a disabled row back. The date, the email address, a list of the provider's users, and an old sign-in log do not prove who owns it. Such a log shows which account the earlier release opened, and that can be the wrong one.
 
-With `Auto_link_verified_only`, a provider sign-in with the same verified email address links the account without the first step. Use `Require_explicit_link` until the disabled rows are gone, unless you trust the email addresses of each provider. If two people used one account, decide with its owner what happens to the data.
+If two people used one account, decide with its verified owner what happens to the data.
 
 ## Subject identifiers
 

@@ -63,7 +63,7 @@ camavel doctor --json
 
 ### Upgrading a `0.3` application to `0.4.0`
 
-**Most applications only change the dependency range.** `0.4.0` does not have a new migration or a new required setting. The only generated file that changed is `compose.prod.yaml`, which has a newer Caddy image. You can [update Caddy](#update-caddy-separately) at another time. Sessions and two-factor authentication secrets from `0.3` stay valid. Only the [account corrections](/v0.4/guide/correct-social-accounts), which most applications do not need, end sessions.
+**Most applications only change the dependency range.** `0.4.0` does not have a new migration or a new required setting. In the generated files, only the version ranges in `dune-project` and `<app>.opam` changed, and the Caddy image in `compose.prod.yaml`. You can [update Caddy](#update-caddy-separately) at another time. Sessions and two-factor authentication secrets from `0.3` stay valid. Only the [account corrections](/v0.4/guide/correct-social-accounts), which most applications do not need, end sessions.
 
 #### Short check
 
@@ -410,4 +410,4 @@ git tag -a vX.Y.Z -m "Release vX.Y.Z"
 7. Verify `git describe --exact-match --tags` prints `vX.Y.Z` before pushing the tag or opening an opam-repository pull request.
 
 8. Generate the six release archives and eighteen opam entries from the verified annotated tag with `python3 scripts/verify-opam-release.py --from-tag --out-dir /tmp/camavel-opam-release --json`. This embeds the tagged commit in the core archive and validates the generated package entries against their archive checksums.
-9. Create the GitHub release as a draft, compare its assets with the archives, and then publish it. The documentation site is not deployed from `main` while the version in `dune-project` does not have a public release, so run the workflow "Docs and GitHub Pages" on `main` after you publish.
+9. Create the GitHub release as a draft, compare its assets with the archives, and then publish it. The documentation site is not deployed from `main` while the version in `dune-project` does not have a public release, so run the workflow "Docs and GitHub Pages" on `main` after you publish. It deploys only the current commit of `main`. To go back to an earlier site, run it on `main` with the full SHA of an earlier commit in `rollback_commit`. The next push to `main` deploys the current site again.

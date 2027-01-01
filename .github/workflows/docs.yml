@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      rollback_commit:
+        description: "Only to go back to an earlier site: full SHA of an earlier commit on main"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -27,9 +32,12 @@ jobs:
       contents: read
     outputs:
       released: ${{ steps.release.outputs.released }}
+      version: ${{ steps.release.outputs.version }}
+      commit: ${{ steps.release.outputs.commit }}
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.rollback_commit }}
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           persist-credentials: false
 
@@ -113,14 +121,15 @@ jobs:
         if: steps.select.outputs.suite != 'guide'
         run: npm --prefix docs ci
 
-      - name: Sync odoc into docs/public/api, verify v0.4 snapshot, and build VitePress site
+      - name: Sync odoc into docs/public/api, verify the current snapshot, and build VitePress site
         if: steps.select.outputs.suite != 'guide'
         env:
           DOCS_ORIGIN: https://georgebuilds.github.io
         run: |
           set -euo pipefail
           node docs/scripts/sync-odoc.mjs --json > /dev/null
-          node docs/scripts/snapshot-version.mjs --version v0.4 --check --json
+          minor=$(sed -nE 's/^\(version ([0-9]+\.[0-9]+)\..*\)$/\1/p' dune-project)
+          node docs/scripts/snapshot-version.mjs --version "v$minor" --check --json
           npm --prefix docs run build
 
       - name: Verify base-path links, /camavel/api/ odoc graph, versioned canonicals, llms.txt, and search index
@@ -138,6 +147,10 @@ jobs:
           set -euo pipefail
           version=$(sed -nE 's/^\(version ([^)]+)\)$/\1/p' dune-project)
           test -n "$version"
+          commit=$(git rev-parse HEAD)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          printf '{"version":"%s","commit":"%s"}\n' "$version" "$commit" > docs/.vitepress/dist/deployment.json
           status=$(curl --silent --show-error --retry 3 --output /dev/null --write-out '%{http_code}' \
             --header "Authorization: Bearer $GH_TOKEN" \
             "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/v$version")
@@ -168,12 +181,35 @@ jobs:
       group: pages
       cancel-in-progress: false
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # A rerun keeps its old commit and the results of the build job, so check again.
+      - name: Check that this commit and its release are still the right ones
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+          VERSION: ${{ needs.build.outputs.version }}
+          ROLLBACK: ${{ inputs.rollback_commit }}
+        run: |
+          set -euo pipefail
+          stop() { echo "::error::$1"; exit 1; }
+          if [ -n "$ROLLBACK" ]; then
+            [ "$ROLLBACK" = "$COMMIT" ] || stop "rollback_commit must be a full commit SHA"
+            [ "$GITHUB_RUN_ATTEMPT" = 1 ] || stop "Start a new rollback instead of repeating an old one"
+            relation=$(gh api "repos/$GITHUB_REPOSITORY/compare/$COMMIT...main" --jq .status)
+            case "$relation" in ahead|identical) ;; *) stop "$COMMIT is not on main" ;; esac
+          else
+            current=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+            [ "$current" = "$COMMIT" ] || stop "main is now $current, so $COMMIT is not deployed. Run this workflow on main"
+          fi
+          draft=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$VERSION" --jq .draft) || stop "v$VERSION does not have a public release"
+          [ "$draft" = false ] || stop "v$VERSION is still a draft"
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5

@@ -162,7 +162,7 @@ The names are remembered only until the process ends. After a restart, Camavel a
    - Existing `(provider, provider_user_id)` rows sign directly into the linked user.
    - `Link_existing_account` requires an authenticated session principal and rejects unauthenticated callbacks with `Session_required` rather than falling through to login or registration.
    - `Require_explicit_link` (default) refuses to auto-merge an unauthenticated social login onto an existing local email account (`Account_exists_requires_login_to_link`).
-   - `Auto_link_verified_only` links an existing local user **only** when both `profile.email_verified = true` and `users.email_verified_at` is non-null. Unverified emails are always rejected (`Unverified_email_link_blocked`).
+   - `Auto_link_verified_only` links an existing local user **only** when both `profile.email_verified = true` and `users.email_verified_at` is non-null. Unverified emails are always rejected (`Unverified_email_link_blocked`). Do not use it while you [correct stored accounts](/v0.4/guide/correct-social-accounts#enable-a-disabled-account-again).
    - Newly provisioned social-only accounts store `Oauth_identities.locked_oauth_password_sentinel` (`"!oauth_locked"`) in `users.password_hash`, which `Camavel.Auth.Password.verify` always rejects until the user completes a password reset.
 
 ```ocaml

@@ -140,10 +140,11 @@ python3 scripts/check-opam-matrix.py --json
 `camavel new` scaffolds `(generate_opam_files true)`, bounded `>= 0.4.0 & < 0.5.0` framework dependencies, and an `opam lint`-clean `<app>.opam` manifest in both default Vue 3 and `--melange` modes:
 
 - **Before opam-repository publication (local monorepo development):** Pass `--framework-path /path/to/camavel` so `camavel new` symlinks `vendor/camavel` and builds directly against the local checkout.
-- **After cutting an annotated Git release tag (`{{ pins.releaseTag }}`) or opam-repository release:** Omit `--framework-path` and install the framework packages from opam or a Git tag pin. `--recursive` also pins the five drivers:
+- **After cutting an annotated Git release tag (`{{ pins.releaseTag }}`) or opam-repository release:** Omit `--framework-path` and install the framework packages from opam or a Git tag pin. `--recursive` also pins the five drivers. Run the last command in the directory of the application:
 
 ```bash-vue
 opam pin add --recursive --no-action "git+https://github.com/georgebuilds/camavel.git#{{ pins.releaseTag }}"
+opam install camavel_cli
 opam install . --deps-only --with-test --yes
 ```
 

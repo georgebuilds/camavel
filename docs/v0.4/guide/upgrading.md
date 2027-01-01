@@ -85,7 +85,7 @@ If you use one of these packages, or used one before with the same database, als
 1. **Did another provider or issuer ever use this provider name?** Include providers that you removed, an issuer URL that you changed, names that are set in code, and other applications with the same database. If the answer is yes, or if you do not know, follow [Provider names](/v0.4/guide/correct-social-accounts#provider-names).
 2. **Could a user ID from its `userinfo_endpoint` ever start or end with whitespace?** Google and GitHub do not send such IDs. For another provider, only its documentation, its operator, or a complete list of its users, including deleted ones, can show that the answer is no. An incomplete list does not. If the answer is yes, or if you do not know, follow [Subject identifiers](/v0.4/guide/correct-social-accounts#subject-identifiers).
 
-Keep sign-in with a provider off until you have both answers. If both procedures apply, keep it off until both are finished.
+Keep sign-in with a provider off until you have both answers. If both procedures apply, keep it off until both are finished. An account that two people could have opened needs more: [hold all access to it](/v0.4/guide/correct-social-accounts#hold-the-affected-accounts), including the password, other providers, and API tokens, until its owner is proven.
 
 If your application still has the code of `0.3.0` or `0.3.1`, also make the changes for [`0.3.2`](#upgrading-a-0-3-0-or-0-3-1-application-to-0-3-2), which are required in production. You can install `0.4.0` directly and make both sets of changes together.
 
@@ -232,7 +232,7 @@ Do this if you deploy with the generated `compose.prod.yaml`. Updating the Camav
 
 Before you change the image, check two things:
 
-- **Large request headers:** Caddy 2.11 limits all headers of a request to 16 KiB in total. Larger requests, for example with many or very large cookies, fail with status `431` or a closed connection.
+- **Large request headers:** By default, Caddy 2.11 is configured for at most 16 KiB of headers in a request. Larger requests, for example with many or very large cookies, can fail with status `431` or a closed connection.
 - **Header names with `_` or `.`:** Caddy 2.11 removes these request headers before they reach your application. Search your code and your API clients for such names.
 
 Then follow [Update Caddy in an existing application](/v0.4/cookbook/production-caddy-docker#_6-update-caddy-in-an-existing-application), which has the commands and the settings that change both limits. Do it in a separate deployment, so that you can tell which change caused a problem.

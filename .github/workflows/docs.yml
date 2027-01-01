@@ -24,8 +24,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # This runs before any checkout, cache, or build of the requested commit.
+  preflight:
+    name: Check the requested commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Accept only an earlier commit of main for a rollback
+        if: inputs.rollback_commit != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ROLLBACK: ${{ inputs.rollback_commit }}
+        run: |
+          set -euo pipefail
+          stop() { echo "::error::$1"; exit 1; }
+          [[ "$ROLLBACK" =~ ^[0-9a-f]{40}$ ]] || stop "rollback_commit must be a full commit SHA"
+          [ "$GITHUB_REF" = refs/heads/main ] || stop "Start a rollback on main"
+          [ "$GITHUB_RUN_ATTEMPT" = 1 ] || stop "Start a new rollback instead of repeating an old one"
+          relation=$(gh api "repos/$GITHUB_REPOSITORY/compare/$ROLLBACK...main" --jq .status)
+          case "$relation" in ahead|identical) ;; *) stop "$ROLLBACK is not on main" ;; esac
+
   build:
     name: Build and verify docs
+    needs: preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

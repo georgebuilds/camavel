@@ -1,6 +1,6 @@
 ---
 title: Correct social sign-in accounts
-description: "Move, disable, and correct stored social sign-in accounts after an upgrade to Camavel 0.4.0, for PostgreSQL and SQLite, and end the sessions that they opened."
+description: "Move and correct stored social sign-in identities after an upgrade to Camavel 0.4.0, for PostgreSQL and SQLite, and hold and recover the affected accounts."
 ---
 
 # Correct social sign-in accounts
@@ -21,7 +21,7 @@ Each script has a copy for PostgreSQL and one for SQLite. Both make all of their
 `oauth_identities` does not contain the issuer, so first decide which case you have:
 
 - **The name always belonged to one provider.** Use this case only if you know that the name had the same issuer on every instance, for the whole time. Then all rows belong to that provider. Move them to its new name, for example `acme`.
-- **The name belonged to two providers, or you are not sure.** The same subject can exist at both providers, and both people could then use one account. This also applies if you now remove one of the two providers. Disable all rows: move them to a name that no provider uses, for example `disabled-google`.
+- **The name belonged to two providers, or you are not sure.** The same subject can exist at both providers, and both people could then use one account. This also applies if you now remove one of the two providers. Disable all rows: move them to a name that no provider uses, for example `disabled-google`. Then also [hold the accounts](#hold-the-affected-accounts), because a moved row does not block the account.
 
 ### Move the rows to another name
 
@@ -95,7 +95,7 @@ sqlite3 -bail app.db < move-identities.sql                       # SQLite
 
 If a check fails, the program reports a failed `CHECK` constraint, and the database does not change. If the new name is in use, choose another one.
 
-5. [End the sessions](#end-the-sessions) that are not in the `sessions` table.
+5. [End the sessions](#end-the-sessions) that are not in the `sessions` table. If you disabled the rows, [hold the affected accounts](#hold-the-affected-accounts).
 6. Check that `SELECT count(*) FROM oauth_identities WHERE provider = 'google'` returns `0`. Then start only instances with the new names.
 
 If you go back to an earlier release, keep the new names and keep social sign-in with these providers off. With the old names, it would mix the accounts again. A restart is not a correction either: Camavel remembers names only until the process ends, and the stored rows do not change.
@@ -110,28 +110,53 @@ A session stays valid when its identity changes. A person who reached the accoun
 
 Also end all sessions if identities were unlinked while the name was shared, because the table does not show those accounts any more.
 
-Then look at what a wrong sign-in could have changed in each of these accounts: API tokens, other linked providers, the email address, and the password.
+## Hold the affected accounts
 
-## Enable a disabled account again
+An account is affected if two people could have opened it. After you moved the rows of an uncertain name, these are:
 
-This applies to every account that a shared name or a shortened ID could open. If you corrected its row instead of disabling it, do only steps 1 and 2. The users keep their accounts, but must prove that they own both the account and the provider user.
+```sql
+SELECT DISTINCT user_id FROM oauth_identities WHERE provider = 'disabled-google';
+```
 
-::: danger The current email address and password of the account are not a proof
-A person who reached the account through a wrong sign-in could have changed both, and the new address can be verified. This is also true if the provider checks email addresses reliably: it then confirms the address of the wrong person. Do not link an affected account because of its email address.
+If identities were unlinked while the name was shared, this list is not complete. Look for the other accounts in your backups, or treat all accounts as affected.
+
+::: danger Moving a row does not disable the account
+It only stops sign-in with this one identity. A person who reached the account could have set a new password, linked another provider, or created an API token. Each of these still opens the account, also after you ended its sessions.
 :::
+
+Before you start the application, block **all** access to each affected account, and keep it blocked until you have [recovered the account](#recover-a-held-account):
+
+- sign-in with the password;
+- sign-in with every linked provider, not only the one that you correct;
+- API tokens and sessions, also those that are still valid;
+- links to reset the password, and any other way in that your application has.
+
+Camavel does not have a setting for this. Add a check of the user ID to each of these places in your application, and test it with one account before you go online. An identity that is already linked signs in under every linking policy, so `Require_explicit_link` is not a hold.
+
+**If your application cannot hold a single account,** keep the sign-in, password reset, and API routes off for everybody until all affected accounts are recovered.
+
+## Recover a held account
+
+The users keep their accounts, but must prove that they own them. Do this for each affected account. If you corrected its row instead of disabling it, the account needs this only if another person could have opened it.
 
 Before you turn social sign-in on again, use `Require_explicit_link` for **every** provider, and keep it until all affected accounts are finished. With `Auto_link_verified_only`, a sign-in with the same verified email address links the account without these steps. With `camavel_socialite`, your own code links accounts, so make sure that it does not use the email address for these accounts.
 
-Then do this for each affected account:
-
-1. **You verify the account.** Compare its email address and password hash with a backup from before the name was shared or the wrong sign-in was possible. If you do not have such a backup, or if one of them changed, or if the account was created later, treat both as unproven.
-2. **You verify the owner.** If the email address and the password did not change, a sign-in with that password, or a reset through that address, is sufficient. Otherwise, ask for a proof that does not come from the account or from the provider sign-in, such as an invoice, a contract, or a contact address that you stored in another system. Then set the verified email address and a new password, and end the sessions of the account again. If there is no such proof, leave the account disabled.
-3. **The user links the provider** with `Link_existing_account`, under its new name, while signed in to the verified account.
-4. **You delete the disabled row** of that user.
+1. **Prove who the owner is, while the account stays on hold.** The current email address and password are not a proof, because a wrong sign-in could have changed and verified them. The same is true for the email address that a provider confirms.
+   - If a backup from before the wrong sign-in was possible has the account, write to the email address in that backup, and wait for the answer.
+   - Otherwise, ask for a proof that does not come from the account or from the provider sign-in, such as an invoice, a contract, or a contact address that you stored in another system.
+   - Without a proof, keep the hold.
+2. **Remove everything that the wrong person could have added.** Do this before you give access back:
+   - Delete all rows of this user in `oauth_identities`, also those of other providers and the disabled row.
+   - Revoke all API tokens, for example with `camavel-sanctum token:revoke-user`.
+   - Delete the rows of this user in `password_reset_tokens`.
+   - Remove the secret and recovery codes of two-factor authentication, and everything else in your application that gives access, such as invitations.
+   - [End the sessions](#end-the-sessions) again.
+3. **Set the proven email address and a new password,** and give the password only to the owner.
+4. **Remove the hold.** The owner signs in with the new password, and links each provider again with `Link_existing_account`.
 
 Do not move a disabled row back. The date, the email address, a list of the provider's users, and an old sign-in log do not prove who owns it. Such a log shows which account the earlier release opened, and that can be the wrong one.
 
-If two people used one account, decide with its verified owner what happens to the data.
+If two people used one account, decide with its proven owner what happens to the data.
 
 ## Subject identifiers
 
@@ -184,7 +209,7 @@ CREATE TEMP TABLE affected AS
   WHERE provider = 'acme' AND provider_user_id IN ('4711', '4712');
 ```
 
-The users then [prove their identity](#enable-a-disabled-account-again). If you find more rows later, use another new name for them. After this step, the provider can still have rows with its earlier name, so the count in step 6 of that procedure is not `0`.
+[Hold these accounts](#hold-the-affected-accounts) before you start the application, and then [recover them](#recover-a-held-account). If you find more rows later, use another new name for them. After this step, the provider can still have rows with its earlier name, so the count in step 6 of that procedure is not `0`.
 
 3. If the user of a remaining row has a new account, move the data that you want to keep to the earlier one.
 4. Give the earlier identity the exact ID. Save this script as `correct-identity.sql`, and run it [with the same options](#move-the-rows-to-another-name). If there is not a new identity, leave out the `DELETE` from `oauth_identities`, and change `2` to `1`:

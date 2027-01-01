@@ -4343,7 +4343,7 @@
         {
           "module": "Camavel_driver_oauth.Jwk_verify",
           "mliPath": "drivers/oauth/lib/jwk_verify.mli",
-          "normalizedSha256": "cb472865c8460dc1046dbe4099d80074d31bd90214608e32791d9e74d9a6fa4d",
+          "normalizedSha256": "a246c31f826e8b92b8bbc280607f88d1781d5e1b940d0eb884805c0ea2e10fdb",
           "declarations": [
             "type alg = RS256 | ES256 | ES384 | EdDSA",
             "module Policy : sig ... end",
@@ -4352,7 +4352,9 @@
             "type verified_claims = { iss : string; sub : string; aud : string list; exp : float; iat : float option; nonce : string option; email : string option; email_verified : bool; name : string option; picture : string option; raw : Yojson.Safe.t; }",
             "type verify_error = | Malformed_jwt of string | Forbidden_algorithm of string | Unknown_kid of string option | Invalid_signature | Issuer_mismatch of { expected : string; actual : string } | Audience_mismatch of { expected : string; actual : string list } | Azp_mismatch of { expected : string; actual : string option } | Token_expired of { exp : float; now : float } | Token_not_yet_valid of { nbf : float; now : float } | Nonce_mismatch | Missing_claim of string",
             "val pp_verify_error : Format.formatter -> verify_error -> unit",
+            "module Key_set : sig ... end",
             "val parse_jwks_json : Yojson.Safe.t -> (jwks, string) result",
+            "val check_token : ?policy:Policy.t -> string -> (unit, verify_error) result",
             "val verify_id_token : jwks:jwks -> expected_issuer:string -> expected_audience:string -> expected_nonce:string -> now_s:float -> ?clock_skew_s:float -> ?policy:Policy.t -> string -> (verified_claims, verify_error) result",
             "module For_tests : sig ... end"
           ]

@@ -131,9 +131,10 @@ let configure_providers () =
 ```ocaml
 open Camavel_driver_oauth
 
-let handle_oauth_callback ~net ~clock ~pool ~session ~new_user_id ~new_identity_id
-    (cfg : Provider.config) (req : Camavel_http.Request.t) =
-  let client = Oauth_client.create ~net ~clock cfg in
+(* Create the client once for each provider when the application starts, with
+   [Oauth_client.create ~net ~clock ~https config]. It holds the key cache. *)
+let handle_oauth_callback ~clock ~pool ~session ~new_user_id ~new_identity_id
+    (client : Oauth_client.t) (req : Camavel_http.Request.t) =
   match Oauth_client.complete_callback client ~session req with
   | Error err -> Error (Format.asprintf "%a" Oauth_client.pp_error err)
   | Ok (profile, mode, _redirect_to) -> (
@@ -164,7 +165,7 @@ let rotate_session_after_social_login (session : Camavel_http.Session.t)
 
 ## Pure-OCaml JWKS verification
 
-`Jwk_verify` verifies `RS256` (`mirage-crypto-pk` RSA PKCS#1 v1.5 + SHA-256), `ES256` (`mirage-crypto-ec` P-256 ECDSA + SHA-256), `ES384` (from 0.4.0, `mirage-crypto-ec` P-384 ECDSA + SHA-384), and `EdDSA` (`mirage-crypto-ec` Ed25519) purely in OCaml. It rejects `"alg":"none"`, HMAC confusion (`HS256`/`HS384`/`HS512`) against asymmetric JWKS keys, expired or not-yet-valid tokens outside clock skew, audience/issuer/nonce mismatches, and fetches the JWKS again when a token has an unknown `kid` (at most once per callback).
+`Jwk_verify` verifies `RS256` (`mirage-crypto-pk` RSA PKCS#1 v1.5 + SHA-256), `ES256` (`mirage-crypto-ec` P-256 ECDSA + SHA-256), `ES384` (from 0.4.0, `mirage-crypto-ec` P-384 ECDSA + SHA-384), and `EdDSA` (`mirage-crypto-ec` Ed25519) purely in OCaml. It rejects `"alg":"none"`, HMAC confusion (`HS256`/`HS384`/`HS512`) against asymmetric JWKS keys, expired or not-yet-valid tokens outside clock skew, audience/issuer/nonce mismatches, and requests the JWKS again when a token has a new `kid` (from 0.4.0, at most once in 30 seconds for each client).
 
 The provider chooses the ID token algorithm, and Camavel accepts all four by default. The token `alg`, the key type, the curve, and the key's own `alg` must agree. For example, `ES384` requires a P-384 key, and a signature must be the 96-byte `r || s` form that JWS defines, not DER.
 
@@ -188,7 +189,9 @@ let configure_idp ~net ~clock ~https ~client_secret =
     ~id_token_policy:es384_only ()
 ```
 
-A token with another algorithm fails with `Id_token_verification_failed (Forbidden_algorithm _)` before Camavel selects a key. To limit a configuration from `Provider.decode_google`, replace its field: `{ config with id_token_policy }`.
+A token with another algorithm fails with `Id_token_verification_failed (Forbidden_algorithm _)` before Camavel requests the provider's keys. To limit a configuration from `Provider.decode_google`, replace its field: `{ config with id_token_policy }`.
+
+Your policy only decides what Camavel accepts. The provider decides which algorithm it uses for your client, so check its settings as well.
 
 - Sign-in stops when the provider changes to an algorithm that the policy does not list, so add the new algorithm before the provider changes.
 - The algorithms that a discovery document advertises do not change the policy.
@@ -197,19 +200,54 @@ A token with another algorithm fails with `Id_token_verification_failed (Forbidd
 
 ### Tokens and keys that are refused
 
-From 0.4.0, Camavel refuses a token when its header has:
+From 0.4.0, Camavel refuses a token when:
 
-- a `crit` member. Camavel does not implement any critical extension, so every value is refused, including an empty list.
-- a `kid` that is not a string.
+- its header has a `crit` member. Camavel does not implement any critical extension, so every value is refused, including an empty list.
+- its `kid` is not a string.
+- its header or its payload repeats a JSON member.
 
-It skips a provider key, and keeps the other keys available, when the key:
+It does not use a provider key that:
 
-- is malformed;
+- is malformed or repeats a JSON member;
 - is an RSA key shorter than 2048 bits;
-- has a `use` other than `sig`, or a `key_ops` list without `verify`;
+- has a `use` other than `sig`;
+- has a `key_ops` that is not a list of strings, repeats a value, or does not contain `verify`;
+- has the `use` value `sig` together with an encryption or key agreement operation in `key_ops`, such as `encrypt` or `deriveKey`;
 - has a `kid` that is not a string;
 - declares an `alg` that is unsupported or does not fit the key type and curve.
 
-A token that a skipped key signed is refused, normally with `Unknown JWK kid`. If you see that error for a `kid` that the provider does publish, check the key against this list.
+The provider's other keys stay available. When a token names a key that the provider publishes but Camavel cannot use, sign-in fails with `Token_exchange_failed` and the reason, for example `RSA key shorter than 2048 bits`. When none of the keys can be used, the error says so and lists the reasons. Camavel caches keys for 5 minutes, so a key that the provider corrects under the same `kid` is used after that time at the latest.
+
+### Providers with short RSA keys
+
+Check the keys in your provider's `jwks_uri` before you upgrade to 0.4.0. RFC 7518 requires at least 2048 bits for `RS256`, and a token signed with a shorter key is now refused.
+
+Yahoo is one example. On 2027-01-01 (UTC), [its key set](https://api.login.yahoo.com/openid/v1/certs) contained five RS256 keys, four with 1024 bits and one with 2048 bits, and two ES256 keys. Tokens signed with one of the 1024-bit keys are refused. Tokens signed with the other keys are accepted. We do not know which key Yahoo uses for a given application.
+
+If your provider signs with a short key, ask it to use a longer RSA key or another accepted algorithm for your client. A change to `id_token_policy` does not change what the provider sends.
+
+### Update a configuration record for 0.4.0
+
+`Provider.config` has a new `id_token_policy` field. You only need this step when your code builds the record itself instead of calling `Provider.google`, `Provider.github`, or `Provider.oidc_discover`:
+
+```ocaml
+open Camavel_driver_oauth
+
+let config ~client_secret ~redirect_uri ~endpoints : Provider.config =
+  {
+    kind = Oidc { name = "idp"; issuer = "https://idp.example.com" };
+    provider_id = "idp";
+    client_id = "client-id";
+    client_secret;
+    redirect_uri;
+    scopes = [ "openid"; "email"; "profile" ];
+    endpoints;
+    require_oidc_id_token = true;
+    id_token_policy = Jwk_verify.Policy.default; (* new in 0.4.0 *)
+    allow_insecure_http_for_tests = false;
+  }
+```
+
+`Oauth_client.create` raises `Invalid_argument` when a `Google` or `Oidc` record sets `require_oidc_id_token = false` and also limits `id_token_policy`, because that policy would have no effect.
 
 Browse the full module signatures in the <a :href="withBase('/api/camavel_driver_oauth/index.html')" target="_self"><code>camavel_driver_oauth</code> API reference</a>.

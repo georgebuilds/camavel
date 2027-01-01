@@ -10,6 +10,7 @@ module Policy = struct
   let default = [ RS256; ES256; ES384; EdDSA ]
   let of_algs = function [] -> Error `Empty | algs -> Ok algs
   let allows t alg = List.mem alg t
+  let equal a b = List.sort_uniq compare a = List.sort_uniq compare b
 end
 
 type jwk = {
@@ -121,60 +122,80 @@ let rsa_min_bits = 2048
 let rsa_long_enough (pub : Mirage_crypto_pk.Rsa.pub) =
   Z.numbits pub.n >= rsa_min_bits
 
-let ( let* ) = Option.bind
-let require condition = if condition then Some () else None
+let repeats_a_member fields =
+  let names = List.map fst fields in
+  List.compare_lengths (List.sort_uniq String.compare names) names <> 0
 
-let decoded_member fields name =
-  let* encoded = assoc_string fields name in
-  Result.to_option (b64url_decode encoded)
+let ( let* ) = Result.bind
+let require reason condition = if condition then Ok () else Error reason
 
+let decoded_member ~malformed fields name =
+  match Option.map b64url_decode (assoc_string fields name) with
+  | Some (Ok raw) -> Ok raw
+  | Some (Error _) | None -> Error malformed
+
+(* Every reason is a fixed text, so that an error cannot repeat what a provider
+   put in its key set. *)
 let parse_rsa fields =
-  let* n = decoded_member fields "n" in
-  let* e = decoded_member fields "e" in
+  let malformed = "malformed RSA key" in
+  let* n = decoded_member ~malformed fields "n" in
+  let* e = decoded_member ~malformed fields "e" in
   let* pub =
     Mirage_crypto_pk.Rsa.pub ~e:(z_of_big_endian_bytes e)
       ~n:(z_of_big_endian_bytes n)
-    |> Result.to_option
+    |> Result.map_error (fun (`Msg _) -> malformed)
   in
-  let* () = require (rsa_long_enough pub) in
-  Some pub
+  let* () = require "RSA key shorter than 2048 bits" (rsa_long_enough pub) in
+  Ok pub
 
-(* The uncompressed SEC 1 form of the point in "x" and "y". *)
-let ec_point ~size fields =
+(* [pub_of_octets] reads the uncompressed SEC 1 form of the point. *)
+let parse_ec ~malformed ~size pub_of_octets fields =
   let coordinate name =
-    let* raw = decoded_member fields name in
-    Result.to_option (pad_left ~size raw)
+    let* raw = decoded_member ~malformed fields name in
+    pad_left ~size raw |> Result.map_error (fun _ -> malformed)
   in
   let* x = coordinate "x" in
   let* y = coordinate "y" in
-  Some ("\x04" ^ x ^ y)
+  pub_of_octets ("\x04" ^ x ^ y) |> Result.map_error (fun _ -> malformed)
 
 let parse_key fields =
   match (assoc_string fields "kty", assoc_string fields "crv") with
-  | Some "RSA", _ -> Option.map (fun pub -> `Rsa pub) (parse_rsa fields)
+  | Some "RSA", _ -> parse_rsa fields |> Result.map (fun pub -> `Rsa pub)
   | Some "EC", Some "P-256" ->
-      let* point = ec_point ~size:32 fields in
-      Mirage_crypto_ec.P256.Dsa.pub_of_octets point
-      |> Result.to_option
-      |> Option.map (fun pub -> `P256 pub)
+      parse_ec ~malformed:"malformed P-256 key" ~size:32
+        (fun raw -> Mirage_crypto_ec.P256.Dsa.pub_of_octets raw)
+        fields
+      |> Result.map (fun pub -> `P256 pub)
   | Some "EC", Some "P-384" ->
-      let* point = ec_point ~size:48 fields in
-      Mirage_crypto_ec.P384.Dsa.pub_of_octets point
-      |> Result.to_option
-      |> Option.map (fun pub -> `P384 pub)
+      parse_ec ~malformed:"malformed P-384 key" ~size:48
+        (fun raw -> Mirage_crypto_ec.P384.Dsa.pub_of_octets raw)
+        fields
+      |> Result.map (fun pub -> `P384 pub)
   | Some "OKP", Some "Ed25519" ->
-      let* raw = decoded_member fields "x" in
+      let malformed = "malformed Ed25519 key" in
+      let* raw = decoded_member ~malformed fields "x" in
       Mirage_crypto_ec.Ed25519.pub_of_octets raw
-      |> Result.to_option
-      |> Option.map (fun pub -> `Ed25519 pub)
-  | _ -> None
+      |> Result.map_error (fun _ -> malformed)
+      |> Result.map (fun pub -> `Ed25519 pub)
+  | _ -> Error "key with an unsupported type or curve"
 
-let key_ops_allow_verify fields =
+(* RFC 7517 section 4.3: the values must not repeat and must agree with "use".
+   Without "use", other operations next to "verify" are only discouraged. *)
+let key_ops_allow_verify ~use fields =
+  let for_encryption = function
+    | `String
+        ( "encrypt" | "decrypt" | "wrapKey" | "unwrapKey" | "deriveKey"
+        | "deriveBits" ) ->
+        true
+    | _ -> false
+  in
   match List.assoc_opt "key_ops" fields with
   | None -> true
   | Some (`List ops) ->
       List.for_all (function `String _ -> true | _ -> false) ops
       && List.mem (`String "verify") ops
+      && List.compare_lengths (List.sort_uniq compare ops) ops = 0
+      && not (use = Some "sig" && List.exists for_encryption ops)
   | Some _ -> false
 
 (* The key type and curve that each algorithm needs (RFC 7518 section 3.1, RFC
@@ -186,34 +207,78 @@ let key_fits_alg alg key =
     ->
       false
 
-(* [None] for a key that cannot verify a token here, whether it is malformed,
-   too weak, or meant for something else. *)
-let parse_single_jwk = function
-  | `Assoc fields ->
-      let* use = optional_string fields "use" in
-      let* () = require (Option.value ~default:"sig" use = "sig") in
-      let* () = require (key_ops_allow_verify fields) in
-      let* kid = optional_string fields "kid" in
-      let* declared = optional_string fields "alg" in
-      let* alg =
-        match declared with
-        | None -> Some None
-        | Some name -> Option.map Option.some (alg_of_string name)
-      in
-      let* key = parse_key fields in
-      let* () =
-        require
-          (Option.fold ~none:true ~some:(fun alg -> key_fits_alg alg key) alg)
-      in
-      Some { kid; alg; key }
-  | _ -> None
+module Key_set = struct
+  type skipped = { kid : string option; reason : string }
+  type t = { usable : jwks; skipped : skipped list }
 
-let parse_jwks_json = function
-  | `Assoc fields -> (
-      match List.assoc_opt "keys" fields with
-      | Some (`List entries) -> Ok (List.filter_map parse_single_jwk entries)
-      | _ -> Error "JWKS JSON missing 'keys' array")
-  | _ -> Error "Expected JSON object for JWKS"
+  let member_or reason = Option.to_result ~none:reason
+
+  let parse_jwk fields =
+    let* () =
+      require "key that repeats a JSON member" (not (repeats_a_member fields))
+    in
+    let* use =
+      optional_string fields "use" |> member_or "key with a use other than sig"
+    in
+    let* () =
+      require "key with a use other than sig"
+        (Option.value ~default:"sig" use = "sig")
+    in
+    let* () =
+      require "key with unsuitable key_ops" (key_ops_allow_verify ~use fields)
+    in
+    let* kid =
+      optional_string fields "kid"
+      |> member_or "key with a kid that is not a string"
+    in
+    let unsupported = "key with an unsupported alg" in
+    let* declared = optional_string fields "alg" |> member_or unsupported in
+    let* alg =
+      match declared with
+      | None -> Ok None
+      | Some name ->
+          alg_of_string name |> Option.map Option.some |> member_or unsupported
+    in
+    let* key = parse_key fields in
+    let* () =
+      require "key with an alg that does not fit its type or curve"
+        (Option.fold ~none:true ~some:(fun alg -> key_fits_alg alg key) alg)
+    in
+    Ok { kid; alg; key }
+
+  let parse_entry = function
+    | `Assoc fields ->
+        parse_jwk fields
+        |> Result.map_error (fun reason ->
+            let kid =
+              match List.filter (fun (name, _) -> name = "kid") fields with
+              | [ (_, `String kid) ] -> Some kid
+              | _ -> None
+            in
+            { kid; reason })
+    | _ -> Error { kid = None; reason = "entry that is not an object" }
+
+  let of_json = function
+    | `Assoc fields when repeats_a_member fields ->
+        Error "JWKS JSON repeats a member"
+    | `Assoc fields -> (
+        match List.assoc_opt "keys" fields with
+        | Some (`List entries) ->
+            let usable, skipped =
+              List.partition_map
+                (fun entry ->
+                  match parse_entry entry with
+                  | Ok key -> Left key
+                  | Error skipped -> Right skipped)
+                entries
+            in
+            Ok { usable; skipped }
+        | _ -> Error "JWKS JSON missing 'keys' array")
+    | _ -> Error "Expected JSON object for JWKS"
+end
+
+let parse_jwks_json json =
+  Result.map (fun (set : Key_set.t) -> set.usable) (Key_set.of_json json)
 
 (* JWS carries an ECDSA signature as r || s, each padded to the size of the
    curve order. Other lengths, including DER, are refused. *)
@@ -260,230 +325,178 @@ let json_float_opt = function
   | `Intlit s -> Float.of_string_opt s
   | _ -> None
 
+type token = {
+  alg : alg;
+  kid : string option;
+  claims : (string * Yojson.Safe.t) list;
+  signing_input : string;
+  signature : string;
+}
+
+(* Everything that can be decided about a token without a key. *)
+let read_token ~policy token =
+  let malformed message = Error (Malformed_jwt message) in
+  let decode part encoded =
+    b64url_decode encoded
+    |> Result.map_error (fun msg ->
+        Malformed_jwt (Printf.sprintf "Invalid %s: %s" part msg))
+  in
+  let parse_object part raw =
+    match Yojson.Safe.from_string raw with
+    | exception Yojson.Json_error msg ->
+        malformed (Printf.sprintf "%s JSON error: %s" part msg)
+    | `Assoc fields -> Ok fields
+    | _ -> malformed "Header and payload must be JSON objects"
+  in
+  match String.split_on_char '.' token with
+  | [ ""; _; _ ] | [ _; ""; _ ] | [ _; _; "" ] -> malformed "Empty JWT segment"
+  | [ header_b64; payload_b64; signature_b64 ] -> (
+      let* header_raw = decode "header" header_b64 in
+      let* payload_raw = decode "payload" payload_b64 in
+      let* signature = decode "signature" signature_b64 in
+      let* header = parse_object "Header" header_raw in
+      let* claims = parse_object "Payload" payload_raw in
+      (* Readers disagree about which of two equal names counts. *)
+      if repeats_a_member header then
+        malformed "The header repeats a JSON member"
+      else if repeats_a_member claims then
+        malformed "The payload repeats a JSON member"
+      else
+        match assoc_string header "alg" with
+        | None -> Error (Forbidden_algorithm "<missing>")
+        | Some name -> (
+            match alg_of_string name with
+            | Some alg when Policy.allows policy alg -> (
+                if
+                  (* Camavel does not implement any critical extension, so each
+                   one is unknown (RFC 7515 section 4.1.11). An empty or
+                   malformed "crit" is invalid as well. *)
+                  List.mem_assoc "crit" header
+                then malformed "Unsupported critical header (\"crit\")"
+                else
+                  match optional_string header "kid" with
+                  | None -> malformed "\"kid\" must be a string"
+                  | Some kid ->
+                      let signing_input = header_b64 ^ "." ^ payload_b64 in
+                      Ok { alg; kid; claims; signing_input; signature })
+            | Some _ | None -> Error (Forbidden_algorithm name)))
+  | _ -> malformed "JWT must consist of exactly 3 dot-separated parts"
+
+let check_token ?(policy = Policy.default) token =
+  Result.map ignore (read_token ~policy token)
+
+let verify_signature ~jwks { alg; kid; signing_input; signature; _ } =
+  let candidates =
+    match kid with
+    | Some _ -> List.filter (fun (jwk : jwk) -> jwk.kid = kid) jwks
+    | None -> jwks
+  in
+  if candidates = [] then Error (Unknown_kid kid)
+  else if
+    List.exists (verify_with_jwk ~alg ~signing_input ~signature) candidates
+  then Ok ()
+  else Error Invalid_signature
+
+let verify_claims ~expected_issuer ~expected_audience ~expected_nonce ~now_s
+    ~clock_skew_s pay_fields =
+  match
+    ( assoc_string pay_fields "iss",
+      assoc_string pay_fields "sub",
+      List.assoc_opt "aud" pay_fields,
+      Option.bind (List.assoc_opt "exp" pay_fields) json_float_opt )
+  with
+  | None, _, _, _ -> Error (Missing_claim "iss")
+  | _, None, _, _ -> Error (Missing_claim "sub")
+  | _, Some s, _, _ when String.length (String.trim s) = 0 ->
+      Error (Missing_claim "sub")
+  | _, _, None, _ -> Error (Missing_claim "aud")
+  | _, _, _, None -> Error (Missing_claim "exp")
+  | Some iss, Some sub, Some aud_json, Some exp -> (
+      if not (String.equal iss expected_issuer) then
+        Error (Issuer_mismatch { expected = expected_issuer; actual = iss })
+      else
+        let aud_list_res =
+          match aud_json with
+          | `String s -> Ok [ s ]
+          | `List items ->
+              let strs =
+                List.filter_map
+                  (function `String s -> Some s | _ -> None)
+                  items
+              in
+              if List.length strs = List.length items then Ok strs
+              else Error (Malformed_jwt "aud array must contain strings")
+          | _ -> Error (Malformed_jwt "aud must be string or string list")
+        in
+        match aud_list_res with
+        | Error _ as err -> err
+        | Ok aud -> (
+            if not (List.exists (String.equal expected_audience) aud) then
+              Error
+                (Audience_mismatch
+                   { expected = expected_audience; actual = aud })
+            else
+              let azp = assoc_string pay_fields "azp" in
+              let azp_ok =
+                match (aud, azp) with
+                | [ _ ], None -> true
+                | _, Some a -> String.equal a expected_audience
+                | _, None -> false
+              in
+              if not azp_ok then
+                Error
+                  (Azp_mismatch { expected = expected_audience; actual = azp })
+              else if now_s > exp +. clock_skew_s then
+                Error (Token_expired { exp; now = now_s })
+              else
+                let nbf_opt =
+                  Option.bind (List.assoc_opt "nbf" pay_fields) json_float_opt
+                in
+                let iat_opt =
+                  Option.bind (List.assoc_opt "iat" pay_fields) json_float_opt
+                in
+                match nbf_opt with
+                | Some nbf when now_s +. clock_skew_s < nbf ->
+                    Error (Token_not_yet_valid { nbf; now = now_s })
+                | _ -> (
+                    match iat_opt with
+                    | Some iat when iat -. clock_skew_s > now_s ->
+                        Error (Token_not_yet_valid { nbf = iat; now = now_s })
+                    | _ -> (
+                        let nonce = assoc_string pay_fields "nonce" in
+                        match nonce with
+                        | Some actual_nonce
+                          when Pkce.constant_time_equal expected_nonce
+                                 actual_nonce ->
+                            let email_verified =
+                              match
+                                List.assoc_opt "email_verified" pay_fields
+                              with
+                              | Some (`Bool true) -> true
+                              | _ -> false
+                            in
+                            Ok
+                              {
+                                iss;
+                                sub;
+                                aud;
+                                exp;
+                                iat = iat_opt;
+                                nonce;
+                                email = assoc_string pay_fields "email";
+                                email_verified;
+                                name = assoc_string pay_fields "name";
+                                picture = assoc_string pay_fields "picture";
+                                raw = `Assoc pay_fields;
+                              }
+                        | _ -> Error Nonce_mismatch))))
+
 let verify_id_token ~jwks ~expected_issuer ~expected_audience ~expected_nonce
     ~now_s ?(clock_skew_s = 60.0) ?(policy = Policy.default) token =
-  match String.split_on_char '.' token with
-  | [ header_b64; payload_b64; sig_b64 ] -> (
-      if
-        String.length header_b64 = 0
-        || String.length payload_b64 = 0
-        || String.length sig_b64 = 0
-      then Error (Malformed_jwt "Empty JWT segment")
-      else
-        match
-          ( b64url_decode header_b64,
-            b64url_decode payload_b64,
-            b64url_decode sig_b64 )
-        with
-        | Error msg, _, _ -> Error (Malformed_jwt ("Invalid header: " ^ msg))
-        | _, Error msg, _ -> Error (Malformed_jwt ("Invalid payload: " ^ msg))
-        | _, _, Error msg -> Error (Malformed_jwt ("Invalid signature: " ^ msg))
-        | Ok header_raw, Ok payload_raw, Ok signature -> (
-            let header_json_res =
-              try Ok (Yojson.Safe.from_string header_raw)
-              with Yojson.Json_error msg ->
-                Error (Malformed_jwt ("Header JSON error: " ^ msg))
-            in
-            let payload_json_res =
-              try Ok (Yojson.Safe.from_string payload_raw)
-              with Yojson.Json_error msg ->
-                Error (Malformed_jwt ("Payload JSON error: " ^ msg))
-            in
-            match (header_json_res, payload_json_res) with
-            | (Error _ as err), _ | _, (Error _ as err) -> err
-            | Ok (`Assoc hdr_fields), Ok (`Assoc pay_fields as raw_payload) -> (
-                match assoc_string hdr_fields "alg" with
-                | None -> Error (Forbidden_algorithm "<missing>")
-                | Some raw_alg -> (
-                    match alg_of_string raw_alg with
-                    | None -> Error (Forbidden_algorithm raw_alg)
-                    | Some alg when not (Policy.allows policy alg) ->
-                        Error (Forbidden_algorithm raw_alg)
-                    (* Camavel does not implement any critical extension, so each
-                       one is unknown (RFC 7515 section 4.1.11). An empty or
-                       malformed "crit" is invalid as well. *)
-                    | Some _ when List.mem_assoc "crit" hdr_fields ->
-                        Error
-                          (Malformed_jwt
-                             "Unsupported critical header (\"crit\")")
-                    | Some _ when optional_string hdr_fields "kid" = None ->
-                        Error (Malformed_jwt "\"kid\" must be a string")
-                    | Some alg -> (
-                        let kid = assoc_string hdr_fields "kid" in
-                        let candidates =
-                          match kid with
-                          | Some k ->
-                              List.filter (fun (j : jwk) -> j.kid = Some k) jwks
-                          | None -> jwks
-                        in
-                        if candidates = [] then Error (Unknown_kid kid)
-                        else
-                          let signing_input = header_b64 ^ "." ^ payload_b64 in
-                          let sig_ok =
-                            List.exists
-                              (verify_with_jwk ~alg ~signing_input ~signature)
-                              candidates
-                          in
-                          if not sig_ok then Error Invalid_signature
-                          else
-                            match
-                              ( assoc_string pay_fields "iss",
-                                assoc_string pay_fields "sub",
-                                List.assoc_opt "aud" pay_fields,
-                                Option.bind
-                                  (List.assoc_opt "exp" pay_fields)
-                                  json_float_opt )
-                            with
-                            | None, _, _, _ -> Error (Missing_claim "iss")
-                            | _, None, _, _ -> Error (Missing_claim "sub")
-                            | _, Some s, _, _
-                              when String.length (String.trim s) = 0 ->
-                                Error (Missing_claim "sub")
-                            | _, _, None, _ -> Error (Missing_claim "aud")
-                            | _, _, _, None -> Error (Missing_claim "exp")
-                            | Some iss, Some sub, Some aud_json, Some exp -> (
-                                if not (String.equal iss expected_issuer) then
-                                  Error
-                                    (Issuer_mismatch
-                                       {
-                                         expected = expected_issuer;
-                                         actual = iss;
-                                       })
-                                else
-                                  let aud_list_res =
-                                    match aud_json with
-                                    | `String s -> Ok [ s ]
-                                    | `List items ->
-                                        let strs =
-                                          List.filter_map
-                                            (function
-                                              | `String s -> Some s | _ -> None)
-                                            items
-                                        in
-                                        if List.length strs = List.length items
-                                        then Ok strs
-                                        else
-                                          Error
-                                            (Malformed_jwt
-                                               "aud array must contain strings")
-                                    | _ ->
-                                        Error
-                                          (Malformed_jwt
-                                             "aud must be string or string list")
-                                  in
-                                  match aud_list_res with
-                                  | Error _ as err -> err
-                                  | Ok aud -> (
-                                      if
-                                        not
-                                          (List.exists
-                                             (String.equal expected_audience)
-                                             aud)
-                                      then
-                                        Error
-                                          (Audience_mismatch
-                                             {
-                                               expected = expected_audience;
-                                               actual = aud;
-                                             })
-                                      else
-                                        let azp =
-                                          assoc_string pay_fields "azp"
-                                        in
-                                        let azp_ok =
-                                          match (aud, azp) with
-                                          | [ _ ], None -> true
-                                          | _, Some a ->
-                                              String.equal a expected_audience
-                                          | _, None -> false
-                                        in
-                                        if not azp_ok then
-                                          Error
-                                            (Azp_mismatch
-                                               {
-                                                 expected = expected_audience;
-                                                 actual = azp;
-                                               })
-                                        else if now_s > exp +. clock_skew_s then
-                                          Error
-                                            (Token_expired { exp; now = now_s })
-                                        else
-                                          let nbf_opt =
-                                            Option.bind
-                                              (List.assoc_opt "nbf" pay_fields)
-                                              json_float_opt
-                                          in
-                                          let iat_opt =
-                                            Option.bind
-                                              (List.assoc_opt "iat" pay_fields)
-                                              json_float_opt
-                                          in
-                                          match nbf_opt with
-                                          | Some nbf
-                                            when now_s +. clock_skew_s < nbf ->
-                                              Error
-                                                (Token_not_yet_valid
-                                                   { nbf; now = now_s })
-                                          | _ -> (
-                                              match iat_opt with
-                                              | Some iat
-                                                when iat -. clock_skew_s > now_s
-                                                ->
-                                                  Error
-                                                    (Token_not_yet_valid
-                                                       {
-                                                         nbf = iat;
-                                                         now = now_s;
-                                                       })
-                                              | _ -> (
-                                                  let nonce =
-                                                    assoc_string pay_fields
-                                                      "nonce"
-                                                  in
-                                                  match nonce with
-                                                  | Some actual_nonce
-                                                    when Pkce
-                                                         .constant_time_equal
-                                                           expected_nonce
-                                                           actual_nonce ->
-                                                      let email_verified =
-                                                        match
-                                                          List.assoc_opt
-                                                            "email_verified"
-                                                            pay_fields
-                                                        with
-                                                        | Some (`Bool true) ->
-                                                            true
-                                                        | _ -> false
-                                                      in
-                                                      Ok
-                                                        {
-                                                          iss;
-                                                          sub;
-                                                          aud;
-                                                          exp;
-                                                          iat = iat_opt;
-                                                          nonce;
-                                                          email =
-                                                            assoc_string
-                                                              pay_fields "email";
-                                                          email_verified;
-                                                          name =
-                                                            assoc_string
-                                                              pay_fields "name";
-                                                          picture =
-                                                            assoc_string
-                                                              pay_fields
-                                                              "picture";
-                                                          raw = raw_payload;
-                                                        }
-                                                  | _ -> Error Nonce_mismatch)))
-                                ))))
-            | _ ->
-                Error (Malformed_jwt "Header and payload must be JSON objects"))
-      )
-  | _ ->
-      Error (Malformed_jwt "JWT must consist of exactly 3 dot-separated parts")
+  let* token = read_token ~policy token in
+  let* () = verify_signature ~jwks token in
+  verify_claims ~expected_issuer ~expected_audience ~expected_nonce ~now_s
+    ~clock_skew_s token.claims
 
 module For_tests = struct
   let verify_signature = verify_with_jwk

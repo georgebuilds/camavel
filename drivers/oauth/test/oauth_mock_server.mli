@@ -78,6 +78,16 @@ val register_auth_code :
   unit ->
   unit
 
-val rotate_keys : t -> unit
+val rotate_keys : ?suffix:string -> t -> unit
+
+val signing_keys : t -> key_bundle
+(** The keys that sign new tokens. *)
+
+val set_jwks : t -> Yojson.Safe.t option -> unit
+(** Publishes this document instead of the signing keys. *)
+
+val jwks_requests : t -> int
+(** How often the JWKS was requested. *)
+
 val set_github_emails : t -> (string * bool * bool) list -> unit
 val close : t -> unit

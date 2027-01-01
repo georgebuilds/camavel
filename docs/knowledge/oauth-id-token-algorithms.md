@@ -13,19 +13,31 @@ A key and a token match only when the token `alg`, the key type, the curve, and 
 
 ## Policy
 
-`Provider.config.id_token_policy` lists the algorithms accepted from one provider. It is checked before a key is selected.
+`Provider.config.id_token_policy` lists the algorithms accepted from one provider. It is checked before the provider's keys are requested.
 
 - `Policy.default` contains all four algorithms and is written out by hand. Adding an algorithm to the `alg` type does not add it to the default, so each addition is a separate decision with a changelog entry.
 - Discovery metadata (`id_token_signing_alg_values_supported`) is not read. It must not widen a policy. Narrowing by it was left out because a provider that advertises incorrectly would stop working without a configuration change.
 - A policy refusal reuses `Forbidden_algorithm`, and the header refusals below reuse `Malformed_jwt`, so `verify_error` did not change.
+- `Oauth_client.create` refuses a `Google` or `Oidc` record that turns off ID token verification and limits the policy. A record with the default policy is still accepted, because the field is mandatory and the default does not show that a limit was expected. Applications can use such a record for an OAuth provider without ID tokens.
 
-## Refused headers and skipped keys
+## Refused tokens and skipped keys
 
-A token with any `crit` member, or with a `kid` that is not a string, is refused.
+A token is refused when its header has any `crit` member or a `kid` that is not a string, or when its header or payload repeats a member. JSON readers disagree about which of two equal names counts, so a repeated member could mean something else to another reader. Only the top level is checked, not nested objects.
 
-`parse_jwks_json` skips each key that cannot be used, as RFC 7517 section 5 recommends, so one bad key does not stop sign-in with the others. It covers malformed keys, RSA keys under 2048 bits (RFC 7518 section 3.3), `key_ops` without `verify`, and a `kid` that is not a string. The signature check tests the RSA size again, because `jwk` is a public type and a caller can build one without the parser.
+`Key_set.of_json` skips each key that cannot be used, as RFC 7517 section 5 recommends, so one bad key does not stop sign-in with the others. It keeps the `kid` and a fixed reason for each skipped key. The reasons never contain key content, because they reach error messages. The signature check tests the RSA size and the declared `alg` again, because `jwk` is a public type and a caller can build one without the parser.
 
-Skipping is silent. A token from a skipped key normally fails with `Unknown_kid`, which also causes one more JWKS request for that callback.
+`parse_jwks_json` still returns `Ok []` when no key is usable. `Oauth_client` turns that into an error with the reasons.
+
+## Key requests
+
+`Oauth_client` caches the keys for 5 minutes. These rules limit the requests:
+
+- A token that fails `Jwk_verify.check_token` does not cause a request.
+- A new `kid` causes a forced request when the keys came from the cache, at most once in 30 seconds for each client. The first rotation after a normal request is therefore found at once.
+- A `kid` that the provider publishes but that cannot be used does not cause a forced request.
+- Concurrent callbacks share one request and its result, including a failure.
+
+The client holds this state, so an application must keep one client for each provider.
 
 ## Lifetime and tests
 

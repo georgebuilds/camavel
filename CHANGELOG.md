@@ -9,21 +9,25 @@ Camavel follows pre-1.0 Semantic Versioning across all eighteen opam packages, w
 ### Upgrade
 
 - **OAuth driver types:** `Jwk_verify.alg` has a new `ES384` constructor and `Jwk_verify.jwk` keys can be `` `P384 ``. Code that matches either type exhaustively needs a new case. Applications that only call `Oauth_client` do not change.
-- **OAuth provider configuration:** `Provider.config` has a new `id_token_policy` field. Code that builds the record itself must set it, for example to `Jwk_verify.Policy.default`. Code that uses `Provider.github`, `google`, `oidc_discover`, or the `decode_*` functions does not change.
+- **OAuth provider configuration:** `Provider.config` has a new `id_token_policy` field. Code that builds the record itself must set it, for example to `Jwk_verify.Policy.default`. Code that uses `Provider.github`, `google`, `oidc_discover`, or the `decode_*` functions does not change. See [Update a configuration record for 0.4.0](docs/guide/oauth-social-login.md#update-a-configuration-record-for-0-4-0). `Oauth_client.create` refuses a Google or OIDC record that turns off `require_oidc_id_token` and also limits this policy.
 - **Sign-in now refuses these inputs**, which earlier releases accepted:
-  - ID tokens signed with an RSA key shorter than 2048 bits. The provider must publish a longer key.
+  - ID tokens signed with an RSA key shorter than 2048 bits. The provider must sign with a longer key. Some providers still publish short keys, for example [Yahoo](docs/guide/oauth-social-login.md#providers-with-short-rsa-keys), so check yours before you upgrade.
   - ID tokens with a `crit` header, including an empty or malformed one. Camavel does not implement any critical extension.
   - ID tokens whose `kid` header is not a string, including `null`.
-  - ID tokens signed with a provider key whose `key_ops` does not contain `verify`, or whose own `kid` is not a string.
+  - ID tokens whose header or payload repeats a JSON member.
+  - ID tokens signed with a provider key that repeats a JSON member, whose own `kid` is not a string, or whose `key_ops` is malformed, repeats a value, does not contain `verify`, or contradicts `"use": "sig"`.
+  - A JWKS document that repeats a member.
 
 ### Added
 
 - `camavel_driver_oauth` verifies `ES384` ID tokens with P-384 keys, so sign-in keeps working when a provider moves away from P-256. The accepted algorithms are now `RS256`, `ES256`, `ES384`, and `EdDSA`.
 - `Provider.google` and `Provider.oidc_discover` accept `?id_token_policy`, which limits the ID token algorithms of one provider. Without it, all four stay accepted. See [Limit the algorithms of a provider](docs/guide/oauth-social-login.md#limit-the-algorithms-of-a-provider).
+- `Jwk_verify.Key_set.of_json` reports why each provider key was skipped, and `Jwk_verify.check_token` makes the token checks that do not need a key.
 
 ### Changed
 
-- `camavel_driver_oauth` skips a provider key that it cannot use and keeps the provider's other keys available. Before, one malformed RSA, P-256, or Ed25519 key stopped sign-in for the whole provider. A token signed by a skipped key is refused.
+- `camavel_driver_oauth` skips a provider key that it cannot use and keeps the provider's other keys available. Before, one malformed RSA, P-256, or Ed25519 key stopped sign-in for the whole provider. The sign-in error names the reason when a token needs a skipped key, or when the provider does not publish any usable key.
+- `camavel_driver_oauth` checks the algorithm of an ID token before it requests the provider's keys, shares one request between concurrent callbacks, and requests the keys again for a new key ID at most once in 30 seconds for each client. Create one `Oauth_client` for each provider and keep it, because the client holds the key cache.
 
 ### Fixed
 

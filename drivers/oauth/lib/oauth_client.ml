@@ -73,15 +73,25 @@ let pp_error fmt = function
   | Userinfo_failed msg ->
       Format.fprintf fmt "OAuth userinfo fetch failed: %s" msg
 
-type jwks_cache = { jwks : Jwk_verify.jwks; fetched_at_s : float }
+type key_state = {
+  cached : (Jwk_verify.Key_set.t * float) option;
+      (** The last key set that could be read, and when it was requested. *)
+  finished_requests : int;
+  last_result : (Jwk_verify.Key_set.t, string) result;
+  last_forced_s : float option;
+}
+
+let key_cache_lifetime_s = 300.0
+let forced_request_interval_s = 30.0
 
 type t = {
   client : Cohttp_eio.Client.t;
   clock : float Eio.Time.clock_ty Eio.Resource.t;
   state_ttl_s : int;
   config : Provider.config;
-  jwks_mu : Eio.Mutex.t;
-  jwks_cache : jwks_cache option ref;
+  key_state_mu : Eio.Mutex.t;
+  key_state : key_state ref;
+  key_request_mu : Eio.Mutex.t;  (** Held during a JWKS request. *)
 }
 
 let pending_session_key = "oauth.pending"
@@ -98,6 +108,14 @@ let mode_of_string = function
 let create ~net ~clock ?https ?(state_ttl_s = 600) config =
   if state_ttl_s < 30 || state_ttl_s > 3600 then
     invalid_arg "Oauth_client.create: state_ttl_s must be between 30 and 3600";
+  (match config.Provider.kind with
+  | (Google | Oidc _)
+    when (not config.require_oidc_id_token)
+         && not Jwk_verify.Policy.(equal config.id_token_policy default) ->
+      invalid_arg
+        "Oauth_client.create: id_token_policy has no effect when \
+         require_oidc_id_token is false"
+  | Google | Oidc _ | Github -> ());
   let generic_net = (net :> [ `Generic ] Eio.Net.ty Eio.Resource.t) in
   let client = Cohttp_eio.Client.make ~https generic_net in
   {
@@ -105,8 +123,16 @@ let create ~net ~clock ?https ?(state_ttl_s = 600) config =
     clock;
     state_ttl_s;
     config;
-    jwks_mu = Eio.Mutex.create ();
-    jwks_cache = ref None;
+    key_state_mu = Eio.Mutex.create ();
+    key_state =
+      ref
+        {
+          cached = None;
+          finished_requests = 0;
+          last_result = Error "The provider's keys were not requested yet";
+          last_forced_s = None;
+        };
+    key_request_mu = Eio.Mutex.create ();
   }
 
 let begin_authorization t ~session ?(mode = Login) ?redirect_to () =
@@ -280,34 +306,109 @@ let parse_token_set = function
                     })))
   | _ -> Error "Expected JSON object from token endpoint"
 
-let load_jwks t ~force_refresh jwks_uri =
+let read_key_state t =
+  Eio.Mutex.use_ro t.key_state_mu (fun () -> !(t.key_state))
+
+(* Callbacks that need the keys at the same time share one request: a caller
+   that waited gets the result of the request that finished meanwhile. [seen] is
+   the number of finished requests that the caller already knows about. Returns
+   [None] when a forced request comes too soon after the last one. *)
+let request_keys t ~seen ~forced jwks_uri =
+  Eio.Mutex.use_ro t.key_request_mu @@ fun () ->
+  let state = read_key_state t in
   let now_s = Eio.Time.now t.clock in
-  let cached =
-    if force_refresh then None
-    else
-      Eio.Mutex.use_rw ~protect:true t.jwks_mu (fun () ->
-          match !(t.jwks_cache) with
-          | Some c when now_s -. c.fetched_at_s < 300.0 -> Some c.jwks
-          | _ -> None)
+  let too_soon =
+    match state.last_forced_s with
+    | Some last -> now_s >= last && now_s -. last < forced_request_interval_s
+    | None -> false
   in
-  match cached with
-  | Some j -> Ok j
-  | None -> (
-      let headers =
-        Http.Header.of_list
-          [
-            ("Accept", "application/json"); ("User-Agent", "Camavel-OAuth/0.1");
-          ]
-      in
-      match http_get_json t ~headers jwks_uri with
-      | Error msg -> Error msg
-      | Ok json -> (
-          match Jwk_verify.parse_jwks_json json with
-          | Error msg -> Error msg
-          | Ok jwks ->
-              Eio.Mutex.use_rw ~protect:true t.jwks_mu (fun () ->
-                  t.jwks_cache := Some { jwks; fetched_at_s = now_s });
-              Ok jwks))
+  if state.finished_requests <> seen then Some state.last_result
+  else if forced && too_soon then None
+  else
+    let headers =
+      Http.Header.of_list
+        [ ("Accept", "application/json"); ("User-Agent", "Camavel-OAuth/0.1") ]
+    in
+    let result =
+      Result.bind (http_get_json t ~headers jwks_uri) Jwk_verify.Key_set.of_json
+    in
+    Eio.Mutex.use_rw ~protect:true t.key_state_mu (fun () ->
+        t.key_state :=
+          {
+            cached =
+              (match result with
+              | Ok keys -> Some (keys, now_s)
+              | Error _ -> state.cached);
+            finished_requests = state.finished_requests + 1;
+            last_result = result;
+            last_forced_s = (if forced then Some now_s else state.last_forced_s);
+          });
+    Some result
+
+let skip_reason (keys : Jwk_verify.Key_set.t) kid =
+  List.find_map
+    (fun (skipped : Jwk_verify.Key_set.skipped) ->
+      if Option.is_some kid && skipped.kid = kid then Some skipped.reason
+      else None)
+    keys.skipped
+
+let no_usable_keys_message (keys : Jwk_verify.Key_set.t) =
+  let reasons =
+    List.map (fun (s : Jwk_verify.Key_set.skipped) -> s.reason) keys.skipped
+  in
+  let describe reason =
+    match List.length (List.filter (String.equal reason) reasons) with
+    | 1 -> reason
+    | count -> Printf.sprintf "%s (%d times)" reason count
+  in
+  "The provider does not publish a usable signing key"
+  ^
+  match List.sort_uniq String.compare reasons with
+  | [] -> ""
+  | distinct ->
+      Printf.sprintf " (skipped: %s)"
+        (String.concat ", " (List.map describe distinct))
+
+(* Runs [verify] with the provider's keys. Keys from the cache can be older than
+   the key that signed the token, so a new key ID requests them again. *)
+let verify_with_provider_keys t ~jwks_uri verify =
+  let finish (keys : Jwk_verify.Key_set.t) = function
+    | Ok claims -> Ok claims
+    | Error (Jwk_verify.Unknown_kid _) when keys.usable = [] ->
+        Error (Token_exchange_failed (no_usable_keys_message keys))
+    | Error (Jwk_verify.Unknown_kid (Some kid) as err) -> (
+        match skip_reason keys (Some kid) with
+        | Some reason ->
+            Error
+              (Token_exchange_failed
+                 (Printf.sprintf
+                    "The provider publishes signing key %S, but Camavel cannot \
+                     use it (%s)"
+                    kid reason))
+        | None -> Error (Id_token_verification_failed err))
+    | Error err -> Error (Id_token_verification_failed err)
+  in
+  let verify_keys (keys : Jwk_verify.Key_set.t) = verify keys.usable in
+  let state = read_key_state t in
+  let request = request_keys t ~seen:state.finished_requests jwks_uri in
+  let finish_requested = function
+    | Ok keys -> finish keys (verify_keys keys)
+    | Error msg -> Error (Token_exchange_failed msg)
+  in
+  match state.cached with
+  | Some (keys, requested_at_s)
+    when Eio.Time.now t.clock -. requested_at_s < key_cache_lifetime_s -> (
+      match verify_keys keys with
+      | Error (Jwk_verify.Unknown_kid kid) as outcome
+        when Option.is_none (skip_reason keys kid) -> (
+          match request ~forced:true with
+          | Some result -> finish_requested result
+          | None -> finish keys outcome)
+      | outcome -> finish keys outcome)
+  | Some _ | None -> (
+      match request ~forced:false with
+      | Some result -> finish_requested result
+      | None -> Error (Token_exchange_failed "JWKS request was not made"))
 
 let fetch_github_profile t ~tokens =
   let auth_headers =
@@ -531,37 +632,24 @@ let complete_callback t ~session req =
                                         Camavel.Secret.expose_for_crypto
                                           id_tok_secret
                                       in
-                                      let verify_once ~force_refresh =
-                                        match
-                                          load_jwks t ~force_refresh jwks_uri
-                                        with
-                                        | Error msg ->
-                                            Error (Token_exchange_failed msg)
-                                        | Ok jwks -> (
-                                            match
-                                              Jwk_verify.verify_id_token ~jwks
-                                                ~expected_issuer:issuer
-                                                ~expected_audience:
-                                                  t.config.client_id
-                                                ~expected_nonce ~now_s
-                                                ~policy:t.config.id_token_policy
-                                                raw_id_tok
-                                            with
-                                            | Ok claims -> Ok claims
-                                            | Error err ->
-                                                Error
-                                                  (Id_token_verification_failed
-                                                     err))
-                                      in
+                                      let policy = t.config.id_token_policy in
                                       let claims_res =
                                         match
-                                          verify_once ~force_refresh:false
+                                          Jwk_verify.check_token ~policy
+                                            raw_id_tok
                                         with
-                                        | Error
-                                            (Id_token_verification_failed
-                                               (Jwk_verify.Unknown_kid _)) ->
-                                            verify_once ~force_refresh:true
-                                        | other -> other
+                                        | Error err ->
+                                            Error
+                                              (Id_token_verification_failed err)
+                                        | Ok () ->
+                                            verify_with_provider_keys t
+                                              ~jwks_uri (fun jwks ->
+                                                Jwk_verify.verify_id_token ~jwks
+                                                  ~expected_issuer:issuer
+                                                  ~expected_audience:
+                                                    t.config.client_id
+                                                  ~expected_nonce ~now_s ~policy
+                                                  raw_id_tok)
                                       in
                                       match claims_res with
                                       | Error _ as err -> err

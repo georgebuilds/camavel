@@ -25,7 +25,8 @@ type config = {
   endpoints : endpoints;
   require_oidc_id_token : bool;
   id_token_policy : Jwk_verify.Policy.t;
-      (** Algorithms accepted for ID tokens. Not used when
+      (** Algorithms accepted for ID tokens. {!Oauth_client.create} refuses a
+          [Google] or [Oidc] configuration that limits them while
           [require_oidc_id_token] is [false]. *)
   allow_insecure_http_for_tests : bool;
       (** Default [false]; requires [https://] otherwise. *)

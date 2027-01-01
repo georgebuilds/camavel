@@ -51,6 +51,10 @@ val create :
   ?state_ttl_s:int ->
   Provider.config ->
   t
+(** Keep one client for each provider, because it holds the key cache. Raises
+    [Invalid_argument] when [state_ttl_s] is not between 30 and 3600, or when a
+    [Google] or [Oidc] configuration sets [require_oidc_id_token] to [false] and
+    has an [id_token_policy] other than the default, which would be ignored. *)
 
 val begin_authorization :
   t ->
@@ -71,4 +75,8 @@ val complete_callback :
 (** Atomically removes pending state from [session] BEFORE calling the token
     endpoint (preventing replay), checks TTL and [Eqaf.equal state], exchanges
     [code] + [code_verifier], validates JWKS ID token (Google/OIDC) or fetches
-    GitHub user + verified primary email, and returns normalized [profile]. *)
+    GitHub user + verified primary email, and returns normalized [profile].
+
+    The provider's keys are cached for 5 minutes. A token with a new key ID
+    requests them again, at most once in 30 seconds for each client. An
+    algorithm that the policy does not allow is refused without a request. *)

@@ -2,7 +2,7 @@
 
 ## 2026-12-31
 
-- Updated [OAuth ID token algorithms](oauth-id-token-algorithms.md) with provider policies, refused token headers, and skipped provider keys.
+- Updated [OAuth ID token algorithms](oauth-id-token-algorithms.md) with provider policies, refused tokens, skipped provider keys, and the limits on key requests.
 - Added [OAuth ID token algorithms](oauth-id-token-algorithms.md) with ES384 verification and its key checks.
 - Updated [Production image and starter toolchain](release-toolchain.md) with the lower-bounds build and the sandboxed macOS tests, which cover two causes of opam-repository CI failures for v0.3.2.
 

@@ -317,7 +317,7 @@ const SECTIONS = [
         rel: 'cookbook/production-caddy-docker.md',
         title: 'Production Caddy and Docker stack',
         description:
-          'Deploy Camavel with Caddy 2.9 TLS, immutable hashed Vite asset caching, blocked manifest paths, read-only non-root containers, and PostgreSQL 16.',
+          'Deploy Camavel with Caddy 2.11 TLS, immutable hashed Vite asset caching, blocked manifest paths, read-only non-root containers, and PostgreSQL 16.',
       },
     ],
   },

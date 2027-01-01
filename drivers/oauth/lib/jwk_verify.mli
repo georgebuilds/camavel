@@ -6,6 +6,24 @@
 
 type alg = RS256 | ES256 | ES384 | EdDSA
 
+(** The algorithms that are accepted from one provider. Unsigned and [HS*]
+    tokens cannot be allowed, because {!type-alg} does not contain them. *)
+module Policy : sig
+  type t
+
+  val default : t
+  (** [RS256], [ES256], [ES384], and [EdDSA]. An algorithm that a later release
+      adds is not included automatically. *)
+
+  val of_algs : alg list -> (t, [ `Empty ]) result
+  (** Accepts only the listed algorithms. *)
+
+  val allows : t -> alg -> bool
+
+  val equal : t -> t -> bool
+  (** Whether both allow the same algorithms. *)
+end
+
 type jwk = {
   kid : string option;
   alg : alg option;
@@ -47,10 +65,41 @@ type verify_error =
 
 val pp_verify_error : Format.formatter -> verify_error -> unit
 
+(** A provider's JWKS with a reason for each key that is not used. *)
+module Key_set : sig
+  type skipped = {
+    kid : string option;
+    reason : string;  (** A fixed text without any content of the key. *)
+  }
+
+  type t = { usable : jwks; skipped : skipped list }
+
+  val of_json : Yojson.Safe.t -> (t, string) result
+  (** Like {!parse_jwks_json}, and also reports the skipped keys. *)
+end
+
 val parse_jwks_json : Yojson.Safe.t -> (jwks, string) result
-(** Reads the supported signing keys of a JWKS. Skips keys with another [use],
-    an unsupported [alg] or curve, and P-384 keys that are malformed or declare
-    an [alg] other than [ES384]. *)
+(** Reads the usable signing keys of a JWKS. As RFC 7517 section 5 recommends, a
+    key that cannot be used is skipped, and the other keys stay available. That
+    covers:
+    - malformed keys and keys that repeat a JSON member;
+    - RSA keys shorter than 2048 bits;
+    - keys with a [use] other than ["sig"];
+    - keys whose [key_ops] is malformed, repeats a value, does not contain
+      ["verify"], or contains an encryption or key agreement operation although
+      [use] is ["sig"];
+    - keys with a [kid] that is not a string;
+    - keys with an unsupported [alg], or one that does not fit the key type and
+      curve.
+
+    Returns [Error] only when the document does not contain a [keys] array or
+    repeats a member. The list can be empty. *)
+
+val precheck_token : ?policy:Policy.t -> string -> (unit, verify_error) result
+(** Makes the checks of {!verify_id_token} that do not need a key: the encoding,
+    repeated JSON members, [policy], [crit], and the type of [kid]. It does
+    {e not} verify the signature or the claims, so [Ok ()] does not mean that
+    the token is genuine. *)
 
 val verify_id_token :
   jwks:jwks ->
@@ -59,13 +108,17 @@ val verify_id_token :
   expected_nonce:string ->
   now_s:float ->
   ?clock_skew_s:float ->
+  ?policy:Policy.t ->
   string ->
   (verified_claims, verify_error) result
-(** Enforces [RS256 | ES256 | ES384 | EdDSA] allowlist (unconditionally
-    rejecting ["none"] and ["HS256"/"HS384"/"HS512"]), verifies cryptographic
-    signature matching JWK key type, checks [iss], [aud] (+ [azp] for
-    multi-audience), [exp]/[nbf]/[iat] within [clock_skew_s] (default [60.0]),
-    and validates [nonce] via [Eqaf.equal]. *)
+(** Checks the token [alg] against [policy] (default {!Policy.default}) before
+    it selects a key, and returns [Forbidden_algorithm] when it is not allowed.
+    ["none"] and [HS*] are always refused. A header with [crit], a [kid] that is
+    not a string, and a header or payload that repeats a JSON member are
+    [Malformed_jwt]. Then verifies the signature with a JWK whose type fits the
+    algorithm, checks [iss], [aud] (+ [azp] for multi-audience),
+    [exp]/[nbf]/[iat] within [clock_skew_s] (default [60.0]), and validates
+    [nonce] via [Eqaf.equal]. *)
 
 (** {1 Test seams}
 

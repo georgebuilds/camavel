@@ -78,6 +78,19 @@ val register_auth_code :
   unit ->
   unit
 
-val rotate_keys : t -> unit
+val rotate_keys : ?suffix:string -> t -> unit
+
+val signing_keys : t -> key_bundle
+(** The keys that sign new tokens. *)
+
+val set_jwks : t -> Yojson.Safe.t option -> unit
+(** Publishes this document instead of the signing keys. *)
+
+val set_jwks_delay : t -> float -> unit
+(** How many seconds the JWKS response takes. The default is 0.05. *)
+
+val jwks_requests : t -> int
+(** How often the JWKS was requested. *)
+
 val set_github_emails : t -> (string * bool * bool) list -> unit
 val close : t -> unit

@@ -51,6 +51,10 @@ val create :
   ?state_ttl_s:int ->
   Provider.config ->
   t
+(** Keep one client for each provider, because it holds the key cache. Raises
+    [Invalid_argument] when [state_ttl_s] is not between 30 and 3600, or when a
+    [Google] or [Oidc] configuration sets [require_oidc_id_token] to [false] and
+    has an [id_token_policy] other than the default, which would be ignored. *)
 
 val begin_authorization :
   t ->
@@ -70,5 +74,39 @@ val complete_callback :
   (profile * mode * string option, error) result
 (** Atomically removes pending state from [session] BEFORE calling the token
     endpoint (preventing replay), checks TTL and [Eqaf.equal state], exchanges
-    [code] + [code_verifier], validates JWKS ID token (Google/OIDC) or fetches
-    GitHub user + verified primary email, and returns normalized [profile]. *)
+    [code] + [code_verifier], validates JWKS ID token (Google/OIDC presets) or
+    fetches GitHub user + verified primary email, and returns normalized
+    [profile].
+
+    When [require_oidc_id_token] is [false], it does {e not} verify an ID token,
+    whatever the [kind] of the configuration. It then reads the profile from
+    [userinfo_endpoint] in the format of GitHub's [/user] response. The presets
+    for Google and OIDC set the field to [true].
+
+    The provider's keys are cached for 5 minutes. A token with a new key ID
+    requests them again, at most once in 30 seconds for each client, so sign-in
+    can fail for about that long when a provider signs with a key before it
+    publishes it. An algorithm that the policy does not allow is refused without
+    a request.
+
+    Both times are measured with the monotonic clock and the wall clock, and the
+    clock that shows more elapsed time decides. Time during which the host is
+    suspended therefore counts, and setting the wall clock back does not extend
+    them. Setting it forward can cause an earlier request. One case remains: on
+    Linux, the time of a suspend does not count when the wall clock is also set
+    back by a similar or larger amount.
+
+    When the callback is cancelled during a key request, the request still
+    finishes, and its result is kept for other callbacks. Each HTTP request has
+    a 10-second timer, which is not a hard limit: it stops the request through
+    cooperative cancellation, and a DNS lookup cannot be interrupted. A slow
+    lookup can hold the callback, or the shutdown of the server, for longer. *)
+
+(** {1 Test seams}
+
+    Not part of the stable public API. *)
+module For_tests : sig
+  val with_monotonic_clock : (unit -> Mtime.t) -> t -> t
+  (** Replaces the monotonic clock that measures the age of the key cache and
+      the time between key requests. *)
+end

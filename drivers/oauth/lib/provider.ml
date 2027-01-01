@@ -20,6 +20,7 @@ type config = {
   scopes : string list;
   endpoints : endpoints;
   require_oidc_id_token : bool;
+  id_token_policy : Jwk_verify.Policy.t;
   allow_insecure_http_for_tests : bool;
 }
 
@@ -128,12 +129,14 @@ let github ~client_id ~client_secret ~redirect_uri
           scopes;
           endpoints;
           require_oidc_id_token = false;
+          id_token_policy = Jwk_verify.Policy.default;
           allow_insecure_http_for_tests;
         }
 
 let google ~client_id ~client_secret ~redirect_uri
     ?(scopes = [ "openid"; "email"; "profile" ])
     ?(endpoints = default_google_endpoints)
+    ?(id_token_policy = Jwk_verify.Policy.default)
     ?(allow_insecure_http_for_tests = false) () =
   match
     validate_common ~provider_id:"google" ~client_id ~redirect_uri ~endpoints
@@ -151,6 +154,7 @@ let google ~client_id ~client_secret ~redirect_uri
           scopes;
           endpoints;
           require_oidc_id_token = true;
+          id_token_policy;
           allow_insecure_http_for_tests;
         }
 
@@ -165,6 +169,7 @@ let assoc_str fields k =
 
 let oidc_discover ~net ~clock ?https ~name ~issuer ~client_id ~client_secret
     ~redirect_uri ?(scopes = [ "openid"; "email"; "profile" ])
+    ?(id_token_policy = Jwk_verify.Policy.default)
     ?(allow_insecure_http_for_tests = false) () =
   let slug = String.lowercase_ascii (String.trim name) in
   let clean_issuer = String.trim issuer in
@@ -265,6 +270,7 @@ let oidc_discover ~net ~clock ?https ~name ~issuer ~client_id ~client_secret
                             scopes;
                             endpoints;
                             require_oidc_id_token = true;
+                            id_token_policy;
                             allow_insecure_http_for_tests;
                           })
                 | _ ->

@@ -24,6 +24,10 @@ type config = {
   scopes : string list;
   endpoints : endpoints;
   require_oidc_id_token : bool;
+  id_token_policy : Jwk_verify.Policy.t;
+      (** Algorithms accepted for ID tokens. {!Oauth_client.create} refuses a
+          [Google] or [Oidc] configuration that limits them while
+          [require_oidc_id_token] is [false]. *)
   allow_insecure_http_for_tests : bool;
       (** Default [false]; requires [https://] otherwise. *)
 }
@@ -44,9 +48,11 @@ val google :
   redirect_uri:Uri.t ->
   ?scopes:string list ->
   ?endpoints:endpoints ->
+  ?id_token_policy:Jwk_verify.Policy.t ->
   ?allow_insecure_http_for_tests:bool ->
   unit ->
   (config, string) result
+(** [id_token_policy] defaults to {!Jwk_verify.Policy.default}. *)
 
 val oidc_discover :
   net:[> `Generic ] Eio.Net.ty Eio.Resource.t ->
@@ -61,11 +67,14 @@ val oidc_discover :
   client_secret:Camavel.Secret.t ->
   redirect_uri:Uri.t ->
   ?scopes:string list ->
+  ?id_token_policy:Jwk_verify.Policy.t ->
   ?allow_insecure_http_for_tests:bool ->
   unit ->
   (config, string) result
 (** Fetches [<issuer>/.well-known/openid-configuration] (bounded to 64 KiB, 10 s
-    timeout) and asserts exact [discovered.issuer = issuer]. *)
+    timeout) and asserts exact [discovered.issuer = issuer]. [id_token_policy]
+    defaults to {!Jwk_verify.Policy.default}. The algorithms that the discovery
+    document advertises do not change it. *)
 
 val decode_github :
   Camavel.Config.Source.t -> (config, Camavel.Config.Boot_error.t) result

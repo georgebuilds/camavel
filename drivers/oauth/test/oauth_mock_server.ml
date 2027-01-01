@@ -195,6 +195,9 @@ type t = {
   client_secret : string;
   mu : Stdlib.Mutex.t;
   keys_ref : key_bundle list ref;
+  jwks_override : Yojson.Safe.t option ref;
+  jwks_requests : int Atomic.t;
+  jwks_delay_s : float Atomic.t;
   codes : (string, code_record) Hashtbl.t;
   github_emails : (string * bool * bool) list ref;
   stop_u : unit Eio.Promise.u;
@@ -230,6 +233,9 @@ let start ~sw ~net ~clock ~client_id ~client_secret () =
       client_secret;
       mu = Stdlib.Mutex.create ();
       keys_ref = ref [ initial_keys ];
+      jwks_override = ref None;
+      jwks_requests = Atomic.make 0;
+      jwks_delay_s = Atomic.make 0.05;
       codes = Hashtbl.create 16;
       github_emails =
         ref
@@ -255,11 +261,23 @@ let start ~sw ~net ~clock ~client_id ~client_secret () =
                ("token_endpoint", `String (base ^ "/token"));
                ("jwks_uri", `String (base ^ "/.well-known/jwks.json"));
                ("userinfo_endpoint", `String (base ^ "/userinfo"));
+               ( "id_token_signing_alg_values_supported",
+                 `List
+                   (List.map
+                      (fun alg -> `String alg)
+                      [ "RS256"; "ES256"; "ES384"; "EdDSA" ]) );
              ])
     | Camavel_http.Method.GET, "/.well-known/jwks.json" ->
-        let bundles = Stdlib.Mutex.protect t.mu (fun () -> !(t.keys_ref)) in
-        Camavel_http.Response.json Camavel_http.Status.ok
-          (jwks_json_of_keys bundles)
+        Atomic.incr t.jwks_requests;
+        let json =
+          Stdlib.Mutex.protect t.mu (fun () ->
+              match !(t.jwks_override) with
+              | Some json -> json
+              | None -> jwks_json_of_keys !(t.keys_ref))
+        in
+        (* Long enough for concurrent callbacks to overlap. *)
+        Eio.Time.sleep t.clock (Atomic.get t.jwks_delay_s);
+        Camavel_http.Response.json Camavel_http.Status.ok json
     | Camavel_http.Method.GET, "/authorize" ->
         (* A page with links, so a browser test crosses sites by user action. *)
         let link label decision =
@@ -449,8 +467,16 @@ let register_auth_code t ~code ~code_challenge ~nonce ~sub ~email
           forged = false;
         })
 
-let rotate_keys t =
-  let fresh = generate_keys ~suffix:"v2" () in
+let jwks_requests t = Atomic.get t.jwks_requests
+let set_jwks_delay t seconds = Atomic.set t.jwks_delay_s seconds
+
+let set_jwks t json =
+  Stdlib.Mutex.protect t.mu (fun () -> t.jwks_override := json)
+
+let signing_keys t = Stdlib.Mutex.protect t.mu (fun () -> List.hd !(t.keys_ref))
+
+let rotate_keys ?(suffix = "v2") t =
+  let fresh = generate_keys ~suffix () in
   Stdlib.Mutex.protect t.mu (fun () -> t.keys_ref := [ fresh ])
 
 let set_github_emails t list =

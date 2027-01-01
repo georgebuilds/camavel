@@ -1,7 +1,7 @@
 ---
 type: "architecture"
 title: "OAuth ID token algorithms"
-description: "Which ID token algorithms the OAuth driver verifies and how keys are matched to them."
+description: "Which ID token algorithms the OAuth driver verifies, how a provider is limited to some of them, and which keys and headers are refused."
 tags: ["camavel", "oauth", "oidc", "jwks", "security"]
 ---
 
@@ -11,8 +11,49 @@ tags: ["camavel", "oauth", "oidc", "jwks", "security"]
 
 A key and a token match only when the token `alg`, the key type, the curve, and the `alg` of the JWK (when it is present) agree. ECDSA signatures must be the fixed-length `r || s` form of RFC 7518 section 3.4. DER signatures are refused.
 
-An unusable P-384 key is skipped, as RFC 7517 section 5 recommends. A malformed RSA, P-256, or Ed25519 key still makes the whole JWKS invalid.
+## Policy
+
+`Provider.config.id_token_policy` lists the algorithms accepted from one provider. It is checked before the provider's keys are requested.
+
+- `Policy.default` contains all four algorithms and is written out by hand. Adding an algorithm to the `alg` type does not add it to the default, so each addition is a separate decision with a changelog entry.
+- Discovery metadata (`id_token_signing_alg_values_supported`) is not read. It must not widen a policy. Narrowing by it was left out because a provider that advertises incorrectly would stop working without a configuration change.
+- A policy refusal reuses `Forbidden_algorithm`, and the header refusals below reuse `Malformed_jwt`, so `verify_error` did not change.
+- `Oauth_client.create` refuses a `Google` or `Oidc` record that turns off ID token verification and limits the policy. A record with the default policy is still accepted, because the field is mandatory and the default does not show that a limit was expected. Applications can use such a record for an OAuth provider without ID tokens. The callback then reads UserInfo in GitHub's format and does not verify an ID token.
+
+## Refused tokens and skipped keys
+
+A token is refused when its header has any `crit` member or a `kid` that is not a string, or when its header or payload repeats a member. JSON readers disagree about which of two equal names counts, so a repeated member could mean something else to another reader. Only the top level is checked, not nested objects.
+
+`Key_set.of_json` skips each key that cannot be used, as RFC 7517 section 5 recommends, so one bad key does not stop sign-in with the others. It keeps the `kid` and a fixed reason for each skipped key. The reasons never contain key content, because they reach error messages. The signature check tests the RSA size and the declared `alg` again, because `jwk` is a public type and a caller can build one without the parser.
+
+`parse_jwks_json` still returns `Ok []` when no key is usable. `Oauth_client` turns that into an error with the reasons.
+
+## Key requests
+
+`Oauth_client` caches the keys for 5 minutes. These rules limit the requests:
+
+- A token that fails `Jwk_verify.precheck_token` does not cause a request.
+- A new `kid` causes a forced request when the keys came from the cache, at most once in 30 seconds for each client. The first rotation after a normal request is therefore found at once.
+- A `kid` that the provider publishes but that cannot be used does not cause a forced request.
+- Concurrent callbacks share one request and its result, including a failure.
+- A request counts when it starts. It is protected from the cancellation of the callback that started it, so its result is always kept.
+- Each HTTP request has a 10-second timer. It is not a hard limit, because it works through cooperative cancellation. The DNS lookup runs `getaddrinfo` in a system thread that cannot be interrupted, so a slow lookup can hold a callback, or the shutdown of the server, for longer.
+
+The cache age and the 30-second interval use both clocks, and the one that shows more elapsed time decides:
+
+- `Mtime_clock.now` covers a wall clock that is set back, which must not extend the use of a removed key.
+- The wall clock covers suspend. On Linux, `Mtime_clock.now` in `mtime` 2.0.0 to 2.2.0 uses `CLOCK_MONOTONIC`, which stops while the host is suspended.
+
+A wall clock that is set forward can cause an earlier request, which is harmless. One case remains: when the host is suspended and the wall clock is also set back by a similar or larger amount, neither clock shows the time in suspend. A removed key can then stay trusted until the host has run for 5 minutes since the keys were requested.
+
+Token times use only the wall clock. `mtime` is a direct dependency because of these rules. Eio has a monotonic clock, but only the application can pass it in.
+
+The limit is shared by all callbacks of a client. If another unknown key ID used it just before a real rotation, sign-in with the new key fails until the interval ends.
+
+The client holds this state, so an application must keep one client for each provider.
+
+## Lifetime and tests
 
 ES384 lets providers leave P-256, whose approval for new signatures ends after 2027 in the [NIST transition timelines](https://csrc.nist.gov/projects/crypto-transitions/timelines). It is an interim step, because NIST deprecates P-384 after 2028.
 
-`drivers/oauth/test/es384_wycheproof.json` holds the published Wycheproof vectors. `scripts/oauth-browser-smoke.mjs` signs in through Chromium against a provider on another site, because tests that only inspect headers do not show how a browser treats the session cookie.
+`drivers/oauth/test/es384_wycheproof.json` holds the published Wycheproof vectors. `scripts/oauth-browser-smoke.mjs` signs in through Chromium against a provider on another site, and checks that a forged token and an algorithm outside the policy are refused. It uses a browser because tests that only inspect headers do not show how a browser treats the session cookie.
